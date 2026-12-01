@@ -1,0 +1,1 @@
+IANITOR-CLAMAV-TEST-MARKER: a harmless text file that only our own test signature matches.

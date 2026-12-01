@@ -1,0 +1,11 @@
+#!/bin/sh
+# Ianitor pre-push (from Veritas' hooks, 1 Dec 2026): the engine tests must pass before anything is pushed.
+# The tests write only under .check-work/ in this clone (kept out of git).
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/builder/check.ps1 -Work .check-work > .check-work.log 2>&1
+code=$?
+if [ $code -ne 0 ]; then
+  tail -n 20 .check-work.log >&2
+  echo "pre-push: tests/builder/check.ps1 failed ($code failure(s)); not pushing" >&2
+  exit 1
+fi
+exit 0

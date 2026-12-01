@@ -1,0 +1,46 @@
+{
+  "_comment": "Ianitor common graphical theme - single source of truth for the palette. Derived from the wallpaper (make_background.py, decided 28 Nov 2026: 8A dark slate + amber). Every skin file and every own-tool references these tokens so the whole PE reads as one system.",
+  "font": {
+    "ui": "Calibri",
+    "ui_bold": "Calibri Bold",
+    "mono": "Consolas",
+    "_note": "Calibri governs chrome/UI (wallpaper, panel, own-tool windows). Code editors use a monospace (Consolas if present, else the app default) - do not force Calibri on code."
+  },
+  "colors": {
+    "slate":      "#171C27",
+    "slate_dark": "#121722",
+    "slate_rise": "#1E2535",
+    "slate_sel":  "#2A3344",
+    "line":       "#313B4F",
+    "line_soft":  "#4A566E",
+    "amber":      "#E8A33D",
+    "amber_dim":  "#B8812F",
+    "gold":       "#F6C76A",
+    "white_warm": "#FFF6E2",
+    "text":       "#E6E9EF",
+    "text_dim":   "#8A93A3",
+    "text_faint": "#5A6678",
+    "good":       "#7FB98A",
+    "info":       "#6AB0C4",
+    "warn":       "#E8A33D",
+    "bad":        "#D9776B"
+  },
+  "roles": {
+    "window_bg":        "slate",
+    "panel_bg":         "slate_dark",
+    "surface_bg":       "slate_rise",
+    "selection_bg":     "slate_sel",
+    "border":           "line",
+    "accent":           "amber",
+    "accent_pressed":   "amber_dim",
+    "accent_2":         "gold",
+    "text_default":     "text",
+    "text_heading":     "white_warm",
+    "text_muted":       "text_dim",
+    "caret":            "amber",
+    "focus_ring":       "amber",
+    "status_good":      "good",
+    "status_caution":   "warn",
+    "status_bad":       "bad"
+  }
+}

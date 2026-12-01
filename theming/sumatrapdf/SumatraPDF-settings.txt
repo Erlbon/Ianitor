@@ -1,0 +1,46 @@
+# SumatraPDF-settings.txt - Ianitor palette (dark slate #171c27 + amber #e8a33d).
+# Part of the Ianitor rescue-PE common graphical theme.
+# WHERE IT GOES: beside SumatraPDF.exe in the portable folder
+#   X:\Program Files\SumatraPDF\SumatraPDF-settings.txt
+# SumatraPDF reads this on start and rewrites it on exit, keeping every key it
+# knows and filling the rest with its defaults - so this partial file is enough.
+# Verified against SumatraPDF 3.5.2 (the staged build, tools-raw\sumatra).
+#
+# DECIDED Q39A (Erlend, 29 Nov): dark CHROME, faithful DOCUMENTS. Theme = Dark darkens
+# SumatraPDF's chrome (toolbar, tabs, menus, sidebar); documents keep their own paper
+# colour so photos/scans/diagrams render true (the rescue job is "be sure of content").
+# InvertColors is therefore left OFF below (kept as a one-key per-session toggle only).
+# Note (SumatraPDF forum/docs): MainWindowBackground is honoured only under the
+# Light theme, so it is left out here; the full custom Themes array is 3.6+ only.
+
+Theme = Dark
+
+FixedPageUI [
+	TextColor = #fff6e2
+	BackgroundColor = #171c27
+	SelectionColor = #e8a33d
+	WindowMargin = 2 4 2 4
+	PageSpacing = 4 4
+	# InvertColors = true   # OFF by Q39A; uncomment only for a per-session fully dark body
+]
+
+EbookUI [
+	TextColor = #fff6e2
+	BackgroundColor = #171c27
+	UseFixedPageUI = false
+]
+
+ComicBookUI [
+	BackgroundColor = #171c27
+]
+
+ChmUI [
+	UseFixedPageUI = false
+]
+
+# Keep the UI lean on the rescue PE
+ShowToolbar = true
+ShowToc = true
+ShowStartPage = false
+RememberOpenedFiles = false
+CheckForUpdates = false

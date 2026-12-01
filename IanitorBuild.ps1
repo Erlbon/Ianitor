@@ -1,0 +1,429 @@
+<#
+  IanitorBuild.ps1 - the shared library behind the Ianitor builder (host side, full Windows, NOT the PE).
+  Part of Ianitor. Licence: MIT (see LICENSE in the repo).
+
+  Used by:
+    - ianitor-builder.ps1 (the window), dot-sourced;
+    - Build-Ianitor.ps1 (the build engine), dot-sourced or called as a command (below), so a build without the window
+      fetches exactly the same files.
+
+  What it does:
+    - settings: one JSON file that says everything about a build (Read-IbSettings / Save-IbSettings);
+    - facts about this PC: administrator, ADK + Windows PE add-on, free space, USB disks, winget / pinget;
+    - the Windows source: the user's own ISO / install.esd / install.wim, or Windows' own ESD from Microsoft's Media
+      Creation Tool catalog (the user's own download from Microsoft; nothing of Microsoft's is shipped by us);
+    - downloads with a hash check (SHA-256 for tools, SHA-1 for Microsoft's ESD, which is the hash its catalog gives);
+    - the progress lines that the engine prints and the window reads (the "engine protocol", below).
+
+  Command use (prints engine-protocol lines, exit 0 = done, 1 = failed):
+    powershell -File IanitorBuild.ps1 -Do FetchEsd    -Settings <settings.json>
+    powershell -File IanitorBuild.ps1 -Do FetchTools  -Settings <settings.json>
+    powershell -File IanitorBuild.ps1 -Do FetchPinget -Settings <settings.json>
+    powershell -File IanitorBuild.ps1 -Do Catalog     -Settings <settings.json>   (refresh the ESD catalog only)
+
+  Engine protocol: every line that starts with "IANITOR-" is for the window; all other lines are the raw output.
+    IANITOR-STAGE <n> <of> <safe|unsafe> <plain words>   a new stage; "unsafe" = Stop is not offered
+    IANITOR-PCT <0-100>                                    progress of the current stage
+    IANITOR-OUTPUT <path>                                  a finished file (ISO, boot.wim)
+    IANITOR-RESULT <ok|warn|fail> <plain words>            the last line of a run
+
+  ASCII only. No paths of anyone's PC in here: every place comes from the settings.
+#>
+[CmdletBinding()]
+# own variable names, so dot-sourcing this file never overwrites a caller's $Settings or $Do (it did, 1 Dec);
+# -Do and -Settings still work on the command line
+param([Alias('Do')][string]$IbDo, [Alias('Settings')][string]$IbSettingsPath)
+
+# ---------------------------------------------------------------- constants ------------------------------------------
+
+# The Media Creation Tool's Windows 11 catalog (a cab around an LZ-compressed products.xml). Checked 1 Dec 2026: it
+# redirects to Products-Win11-24H2-6B.cab on download.microsoft.com.
+$IbCatalogUrl = 'https://go.microsoft.com/fwlink/?LinkId=2156292'
+
+# The ADK version the Ianitor build was tested with; a package manager installs this one.
+$IbAdkTested = '10.1.26100.9457'
+$IbAdkIds = @('Microsoft.WindowsADK', 'Microsoft.WindowsADK.WinPEAddon')
+$IbAdkPage = 'https://learn.microsoft.com/windows-hardware/get-started/adk-install'
+
+# Pinget (Devolutions, MIT): the portable winget-compatible client, used when winget is not on the PC.
+$IbPinget = @{
+    Version = '0.14.1'
+    Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.14.1/pinget-windows-x64.zip'
+    Sha256  = '81f0780cd64a42d0f03369169941ebc70d61c4abedd7a3fe95f2d42894311bab'
+    Size    = 6113174
+}
+
+$IbMinFree = 20GB   # work folder: copype + mount + ESD (4.4 GB) + tools + ISO; generous on purpose
+
+# ---------------------------------------------------------------- engine protocol ------------------------------------
+
+# Messages go straight to stdout, never into the pipeline, so a function that prints progress can still return a value.
+function Write-IbOut([string]$Text) { [Console]::Out.WriteLine($Text) }
+function Write-IbStage([int]$N, [int]$Of, [bool]$Safe, [string]$Text) {
+    Write-IbOut ('IANITOR-STAGE ' + $N + ' ' + $Of + ' ' + $(if ($Safe) { 'safe' } else { 'unsafe' }) + ' ' + $Text)
+}
+function Write-IbPct([double]$Pct) { Write-IbOut ('IANITOR-PCT ' + [int][Math]::Floor($Pct)) }
+function Write-IbResult([string]$Kind, [string]$Text) { Write-IbOut ('IANITOR-RESULT ' + $Kind + ' ' + $Text) }
+
+function ConvertFrom-IbLine([string]$Line) {
+    # one output line -> @{ Kind = stage|pct|output|result|raw; ... }
+    $m = [regex]::Match($Line, '^IANITOR-STAGE\s+(\d+)\s+(\d+)\s+(safe|unsafe)\s+(.*)$')
+    if ($m.Success) { return @{ Kind = 'stage'; N = [int]$m.Groups[1].Value; Of = [int]$m.Groups[2].Value; Safe = ($m.Groups[3].Value -eq 'safe'); Text = $m.Groups[4].Value.Trim() } }
+    $m = [regex]::Match($Line, '^IANITOR-PCT\s+(\d{1,3})\s*$')
+    if ($m.Success) { return @{ Kind = 'pct'; Pct = [Math]::Min(100, [int]$m.Groups[1].Value) } }
+    $m = [regex]::Match($Line, '^IANITOR-OUTPUT\s+(.+)$')
+    if ($m.Success) { return @{ Kind = 'output'; Path = $m.Groups[1].Value.Trim() } }
+    $m = [regex]::Match($Line, '^IANITOR-RESULT\s+(ok|warn|fail)\s*(.*)$')
+    if ($m.Success) { return @{ Kind = 'result'; Result = $m.Groups[1].Value; Text = $m.Groups[2].Value.Trim() } }
+    return @{ Kind = 'raw'; Text = $Line }
+}
+
+# ---------------------------------------------------------------- settings -------------------------------------------
+
+function New-IbSettings([string]$RepoRoot) {
+    # the defaults for a first run; every place is under the work folder unless the user picks another
+    $base = Join-Path $env:SystemDrive 'IanitorBuild'
+    return [ordered]@{
+        SchemaVersion = 1
+        RepoRoot      = $RepoRoot
+        WorkDir       = $base
+        OutputDir     = (Join-Path $base 'output')
+        Source        = [ordered]@{ Kind = 'download'; Path = ''; Language = 'en-us'; Esd = $null }
+        Tools         = [ordered]@{}
+        ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false }   # the engine's build switches
+        Output        = [ordered]@{ Iso = $true; IsoName = 'Ianitor.iso'; Stick = $null }
+    }
+}
+
+function ConvertTo-IbOrdered($o) {
+    # PS 5.1 ConvertFrom-Json gives PSCustomObjects; the window wants plain hashtables it can change
+    if ($null -eq $o) { return $null }
+    if ($o -is [System.Management.Automation.PSCustomObject]) {
+        $h = [ordered]@{}
+        foreach ($p in $o.PSObject.Properties) { $h[$p.Name] = ConvertTo-IbOrdered $p.Value }
+        return $h
+    }
+    if ($o -is [System.Collections.IEnumerable] -and $o -isnot [string]) { return @(foreach ($x in $o) { ConvertTo-IbOrdered $x }) }
+    return $o
+}
+
+function Read-IbSettings([string]$Path, [string]$RepoRoot) {
+    $d = New-IbSettings $RepoRoot
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $d }
+    $j = ConvertTo-IbOrdered (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    foreach ($k in @($j.Keys)) {
+        # nested sections merge key by key, so an older settings file still gets every new default
+        if ($d[$k] -is [System.Collections.Specialized.OrderedDictionary] -and $j[$k] -is [System.Collections.Specialized.OrderedDictionary]) {
+            foreach ($kk in @($j[$k].Keys)) { $d[$k][$kk] = $j[$k][$kk] }
+        } else { $d[$k] = $j[$k] }
+    }
+    if ($RepoRoot) { $d.RepoRoot = $RepoRoot }
+    return $d
+}
+
+function Save-IbSettings($S, [string]$Path) {
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    [IO.File]::WriteAllText($Path, ($S | ConvertTo-Json -Depth 8), (New-Object System.Text.UTF8Encoding($false)))
+}
+
+# ---------------------------------------------------------------- facts about this PC --------------------------------
+
+function Test-IbAdmin {
+    $id = [Security.Principal.WindowsIdentity]::GetCurrent()
+    return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Find-IbAdk {
+    # -> @{ Found; Root; Version; PeFound; PeVersion; Copype; Dism; MakeMedia; Tested }
+    $r = @{ Found = $false; Root = $null; Version = $null; PeFound = $false; PeVersion = $null; Tested = $false }
+    $kits = $null
+    try { $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction Stop).KitsRoot10 } catch { }
+    if (-not $kits) { $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10' }
+    $adk = Join-Path $kits 'Assessment and Deployment Kit'
+    $r.Root = $adk
+    $r.Dism = Join-Path $adk 'Deployment Tools\amd64\DISM\dism.exe'
+    $r.Copype = Join-Path $adk 'Windows Preinstallation Environment\copype.cmd'
+    $r.MakeMedia = Join-Path $adk 'Windows Preinstallation Environment\MakeWinPEMedia.cmd'
+    $r.Found = Test-Path -LiteralPath $r.Dism
+    $r.PeFound = (Test-Path -LiteralPath $r.Copype) -and (Test-Path -LiteralPath (Join-Path $adk 'Windows Preinstallation Environment\amd64\WinPE_OCs'))
+    $keys = @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*', 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\*')
+    foreach ($e in @(Get-ItemProperty $keys -ErrorAction SilentlyContinue)) {
+        if ($e.DisplayName -eq 'Windows Assessment and Deployment Kit') { $r.Version = $e.DisplayVersion }
+        elseif ($e.DisplayName -like 'Windows Assessment and Deployment Kit Windows Preinstallation Environment*') { $r.PeVersion = $e.DisplayVersion }
+    }
+    $r.Tested = ($r.Version -eq $IbAdkTested) -and ($r.PeVersion -eq $IbAdkTested)
+    return $r
+}
+
+function Find-IbPackageManager([string]$WorkDir) {
+    # winget when Windows has it; else a pinget already fetched into the work folder; else none (pinget can be fetched)
+    $w = Get-Command winget.exe -ErrorAction SilentlyContinue
+    if ($w) { return @{ Kind = 'winget'; Exe = $w.Source } }
+    if ($WorkDir) {
+        $p = Join-Path $WorkDir 'cache\pinget\pinget.exe'
+        if (Test-Path -LiteralPath $p) { return @{ Kind = 'pinget'; Exe = $p } }
+    }
+    return @{ Kind = 'none'; Exe = $null }
+}
+
+function Get-IbAdkInstallArgs([string]$Kind, [string]$Id) {
+    # the install line for one ADK package, pinned to the tested version. winget needs both agreement flags;
+    # pinget has no --accept-source-agreements (it errors on it, checked 1 Dec 2026).
+    $a = @('install', '--id', $Id, '--exact', '--version', $IbAdkTested, '--silent', '--accept-package-agreements')
+    if ($Kind -eq 'winget') { $a += '--accept-source-agreements'; $a += '--disable-interactivity' }
+    return $a
+}
+
+function Get-IbFreeBytes([string]$Path) {
+    try {
+        $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))
+        return (New-Object System.IO.DriveInfo($root)).AvailableFreeSpace
+    } catch { return $null }
+}
+
+function Get-IbUsbDisks {
+    # USB disks only (never an internal disk, never the system disk), each with its first drive letter
+    $out = @()
+    foreach ($d in @(Get-Disk -ErrorAction SilentlyContinue | Where-Object { $_.BusType -eq 'USB' -and -not $_.IsBoot -and -not $_.IsSystem })) {
+        $letters = @(Get-Partition -DiskNumber $d.Number -ErrorAction SilentlyContinue | Where-Object { $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter })
+        $out += [ordered]@{ Number = [int]$d.Number; Name = [string]$d.FriendlyName; Size = [int64]$d.Size; Serial = ([string]$d.SerialNumber).Trim(); Letter = $(if ($letters.Count) { $letters[0] } else { '' }) }
+    }
+    return $out
+}
+
+function Format-IbSize([double]$Bytes) {
+    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f ($Bytes / 1MB)) }
+    return ('{0:N0} KB' -f ($Bytes / 1KB))
+}
+
+# ---------------------------------------------------------------- the Windows source ---------------------------------
+
+function Read-IbCatalog([string]$XmlPath) {
+    # products.xml -> one entry per distinct ESD file: Name, Language, Arch, Size, Sha1, Url, Kind (consumer|business), Build
+    $x = New-Object System.Xml.XmlDocument
+    $x.Load($XmlPath)
+    $seen = @{}; $out = @()
+    foreach ($f in @($x.SelectNodes('//File'))) {
+        $name = [string]$f.FileName
+        if (-not $name -or $seen.ContainsKey($name)) { continue }
+        $seen[$name] = $true
+        $kind = $(if ($name -match 'CLIENTBUSINESS') { 'business' } elseif ($name -match 'CLIENTCONSUMER') { 'consumer' } else { 'other' })
+        $build = ''; $m = [regex]::Match($name, '^(\d{5}\.\d+)'); if ($m.Success) { $build = $m.Groups[1].Value }
+        $out += [ordered]@{ Name = $name; Language = ([string]$f.LanguageCode).ToLowerInvariant(); LanguageName = [string]$f.Language
+                            Arch = [string]$f.Architecture; Size = [int64]$f.Size; Sha1 = ([string]$f.Sha1).ToLowerInvariant()
+                            Url = [string]$f.FilePath; Kind = $kind; Build = $build }
+        # the catalog also carries generic product keys (<Key>): never read, never shown
+    }
+    return $out
+}
+
+function Select-IbEsd($Catalog, [string]$Language) {
+    # the consumer (Home/Pro) x64 ESD for one language; en-us when that language is missing
+    $want = $Language.ToLowerInvariant()
+    foreach ($lang in @($want, 'en-us')) {
+        $hit = @($Catalog | Where-Object { $_.Arch -eq 'x64' -and $_.Kind -eq 'consumer' -and $_.Language -eq $lang })
+        if ($hit.Count) { return $hit[0] }
+    }
+    return $null
+}
+
+function Get-IbLanguages($Catalog) {
+    $h = [ordered]@{}
+    foreach ($e in @($Catalog | Where-Object { $_.Arch -eq 'x64' -and $_.Kind -eq 'consumer' } | Sort-Object { $_.LanguageName })) {
+        if (-not $h.Contains($e.Language)) { $h[$e.Language] = $e.LanguageName }
+    }
+    return $h
+}
+
+function Expand-IbCab([string]$Cab, [string]$OutDir) {
+    # the MCT cab holds one LZ-compressed products.xml; expand.exe keeps the cab's own name for it, so rename after
+    New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+    $exp = Join-Path $env:SystemRoot 'System32\expand.exe'
+    & $exp $Cab '-F:*' $OutDir | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('expand.exe failed on ' + $Cab + ' (exit ' + $LASTEXITCODE + ')') }
+    $got = @(Get-ChildItem -LiteralPath $OutDir -File | Sort-Object Length -Descending)
+    if (-not $got.Count) { throw ('nothing came out of ' + $Cab) }
+    $xml = Join-Path $OutDir 'products.xml'
+    if ($got[0].FullName -ne $xml) { Move-Item -LiteralPath $got[0].FullName -Destination $xml -Force }
+    $head = [IO.File]::ReadAllText($xml).TrimStart().Substring(0, 5)
+    if ($head -ne '<MCT>') { throw ('products.xml from ' + $Cab + ' is not the catalog (starts with "' + $head + '")') }
+    return $xml
+}
+
+function Find-IbSourceImage([string]$Path) {
+    # an ISO, a folder (an unpacked ISO) or an install.esd / install.wim -> @{ Image; Iso; Note }
+    if (-not (Test-Path -LiteralPath $Path)) { return @{ Image = $null; Note = 'not found' } }
+    $ext = [IO.Path]::GetExtension($Path).ToLowerInvariant()
+    if ($ext -eq '.esd' -or $ext -eq '.wim') { return @{ Image = $Path; Iso = $null; Note = '' } }
+    if ($ext -eq '.iso') { return @{ Image = $null; Iso = $Path; Note = 'mounted when the build starts' } }
+    foreach ($n in @('sources\install.esd', 'sources\install.wim')) {
+        $p = Join-Path $Path $n
+        if (Test-Path -LiteralPath $p) { return @{ Image = $p; Iso = $null; Note = '' } }
+    }
+    return @{ Image = $null; Note = 'no sources\install.esd or install.wim in it' }
+}
+
+# ---------------------------------------------------------------- downloads ------------------------------------------
+
+function Get-IbHashName([string]$Hash) { if ($Hash.Length -eq 40) { return 'SHA1' } return 'SHA256' }
+
+function Test-IbFileHash([string]$Path, [string]$Hash) {
+    if (-not (Test-Path -LiteralPath $Path) -or -not $Hash) { return $false }
+    $got = (Get-FileHash -LiteralPath $Path -Algorithm (Get-IbHashName $Hash)).Hash
+    return ($got -eq $Hash.ToUpperInvariant())
+}
+
+function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size) {
+    # streams Url to To.part while hashing, prints IANITOR-PCT, checks the hash, then renames. A file already there with
+    # the right hash is kept (no second download). Throws on any mismatch; the .part file is removed then.
+    if ($Hash -and (Test-IbFileHash $To $Hash)) { Write-IbOut ('Already here, hash checked: ' + $To); Write-IbPct 100; return }
+    Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    $dir = Split-Path -Parent $To
+    if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $part = $To + '.part'
+    $client = New-Object System.Net.Http.HttpClient
+    $client.Timeout = [TimeSpan]::FromHours(6)
+    $client.DefaultRequestHeaders.UserAgent.ParseAdd('IanitorBuilder/1.0')
+    $algo = $null; if ($Hash) { $algo = [Security.Cryptography.HashAlgorithm]::Create((Get-IbHashName $Hash)) }
+    $resp = $null; $in = $null; $out = $null
+    try {
+        $resp = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
+        if (-not $resp.IsSuccessStatusCode) { throw ('HTTP ' + [int]$resp.StatusCode + ' for ' + $Url) }
+        $total = $resp.Content.Headers.ContentLength
+        if (-not $total) { $total = $Size }
+        if ($Size -and $total -and $total -ne $Size) { throw ('the server offers ' + $total + ' bytes, expected ' + $Size) }
+        $in = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
+        $out = [IO.File]::Create($part)
+        $buf = New-Object byte[] 1048576
+        $done = [int64]0; $lastPct = -1
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $out.Write($buf, 0, $n)
+            if ($algo) { [void]$algo.TransformBlock($buf, 0, $n, $null, 0) }
+            $done += $n
+            if ($total) {
+                $pct = [int][Math]::Floor(100.0 * $done / $total)
+                if ($pct -ne $lastPct) { Write-IbPct $pct; $lastPct = $pct }
+            }
+        }
+        $out.Close(); $out = $null
+        if ($algo) {
+            [void]$algo.TransformFinalBlock($buf, 0, 0)
+            $got = -join ($algo.Hash | ForEach-Object { $_.ToString('x2') })
+            if ($got -ne $Hash.ToLowerInvariant()) { throw ('hash mismatch for ' + [IO.Path]::GetFileName($To) + ': got ' + $got + ', expected ' + $Hash.ToLowerInvariant()) }
+        }
+        if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Force }
+        Move-Item -LiteralPath $part -Destination $To
+        Write-IbOut ('Saved and hash checked: ' + $To + ' (' + (Format-IbSize $done) + ')')
+    } catch {
+        if ($out) { $out.Close() }
+        if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
+        throw
+    } finally {
+        if ($in) { $in.Dispose() }; if ($resp) { $resp.Dispose() }; $client.Dispose(); if ($algo) { $algo.Dispose() }
+    }
+}
+
+# ---------------------------------------------------------------- the tools manifest ---------------------------------
+
+function Read-IbManifest([string]$Path) {
+    # tools-manifest.json -> list of tools: Id, Name, Licence, Closed, Default, Url, Sha256, Size, Page, Note
+    $j = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    return @(foreach ($t in $j.tools) { ConvertTo-IbOrdered $t })
+}
+
+function Test-IbToolWanted($Tool, $Settings) {
+    if ($Settings.Tools -and $Settings.Tools.Contains($Tool.Id)) { return [bool]$Settings.Tools[$Tool.Id] }
+    return [bool]$Tool.Default
+}
+
+# ---------------------------------------------------------------- command mode ---------------------------------------
+
+function Invoke-IbFetchEsd($S) {
+    $src = $S.Source
+    if ($src.Kind -ne 'download') { Write-IbOut 'Own Windows source chosen: nothing to download.'; Write-IbResult ok 'Nothing to download.'; return }
+    $cache = Join-Path $S.WorkDir 'cache\windows'
+    Write-IbStage 1 2 $true "Reading Microsoft's list of Windows downloads"
+    $xml = Get-IbCatalogXml $S
+    $cat = Read-IbCatalog $xml
+    $e = Select-IbEsd $cat $src.Language
+    if (-not $e) { Write-IbResult fail "Microsoft's list has no Windows 11 x64 download for this language."; exit 1 }
+    Write-IbOut ('Chosen: ' + $e.Name + ' (' + (Format-IbSize $e.Size) + ', SHA-1 ' + $e.Sha1 + ')')
+    Write-IbStage 2 2 $true ('Downloading Windows ' + $e.Build + ' (' + $e.LanguageName + ', ' + (Format-IbSize $e.Size) + ') from Microsoft')
+    Save-IbDownload $e.Url (Join-Path $cache $e.Name) $e.Sha1 $e.Size
+    Write-IbOut ('IANITOR-OUTPUT ' + (Join-Path $cache $e.Name))
+    Write-IbResult ok ('Windows ' + $e.Build + ' downloaded and checked.')
+}
+
+function Get-IbCatalogXml($S) {
+    # the catalog is fetched once per build folder and reused; delete cache\catalog to fetch it again
+    $dir = Join-Path $S.WorkDir 'cache\catalog'
+    $xml = Join-Path $dir 'x\products.xml'
+    if (Test-Path -LiteralPath $xml) { Write-IbOut ('Catalog already here: ' + $xml); return $xml }
+    $cab = Join-Path $dir 'products.cab'
+    Save-IbDownload $IbCatalogUrl $cab '' 0
+    return (Expand-IbCab $cab (Join-Path $dir 'x'))
+}
+
+function Invoke-IbFetchTools($S) {
+    $man = Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json')
+    $isLocal = { param($id) $S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($id) -and $S.ToolPaths[$id] }
+    # 7zr (a helper) only when a 7-Zip installer will actually be downloaded and opened
+    $need7zr = @($man | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $S)) }).Count -gt 0
+    $want = @($man | Where-Object { ($(if ($_.helper) { $need7zr } else { $_.required -or (Test-IbToolWanted $_ $S) })) })
+    $i = 0; $skipped = @(); $failed = @()
+    foreach ($t in $want) {
+        $i++
+        Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Fetching ' + $t.Name + ' from its maker' })
+        $local = $null; if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($t.Id)) { $local = [string]$S.ToolPaths[$t.Id] }
+        if ($local) {
+            if (Test-Path -LiteralPath $local) { Write-IbOut ($t.Name + ': using the local build in ' + $local); continue }
+            Write-IbOut ($t.Name + ': the local build folder is gone: ' + $local); $failed += $t.Name; continue
+        }
+        if (-not $t.Url -or -not $t.Sha256) {
+            if ($t.required) { Write-IbOut ($t.Name + ': no release to fetch yet and no local build chosen'); $failed += $t.Name; continue }
+            Write-IbOut ($t.Name + ': no pinned link yet, left out'); $skipped += $t.Name; continue
+        }
+        $file = [IO.Path]::GetFileName(([Uri]$t.Url).AbsolutePath)
+        try { Save-IbDownload $t.Url (Join-Path $S.WorkDir ('cache\tools\' + $t.Id + '\' + $file)) $t.Sha256 ([int64]$t.Size) }
+        catch { Write-IbOut ($t.Name + ': ' + $_.Exception.Message); $failed += $t.Name }
+    }
+    if ($failed.Count) { Write-IbResult fail ('Could not fetch: ' + ($failed -join ', ') + '.'); exit 1 }
+    if ($skipped.Count) { Write-IbResult warn ('Fetched; left out (no pinned link yet): ' + ($skipped -join ', ') + '.'); return }
+    Write-IbResult ok 'All tools fetched and checked.'
+}
+
+function Invoke-IbFetchPinget($S) {
+    $dir = Join-Path $S.WorkDir 'cache\pinget'
+    Write-IbStage 1 1 $true ('Fetching pinget ' + $IbPinget.Version + ' (Devolutions, MIT)')
+    $zip = Join-Path $dir 'pinget-windows-x64.zip'
+    Save-IbDownload $IbPinget.Url $zip $IbPinget.Sha256 $IbPinget.Size
+    Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+    $exe = Join-Path $dir 'pinget.exe'
+    $sig = Get-AuthenticodeSignature -LiteralPath $exe
+    if ($sig.Status -ne 'Valid') { Write-IbResult fail ('pinget.exe is not validly signed (' + $sig.Status + ').'); exit 1 }
+    Write-IbOut ('Signed by: ' + $sig.SignerCertificate.Subject)
+    Write-IbResult ok 'pinget is ready.'
+}
+
+if ($IbDo) {
+    $ErrorActionPreference = 'Stop'
+    try {
+        $S = Read-IbSettings $IbSettingsPath $PSScriptRoot
+        switch ($IbDo) {
+            'FetchEsd'    { Invoke-IbFetchEsd $S }
+            'FetchTools'  { Invoke-IbFetchTools $S }
+            'FetchPinget' { Invoke-IbFetchPinget $S }
+            'Catalog'     { $x = Get-IbCatalogXml $S; Write-IbOut ('IANITOR-OUTPUT ' + $x); Write-IbResult ok 'Catalog ready.' }
+            default       { throw ('unknown -Do ' + $IbDo) }
+        }
+        exit 0
+    } catch {
+        Write-IbOut ('ERROR: ' + $_.Exception.Message)
+        Write-IbResult fail $_.Exception.Message
+        exit 1
+    }
+}

@@ -1,0 +1,93 @@
+{
+  "schema": 1,
+  "note": "Other people's tools, fetched at build time from the maker's own URL and checked against the hash below. A tool with no url/sha256 has no pinned link yet: the builder leaves it out and says so (a required one needs a local build folder). Hashes of GitHub assets are GitHub's own sha256 digests (read 1 Dec 2026). pe = where the build puts it: folder under X:\\Program Files (or system32 for 7-Zip), exe = the program the menus start. stick = a folder on the stick's data partition instead (the build stages it in <output>\\stick and Run-IanitorVm copies it to the VM stick); web = a folder under X:\\Windows\\Web\\Ianitor. sourceOf = this entry is the GPL source of that tool (the builder shows it right under it, named subName). unpack = zip | copy | 7z (a 7-Zip installer, opened with 7zr).",
+  "tools": [
+    {
+      "id": "rodape", "name": "RodaPE desktop (our Cairo fork)", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "Cairo", "exe": "CairoDesktop.exe" },
+      "page": "RodaPE's own repo (not published yet)",
+      "note": "162B: a zipped self-contained x64 build per RodaPE release. Pin it here when the first release exists."
+    },
+    {
+      "id": "dossier", "name": "Dossier (file manager)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,
+      "url": "https://github.com/Erlbon/dossier/releases/download/v2026-11-23-04/dossier.exe",
+      "sha256": "5b55c0225b045c12a92333c2e4246775b872492776f665ee07937d93ec1fcb06", "size": 64841996, "unpack": "copy",
+      "pe": { "folder": "Dossier", "exe": "dossier.exe" },
+      "page": "https://github.com/Erlbon/dossier/releases",
+      "note": "The PE build copied a dist\\dossier folder so far; whether the one-file dossier.exe runs in the PE is a VM check."
+    },
+    {
+      "id": "7zr", "name": "7-Zip's small 7zr (opens the 7-Zip installer at build time)", "licence": "LGPL-2.1", "closed": false, "default": true, "required": true, "helper": true,
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7zr.exe",
+      "sha256": "e80db2dad715a6c5adabe292d31ed54e11f4e9b99ca349827b50573b175891bc", "size": 600064, "unpack": "copy",
+      "pe": null, "page": "https://www.7-zip.org/"
+    },
+    {
+      "id": "7zip", "name": "7-Zip", "licence": "LGPL-2.1 (+ unRAR restriction)", "closed": false, "default": true, "required": true,
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.exe",
+      "sha256": "9b697f65ecc2d9b0152f5ee96d72dde522a7827690349d9307935dacf40f42ec", "size": 1659704, "unpack": "7z",
+      "pe": { "folder": "system32", "exe": "7z.exe" },
+      "page": "https://www.7-zip.org/",
+      "note": "7z.exe + 7z.dll go to System32 (Dossier finds 7-Zip on the PATH). The build also reads the Windows image with it."
+    },
+    {
+      "id": "sumatra", "name": "SumatraPDF", "licence": "GPL-3.0", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "SumatraPDF", "exe": "SumatraPDF.exe" }, "page": "https://www.sumatrapdfreader.org/"
+    },
+    {
+      "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/"
+    },
+    {
+      "id": "crystaldiskinfo", "name": "CrystalDiskInfo", "licence": "MIT", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "CrystalDiskInfo", "exe": "DiskInfo64.exe" }, "page": "https://crystalmark.info/",
+      "note": "MIT: mirrored on Ianitor's own release (29 Nov), with its licence beside it."
+    },
+    {
+      "id": "dmde", "name": "DMDE (disk editor, data recovery)", "licence": "Free for home use, closed source", "closed": true, "default": false,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "DMDE", "exe": "dmde.exe" }, "page": "https://dmde.com/"
+    },
+    {
+      "id": "macrorit", "name": "Macrorit Partition Expert", "licence": "Free for home use, closed source", "closed": true, "default": false,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": { "folder": "Macrorit Partition Expert", "exe": "dm.exe" }, "page": "https://macrorit.com/"
+    },
+    {
+      "id": "peroxide-engine", "name": "PEroxide engine for Free up space (BleachBit 6.0.6 + embeddable Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": null, "stick": "ianitor\\peroxide\\engine", "page": "https://www.bleachbit.org/",
+      "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
+    },
+    {
+      "id": "peroxide-source", "name": "BleachBit 6.0.6 source (GPL Corresponding Source for PEroxide)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": null, "stick": "ianitor\\peroxide\\source\\bleachbit-6.0.6", "page": "https://github.com/bleachbit/bleachbit/tree/v6.0.6",
+      "sourceOf": "peroxide-engine", "subName": "its source (GPL): BleachBit 6.0.6",
+      "note": "Shipped beside the engine on every stick, with the repo's peroxide folder (our patch set) in ianitor\\peroxide\\source\\peroxide."
+    },
+    {
+      "id": "clamav", "name": "ClamAV 1.4.7 x64 for Virus scan (clamscan, freshclam)", "licence": "GPL-2.0", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": null, "stick": "ianitor\\clamav\\bin", "page": "https://www.clamav.net/downloads",
+      "note": "212A: the trimmed official zip (about 60 MB) goes to the stick, never boot.wim. Signatures are fetched by the stick's own freshclam (76C), never shipped."
+    },
+    {
+      "id": "clamav-source", "name": "ClamAV 1.4.7 source tarball (GPL Corresponding Source)", "licence": "GPL-2.0", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "stick": "ianitor\\clamav\\src", "page": "https://www.clamav.net/downloads",
+      "sourceOf": "clamav", "subName": "its source (GPL): ClamAV 1.4.7 tarball",
+      "note": "clamav-1.4.7.tar.gz, 46,034,197 bytes, PGP-checked 1 Dec 2026; ships with every stick."
+    },
+    {
+      "id": "lhm", "name": "LibreHardwareMonitorLib 0.9.6 + PawnIO 2.2.0 installer (detailed sensors)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "pe": null, "web": "lhm", "page": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor",
+      "note": "197A: the 24 library DLLs (lib\\*.dll) and PawnIO_setup.exe flat into X:\\Windows\\Web\\Ianitor\\lhm, with lhm\\licenses from this repo. PawnIO installs at run time; the build adds no driver."
+    }
+  ]
+}

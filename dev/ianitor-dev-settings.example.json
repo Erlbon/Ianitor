@@ -1,0 +1,55 @@
+{
+    "SchemaVersion":  1,
+    "WorkDir":  "<work folder, about 20 GB free>",
+    "OutputDir":  "<work folder>\\output",
+    "Source":  {
+                   "Kind":  "file",
+                   "Path":  "<your Windows 11 install.esd, install.wim or ISO>",
+                   "Language":  "en-us",
+                   "Esd":  null
+               },
+    "Tools":  {
+                  "dmde":  true,
+                  "macrorit":  true
+              },
+    "ToolPaths":  {
+                      "rodape":  "<your RodaPE publish folder (Roda: dotnet publish ... -o <folder>)>",
+                      "dossier":  "<your Dossier dist folder>",
+                      "7zip":  "<folder with 7z.exe + 7z.dll>",
+                      "macrorit":  "<Macrorit Partition Expert portable x64 folder>",
+                      "dmde":  "<DMDE folder>",
+                      "sumatra":  "<SumatraPDF folder>",
+                      "testdisk":  "<TestDisk folder>",
+                      "crystaldiskinfo":  "<CrystalDiskInfo folder>",
+                      "peroxide-engine":  "<PEroxide engine folder made by peroxide\\tools\\assemble_proto.py>",
+                      "peroxide-source":  "<BleachBit source at tag v6.0.6>",
+                      "clamav":  "<trimmed ClamAV 1.4.7 x64 folder (clamscan.exe, freshclam.exe, DLLs, COPYING)>",
+                      "clamav-source":  "<folder with clamav-1.4.7.tar.gz>",
+                      "lhm":  "<folder with lib\\*.dll (LibreHardwareMonitorLib 0.9.6) and PawnIO_setup.exe>"
+                  },
+    "Options":  {
+                    "NoWifi":  false,
+                    "Aero":  false,
+                    "CairoShell":  false
+                },
+    "Output":  {
+                   "Iso":  true,
+                   "IsoName":  "Ianitor.iso",
+                   "Stick":  null
+               },
+    "Dev":  {
+                "Note":  "Copy this file to dev\\ianitor-dev-settings.json (kept out of git) and fill in your own folders. The engine ignores this section.",
+                "VmName":  "ianitor-test",
+                "VmRoot":  "<work folder>\\vmtest",
+                "LogRoot":  "<work folder>\\vmlogs",
+                "RoundSettings":  "<work folder>\\round-settings.json",
+                "InstallIso":  "<a Windows 11 ISO for the VM stick's installer>",
+                "W11ppiRepo":  "<your W11PPI checkout (Tools\\New-UsbStick.ps1 builds the VM stick)>",
+                "LegacyBuilder":  "<old Build-TestPe.ps1, only for Run-Round2.ps1 -Legacy>",
+                "FeatureTests":  {
+                                     "Peroxide":  "<PEroxide feature folder (proto\\engine, hosttest)>",
+                                     "Clamav":  "<ClamAV feature folder (proto\\engine, testsig)>",
+                                     "Lhm":  "<LibreHW test folder (lib\\, PawnIO_setup.exe)>"
+                                 }
+            }
+}

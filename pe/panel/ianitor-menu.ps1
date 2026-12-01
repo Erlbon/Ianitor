@@ -1,0 +1,1668 @@
+<#
+  ianitor-menu.ps1 - Ianitor's start menu, design B (Erlend, 28 Nov 2026): Cairo starts by itself, and this menu is a
+  panel on Cairo's desktop in the look of the 28 Nov menu mockup (menu-mockup.png). PowerShell + WinForms +
+  GDI+ only (WinPE-NetFX has WinForms; WPF is not assumed).
+
+  Items: Install Windows (second screen: the stick's win\* folders with a setup.exe, W11PPI's folder route, and its
+  iso\*.iso files, the ISO route), Linux images (only when the stick's BCD has a GRUB entry), Dossier, Command prompt;
+  Restart, Shut down, Hide menu (Esc). Arrow keys, numbers, Enter, mouse. F8 shows the test-only items (ISO route test,
+  Dossier DLL probe) when their scripts are in the PE.
+
+  Modes:
+    -Boot              winpeshl.ini's last app (after wpeinit and ianitor-notae.ps1): starts Cairo, shows the panel and
+                       never ends; if the panel cannot run, the cmd menu ianitor-menu.cmd takes over (closing it brings
+                       the panel back). winpeshl restarts the PC when its last app ends, so this one must not.
+    (no mode)          show the panel; when it is already running, just bring it back (the doorway icon does this).
+    -InstallFolder <d> / -InstallIso <f>   run one installer in this console (the panel starts these in a new window).
+    -RenderPng <png>   test: draw the desktop + panel into a PNG (with -Width -Height -Background -Stick -TestKeys).
+    -Place bottom|left|right   where the panel sits. bottom (default, Erlend 28 Nov): the main screen is a horizontal
+                       strip above Cairo's dock, short titles, the selected item's subtitle on the line below; the
+                       installer list stays vertical. left: over the facts list (first design). right: over the door.
+  Test switches: -DryRun (print actions instead of running them), -Stick <folder> (a fake stick), -ForceLinux,
+  -TestItems, -TestKeys 'Down,Enter,...' (fed to the key handler before rendering), -AutoCloseSeconds <n>.
+  Restart, Shut down and Linux only act inside WinPE; on a normal PC they are always printed instead.
+#>
+param(
+    [switch]$Boot,
+    [string]$InstallFolder = '',
+    [string]$InstallIso = '',
+    [switch]$Unlock,
+    [switch]$ForceBitLocker,
+    [string]$RenderPng = '',
+    [int]$Width = 0, [int]$Height = 0,
+    [string]$Background = '',
+    [string]$Dir = '',
+    [string]$Stick = '',
+    [switch]$DryRun,
+    [switch]$ForceLinux,
+    [switch]$TestItems,
+    [string]$TestKeys = '',
+    [int]$AutoCloseSeconds = 0,
+    [ValidateSet('left', 'right', 'bottom')][string]$Place = 'bottom'
+)
+$ErrorActionPreference = 'Stop'
+$InPE = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+$Sys = Join-Path $env:SystemRoot 'System32'
+if (-not $Dir) { $Dir = Join-Path $env:SystemRoot 'Web\Ianitor' }
+if (-not $Background) { $Background = Join-Path $Dir 'desktop.png' }
+$LogFile = Join-Path $env:SystemDrive 'ianitor-menu.log'
+if (-not $InPE) { $LogFile = Join-Path $env:TEMP 'ianitor-menu.log' }
+# one naming for Ianitor's own logs on the stick (67A, Erlend 30 Nov): <stick>\ianitor\logs\ianitor-<tool>-<time>.txt.
+# The boot logs start on X: before the stick is known; the copies on the stick carry this session's start time.
+$LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$Me = $PSCommandPath
+
+function Write-MenuLog([string]$t) {
+    $line = (Get-Date -Format 'HH:mm:ss') + ' ' + $t
+    try { Add-Content -Path $LogFile -Value $line -Encoding UTF8 } catch { }
+    if ($DryRun -or $RenderPng) { Write-Host $line }
+}
+
+function Find-Stick {
+    if ($Stick) { return $Stick.TrimEnd('\') }
+    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
+    return $null
+}
+
+function Format-Size([double]$Bytes) {
+    if ($Bytes -ge 1GB) { '{0:0.0} GB' -f ($Bytes / 1GB) } else { '{0:0} MB' -f ($Bytes / 1MB) }
+}
+
+function Get-Installers([string]$StickRoot) {
+    # W11PPI's folder route: win\<name>\ with a setup.exe (name from w11ppi-name.txt, else the folder name);
+    # the ISO route: iso\*.iso (mounted in the PE, its own Setup runs with iso\autounattend.xml and /m:iso\oem)
+    $list = @()
+    if (-not $StickRoot) { return $list }
+    foreach ($d in @(Get-ChildItem -LiteralPath (Join-Path $StickRoot 'win') -Directory -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $d.FullName 'setup.exe'))) { continue }
+        $name = $d.Name
+        $nf = Join-Path $d.FullName 'w11ppi-name.txt'
+        if (Test-Path -LiteralPath $nf) { try { $t = (Get-Content -LiteralPath $nf -TotalCount 1).Trim(); if ($t) { $name = $t } } catch { } }
+        $list += [pscustomobject]@{ Kind = 'folder'; Name = $name; Path = $d.FullName; Sub = "folder  win\$($d.Name)" }
+    }
+    foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $StickRoot 'iso') -Filter *.iso -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $list += [pscustomobject]@{ Kind = 'iso'; Name = $f.BaseName; Path = $f.FullName
+                                    Sub = "ISO file  iso\$($f.Name)  $([char]0x00B7)  $(Format-Size $f.Length)" }
+    }
+    return $list
+}
+
+function Get-BcdGuid([string]$Text) {
+    $m = [regex]::Match($Text, '\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}')
+    if ($m.Success) { $m.Value.ToLowerInvariant() } else { $null }
+}
+
+function Find-GrubEntry {
+    # A boot entry for GRUB (its description or path says grub, shim or linux) in the BCD the PC booted from (the
+    # system store), else in a BCD file on a FAT drive of the stick. Element names are English in every language.
+    if ($ForceLinux) { return [pscustomobject]@{ Store = $null; Guid = '{00000000-0000-0000-0000-000000000000}'; Desc = 'test' } }
+    $bcdedit = Join-Path $Sys 'bcdedit.exe'
+    if (-not (Test-Path $bcdedit)) { return $null }
+    $stores = @($null)
+    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { $p = "$($l):\EFI\Microsoft\Boot\BCD"; if (Test-Path $p) { $stores += $p } }
+    foreach ($s in $stores) {
+        try {
+            $a = @(); if ($s) { $a += '/store', $s }
+            $out = (& $bcdedit @a /enum all /v 2>&1 | Out-String)
+            if ($LASTEXITCODE -ne 0) { continue }
+            foreach ($b in ($out -split "(?:`r?`n){2,}")) {
+                if ($b -notmatch '(?m)^identifier\s+\{') { continue }
+                if ($b -match '(?im)^(description|path)\s+.*(grub|shim|linux)') {
+                    $g = Get-BcdGuid ([regex]::Match($b, '(?m)^identifier\s+(\S+)').Groups[1].Value)
+                    $desc = [regex]::Match($b, '(?m)^description\s+(.+)$').Groups[1].Value.Trim()
+                    if ($g) { return [pscustomobject]@{ Store = $s; Guid = $g; Desc = $desc } }
+                }
+            }
+        } catch { }
+    }
+    return $null
+}
+
+function Find-LockedVolume {
+    # drive letters of BitLocker volumes whose Lock Status is Locked (the panicked-admin case: an encrypted disk the
+    # PE cannot read yet). manage-bde + repair-bde come from WinPE-SecureStartup, already in the build. The PE is en-US,
+    # so the English "Lock Status: Locked" line is parsed; note kept in findings if a non-English PE is ever built.
+    if ($ForceBitLocker) { return @('Z') }
+    $exe = Join-Path $Sys 'manage-bde.exe'
+    if (-not (Test-Path $exe)) { return @() }
+    try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
+    $locked = @(); $cur = $null
+    foreach ($line in ($out -split "`r?`n")) {
+        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
+        if ($m.Success) { $cur = $m.Groups[1].Value; continue }
+        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
+    }
+    return @($locked | Select-Object -Unique)
+}
+
+# ======================================================================================================================
+# Unlock mode: runs in its own console window, started by the panel. Reads a recovery key or password and unlocks.
+# ======================================================================================================================
+function Invoke-Unlock {
+    $ErrorActionPreference = 'Continue'
+    $host.UI.RawUI.WindowTitle = 'Ianitor - Unlock BitLocker'
+    $exe = Join-Path $Sys 'manage-bde.exe'
+    Write-Host ''
+    Write-Host '  Unlock a BitLocker drive' -ForegroundColor Cyan
+    Write-Host '  ------------------------'
+    $locked = @(Find-LockedVolume | Where-Object { $_ -ne 'Z' })
+    if (-not $locked) {
+        Write-Host '  No locked BitLocker volume found. Nothing to unlock.' -ForegroundColor Yellow
+        Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+    }
+    $drv = $locked[0]
+    if ($locked.Count -gt 1) {
+        for ($i = 0; $i -lt $locked.Count; $i++) { Write-Host ("  {0}. {1}:" -f ($i + 1), $locked[$i]) }
+        $pick = Read-Host '  Which drive (number)'
+        $n = 0; if ([int]::TryParse($pick, [ref]$n) -and $n -ge 1 -and $n -le $locked.Count) { $drv = $locked[$n - 1] }
+    }
+    Write-Host ("  Drive {0}: is locked." -f $drv)
+    Write-Host '  1. Recovery key (48 digits, groups of six)'
+    Write-Host '  2. Password'
+    $how = Read-Host '  How to unlock (1 or 2)'
+    if ($how -eq '1') {
+        $key = (Read-Host '  Recovery key').Trim()
+        $r = & $exe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
+    } else {
+        # -Password with no value makes manage-bde prompt for it itself (not echoed), so the panel never holds it
+        Write-Host '  manage-bde will now ask for the password:'
+        $r = & $exe -unlock ($drv + ':') -Password 2>&1 | Out-String
+    }
+    Write-Host ''
+    Write-Host ($r.Trim())
+    if ($r -match 'successfully unlocked|unlocked\.') {
+        Write-Host ("  {0}: is unlocked. Open it in Dossier." -f $drv) -ForegroundColor Green
+    } else {
+        Write-Host '  Unlock failed. Check the key or password and try again.' -ForegroundColor Yellow
+    }
+    Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host)
+}
+
+# ======================================================================================================================
+# Install mode: runs in its own console window, started by the panel
+# ======================================================================================================================
+function Invoke-Install {
+    $ErrorActionPreference = 'Continue'
+    $host.UI.RawUI.WindowTitle = 'Ianitor - Install Windows'
+    $st = Find-Stick
+    # one naming (67A): <stick>\ianitor\logs\ianitor-install-<time>.txt, X: only without a stick
+    $iname = 'ianitor-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
+    $log = if ($st) { Join-Path $st ('ianitor\logs\' + $iname) } else { Join-Path $env:SystemDrive $iname }
+    try { New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null } catch { $log = Join-Path $env:SystemDrive $iname }
+    function Say([string]$t) { Write-Host $t; try { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $t) } catch { } }
+    function Q([string]$p) { if ($p -match '\s') { '"' + $p + '"' } else { $p } }
+    Say "==== Ianitor install, stick $st"
+    $setup = $null; $argv = @()
+    if ($InstallFolder) {
+        Say "folder route: $InstallFolder"
+        $setup = Join-Path $InstallFolder 'setup.exe'
+        $ans = Join-Path $InstallFolder 'autounattend.xml'
+        if (Test-Path -LiteralPath $ans) { $argv += '/unattend:' + (Q $ans) } else { Say 'no autounattend.xml in the folder: Setup asks everything' }
+    } else {
+        Say "ISO route: $InstallIso"
+        $letter = $null
+        try {
+            Say 'attaching the ISO (Mount-DiskImage) ...'
+            $img = Get-DiskImage -ImagePath $InstallIso -ErrorAction SilentlyContinue
+            if (-not $img -or -not $img.Attached) { $img = Mount-DiskImage -ImagePath $InstallIso -PassThru -ErrorAction Stop }
+            for ($i = 0; $i -lt 20 -and -not $letter; $i++) {
+                $letter = (Get-DiskImage -ImagePath $InstallIso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter
+                if (-not $letter) { Start-Sleep -Milliseconds 500 }
+            }
+        } catch { Say ('Mount-DiskImage failed: ' + $_.Exception.Message) }
+        if (-not $letter) {
+            Say 'second try: diskpart attach vdisk ...'
+            $dp = Join-Path $env:SystemDrive 'ianitor-attach.txt'
+            [IO.File]::WriteAllText($dp, "select vdisk file=`"$InstallIso`"`r`nattach vdisk readonly`r`n", [Text.Encoding]::ASCII)
+            & diskpart.exe /s $dp | Out-Host
+            Start-Sleep -Seconds 3
+            foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
+                if ("$($l):" -eq $st) { continue }
+                if ((Test-Path "$($l):\setup.exe") -and ((Test-Path "$($l):\sources\install.wim") -or (Test-Path "$($l):\sources\install.esd"))) { $letter = $l; break }
+            }
+        }
+        if ($letter) {
+            Say "the ISO is $($letter):"
+            $setup = "$($letter):\setup.exe"
+            $ans = Join-Path $st 'iso\autounattend.xml'
+            if ($st -and (Test-Path -LiteralPath $ans)) { $argv += '/unattend:' + (Q $ans) } else { Say 'no iso\autounattend.xml on the stick: Setup asks everything' }
+            $oem = Join-Path $st 'iso\oem'
+            if ($st -and (Test-Path -LiteralPath $oem)) { $argv += '/m:' + (Q $oem) }
+        } else { Say 'the ISO could not be attached (no drive with setup.exe and sources\install.*)' }
+    }
+    if ($setup -and (Test-Path -LiteralPath $setup)) {
+        Say ("starting $setup " + ($argv -join ' '))
+        if ($DryRun) { Say 'DRYRUN: Setup not started' } else {
+            try {
+                $p = if ($argv.Count) { Start-Process -FilePath $setup -ArgumentList $argv -PassThru -Wait } else { Start-Process -FilePath $setup -PassThru -Wait }
+                Say "Setup ended, exit $($p.ExitCode)"
+            } catch { Say ('Setup could not start: ' + $_.Exception.Message) }
+        }
+    } elseif ($setup) { Say "not found: $setup" }
+    Write-Host ''
+    Write-Host "Log: $log"
+    Write-Host 'Windows Setup ended without restarting. Press Enter to close this window (the Ianitor menu is in the dock).'
+    [void](Read-Host)
+}
+
+if ($InstallFolder -or $InstallIso) { Invoke-Install; return }
+if ($Unlock) { Invoke-Unlock; return }
+
+# ======================================================================================================================
+# The panel
+# ======================================================================================================================
+Add-Type -AssemblyName System.Drawing
+if (-not $RenderPng) { Add-Type -AssemblyName System.Windows.Forms }
+
+$Ui = @{
+    Screen = 'main'; Sel = 0; Top = 0; Confirm = $null; Message = ''; TestItems = [bool]$TestItems
+    Stick = $null; Installers = @(); Linux = $null; Rows = @(); Links = @(); Hits = @()
+    Px = 0; Py = 0; Pw = 0; Ph = 0; ScreenW = 0; ScreenH = 0; Form = $null; Wall = $null
+    Tab = 0; InstallFrom = 'main'; Icons = @{}; TileRC = @{}; TabGeo = @(); GroupGeo = @()
+}
+
+# ---- the tabbed launcher (Erlend, 29-30 Nov): three tabs by use case, each a grid of tiles with an icon, a name and a
+# plain one-line explanation (46: "not all users are savvy"). A tool can sit under more than one tab. Reached from the
+# strip's "Tools" item for now (45A); the goal is that the panel opens on it (45B). Tiles whose program is not in the PE
+# are left out, so a tool that is dropped from the build just disappears here.
+$PsExe = Join-Path $Sys 'WindowsPowerShell\v1.0\powershell.exe'
+$Pf = Join-Path $env:SystemDrive 'Program Files'
+$WebI = Join-Path $env:SystemRoot 'Web\Ianitor'
+function New-OwnTool([string]$Name, [string]$Script, [string]$Desc) {
+    @{ Name = $Name; Path = $PsExe; Check = (Join-Path $WebI $Script); Own = $true; Desc = $Desc
+       Args = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $WebI $Script) + '"')) }
+}
+$Tools = @{
+    'dossier'    = @{ Name = 'Dossier'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Act = 'dossier'
+                      Desc = 'Browse, open and copy files on any disk or the stick' }
+    'notepad'    = @{ Name = 'Notepad (Dossier)'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Args = @('edit', (Join-Path $env:SystemDrive 'untitled.txt'))
+                      Desc = 'Write or edit a plain text file' }
+    'sumatra'    = @{ Name = 'Sumatra PDF'; Path = (Join-Path $Pf 'SumatraPDF\SumatraPDF.exe')
+                      Desc = 'Read PDF and e-book files' }
+    'cmd'        = @{ Name = 'Command Prompt'; Path = (Join-Path $Sys 'cmd.exe'); Console = $true; Args = @('/k')
+                      Desc = 'Type commands (for experts)' }
+    'powershell' = @{ Name = 'PowerShell'; Path = $PsExe; Console = $true; Args = @('-NoLogo')
+                      Desc = 'Type PowerShell commands (for experts)' }
+    'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
+                      Desc = 'Windows settings in the registry (for experts)' }
+    'dmde'       = @{ Name = 'DMDE'; Path = (Join-Path $Pf 'DMDE\dmde.exe')
+                      Desc = 'Find and copy files off a damaged, deleted or formatted disk' }
+    'testdisk'   = @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
+                      Desc = 'Find lost partitions and make a disk start again' }
+    'photorec'   = @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\qphotorec_win.exe')
+                      Args = @('-stylesheet', ('"' + (Join-Path $Pf 'TestDisk\ianitor-qt.qss') + '"'))
+                      Desc = 'Dig photos and documents out of a damaged disk or card' }
+    'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
+                      Desc = 'Is the disk healthy? Good, caution or bad, from its own SMART data' }
+    'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
+                      Desc = 'Create, resize, format or delete partitions' }
+    'diskshw'    = (New-OwnTool 'Disks & hardware' 'ianitor-disks-hardware.ps1' 'Disks, drive health, temperatures and a CPU test')
+    'record'     = (New-OwnTool 'Rescue Record' 'ianitor-keyfinder.ps1' 'Save the PC''s keys and program list to the stick')
+    'minidump'   = (New-OwnTool 'Minidump Reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
+    'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
+                      Desc = 'Install Windows from one of the installers on the stick' }
+    'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'
+                      Desc = 'Unlock an encrypted drive with its recovery key or password' }
+    # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
+    # Take these out (or drop Planned when the tool lands) before a public release.
+    'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Blank or unlock a local Windows account (samreset)'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
+    'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    # Logs (Erlend, 30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
+    # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
+    'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
+    'peroxide'   = (& { $h = New-OwnTool 'Free up space' 'ianitor-peroxide.ps1' 'Clear caches, Windows.old, dumps and page files off a full disk'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'What starts with Windows, marked; turn off with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Serve this PC's files to another machine over the network" }
+    'browser'    = @{ Name = 'Web browser'; Planned = $true; Desc = 'Browse the web; also signs Tailscale in' }
+    'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
+    # Wi-Fi (1 Dec): the connect panel (open + WPA2-Personal). Beta until a real PC shows the driver binding (gate G);
+    # in the VM (no Wi-Fi) it opens and says there is no adapter.
+    # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Install tab: wiping comes before a reinstall
+    # or handing a PC on, so it stays away from the data-retrieval tools. Beta until the VM wipes a scratch disk.
+    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    'wifi'       = (& { $h = New-OwnTool 'Wi-Fi' 'ianitor-wifi.ps1' 'Connect to a wireless network'; $h.Status = 'beta'; $h.Missing = 'a real PC with Wi-Fi'; $h })   # Wi-Fi (1 Dec)
+    'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's desktop (FreeRDP)" }
+    'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another machine over SSH' }
+    'vnc'        = @{ Name = 'VNC viewer'; Planned = $true; Desc = 'See and control another PC over VNC' }
+    'w11di'      = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers (W11DI)' }
+    # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
+    # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
+    # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu.
+    'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true
+                      Desc = 'Restart and test the RAM for faults' }
+}
+# Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
+# what" vs "get my data off this thing". Partition Expert is Install only. A group with an empty title draws no header.
+$Tabs = @(
+    @{ Name = 'Rescue'; Groups = @(
+        @{ Title = 'Component and OS testing'; Sub = "Something is wrong, and I don't know what it is"
+           # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
+           # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
+           Tools = @('diskshw', 'cdi', 'minidump', 'logs', 'memtest') },
+        @{ Title = 'Data retrieval'; Sub = 'Get my data off this thing'
+           Tools = @('bitlocker', 'dossier', 'dmde', 'photorec', 'record', 'pluteus') },
+        # Repair (42A, Erlend 30 Nov); boot repair and samreset shown as planned
+        @{ Title = 'Repair'; Sub = 'Make it start again'
+           Tools = @('testdisk', 'regedit', 'bootfix', 'winrepair', 'peroxide', 'virusscan', 'startupdoc', 'samreset') }) },
+    @{ Name = 'Temp Work'; Groups = @(
+        # Temp Work = Dossier + remote access (Erlend, 30 Nov, A): remote desktop, PuTTY and VNC join in the network round.
+        # No consoles on any tab (they live on the desktop); Sumatra is Dossier's backup (Programs menu only); Notepad++ dropped.
+        # Groups proposed with the planned tiles (30 Nov), for Erlend to reshape
+        @{ Title = 'Files'; Sub = 'Work with the files on this PC'; Tools = @('dossier', 'pluteus') },
+        @{ Title = 'Remote'; Sub = 'Reach another machine'; Tools = @('rdp', 'putty', 'vnc') },
+        @{ Title = 'Internet'; Sub = 'Get online'; Tools = @('wifi', 'browser', 'tailscale') }) },   # Wi-Fi (1 Dec): 'wifi' first
+    @{ Name = 'Install'; Groups = @(
+        @{ Title = ''; Sub = ''; Tools = @('install', 'record', 'partexp', 'footgun', 'diskshw', 'w11di') }) }
+)
+
+# ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitor\keyboard.txt
+# (a short name from this list, or a raw layout code such as 0414:00000414), Norwegian when the file is missing; set at
+# boot before Cairo starts, and switchable from the panel's Keyboard item. The PE itself stays English.
+# Time zone (Erlend, 30 Nov: "connected to the keyboard fix"): the build sets W. Europe; at boot, and when a layout is
+# saved as the stick's default, the zone follows that layout. US spans several zones, so 'us' and raw codes leave it.
+$Keyboards = @(
+    @{ Id = 'no'; Name = 'Norwegian'; Code = '0414:00000414'; Tz = 'W. Europe Standard Time' },
+    @{ Id = 'us'; Name = 'English (US)'; Code = '0409:00000409'; Tz = '' },
+    @{ Id = 'uk'; Name = 'English (UK)'; Code = '0809:00000809'; Tz = 'GMT Standard Time' },
+    @{ Id = 'se'; Name = 'Swedish'; Code = '041d:0000041d'; Tz = 'W. Europe Standard Time' },
+    @{ Id = 'dk'; Name = 'Danish'; Code = '0406:00000406'; Tz = 'W. Europe Standard Time' },
+    @{ Id = 'fi'; Name = 'Finnish'; Code = '040b:0000040b'; Tz = 'FLE Standard Time' },
+    @{ Id = 'de'; Name = 'German'; Code = '0407:00000407'; Tz = 'W. Europe Standard Time' },
+    @{ Id = 'fr'; Name = 'French'; Code = '040c:0000040c'; Tz = 'W. Europe Standard Time' }
+)
+function Set-ZoneForKeyboard([string]$Code) {
+    $k = @($Keyboards | Where-Object { $_.Code -eq $Code })[0]
+    if (-not $k -or -not $k.Tz) { Write-MenuLog "time zone: left as is for keyboard $Code"; return }
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would run Set-TimeZone -Id '$($k.Tz)'"; return }
+    # The PC's clock chip holds LOCAL time and WinPE read it in the old zone at boot. Changing the zone alone keeps that
+    # wrong UTC and shifts the shown clock (30 Nov VM: 01:44 became 10:44). So keep the local time as read: change the
+    # zone, then set the local clock back to what it showed. Skip when the zone is already right.
+    try {
+        if ((Get-TimeZone).Id -eq $k.Tz) { Write-MenuLog ('time zone: already ' + $k.Tz); return }
+        $before = Get-Date
+        Set-TimeZone -Id $k.Tz -ErrorAction Stop
+        [void](Set-Date -Date $before -ErrorAction Stop)
+        Write-MenuLog ('time zone: ' + $k.Tz + ', local time kept at ' + $before.ToString('HH:mm:ss'))
+    } catch { Write-MenuLog ('time zone ' + $k.Tz + ' failed: ' + $_.Exception.Message) }
+}
+function Get-KeyboardName([string]$Code) {
+    foreach ($k in $Keyboards) { if ($k.Code -eq $Code) { return $k.Name } }
+    return $Code
+}
+function Get-StickKeyboard {
+    # the stick's setting: the first line that is not empty and not a # comment; a name from $Keyboards or a raw code
+    $code = '0414:00000414'
+    $st = Find-Stick
+    $f = if ($st) { Join-Path $st 'ianitor\keyboard.txt' } else { $null }
+    if ($f -and (Test-Path -LiteralPath $f)) {
+        try {
+            $line = @(Get-Content -LiteralPath $f | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' })[0]
+            if ($line) {
+                $hit = @($Keyboards | Where-Object { $_.Id -eq $line.ToLowerInvariant() -or $_.Name -eq $line })[0]
+                if ($hit) { $code = $hit.Code }
+                elseif ($line -match '^[0-9a-fA-F]{4}:[0-9a-fA-F]{8}$') { $code = $line.ToLowerInvariant() }
+                else { Write-MenuLog "keyboard.txt: '$line' is not a known layout; using Norwegian" }
+            }
+        } catch { Write-MenuLog ('keyboard.txt: ' + $_.Exception.Message) }
+    }
+    return $code
+}
+function Set-Keyboard([string]$Code) {
+    Write-MenuLog "keyboard: $Code ($(Get-KeyboardName $Code))"
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would run wpeutil SetKeyboardLayout $Code"; $Ui.Kbd = $Code; return $true }
+    $out = & (Join-Path $Sys 'wpeutil.exe') SetKeyboardLayout $Code 2>&1 | Out-String
+    if ($LASTEXITCODE -eq 0) { $Ui.Kbd = $Code; Set-ProcessKeyboard $Code; return $true }
+    Write-MenuLog ("wpeutil SetKeyboardLayout $Code failed: " + $out.Trim())
+    $Ui.Message = 'Could not set the keyboard: ' + $out.Trim()
+    return $false
+}
+function Set-ProcessKeyboard([string]$Code) {
+    # 1 Dec 2026 (VM 19:59: "still starts up with US, but switches to NO when you click"): wpeutil only reaches programs
+    # started AFTER it, and this panel started before it, so the panel's own window - the one in front at boot, which the
+    # top bar's keyboard item reads - stayed US. Activate the layout for this whole process too:
+    # user32!LoadKeyboardLayoutW(klid, KLF_ACTIVATE 0x1 | KLF_SUBSTITUTE_OK 0x2 | KLF_SETFORPROCESS 0x100), bound with
+    # Reflection.Emit like Get-SpiMethod (no compiler in WinPE). Failure is only logged.
+    try {
+        $klid = ($Code -split ':')[-1]
+        if (-not $Ui.LoadKl) {
+            $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorKl'), 'Run')
+            $tb = $asm.DefineDynamicModule('IanitorKl').DefineType('Kl', 'Public, Class')
+            $m = $tb.DefinePInvokeMethod('LoadKeyboardLayoutW', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+                [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32]),
+                [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+            $m.SetImplementationFlags('PreserveSig')
+            $Ui.LoadKl = $tb.CreateType().GetMethod('LoadKeyboardLayoutW')
+        }
+        $hkl = [IntPtr]$Ui.LoadKl.Invoke($null, @([string]$klid, [uint32]0x103))
+        Write-MenuLog ('keyboard: this panel now uses ' + $klid + ' (HKL ' + $hkl.ToInt64().ToString('X8') + ')')
+    } catch { Write-MenuLog ('keyboard: could not switch the panel itself: ' + $_.Exception.Message) }
+}
+function Save-StickKeyboard([string]$Code) {
+    $st = Find-Stick
+    if (-not $st) { $Ui.Message = 'The stick was not found: the default was not saved.'; return }
+    $id = @($Keyboards | Where-Object { $_.Code -eq $Code })[0]
+    $val = if ($id) { $id.Id } else { $Code }
+    $f = Join-Path $st 'ianitor\keyboard.txt'
+    if ($DryRun) { Write-Host "DRYRUN: would write '$val' to $f"; $Ui.Message = "Saved: $(Get-KeyboardName $Code) is the stick's default."; return }
+    try {
+        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+        [IO.File]::WriteAllText($f, ("# Ianitor keyboard layout: no, us, uk, se, dk, fi, de, fr, or a code like 0414:00000414`r`n" + $val + "`r`n"), [Text.Encoding]::ASCII)
+        $Ui.Message = "Saved: $(Get-KeyboardName $Code) is the stick's default."
+        Write-MenuLog "keyboard.txt written: $val"
+        Set-ZoneForKeyboard $Code
+    } catch { $Ui.Message = 'Could not save on the stick: ' + $_.Exception.Message }
+}
+
+function Test-ToolHere($t) {
+    if ($t.Planned) { return $true }
+    if ($RenderPng -or $DryRun) { return ($t.When -ne 'locked' -or $Ui.Locked) }
+    if ($t.When -eq 'locked') { return [bool]$Ui.Locked }
+    if ($t.Always) { return $true }
+    $p = if ($t.Check) { $t.Check } else { $t.Path }
+    return ($p -and (Test-Path -LiteralPath $p))
+}
+
+function Start-Thing([string]$What, [string]$File, [string[]]$ArgList = @(), [string]$WorkDir = '') {
+    Write-MenuLog "start $What : $File $($ArgList -join ' ')"
+    if ($DryRun) { Write-Host "DRYRUN: would start $File $($ArgList -join ' ')"; return $true }
+    try {
+        # started directly (CreateProcess), not through the shell (ShellExecute): in the second VM run (28 Nov) the panel
+        # stood still for over two minutes right after starting Dossier, and the shell's COM path is the likely place
+        $si = New-Object System.Diagnostics.ProcessStartInfo $File
+        $si.UseShellExecute = $false
+        if ($ArgList.Count) { $si.Arguments = ($ArgList | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^"') { '"' + $_ + '"' } else { $_ } }) -join ' ' }
+        if ($WorkDir -and (Test-Path $WorkDir)) { $si.WorkingDirectory = $WorkDir }
+        [void][System.Diagnostics.Process]::Start($si)
+        Write-MenuLog "started $What"
+        return $true
+    } catch {
+        $Ui.Message = "Could not start $What : " + $_.Exception.Message
+        Write-MenuLog $Ui.Message
+        return $false
+    }
+}
+
+function Invoke-Power([string]$What) {
+    Write-MenuLog "power: $What"
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would $What"; return }
+    switch ($What) {
+        'restart'  { & (Join-Path $Sys 'wpeutil.exe') reboot }
+        'shutdown' { & (Join-Path $Sys 'wpeutil.exe') shutdown }
+        'linux' {
+            $a = @(); if ($Ui.Linux.Store) { $a += '/store', $Ui.Linux.Store }
+            $out = & (Join-Path $Sys 'bcdedit.exe') @a /bootsequence $Ui.Linux.Guid 2>&1 | Out-String
+            Write-MenuLog "bcdedit /bootsequence $($Ui.Linux.Guid): $out"
+            if ($LASTEXITCODE -eq 0) { & (Join-Path $Sys 'wpeutil.exe') reboot } else { $Ui.Message = 'Could not set the Linux entry: ' + $out.Trim() }
+        }
+        'memtest' {
+            # one-time boot into Windows Memory Diagnostic from the STICK's boot menu (the firmware boots the stick again
+            # when it is first in the boot order; after the test it comes back to the stick's normal menu). The entry is
+            # the well-known {memdiag}; made here if the stick's menu lacks it. device boot = the partition the boot
+            # manager started from, so no drive letter is written into the entry.
+            $bcd = Join-Path $Sys 'bcdedit.exe'
+            $store = $null; $part = $null
+            foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
+                if ((Test-Path "$($l):\EFI\Microsoft\Boot\BCD") -and (Test-Path "$($l):\w11ppi\boot.wim")) { $part = "$($l):"; $store = "$part\EFI\Microsoft\Boot\BCD"; break }
+            }
+            if (-not $store) { $Ui.Message = 'Memory test: the stick''s boot partition was not found (no drive with \w11ppi\boot.wim).'; Write-MenuLog $Ui.Message; return }
+            if (-not (Test-Path "$part\EFI\Microsoft\Boot\memtest.efi")) { $Ui.Message = "Memory test: $part\EFI\Microsoft\Boot\memtest.efi is missing on the stick."; Write-MenuLog $Ui.Message; return }
+            $log = @()
+            $null = & $bcd /store $store /enum '{memdiag}' 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                $log += (& $bcd /store $store /create '{memdiag}' /d 'Windows Memory Diagnostic' 2>&1 | Out-String)
+                $log += (& $bcd /store $store /set '{memdiag}' device boot 2>&1 | Out-String)
+                $log += (& $bcd /store $store /set '{memdiag}' path '\EFI\Microsoft\Boot\memtest.efi' 2>&1 | Out-String)
+                $log += (& $bcd /store $store /set '{memdiag}' locale en-US 2>&1 | Out-String)
+            }
+            $out = & $bcd /store $store /bootsequence '{memdiag}' 2>&1 | Out-String
+            $ok = ($LASTEXITCODE -eq 0)
+            Write-MenuLog ("memtest: store $store; " + (($log + $out) -join ' ').Trim())
+            if ($ok) { & (Join-Path $Sys 'wpeutil.exe') reboot } else { $Ui.Message = 'Could not set the memory test: ' + $out.Trim() }
+        }
+    }
+}
+
+function Update-Rows {
+    $rows = @(); $links = @()
+    if ($Ui.Screen -eq 'main') {
+        # Short = the title in the horizontal strip (-Place bottom), so five items fit at 1024 x 768 (Erlend, 28 Nov)
+        # the tabbed launcher, first on the strip (45A, 30 Nov)
+        $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: Rescue, Temp Work, Install'; Act = 'tools' }
+        $rows += @{ Title = 'Install Windows'; Short = 'Install Windows'; Sub = 'Choose a Windows installer on the stick'; Act = 'install' }
+        # keyboard layout (30 Nov, C): the subtitle says which one is on now
+        $rows += @{ Title = 'Keyboard'; Short = 'Keyboard'; Sub = ('Keyboard layout now: ' + (Get-KeyboardName $Ui.Kbd) + '. Choose another.'); Act = 'keyboard' }
+        if ($Ui.Linux) { $rows += @{ Title = 'Linux images'; Short = 'Linux'; Sub = 'Restarts into the Linux menu (Secure Boot off)'; Act = 'linux' } }
+        # shown only when a BitLocker volume is locked (13A): the panicked admin's encrypted disk
+        if ($Ui.Locked) { $rows += @{ Title = 'Unlock BitLocker'; Short = 'BitLocker'; Sub = ('Locked: ' + (($Ui.Locked | ForEach-Object { $_ + ':' }) -join ' ')); Act = 'bitlocker' } }
+        # Restart Cairo (Erlend, 29 Nov): the panel SURVIVES a Cairo crash (wallpaper + strip stay - seen when mc's SxS
+        # failure took Cairo down), so it can bring the desktop back WITHOUT a reboot - and a reboot wipes the in-memory X:.
+        # Shown only when CairoDesktop is not running, so it appears exactly when Cairo has died.
+        $cairoUp = [bool](Get-Process -Name CairoDesktop -ErrorAction SilentlyContinue)
+        if (-not $cairoUp) { $rows += @{ Title = 'Restart Cairo'; Short = 'Restart Cairo'; Sub = 'Bring the desktop back (no reboot)'; Act = 'restart-cairo' } }
+        # Dossier and Command prompt moved off the strip to desktop/dock icons (Erlend, 28 Nov): the strip is system
+        # actions now (Install, BitLocker/Linux when they apply), the tools are icons. The 'dossier'/'cmd' Act handlers
+        # stay for the F8 test items and in case a row is added back.
+        if ($Ui.TestItems) {
+            if ($DryRun -or (Test-Path (Join-Path $Sys 'ianitor-isotest.cmd'))) {
+                $rows += @{ Title = 'ISO route test'; Short = 'ISO test'; Sub = 'Test: the last iso\*.iso, log to the stick'; Act = 'isotest' } }
+            # one-click read-only checks written to the stick (30 Nov: the VM takes no pasted text)
+            if ($DryRun -or (Test-Path (Join-Path $Sys 'ianitor-check.ps1'))) {
+                $rows += @{ Title = 'Run checks'; Short = 'Checks'; Sub = 'Test: read-only checks, written to the stick logs'; Act = 'checks' } }
+            if ($DryRun -or (Test-Path (Join-Path $Sys 'ianitor-dllprobe.ps1'))) {
+                $rows += @{ Title = 'Dossier DLL probe'; Short = 'DLL probe'; Sub = 'Test: DLL load check + Qt log to the stick'; Act = 'dllprobe' } }
+            # restart Cairo on demand even while it runs (testing: reload settings/skin without a reboot); the recovery
+            # row above covers the Cairo-is-down case, so only add this when Cairo IS up to avoid a duplicate row.
+            if ($cairoUp) { $rows += @{ Title = 'Restart Cairo'; Short = 'Restart Cairo'; Sub = 'Test: restart Cairo while it is running'; Act = 'restart-cairo' } }
+        }
+        # "always have a button" (Erlend, 30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
+        # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
+        $testLink = if ($Ui.TestItems) { @{ Text = 'Hide test tools'; Act = 'toggle-test' } } else { @{ Text = 'Test tools (F8)'; Act = 'toggle-test' } }
+        $links = @(@{ Text = 'Restart'; Act = 'ask-restart' }, @{ Text = 'Shut down'; Act = 'ask-shutdown' }, $testLink, @{ Text = 'Hide menu (Esc)'; Act = 'hide' })
+    } elseif ($Ui.Screen -eq 'tools') {
+        # one row per tile of the current tab, in group order (the layout puts them in a grid)
+        $tab = $Tabs[$Ui.Tab]
+        for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
+            foreach ($id in $tab.Groups[$gi].Tools) {
+                $t = $Tools[$id]
+                if (-not $t -or -not (Test-ToolHere $t)) { continue }
+                $act = if ($t.Planned) { 'planned' } elseif ($t.Act) { $t.Act } else { 'tool' }
+                $rows += @{ Title = $t.Name; Sub = $t.Desc; Act = $act; Tool = $t; Group = $gi }
+            }
+        }
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu'; Act = 'hide' })
+    } elseif ($Ui.Screen -eq 'keyboard') {
+        foreach ($k in $Keyboards) {
+            $t = $k.Name; if ($k.Code -eq $Ui.Kbd) { $t += '   (now)' }
+            $rows += @{ Title = $t; Sub = ('Layout ' + $k.Code); Act = 'kbd-set'; Code = $k.Code }
+        }
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'Save as the stick''s default'; Act = 'kbd-save' })
+    } else {
+        foreach ($i in $Ui.Installers) { $rows += @{ Title = $i.Name; Sub = $i.Sub; Act = 'run'; Item = $i } }
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'Look again'; Act = 'rescan' })
+    }
+    if ($Ui.Confirm) { $links = @(@{ Text = $Ui.Confirm.Yes; Act = 'yes' }, @{ Text = 'No (Esc)'; Act = 'no' }) }
+    for ($i = 0; $i -lt $rows.Count; $i++) { $rows[$i].Key = [string]($i + 1) }
+    $Ui.Rows = $rows; $Ui.Links = $links
+    $n = $rows.Count + $links.Count
+    if ($Ui.Sel -ge 1000) { return }     # a tab is under the mouse (tools screen); its id is 1000 + tab
+    if ($Ui.Sel -ge $n) { $Ui.Sel = $n - 1 }
+    if ($Ui.Sel -lt 0) { $Ui.Sel = 0 }
+}
+
+function Open-Install {
+    $Ui.InstallFrom = $Ui.Screen      # Back / Esc returns to where it was opened from (the strip or the launcher)
+    $Ui.Stick = Find-Stick
+    $Ui.Installers = @(Get-Installers $Ui.Stick)
+    $Ui.Screen = 'install'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null
+    Write-MenuLog ("install screen: stick {0}, {1} installer(s)" -f $Ui.Stick, $Ui.Installers.Count)
+}
+
+function Invoke-Act([hashtable]$Entry) {
+    $Ui.Message = ''
+    $ps = Join-Path $Sys 'WindowsPowerShell\v1.0\powershell.exe'
+    $stickNow = Find-Stick
+    $home_ = if ($stickNow) { $stickNow + '\' } else { $env:SystemDrive + '\' }
+    switch ($Entry.Act) {
+        'install' { Open-Install }
+        'planned' { $Ui.Message = "$($Entry.Title) is planned: not in this build yet." }
+        'keyboard' {
+            $Ui.Screen = 'keyboard'; $Ui.Top = 0; $Ui.Confirm = $null; $Ui.Sel = 0
+            for ($k = 0; $k -lt $Keyboards.Count; $k++) { if ($Keyboards[$k].Code -eq $Ui.Kbd) { $Ui.Sel = $k } }
+        }
+        'kbd-set' { if (Set-Keyboard $Entry.Code) { $Ui.Message = 'Keyboard now: ' + (Get-KeyboardName $Entry.Code) } }
+        'kbd-save' { Save-StickKeyboard $Ui.Kbd }
+        'memtest' { $Ui.Confirm = @{ Text = 'Restart into the memory test? Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'memtest' }; $Ui.Sel = $Ui.Rows.Count }
+        'tools' { $Ui.Screen = 'tools'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null; Write-MenuLog "tools: tab $($Tabs[$Ui.Tab].Name)" }
+        'tool' {
+            $t = $Entry.Tool
+            $argv = @(); if ($t.Args) { $argv = @($t.Args) }
+            if ($t.Console) {
+                # a console tool gets its OWN console through cmd's start: started directly from this hidden panel it would
+                # inherit the panel's hidden console and never show
+                $ok = Start-Thing $t.Name (Join-Path $Sys 'cmd.exe') (@('/c', 'start', ('"' + $t.Name + '"'), ('"' + $t.Path + '"')) + $argv) $home_
+            } else {
+                $ok = Start-Thing $t.Name $t.Path $argv $home_
+            }
+            # the launcher stays open after starting a tool (Erlend, 30 Nov: "hold the menu open when we start from
+            # that"); the tool's window opens in front of it
+            if ($ok) { $Ui.Message = 'Started ' + $t.Name }
+        }
+        'linux' { $Ui.Confirm = @{ Text = 'Restart into the Linux menu? Secure Boot must be off. Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'linux' }; $Ui.Sel = $Ui.Rows.Count }
+        'dossier' {
+            $d = Join-Path $env:SystemDrive 'Program Files\Dossier\dossier.exe'
+            # the folder as an argument: Dossier ignores its working folder and opened the SYSTEM profile (VM, 28 Nov).
+            # A root such as D:\ is passed as D:\. (a trailing \" would escape the closing quote; no quotes are needed anyway)
+            # A program started from the menu gets the screen: the menu hides, the doorway brings it back (Erlend, 28 Nov, A)
+            if (Start-Thing 'Dossier' $d @(($home_.TrimEnd('\') + '\.')) $home_) { if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Dossier' } else { Hide-Panel } }
+        }
+        'cmd' { if (Start-Thing 'Command prompt' (Join-Path $Sys 'cmd.exe') @('/k', 'title Ianitor prompt') $home_) { Hide-Panel } }
+        'bitlocker' {
+            # the unlock front end runs in its own console (it reads a recovery key or password with Read-Host); the
+            # menu hides and the doorway brings it back, like the other programs
+            $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'), '-Unlock')
+            if ($ForceBitLocker) { $a += '-ForceBitLocker' }
+            if (Start-Thing 'Unlock BitLocker' $ps $a $home_) { if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Unlock BitLocker' } else { Hide-Panel } }
+        }
+        'isotest' { if (Start-Thing 'ISO route test' (Join-Path $Sys 'cmd.exe') @('/c', (Join-Path $Sys 'ianitor-isotest.cmd'))) { Hide-Panel } }
+        'checks' {
+            # its own visible console (started through cmd's start, so it does not inherit this hidden panel's console)
+            if (Start-Thing 'Run checks' (Join-Path $Sys 'cmd.exe') @('/c', 'start', '"Ianitor checks"', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', ('"' + (Join-Path $Sys 'ianitor-check.ps1') + '"')) $home_) { Hide-Panel }
+        }
+        'dllprobe' { if (Start-Thing 'DLL probe' $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Sys 'ianitor-dllprobe.ps1'))) { Hide-Panel } }
+        'restart-cairo' {
+            # a crashed Cairo lingers in memory and blocks a new start (one copy only, VM 28 Nov), so kill it first, then
+            # reuse Start-Cairo (it re-registers the shell proxy, re-applies the work area, and waits for Cairo's window).
+            Write-MenuLog 'Restart Cairo: killing any running CairoDesktop, then Start-Cairo'
+            Get-Process -Name CairoDesktop -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+            Start-Sleep -Milliseconds 700
+            try { Start-Cairo } catch { Write-MenuLog ('Restart Cairo: ' + $_.Exception.Message) }
+        }
+        'ask-restart' { $Ui.Confirm = @{ Text = 'Restart now? Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'restart' }; $Ui.Sel = $Ui.Rows.Count }
+        'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Everything on X: is lost.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
+        'yes' { $c = $Ui.Confirm; $Ui.Confirm = $null; Invoke-Power $c.Act }
+        'no' { $Ui.Confirm = $null }
+        'toggle-test' { $Ui.TestItems = -not $Ui.TestItems }   # clickable equivalent of F8 (Erlend's "always have a button")
+        'hide' { Hide-Panel }
+        'aboutpe' {
+            # "What is this?" - the WinPE explainer (own-tool in Web\Ianitor). Started hidden like the other own-tools;
+            # the launcher stays open behind it.
+            $about = Join-Path $env:SystemRoot 'Web\Ianitor\ianitor-aboutpe.ps1'
+            [void](Start-Thing 'What is this?' $PsExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $about + '"')) $home_)
+        }
+        'back' { Undo-Screen }
+        'rescan' { Open-Install; $Ui.Sel = $Ui.Installers.Count + 1 }   # stays on "Look again"
+        'run' {
+            $i = $Entry.Item
+            $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'))
+            if ($i.Kind -eq 'folder') { $a += '-InstallFolder', ('"' + $i.Path + '"') } else { $a += '-InstallIso', ('"' + $i.Path + '"') }
+            if ($Stick) { $a += '-Stick', ('"' + $Stick + '"') }
+            if ($DryRun) { $a += '-DryRun' }
+            if (Start-Thing "installer $($i.Name)" $ps $a) { $Ui.Screen = 'main'; $Ui.Sel = 0; Hide-Panel }
+        }
+    }
+    Update-Rows
+}
+
+function Undo-Screen {
+    # one step back: install -> where it was opened from; tools -> the strip
+    $to = 'main'
+    if ($Ui.Screen -eq 'install' -and $Ui.InstallFrom -eq 'tools') { $to = 'tools' }
+    $Ui.Screen = $to; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null
+}
+
+function Invoke-ToolsKey([string]$Key) {
+    # the launcher's keys: 1-3 pick a tab, Tab cycles them, arrows move through the grid (Down past the last row reaches
+    # the links), Enter starts, Esc goes back to the strip
+    $nr = $Ui.Rows.Count; $n = $nr + $Ui.Links.Count
+    if ($Ui.Sel -ge 1000 -and $Key -notmatch '^(Enter|Return|Space)$') { $Ui.Sel = 0 }
+    function Find-Tile([int]$Row, [int]$Col) {
+        $best = -1; $bd = 99
+        foreach ($k in $Ui.TileRC.Keys) { $rc = $Ui.TileRC[$k]; if ($rc[0] -eq $Row) { $d = [Math]::Abs($rc[1] - $Col); if ($d -lt $bd) { $bd = $d; $best = $k } } }
+        return $best
+    }
+    switch -regex ($Key) {
+        '^(D|NumPad)([1-3])$' { $Ui.Tab = [int]$Matches[2] - 1; $Ui.Sel = 0; Update-Rows }
+        '^Tab$' { $Ui.Tab = ($Ui.Tab + 1) % $Tabs.Count; $Ui.Sel = 0; Update-Rows }
+        '^Left$' { if ($n) { $Ui.Sel = ($Ui.Sel - 1 + $n) % $n } }
+        '^Right$' { if ($n) { $Ui.Sel = ($Ui.Sel + 1) % $n } }
+        '^Down$' {
+            if ($Ui.Sel -lt $nr) { $rc = $Ui.TileRC[$Ui.Sel]; $k = Find-Tile ($rc[0] + 1) $rc[1]; $Ui.Sel = if ($k -ge 0) { $k } else { $nr } }
+            elseif ($n) { $Ui.Sel = [Math]::Min($n - 1, $Ui.Sel + 1) }
+        }
+        '^Up$' {
+            if ($Ui.Sel -lt $nr) { $rc = $Ui.TileRC[$Ui.Sel]; $k = Find-Tile ($rc[0] - 1) $rc[1]; if ($k -ge 0) { $Ui.Sel = $k } }
+            elseif ($nr) { $last = 0; foreach ($v in $Ui.TileRC.Values) { if ($v[0] -gt $last) { $last = $v[0] } }; $k = Find-Tile $last 0; $Ui.Sel = if ($k -ge 0) { $k } else { 0 } }
+        }
+        '^Home$' { $Ui.Sel = 0 }
+        '^End$' { $Ui.Sel = [Math]::Max(0, $n - 1) }
+        '^(Enter|Return|Space)$' {
+            if ($Ui.Sel -ge 1000) { $Ui.Tab = $Ui.Sel - 1000; $Ui.Sel = 0; Update-Rows }
+            elseif ($Ui.Sel -lt $nr) { Invoke-Act $Ui.Rows[$Ui.Sel] } elseif ($n) { Invoke-Act $Ui.Links[$Ui.Sel - $nr] }
+        }
+        '^Escape$' { Undo-Screen; Update-Rows }
+        '^F8$' { $Ui.TestItems = -not $Ui.TestItems }
+    }
+    Update-Layout
+}
+
+function Invoke-Key([string]$Key) {
+    # one key, by its WinForms name (Up, Down, Left, Right, Enter, Escape, D1..D9, NumPad1..9, F8, Home, End)
+    if ($Ui.Message -and $Key -ne 'Enter') { $Ui.Message = '' }
+    if ($Ui.Screen -eq 'tools' -and -not $Ui.Confirm) { Invoke-ToolsKey $Key; return }
+    $n = $Ui.Rows.Count + $Ui.Links.Count
+    switch -regex ($Key) {
+        '^(Up|Left)$' { if ($n) { $Ui.Sel = ($Ui.Sel - 1 + $n) % $n } }
+        '^(Down|Right|Tab)$' { if ($n) { $Ui.Sel = ($Ui.Sel + 1) % $n } }
+        '^Home$' { $Ui.Sel = 0 }
+        '^End$' { $Ui.Sel = [Math]::Max(0, $n - 1) }
+        '^(Enter|Return|Space)$' {
+            if ($Ui.Sel -lt $Ui.Rows.Count) { Invoke-Act $Ui.Rows[$Ui.Sel] } elseif ($n) { Invoke-Act $Ui.Links[$Ui.Sel - $Ui.Rows.Count] }
+        }
+        '^Escape$' {
+            if ($Ui.Confirm) { $Ui.Confirm = $null; Update-Rows }
+            elseif ($Ui.Screen -ne 'main') { Undo-Screen; Update-Rows }
+            else { Hide-Panel }
+        }
+        '^F8$' { $Ui.TestItems = -not $Ui.TestItems; Update-Rows }
+        '^(D|NumPad)([1-9])$' {
+            if ($Ui.Confirm) { break }
+            $k = [int]$Matches[2] - 1
+            if ($k -lt $Ui.Rows.Count) { $Ui.Sel = $k; Invoke-Act $Ui.Rows[$k] }
+        }
+    }
+    Update-Layout
+}
+
+# ---- drawing ----------------------------------------------------------------------------------------------------
+$pfc = New-Object System.Drawing.Text.PrivateFontCollection
+foreach ($f in @('calibri.ttf', 'calibrib.ttf')) {
+    $p = Join-Path $Dir "fonts\$f"; if (-not (Test-Path $p)) { $p = Join-Path $Dir $f }
+    if (Test-Path $p) { try { $pfc.AddFontFile($p) } catch { } }
+}
+$Family = if ($pfc.Families.Count) { $pfc.Families[0] } else { New-Object System.Drawing.FontFamily 'Segoe UI' }
+$BoldOk = $Family.IsStyleAvailable([System.Drawing.FontStyle]::Bold)
+
+function C([int]$r, [int]$g, [int]$b, [int]$a = 255) { [System.Drawing.Color]::FromArgb($a, $r, $g, $b) }
+$Col = @{ Text = (C 236 235 230); Amber = (C 232 163 61); Grey = (C 154 163 178); Dim = (C 95 104 120); Dark = (C 23 28 39)
+          Panel = (C 16 20 29 250); PanelLine = (C 60 68 84); Row = (C 255 255 255 14); RowLine = (C 70 78 94); RowSel = (C 232 163 61 38)
+          KeyBox = (C 60 68 84) }
+
+function Get-Scale { $Ui.ScreenH / 1080.0 }
+function New-F([double]$Size, [switch]$Bold) {
+    $st = if ($Bold -and $BoldOk) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
+    New-Object System.Drawing.Font $Family, ([single]($Size * (Get-Scale))), $st, ([System.Drawing.GraphicsUnit]::Pixel)
+}
+function New-RoundPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $d = 2 * $r
+    $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
+    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90); $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
+    $p.CloseFigure(); $p
+}
+$MeasureBmp = New-Object System.Drawing.Bitmap 1, 1
+$MeasureG = [System.Drawing.Graphics]::FromImage($MeasureBmp)
+$MeasureG.TextRenderingHint = 'AntiAlias'
+function Measure-W([string]$t, $font) { $MeasureG.MeasureString($t, $font, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width }
+
+function Get-RowTitle($row, [bool]$strip) { if ($strip -and $row.Short) { $row.Short } else { $row.Title } }
+
+# tile completeness (Erlend, 30 Nov: "know what is feature-complete, and what is missing"): 'ready' (done), 'beta' (built
+# but still in test, $t.Missing names the gap) or 'planned' (not built - the dashed, dimmed tile). Planned implies 'planned'.
+function Get-ToolStatus($t) {
+    if (-not $t) { return 'ready' }
+    if ($t.Planned) { return 'planned' }
+    if ($t.Status) { return [string]$t.Status }
+    return 'ready'
+}
+
+function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
+    # -Place bottom, main screen: the items side by side in a strip just above Cairo's dock, from the text's left edge,
+    # so neither the facts nor the door is covered (Erlend, 28 Nov). Other screens keep the vertical list.
+    $sw = $Ui.ScreenW; $sh = $Ui.ScreenH
+    $nr = $Ui.Rows.Count; $Ui.Top = 0
+    $pad = 16 * $s; $gap = 12 * $s; $bh = 56 * $s      # slimmer than the list, to stay below the facts and build line
+    $left = $tx - $pad
+    $avail = $sw - 30 * $s - $left - 2 * $pad
+    # titles only, each item as wide as its title; the selected item's subtitle shows on the line below. With many items
+    # (the test tools add four) a single row overflowed and the titles were cut to "Inst.../Che..." (Erlend, 30 Nov:
+    # "rather hard to read"), so the strip now WRAPS to further rows at natural width - nothing is squeezed or cut.
+    # (measured with DrawString's own default format, not Measure-W's tight one, or the titles get cut)
+    $nat = @(foreach ($row in $Ui.Rows) { 16 * $s + 38 * $s + 20 * $s + $MeasureG.MeasureString((Get-RowTitle $row $true), $Ui.Fonts.ITitle).Width + 20 * $s })
+    $maxRowW = [Math]::Max($avail, 320 * $s)
+    $hits = @(); $Ui.RowGeo = @()
+    $xx = $pad; $yy = $pad; $rowMaxX = $pad
+    for ($i = 0; $i -lt $nr; $i++) {
+        $iw = [Math]::Min($nat[$i], $maxRowW)
+        if ($i -gt 0 -and ($xx - $pad + $iw) -gt $maxRowW) { $xx = $pad; $yy += $bh + $gap }   # wrap to the next row
+        $r = [System.Drawing.RectangleF]::new($xx, $yy, $iw, $bh)
+        $Ui.RowGeo += , @($i, $r); $hits += , @($i, $r)
+        $xx += $iw + $gap
+        if (($xx - $gap) -gt $rowMaxX) { $rowMaxX = $xx - $gap }
+    }
+    $stripBottom = $yy + $bh
+    $Ui.Strip = $true
+    # wide enough for the items, the links row AND the widest subtitle, so nothing is cut (Erlend, 29 Nov: the strip
+    # looked "mini" and the right-hand hint was cut to "Cho..."). The subtitle now gets its own readable line below the
+    # items instead of being squeezed to the right of the links.
+    $linksW = $pad
+    foreach ($lnk in $Ui.Links) { $linksW += (Measure-W $lnk.Text $Ui.Fonts.Link) + 30 * $s }
+    $linksW += $pad - 30 * $s
+    $maxSub = 0
+    foreach ($row in $Ui.Rows) { if ($row.Sub) { $sw2 = $MeasureG.MeasureString($row.Sub, $Ui.Fonts.ISub).Width; if ($sw2 -gt $maxSub) { $maxSub = $sw2 } } }
+    $Ui.Pw = [int][Math]::Max([Math]::Max($rowMaxX + $pad, 520 * $s), [Math]::Max($linksW, $maxSub + 2 * $pad))
+    $y = $stripBottom + 8 * $s
+    $Ui.MsgY = $y
+    $anySub = @($Ui.Rows | Where-Object { $_.Sub }).Count -gt 0
+    if ($Ui.Confirm -or $Ui.Message -or $anySub) { $y += 30 * $s }
+    $Ui.LinkY = $y
+    $lx = $pad
+    $Ui.LinkGeo = @()
+    for ($k = 0; $k -lt $Ui.Links.Count; $k++) {
+        $lw = Measure-W $Ui.Links[$k].Text $Ui.Fonts.Link
+        $r = [System.Drawing.RectangleF]::new($lx - 4 * $s, $y - 2 * $s, $lw + 8 * $s, 34 * $s)
+        $Ui.LinkGeo += , @(($nr + $k), $r, $lx)
+        $hits += , @(($nr + $k), $r)
+        $lx += $lw + 30 * $s
+    }
+    $Ui.HintRight = $false; $Ui.HintY = $y
+    $Ui.Ph = [int]($y + 34 * $s + $pad)
+    $Ui.Px = [int]$left
+    $Ui.Py = [int]($sh * 0.95 - $Ui.Ph - 8 * $s)     # Cairo's dock takes about the bottom 5%
+    $Ui.Hits = $hits
+    if ($Ui.Form) {
+        $Ui.Form.SetBounds($Ui.Px, $Ui.Py, $Ui.Pw, $Ui.Ph)
+        $Ui.Form.Invalidate()
+    }
+}
+
+function Get-TabTilesHeight([int]$TabIndex, [double]$s, [double]$th, [double]$gy) {
+    # the height a tab's groups and tiles take, by the same rules as the layout below (group title 32, rows of three,
+    # 8 after each group); tools not on this PC are left out, as in the rows
+    $h = 0
+    $tab = $Tabs[$TabIndex]
+    for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
+        $n = @($tab.Groups[$gi].Tools | Where-Object { $Tools[$_] -and (Test-ToolHere $Tools[$_]) }).Count
+        if (-not $n) { continue }
+        if ($tab.Groups[$gi].Title) { $h += 32 * $s }
+        $h += [Math]::Ceiling($n / 3) * ($th + $gy) + 8 * $s
+    }
+    return $h
+}
+
+function Update-LayoutTools([double]$s, [double]$tx) {
+    # the launcher: tab buttons, then each group's header and its tiles in a grid of three columns; the links below.
+    # Tile = icon + bold name + a plain explanation of up to two lines (46: A + B). Ids: tile i = row i, link = rows + k,
+    # tab t = 1000 + t (mouse only; the keys 1-3 pick tabs).
+    $pad = 24 * $s; $cols = 3; $tw = 330 * $s; $th = 96 * $s; $gx = 12 * $s; $gy = 10 * $s
+    $Ui.Pw = [int](2 * $pad + $cols * $tw + ($cols - 1) * $gx)
+    $hits = @(); $Ui.TabGeo = @(); $Ui.GroupGeo = @(); $Ui.RowGeo = @(); $Ui.TileRC = @{}; $Ui.Top = 0
+    $y = $pad; $x = $pad
+    for ($t = 0; $t -lt $Tabs.Count; $t++) {
+        $label = '{0}  {1}' -f ($t + 1), $Tabs[$t].Name
+        $w = (Measure-W $label $Ui.Fonts.Tab) + 32 * $s
+        $r = [System.Drawing.RectangleF]::new($x, $y, $w, 40 * $s)
+        $Ui.TabGeo += , @($t, $r, $label); $hits += , @((1000 + $t), $r)
+        $x += $w + 10 * $s
+    }
+    $y += 40 * $s + 14 * $s
+    # every tab gets the height of the tallest, so the panel and the links below do not jump when the tab changes
+    # (Erlend, 30 Nov, A); the shorter tabs get the room at the bottom
+    $tilesTop = $y; $tallest = 0
+    for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
+    $tab = $Tabs[$Ui.Tab]
+    $rowN = 0
+    for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
+        $idx = @(for ($i = 0; $i -lt $Ui.Rows.Count; $i++) { if ($Ui.Rows[$i].Group -eq $gi) { $i } })
+        if (-not $idx.Count) { continue }
+        $grp = $tab.Groups[$gi]
+        if ($grp.Title) { $Ui.GroupGeo += , @($grp.Title, $grp.Sub, $y); $y += 32 * $s }
+        $c = 0
+        foreach ($i in $idx) {
+            $r = [System.Drawing.RectangleF]::new($pad + $c * ($tw + $gx), $y, $tw, $th)
+            $Ui.RowGeo += , @($i, $r); $hits += , @($i, $r); $Ui.TileRC[$i] = @($rowN, $c)
+            $c++
+            if ($c -eq $cols) { $c = 0; $y += $th + $gy; $rowN++ }
+        }
+        if ($c -gt 0) { $y += $th + $gy; $rowN++ }
+        $y += 8 * $s
+    }
+    $y = [Math]::Max($y, $tilesTop + $tallest)
+    $Ui.MsgY = $y
+    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s }
+    $nr = $Ui.Rows.Count
+    $Ui.LinkY = $y; $lx = $pad; $Ui.LinkGeo = @()
+    for ($k = 0; $k -lt $Ui.Links.Count; $k++) {
+        $lw = Measure-W $Ui.Links[$k].Text $Ui.Fonts.Link
+        $r = [System.Drawing.RectangleF]::new($lx - 4 * $s, $y - 2 * $s, $lw + 8 * $s, 34 * $s)
+        $Ui.LinkGeo += , @(($nr + $k), $r, $lx); $hits += , @(($nr + $k), $r)
+        $lx += $lw + 30 * $s
+    }
+    $Ui.HintY = $y + 40 * $s
+    $Ui.Ph = [int]($Ui.HintY + 26 * $s + $pad)
+    # where the strip's text starts, but kept on screen; its foot stays above Cairo's dock and its top below the menu bar
+    $sw = $Ui.ScreenW; $sh = $Ui.ScreenH
+    $Ui.Px = [int][Math]::Max(10 * $s, [Math]::Min($tx - $pad, $sw - $Ui.Pw - 10 * $s))
+    $Ui.Py = [int][Math]::Max(34 * $s, [Math]::Min($sh * 0.17 + 236 * $s - $pad, $sh * 0.95 - $Ui.Ph - 8 * $s))
+    $Ui.Hits = $hits
+    if ($Ui.Form) {
+        $Ui.Form.SetBounds($Ui.Px, $Ui.Py, $Ui.Pw, $Ui.Ph)
+        $Ui.Form.Invalidate()
+    }
+}
+
+function Get-ToolIcon($t) {
+    # the program's own icon (the first icon in the exe), or the Ianitor doorway for our own tools; cached. $null = draw
+    # the name's first letter instead (a tool whose icon cannot be read, or a render on a PC without the PE's files).
+    $key = if ($t.Own) { '*own' } else { [string]$t.Path }
+    if ($Ui.Icons.ContainsKey($key)) { return $Ui.Icons[$key] }
+    $bmp = $null
+    try {
+        if ($t.Own) {
+            $ico = Join-Path $Dir 'ianitor.ico'
+            if (Test-Path $ico) { $i = New-Object System.Drawing.Icon $ico, 48, 48; $bmp = $i.ToBitmap(); $i.Dispose() }
+        } elseif ($t.Path -and (Test-Path -LiteralPath $t.Path)) {
+            $i = [System.Drawing.Icon]::ExtractAssociatedIcon($t.Path); if ($i) { $bmp = $i.ToBitmap(); $i.Dispose() }
+        }
+    } catch { Write-MenuLog ("icon $($t.Name): " + $_.Exception.Message) }
+    $Ui.Icons[$key] = $bmp
+    return $bmp
+}
+
+function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
+    $s = Get-Scale; $pad = 24 * $s; $F = $Ui.Fonts
+    foreach ($tg in $Ui.TabGeo) {
+        $t = $tg[0]; $r = $tg[1]
+        $on = ($t -eq $Ui.Tab); $hover = ($Ui.Sel -eq 1000 + $t)
+        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (9 * $s)
+        $g.FillPath($(if ($on) { $brush.Amber } else { $brush.Row }), $rp)
+        if ($hover -and -not $on) { $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s))), $rp) }
+        $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+        $g.DrawString($tg[2], $F.Tab, $(if ($on) { $brush.Dark } else { $brush.Text }), $r, $sf)
+    }
+    foreach ($gg in $Ui.GroupGeo) {
+        $g.DrawString($gg[0], $F.GHead, $brush.Amber, [single]$pad, [single]$gg[2])
+        if ($gg[1]) {
+            $hx = $pad + $MeasureG.MeasureString($gg[0], $F.GHead).Width + 8 * $s
+            $g.DrawString(('- ' + $gg[1]), $F.GSub, $brush.Grey, [single]$hx, [single]($gg[2] + 2 * $s))
+        }
+    }
+    foreach ($rg in $Ui.RowGeo) {
+        $i = $rg[0]; $r = $rg[1]; $row = $Ui.Rows[$i]; $sel = ($i -eq $Ui.Sel)
+        $status = Get-ToolStatus $row.Tool   # 'ready' | 'beta' | 'planned'
+        $plan = ($status -eq 'planned')      # a planned tool: dashed, dimmed, marked "planned", starts nothing
+        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (12 * $s)
+        if (-not $plan) { $g.FillPath($(if ($sel) { $brush.RowSel } else { $brush.Row }), $rp) }
+        $pen = if ($sel) { New-Object System.Drawing.Pen $Col.Amber, ([single](3 * $s)) } else { New-Object System.Drawing.Pen $Col.RowLine, ([single](2 * $s)) }
+        if ($plan) { $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
+        $g.DrawPath($pen, $rp)
+        $ib = 44 * $s; $ix = $r.X + 14 * $s; $iy = $r.Y + 14 * $s
+        $icon = if ($plan) { $null } else { Get-ToolIcon $row.Tool }
+        if ($icon) { $g.DrawImage($icon, [single]$ix, [single]$iy, [single]$ib, [single]$ib) }
+        else {
+            $boxB = if ($plan) { $brush.Row } elseif ($row.Tool.Own) { $brush.Amber } else { $brush.KeyBox }
+            $g.FillPath($boxB, (New-RoundPath $ix $iy $ib $ib (8 * $s)))
+            $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+            $letB = if ($plan) { $brush.Dim } elseif ($row.Tool.Own) { $brush.Dark } else { $brush.Text }
+            $g.DrawString($row.Title.Substring(0, 1), $F.IKey, $letB, [System.Drawing.RectangleF]::new($ix, $iy + 1 * $s, $ib, $ib), $sf)
+        }
+        $tx = $ix + $ib + 14 * $s; $tw = $r.Right - $tx - 10 * $s
+        $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+        $nh = $F.TName.GetHeight($g)
+        $nameB = if ($sel) { $brush.Amber } elseif ($plan) { $brush.Grey } else { $brush.Text }
+        $nw = $tw
+        # status badge top-right for the exceptions only (Erlend, 30 Nov: ready = no badge): amber 'beta', dim dashed 'planned'.
+        if ($status -ne 'ready') {
+            $badgeCol = if ($status -eq 'beta') { $Col.Amber } else { $Col.Dim }
+            $tagW = (Measure-W $status $F.TDesc) + 12 * $s
+            $tr = [System.Drawing.RectangleF]::new($r.Right - $tagW - 10 * $s, $r.Y + 12 * $s, $tagW, 22 * $s)
+            $bpen = New-Object System.Drawing.Pen $badgeCol, ([single](1 * $s)); if ($plan) { $bpen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
+            $g.DrawPath($bpen, (New-RoundPath $tr.X $tr.Y $tr.Width $tr.Height (6 * $s))); $bpen.Dispose()
+            $sf2 = New-Object System.Drawing.StringFormat; $sf2.Alignment = 'Center'; $sf2.LineAlignment = 'Center'
+            $badgeBrush = New-Object System.Drawing.SolidBrush $badgeCol
+            $g.DrawString($status, $F.TDesc, $badgeBrush, $tr, $sf2); $badgeBrush.Dispose()
+            $nw = $tr.X - $tx - 6 * $s
+        }
+        $g.DrawString($row.Title, $F.TName, $nameB, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s, $nw, $nh), $clip)
+        $lh = $F.TDesc.GetHeight($g)
+        if ($status -eq 'beta' -and $row.Tool.Missing) {
+            # desc on line 1, what is still missing on line 2 in amber - so the gap is visible on the tile itself
+            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, $lh + 1), $clip)
+            $mb = New-Object System.Drawing.SolidBrush $Col.Amber
+            $g.DrawString(('Missing: ' + $row.Tool.Missing), $F.TDesc, $mb, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh + $lh, $tw, $lh + 1), $clip); $mb.Dispose()
+        } else {
+            $wrap = New-Object System.Drawing.StringFormat; $wrap.Trimming = 'EllipsisWord'
+            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, (2 * $lh + 1)), $wrap)
+        }
+    }
+}
+
+function Update-Layout {
+    # panel position: under the desktop's name, subtitle and "X: is gone ..." lines, where its facts list starts (the facts
+    # show again when the menu is hidden); x as in ianitor-notae.ps1
+    $s = Get-Scale; $W = $Ui.ScreenW; $H = $Ui.ScreenH
+    $x = [Math]::Max($W * 0.155, ($W - $H * 4 / 3) / 2 + $H * 0.06)
+    $pad = 24 * $s
+    $Ui.Px = [int]($x - $pad); $Ui.Py = [int]($H * 0.17 + 236 * $s - $pad)
+    $bw = 576 * $s
+    $Ui.Fonts = @{ Title = (New-F 32); Sub = (New-F 20); Key = (New-F 30 -Bold); Link = (New-F 24); Hint = (New-F 20)
+                  Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
+                  TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22) }
+    $Ui.HintRight = $false; $Ui.Strip = $false
+    if ($Ui.Screen -eq 'tools') { Update-LayoutTools $s $x; return }
+    if ($Place -eq 'bottom' -and $Ui.Screen -eq 'main') { Update-LayoutStrip $s $x $pad; return }
+    $hits = @()
+    $y = $pad
+    $install = $Ui.Screen -ne 'main'      # the list screens (install, keyboard): a heading and smaller rows
+    if ($install) { $y += 70 * $s }
+    $bh = if ($install) { 60 * $s } else { 70 * $s }
+    $gap = if ($install) { 10 * $s } else { 12 * $s }
+    $footer = 10 * $s + 40 * $s + 26 * $s + $pad + $(if ($Ui.Confirm -or $Ui.Message) { 34 * $s } else { 0 })
+    # rows that fit above the dock (bottom 15% is Cairo's)
+    $room = $H * 0.85 - $Ui.Py - $y - $footer
+    $vis = [Math]::Max(1, [Math]::Floor(($room + $gap) / ($bh + $gap)))
+    $nr = $Ui.Rows.Count
+    if ($Ui.Sel -lt $nr) {
+        if ($Ui.Sel -lt $Ui.Top) { $Ui.Top = $Ui.Sel }
+        if ($Ui.Sel -ge $Ui.Top + $vis) { $Ui.Top = $Ui.Sel - $vis + 1 }
+    }
+    if ($Ui.Top -gt [Math]::Max(0, $nr - $vis)) { $Ui.Top = [Math]::Max(0, $nr - $vis) }
+    $shown = [Math]::Min($vis, $nr - $Ui.Top)
+    $Ui.RowGeo = @()
+    for ($j = 0; $j -lt $shown; $j++) {
+        $i = $Ui.Top + $j
+        $r = [System.Drawing.RectangleF]::new($pad, $y, $bw, $bh)
+        $Ui.RowGeo += , @($i, $r)
+        $hits += , @($i, $r)
+        $y += $bh + $gap
+    }
+    if ($nr -eq 0) { $y += 70 * $s + $gap }      # room for the "nothing found" text (two lines)
+    $y += 10 * $s - $gap
+    $Ui.MsgY = $y
+    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s }
+    $Ui.LinkY = $y
+    $lx = $pad
+    $Ui.LinkGeo = @()
+    for ($k = 0; $k -lt $Ui.Links.Count; $k++) {
+        $w = Measure-W $Ui.Links[$k].Text $Ui.Fonts.Link
+        $r = [System.Drawing.RectangleF]::new($lx - 4 * $s, $y - 2 * $s, $w + 8 * $s, 34 * $s)
+        $Ui.LinkGeo += , @(($nr + $k), $r, $lx)
+        $hits += , @(($nr + $k), $r)
+        $lx += $w + 30 * $s
+    }
+    $Ui.HintY = $y + 40 * $s
+    $Ui.Pw = [int]($bw + 2 * $pad); $Ui.Ph = [int]($Ui.HintY + 26 * $s + $pad)
+    if ($Place -eq 'right') {
+        # over the door: centred on it, but never over the facts (their values end at 0.548 of the width, see
+        # ianitor-notae.ps1) and never past the screen's right edge. The door's centre is at 0.674 of the 4:3 middle.
+        # ($W is not used here: PowerShell names ignore case, and the link loop above reuses $w for a text width)
+        $sw = $Ui.ScreenW; $mid = [Math]::Min($sw, $H * 4 / 3)
+        $door = ($sw - $mid) / 2 + $mid * 0.674
+        $left = [Math]::Max($sw * 0.548 + 16 * $s, $door - $Ui.Pw / 2)
+        $Ui.Px = [int][Math]::Min($left, $sw - $Ui.Pw - 10 * $s)
+    }
+    $Ui.Hits = $hits
+    if ($Ui.Form) {
+        $Ui.Form.SetBounds($Ui.Px, $Ui.Py, $Ui.Pw, $Ui.Ph)
+        $Ui.Form.Invalidate()
+    }
+}
+
+function Draw-Panel([System.Drawing.Graphics]$g) {
+    $s = Get-Scale; $pad = 24 * $s
+    $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'
+    $F = $Ui.Fonts
+    $brush = @{}; foreach ($k in $Col.Keys) { $brush[$k] = New-Object System.Drawing.SolidBrush $Col[$k] }
+    $path = New-RoundPath (1 * $s) (1 * $s) ($Ui.Pw - 2 * $s) ($Ui.Ph - 2 * $s) (16 * $s)
+    $g.FillPath($brush.Panel, $path)
+    $g.DrawPath((New-Object System.Drawing.Pen $Col.PanelLine, ([single](2 * $s))), $path)
+    $install = $Ui.Screen -eq 'install'
+    $nr = $Ui.Rows.Count
+    if ($Ui.Screen -eq 'tools') {
+        Draw-Tools $g $brush
+        if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [single]$pad, [single]$Ui.MsgY) }
+        elseif ($Ui.Message) {
+            $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+            $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s), $clip)
+        }
+        foreach ($lg in $Ui.LinkGeo) {
+            $i = $lg[0]; $lx = $lg[2]; $sel = ($i -eq $Ui.Sel); $text = $Ui.Links[$i - $nr].Text
+            $g.DrawString($text, $F.Link, $(if ($sel) { $brush.Amber } else { $brush.Grey }), [single]$lx, [single]$Ui.LinkY, [System.Drawing.StringFormat]::GenericTypographic)
+            if ($sel) { $g.FillRectangle($brush.Amber, [single]$lx, [single]($Ui.LinkY + 29 * $s), [single](Measure-W $text $F.Link), [single](2 * $s)) }
+        }
+        $g.DrawString('1, 2, 3 pick a tab. Arrow keys move, Enter starts, Esc goes back.', $F.Hint, $brush.Dim, [single]$pad, [single]$Ui.HintY,
+                      [System.Drawing.StringFormat]::GenericTypographic)
+        return
+    }
+    $kbd = $Ui.Screen -eq 'keyboard'
+    if ($install -or $kbd) {
+        $g.DrawString($(if ($kbd) { 'Keyboard' } else { 'Install Windows' }), $F.Head, $brush.Text, [single]($pad - 2 * $s), [single]($pad - 4 * $s))
+        $sub = if ($kbd) { 'Pick a layout for now. Save makes it the default.' }
+               elseif ($Ui.Stick) { "Installers on the stick $($Ui.Stick)" } else { 'The stick was not found (no drive has \w11ppi\stick.id)' }
+        $clip0 = New-Object System.Drawing.StringFormat; $clip0.Trimming = 'EllipsisCharacter'; $clip0.FormatFlags = 'NoWrap'
+        $g.DrawString($sub, $F.Sub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $pad + 36 * $s, $Ui.Pw - 2 * $pad, 28 * $s), $clip0)
+    }
+    $nr = $Ui.Rows.Count
+    if ($nr -eq 0 -and $install) {
+        $t = if ($Ui.Stick) { 'No installer found: no win\<name>\setup.exe and no iso\*.iso on the stick.' } else { 'Plug the stick in, then choose Look again.' }
+        $g.DrawString($t, $F.Sub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $pad + 80 * $s, $Ui.Pw - 2 * $pad, 56 * $s))
+    }
+    foreach ($rg in $Ui.RowGeo) {
+        $i = $rg[0]; $r = $rg[1]; $row = $Ui.Rows[$i]
+        $sel = ($i -eq $Ui.Sel)
+        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (12 * $s)
+        $g.FillPath($(if ($sel) { $brush.RowSel } else { $brush.Row }), $rp)
+        $pen = if ($sel) { New-Object System.Drawing.Pen $Col.Amber, ([single](3 * $s)) } else { New-Object System.Drawing.Pen $Col.RowLine, ([single](2 * $s)) }
+        $g.DrawPath($pen, $rp)
+        $small = $install -or $kbd -or $Ui.Strip
+        $kb = if ($small) { 38 * $s } else { 44 * $s }
+        $ky = $r.Y + ($r.Height - $kb) / 2
+        $g.FillPath($(if ($sel) { $brush.Amber } else { $brush.KeyBox }), (New-RoundPath ($r.X + 16 * $s) $ky $kb $kb (8 * $s)))
+        $kf = if ($small) { $F.IKey } else { $F.Key }
+        $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+        $g.DrawString($row.Key, $kf, $(if ($sel) { $brush.Dark } else { $brush.Text }),
+                      [System.Drawing.RectangleF]::new($r.X + 16 * $s, $ky + 1 * $s, $kb, $kb), $sf)
+        $tx = $r.X + 16 * $s + $kb + 20 * $s
+        $tf = if ($small) { $F.ITitle } else { $F.Title }
+        $uf = if ($install -or $kbd) { $F.ISub } else { $F.Sub }
+        $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+        $tw = $r.Right - $tx - 12 * $s
+        if ($row.Sub -and -not $Ui.Strip) {
+            $th = $tf.GetHeight($g); $uh = $uf.GetHeight($g)
+            $ty = $r.Y + ($r.Height - $th - $uh + 2 * $s) / 2
+            $g.DrawString($row.Title, $tf, $brush.Text, [System.Drawing.RectangleF]::new($tx, $ty, $tw, $th), $clip)
+            $g.DrawString($row.Sub, $uf, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $ty + $th - 2 * $s, $tw, $uh), $clip)
+        } else {
+            $th = $tf.GetHeight($g)
+            $g.DrawString((Get-RowTitle $row $Ui.Strip), $tf, $brush.Text, [System.Drawing.RectangleF]::new($tx, $r.Y + ($r.Height - $th) / 2, $tw, $th), $clip)
+        }
+    }
+    if ($Ui.Top -gt 0 -or ($Ui.Top + $Ui.RowGeo.Count) -lt $nr) {
+        $more = @(); if ($Ui.Top -gt 0) { $more += "$($Ui.Top) more above" }
+        if (($Ui.Top + $Ui.RowGeo.Count) -lt $nr) { $more += "$($nr - $Ui.Top - $Ui.RowGeo.Count) more below" }
+        $g.DrawString(($more -join ', '), $F.Hint, $brush.Dim, [single]($Ui.Pw - $pad - (Measure-W ($more -join ', ') $F.Hint)), [single]($Ui.MsgY - 8 * $s))
+    }
+    if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [single]$pad, [single]$Ui.MsgY) }
+    elseif ($Ui.Message) {
+        $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+        $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s), $clip)
+    }
+    elseif ($Ui.Strip -and $Ui.Sel -lt $nr -and $Ui.Rows[$Ui.Sel].Sub) {
+        # the selected item's subtitle on its own line, left-aligned and full width (readable), Erlend 29 Nov
+        $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+        $g.DrawString($Ui.Rows[$Ui.Sel].Sub, $F.ISub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 26 * $s), $clip)
+    }
+    foreach ($lg in $Ui.LinkGeo) {
+        $i = $lg[0]; $r = $lg[1]; $lx = $lg[2]
+        $sel = ($i -eq $Ui.Sel)
+        $text = $Ui.Links[$i - $nr].Text
+        $g.DrawString($text, $F.Link, $(if ($sel) { $brush.Amber } else { $brush.Grey }), [single]$lx, [single]$Ui.LinkY,
+                      [System.Drawing.StringFormat]::GenericTypographic)
+        if ($sel) {
+            $w = Measure-W $text $F.Link
+            $g.FillRectangle($brush.Amber, [single]$lx, [single]($Ui.LinkY + 29 * $s), [single]$w, [single](2 * $s))
+        }
+    }
+    # strip mode carries the context on its own subtitle line now, so it needs no extra hint; the install list and the
+    # confirm screens keep theirs
+    $hint = if ($Ui.Strip) { '' }
+            elseif ($Ui.Confirm) { 'Enter = yes, Esc = no.' }
+            elseif ($install) { 'Arrow keys or numbers, Enter to start. Setup stops at the disk choice.' }
+            elseif ($kbd) { 'Arrow keys or numbers, Enter to switch. Esc goes back.' }
+            else { 'Arrow keys or numbers, Enter to start.' }
+    if (-not $hint) { }
+    elseif ($Ui.HintRight) {
+        # right-aligned, but never over the links on the same line (VM 28 Nov: Dossier's subtitle sat on "Hide menu");
+        # too long for the room left after the last link = cut with an ellipsis
+        $linkEnd = $pad
+        foreach ($lg in $Ui.LinkGeo) { $e = $lg[2] + (Measure-W $Ui.Links[$lg[0] - $nr].Text $F.Link); if ($e -gt $linkEnd) { $linkEnd = $e } }
+        $room = $Ui.Pw - $pad - ($linkEnd + 24 * $s)
+        $hw = Measure-W $hint $F.Hint
+        if ($hw -le $room) {
+            $g.DrawString($hint, $F.Hint, $brush.Dim, [single]($Ui.Pw - $pad - $hw), [single]$Ui.HintY, [System.Drawing.StringFormat]::GenericTypographic)
+        } elseif ($room -gt 40 * $s) {
+            $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
+            $g.DrawString($hint, $F.Hint, $brush.Dim, [System.Drawing.RectangleF]::new($linkEnd + 24 * $s, $Ui.HintY, $room, 30 * $s), $clip)
+        }
+    } else {
+        $g.DrawString($hint, $F.Hint, $brush.Dim, [single]$pad, [single]$Ui.HintY, [System.Drawing.StringFormat]::GenericTypographic)
+    }
+}
+
+function Get-Wall {
+    # the desktop picture at screen size, as Cairo shows it (style Fill: scaled to cover, centred)
+    $bmp = New-Object System.Drawing.Bitmap $Ui.ScreenW, $Ui.ScreenH
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.Clear((C 23 28 39))
+    if (Test-Path $Background) {
+        try {
+            $img = [System.Drawing.Image]::FromFile($Background)
+            $k = [Math]::Max($Ui.ScreenW / $img.Width, $Ui.ScreenH / $img.Height)
+            $g.InterpolationMode = 'HighQualityBicubic'
+            $g.DrawImage($img, [single](($Ui.ScreenW - $img.Width * $k) / 2), [single](($Ui.ScreenH - $img.Height * $k) / 2),
+                         [single]($img.Width * $k), [single]($img.Height * $k))
+            $img.Dispose()
+        } catch { Write-MenuLog ('background: ' + $_.Exception.Message) }
+    }
+    $g.Dispose()
+    return $bmp
+}
+
+function Hide-Panel {
+    Write-MenuLog 'hide'
+    $Ui.Confirm = $null; $Ui.Screen = 'main'; $Ui.Sel = 0; $Ui.Top = 0
+    if ($Ui.Form) { $Ui.Form.Hide() } else { $Ui.Hidden = $true }
+}
+
+function Show-Panel {
+    if (-not $Ui.Form) { return }
+    $Ui.Screen = 'main'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null; $Ui.Message = ''
+    Update-Rows; Update-Layout
+    $Ui.Form.Show(); $Ui.Form.WindowState = 'Normal'; $Ui.Form.Activate(); $Ui.Form.BringToFront()
+}
+
+# ---- one panel only: a second start just brings the first one back ---------------------------------------------------
+$created = $false
+$mutex = New-Object System.Threading.Mutex($true, 'Local\IanitorMenu', [ref]$created)
+$showEvent = New-Object System.Threading.EventWaitHandle($false, [System.Threading.EventResetMode]::AutoReset, 'Local\IanitorMenuShow')
+if (-not $created -and -not $RenderPng) {
+    [void]$showEvent.Set()
+    return
+}
+
+$Ui.Linux = Find-GrubEntry
+if ($Ui.Linux) { Write-MenuLog "GRUB entry: $($Ui.Linux.Guid) $($Ui.Linux.Desc) store $($Ui.Linux.Store)" } else { Write-MenuLog 'no GRUB entry: no Linux item' }
+$Ui.Locked = Find-LockedVolume
+if ($Ui.Locked) { Write-MenuLog ('BitLocker locked volumes: ' + ($Ui.Locked -join ', ')) } else { Write-MenuLog 'no locked BitLocker volume: no BitLocker item' }
+$Ui.Kbd = Get-StickKeyboard
+
+# ---- render mode (tests on a normal PC) ---------------------------------------------------------------------------
+if ($RenderPng) {
+    $Ui.ScreenW = if ($Width) { $Width } else { 1920 }; $Ui.ScreenH = if ($Height) { $Height } else { 1080 }
+    Update-Rows; Update-Layout
+    foreach ($k in @($TestKeys -split ',' | Where-Object { $_ })) { Write-MenuLog "key $k"; Invoke-Key $k.Trim() }
+    $bmp = Get-Wall
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    if (-not $Ui.Hidden) {
+        $g.TranslateTransform($Ui.Px, $Ui.Py)
+        Draw-Panel $g
+    }
+    $g.Dispose()
+    $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png)
+    Write-Host "rendered $RenderPng ($($Ui.ScreenW) x $($Ui.ScreenH)), screen $($Ui.Screen), selected $($Ui.Sel), hidden $([bool]$Ui.Hidden)"
+    return
+}
+
+# ---- boot mode: Cairo first ------------------------------------------------------------------------------------------
+function Get-SpiMethod {
+    # user32!SystemParametersInfoW(uint action, uint uiParam, IntPtr pvParam, uint fWinIni) -> bool, bound once with
+    # Reflection.Emit (no compiler in WinPE). Cached in $Ui so the timer's re-apply does not leak a dynamic assembly on
+    # every tick. The RECT is passed as an IntPtr to unmanaged memory, so no struct type is needed. Same method serves
+    # SPI_GETWORKAREA (0x30) and SPI_SETWORKAREA (0x2F).
+    if ($Ui.SpiWa) { return $Ui.SpiWa }
+    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSpiWa'), 'Run')
+    $tb = $asm.DefineDynamicModule('IanitorSpiWa').DefineType('SpiWa', 'Public, Class')
+    $m = $tb.DefinePInvokeMethod('SystemParametersInfoW', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+        [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([uint32], [uint32], [IntPtr], [uint32]),
+        [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+    $m.SetImplementationFlags('PreserveSig')
+    $Ui.SpiWa = $tb.CreateType().GetMethod('SystemParametersInfoW')
+    return $Ui.SpiWa
+}
+
+function Set-WorkArea([int]$TopBar, [int]$DockBar) {
+    # reserve the top menu bar and the bottom dock so a maximised window stops at the bars instead of under them (the
+    # clip, VM 28 Nov). Cairo is not the shell here, so nothing reserves the work area. A one-shot at Cairo start did
+    # not hold (the window still reached the top, VM 28-29 Nov): Cairo's own bars reset it just after we ran. So the
+    # wanted heights are remembered here and Sync-WorkArea re-applies them from the panel timer whenever they are wiped.
+    $Ui.WaTop = $TopBar; $Ui.WaDock = $DockBar
+    [void](Sync-WorkArea $true)
+}
+
+function Sync-WorkArea([bool]$Force = $false) {
+    # GET the current work area; SET it only when it is not the reserved rect, so WM_SETTINGCHANGE is not broadcast every
+    # tick (that would flicker open apps). Returns $true when it re-applies. The log tells the cause: re-applying again
+    # and again means something keeps resetting it (Cairo) and this is the fix; the work area reading correct while a
+    # window still clips means that app maximises to the monitor, not the work area (then a window-nudge is the next step).
+    if ($null -eq $Ui.WaTop) { return $false }
+    try {
+        $spi = Get-SpiMethod
+        $sw = $Ui.ScreenW; $sh = $Ui.ScreenH
+        if (-not $sw -or -not $sh) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $sw = $b.Width; $sh = $b.Height }
+        $wantTop = [int]$Ui.WaTop; $wantBottom = $sh - [int]$Ui.WaDock
+        $rect = [Runtime.InteropServices.Marshal]::AllocHGlobal(16)
+        try {
+            [void]$spi.Invoke($null, @([uint32]0x30, [uint32]0, $rect, [uint32]0))        # SPI_GETWORKAREA
+            $curTop = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 4)
+            $curBottom = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 12)
+            if (-not $Force -and $curTop -eq $wantTop -and $curBottom -eq $wantBottom) { return $false }
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect, 0, 0)                    # left
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect, 4, $wantTop)             # top
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect, 8, $sw)                  # right
+            [Runtime.InteropServices.Marshal]::WriteInt32($rect, 12, $wantBottom)         # bottom
+            $ok = $spi.Invoke($null, @([uint32]0x2F, [uint32]0, $rect, [uint32]0x02))     # SPI_SETWORKAREA, SPIF_SENDCHANGE
+            Write-MenuLog ("work area set 0,$wantTop - $sw,$wantBottom (was top=$curTop bottom=$curBottom, ok=$ok, force=$Force)")
+            return $true
+        } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($rect) }
+    } catch { Write-MenuLog ('work area: ' + $_.Exception.Message); return $false }
+}
+
+function Get-WinMethods {
+    # user32 GetWindowRect / IsWindowVisible / SetWindowPos, bound once with Reflection.Emit (no compiler in WinPE), cached
+    # in $Ui like the work-area call. The RECT goes as an IntPtr to unmanaged memory, so no struct type is needed.
+    if ($Ui.WinM) { return $Ui.WinM }
+    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorWinPos'), 'Run')
+    $tb = $asm.DefineDynamicModule('IanitorWinPos').DefineType('WinPos', 'Public, Class')
+    $attr = [Reflection.MethodAttributes]'Public, Static, PinvokeImpl'
+    $defs = @(
+        @('GetWindowRect', [bool], [Type[]]@([IntPtr], [IntPtr])),
+        @('IsWindowVisible', [bool], [Type[]]@([IntPtr])),
+        @('SetWindowPos', [bool], [Type[]]@([IntPtr], [IntPtr], [int], [int], [int], [int], [uint32]))
+    )
+    foreach ($d in $defs) {
+        $m = $tb.DefinePInvokeMethod($d[0], 'user32.dll', $attr, [Reflection.CallingConventions]::Standard, $d[1], $d[2],
+            [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+        $m.SetImplementationFlags('PreserveSig')
+    }
+    $t = $tb.CreateType()
+    $Ui.WinM = @{ Rect = $t.GetMethod('GetWindowRect'); Visible = $t.GetMethod('IsWindowVisible'); Pos = $t.GetMethod('SetWindowPos') }
+    return $Ui.WinM
+}
+
+function Sync-FullScreenWindows {
+    # Some programs draw their own window and maximise to the whole monitor, ignoring the reserved work area, so they sit
+    # under Cairo's top bar and dock (VM 30 Nov: Partition Expert; Dossier's first launch). Decided A (Erlend, 30 Nov):
+    # any program's main window that is full width and reaches under a bar is moved into the work area. Cairo's own
+    # windows, the wallpaper and this panel are left alone; a normal maximised window already stops at the work area, so
+    # it never matches. Logged once per window.
+    if ($null -eq $Ui.WaTop) { return }
+    try {
+        $w = Get-WinMethods
+        $sw = $Ui.ScreenW; $sh = $Ui.ScreenH
+        if (-not $sw -or -not $sh) { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $sw = $b.Width; $sh = $b.Height }
+        if (-not $Ui.Nudged) { $Ui.Nudged = @{} }
+        $rect = [Runtime.InteropServices.Marshal]::AllocHGlobal(16)
+        try {
+            foreach ($p in [System.Diagnostics.Process]::GetProcesses()) {
+                try {
+                    $h = $p.MainWindowHandle
+                    # left alone: Cairo, this panel, and WallpaperHost (Windows' own wallpaper window, whole-screen on
+                    # purpose: moving it left a black strip behind the dock, VM 30 Nov)
+                    if ($h -eq [IntPtr]::Zero -or $p.Id -eq $PID -or $p.ProcessName -in @('CairoDesktop', 'WallpaperHost')) { continue }
+                    if (-not $w.Visible.Invoke($null, @($h))) { continue }
+                    if (-not $w.Rect.Invoke($null, @($h, $rect))) { continue }
+                    $l = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 0); $t = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 4)
+                    $r = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 8); $bt = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 12)
+                    # full width (maximised-like) AND reaching under the top bar or the dock. Not only "the whole
+                    # screen": Dossier's first window (VM 30 Nov) maximised under the top bar only, and was missed.
+                    $top = [int]$Ui.WaTop; $hgt = $sh - $top - [int]$Ui.WaDock
+                    if ($l -gt 0 -or $r -lt $sw) { continue }
+                    # a normal maximised window sticks out by its invisible border (about 8 px) on every side: allow 12
+                    if ($t -ge ($top - 12) -and $bt -le ($top + $hgt + 12)) { continue }
+                    $ok = $w.Pos.Invoke($null, @($h, [IntPtr]::Zero, 0, $top, $sw, $hgt, [uint32]0x14))   # SWP_NOZORDER | SWP_NOACTIVATE
+                    $key = [string]$h
+                    if (-not $Ui.Nudged[$key]) {
+                        $Ui.Nudged[$key] = $true
+                        Write-MenuLog ("full-screen window moved into the work area: {0} ({1},{2}-{3},{4} -> 0,{5} {6}x{7}, ok={8})" -f $p.ProcessName, $l, $t, $r, $bt, $top, $sw, $hgt, $ok)
+                    }
+                } catch { }
+            }
+        } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($rect) }
+    } catch { Write-MenuLog ('window check: ' + $_.Exception.Message) }
+}
+
+function Start-Cairo {
+    $exe = Join-Path $env:SystemDrive 'Program Files\Cairo\CairoDesktop.exe'
+    if (Get-Process -Name CairoDesktop -ErrorAction SilentlyContinue) { return }
+    if (-not (Test-Path $exe)) { Write-MenuLog "no Cairo at $exe"; return }
+    # Cairo reads the shell folders (desktop, Places, icons) on a background thread; passing IShellFolder across needs
+    # the shell's proxy DLL registered. Plain WinPE has neither (first VM run, 28 Nov: "Unable to cast COM object ...
+    # to interface type IShellFolder", empty folders, blank dock icons). The build adds actxprxy.dll; register it here.
+    $proxy = Join-Path $Sys 'actxprxy.dll'
+    if (Test-Path $proxy) {
+        $r = Start-Process -FilePath (Join-Path $Sys 'regsvr32.exe') -ArgumentList '/s', $proxy -Wait -PassThru
+        Write-MenuLog "regsvr32 actxprxy.dll: exit $($r.ExitCode)"
+    }
+    # never turn the screen off: WinPE runs the Balanced plan, and in the Hyper-V VM the picture did not come back after
+    # the screen went off (second VM run, 28 Nov: black and frozen after some idle minutes, VM still running)
+    # 1 Dec 2026 (Erlend: "the biggest wait now is ... when the desktop background appears and until cairo is loaded"):
+    # the five calls took 1 s each, one after the other, BEFORE Cairo (boot log 20:14:01-05). Cairo does not need them,
+    # so they now run in ONE hidden cmd that is not waited for; its output goes to X:\ianitor-powercfg.log.
+    try {
+        $pc = Join-Path $Sys 'powercfg.exe'
+        $pcLog = Join-Path $env:SystemDrive 'ianitor-powercfg.log'
+        $pcSteps = @(@('/setactive 8c5e7fda-e8bf-4a96-9a85-a6e23a8c635c', '/change monitor-timeout-ac 0', '/change standby-timeout-ac 0',
+                       '/change monitor-timeout-dc 0', '/change standby-timeout-dc 0') |
+                     ForEach-Object { $pc + ' ' + $_ + ' >> ' + $pcLog + ' 2>&1 & echo powercfg ' + $_ + ': exit !errorlevel! >> ' + $pcLog })
+        $pcCmd = '/c "' + ($pcSteps -join ' & ') + '"'
+        Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList ('/v:on ' + $pcCmd) -WindowStyle Hidden
+        Write-MenuLog ('powercfg: 5 settings started in the background (log ' + $pcLog + ')')
+    } catch { Write-MenuLog ('powercfg: ' + $_.Exception.Message) }
+    # a heartbeat apart from this panel: a hidden cmd loop writes the time to <stick>\ianitor\logs\ianitor-heartbeat-<time>.txt every
+    # 30 s. Third VM run (28 Nov): the panel's logs stopped reaching the stick 10 min after boot. If the heartbeat goes on
+    # after the panel's log stops, only the panel stood still; if both stop, the whole PE (or its disk) did.
+    try {
+        $hbStick = Find-Stick
+        if ($hbStick) {
+            $hbDir = Join-Path $hbStick 'ianitor\logs'
+            New-Item -ItemType Directory -Force -Path $hbDir | Out-Null
+            $hbFile = Join-Path $hbDir ('ianitor-heartbeat-' + $LogStamp + '.txt')
+            $hbCmd = '/v:on /c "for /l %i in (0,0,1) do @(echo !date! !time!>>' + $hbFile + ' & ping -n 31 127.0.0.1 >nul)"'
+            Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList $hbCmd -WindowStyle Hidden
+            Write-MenuLog "heartbeat: $hbFile"
+        } else { Write-MenuLog 'heartbeat: no stick found' }
+    } catch { Write-MenuLog ('heartbeat: ' + $_.Exception.Message) }
+    # desktop icons: the build writes them to the SYSTEM profile's Desktop, but Cairo showed none (second VM run). Copy
+    # them to wherever the shell says this user's Desktop is, and log that place, before Cairo reads it.
+    try {
+        $dsk = [Environment]::GetFolderPath('Desktop')
+        $src = Join-Path $Dir 'Desktop'
+        Write-MenuLog "Desktop folder: '$dsk'; icons from $src"
+        if ($dsk -and (Test-Path $src)) {
+            New-Item -ItemType Directory -Force -Path $dsk | Out-Null
+            Copy-Item (Join-Path $src '*.lnk') $dsk -Force
+            Write-MenuLog ('Desktop now: ' + ((Get-ChildItem $dsk -Name) -join ', '))
+        }
+    } catch { Write-MenuLog ('desktop icons: ' + $_.Exception.Message) }
+    # -CairoShell experiment build: a marker makes us launch Cairo with /Shell=true, so it runs as the PE shell.
+    # "Running as shell" = (GetShellWindow()==0 && !NoShell) || Shell; in the VM GetShellWindow() was non-zero, so only
+    # the /Shell option forces it. Microsoft.Extensions.Configuration binds it as key=value (Cairo uses /restart=true).
+    $cargs = @()
+    if (Test-Path (Join-Path $env:SystemRoot 'ianitor-cairoshell.flag')) { $cargs = @('/Shell=true'); Write-MenuLog 'Cairo: /Shell=true (run as shell)' }
+    # crash dump (1 Dec, keyboard list crash): .NET writes a dump with its own createdump.exe when the process dies of
+    # a native fault, to the stick's logs folder. Set for Cairo only (removed again after the start).
+    $script:CairoDumpDir = $null
+    if ($hbStick) {
+        $script:CairoDumpDir = Join-Path $hbStick 'ianitor\logs'
+        $env:DOTNET_DbgEnableMiniDump = '1'
+        $env:DOTNET_DbgMiniDumpType = '2'
+        $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'cairo-crash-%p.dmp'
+        $env:DOTNET_CreateDumpDiagnostics = '1'
+    }
+    Write-MenuLog 'starting Cairo'
+    $script:CairoExitLogged = $false
+    try {
+        if ($cargs) { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }
+        else { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
+        $null = $script:CairoProc.Handle   # keep the handle, so ExitCode can be read after it ends
+        Write-MenuLog ('Cairo pid {0}; crash dumps to {1}' -f $script:CairoProc.Id, $script:CairoDumpDir)
+    } finally {
+        foreach ($n in 'DOTNET_DbgEnableMiniDump', 'DOTNET_DbgMiniDumpType', 'DOTNET_DbgMiniDumpName', 'DOTNET_CreateDumpDiagnostics') {
+            Remove-Item ('Env:' + $n) -ErrorAction SilentlyContinue
+        }
+    }
+    # wait (up to 20 s) until Cairo has a window, so the panel opens above its desktop
+    for ($i = 0; $i -lt 40; $i++) {
+        $p = Get-Process -Name CairoDesktop -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 }
+        if ($p) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    Start-Sleep -Seconds 1
+    # reserve the bar heights so maximised windows stop at them (tune if the gap is wrong: Cairo menu bar ~24, dock ~44
+    # at 1024x768 / 100% DPI). Set after Cairo's bars exist, so it overrides whatever Cairo set.
+    if ($InPE) { Set-WorkArea 24 44 }
+}
+
+function Start-Fallback {
+    # the cmd menu, in its own window; when it closes, the panel is tried again
+    Write-MenuLog 'fallback: ianitor-menu.cmd'
+    $cmdMenu = Join-Path $Sys 'ianitor-menu.cmd'
+    if (Test-Path $cmdMenu) { Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList '/c', $cmdMenu, 'nobg' -Wait }
+    else { Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList '/k', 'title Ianitor (menu missing)' -Wait }
+}
+
+function Show-Menu {
+    [System.Windows.Forms.Application]::EnableVisualStyles()
+    $scr = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $Ui.ScreenW = if ($Width) { $Width } else { $scr.Width }; $Ui.ScreenH = if ($Height) { $Height } else { $scr.Height }
+    $Ui.Wall = Get-Wall
+    $form = New-Object System.Windows.Forms.Form
+    $form.Text = 'Ianitor'
+    $form.FormBorderStyle = 'None'
+    $form.StartPosition = 'Manual'
+    $form.ShowInTaskbar = $true
+    $form.KeyPreview = $true
+    $form.BackColor = (C 23 28 39)
+    $ico = Join-Path $Dir 'ianitor.ico'
+    if (Test-Path $ico) { try { $form.Icon = New-Object System.Drawing.Icon $ico } catch { } }
+    $form.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($form, $true, $null)
+    $Ui.Form = $form
+    Update-Rows; Update-Layout
+
+    $form.Add_Paint({
+        param($sender, $e)
+        try {
+            $e.Graphics.DrawImage($Ui.Wall, [System.Drawing.Rectangle]::new(0, 0, $Ui.Pw, $Ui.Ph),
+                                  [System.Drawing.Rectangle]::new($Ui.Px, $Ui.Py, $Ui.Pw, $Ui.Ph), [System.Drawing.GraphicsUnit]::Pixel)
+            Draw-Panel $e.Graphics
+        } catch { Write-MenuLog ('paint: ' + $_.Exception.Message) }
+    })
+    $form.Add_KeyDown({
+        param($sender, $e)
+        try { Invoke-Key ([string]$e.KeyCode) } catch { Write-MenuLog ('key: ' + $_.Exception.Message) }
+        $e.Handled = $true; $e.SuppressKeyPress = $true
+    })
+    $form.Add_MouseMove({
+        param($sender, $e)
+        $hit = $null
+        foreach ($h in $Ui.Hits) { if ($h[1].Contains([single]$e.X, [single]$e.Y)) { $hit = $h[0]; break } }
+        $form.Cursor = if ($null -ne $hit) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
+        if ($null -ne $hit -and $hit -ne $Ui.Sel) { $Ui.Sel = $hit; $form.Invalidate() }
+    })
+    $form.Add_MouseClick({
+        param($sender, $e)
+        if ($e.Button -ne 'Left') { return }
+        foreach ($h in $Ui.Hits) {
+            if ($h[1].Contains([single]$e.X, [single]$e.Y)) {
+                $Ui.Sel = $h[0]
+                try { Invoke-Key 'Enter' } catch { Write-MenuLog ('click: ' + $_.Exception.Message) }
+                break
+            }
+        }
+    })
+    $form.Add_FormClosing({
+        param($sender, $e)
+        # Alt+F4 hides it (it is brought back by the doorway icon); only Windows closing it ends it
+        if ($e.CloseReason -eq 'UserClosing' -and -not $Ui.Quit) { $e.Cancel = $true; Hide-Panel }
+    })
+    # a second start of this script (the doorway icon) sets the event: bring the panel back
+    $timer = New-Object System.Windows.Forms.Timer
+    $timer.Interval = 250
+    # it also logs any stall: a tick more than 2 s late means this window's thread (or the whole PC) stood still
+    # (second VM run, 28 Nov: the strip took no clicks for a while, then came back by itself)
+    $Ui.LastTick = [DateTime]::Now
+    $timer.Add_Tick({
+        $now = [DateTime]::Now; $late = ($now - $Ui.LastTick).TotalSeconds; $Ui.LastTick = $now
+        if ($late -gt 2) {
+            $me = Get-Process -Id $PID
+            Write-MenuLog ("stall: the panel stood still for {0:N1} s (this process: {1:N0} MB, CPU {2:N1} s)" -f $late, ($me.WorkingSet64 / 1MB), $me.CPU)
+        }
+        # keep the bars reserved EVERY tick (250 ms), not throttled to 2 s: Cairo intermittently resets the work area, and a
+        # window maximised during the gap clips under the top bar (VM 29 Nov: the first Dossier launch clipped, the second
+        # was clean - a timing race, not a fundamental fault; Dossier's own WM_GETMINMAXINFO clamp works once the area is
+        # right). Sync-WorkArea GETs first and only SETs on a mismatch, so steady state is a cheap no-op (no re-broadcast,
+        # no flicker); it writes only in the brief window right after Cairo wipes it, closing the clip gap to one tick.
+        if ($InPE -and $null -ne $Ui.WaTop) { [void](Sync-WorkArea $false) }
+        # a "Started ..." note fades after 6 s: it stayed up after the program was closed again (Erlend, 30 Nov)
+        if ($Ui.Message -ne $Ui.MsgSeen) { $Ui.MsgSeen = $Ui.Message; $Ui.MsgAt = $now }
+        elseif ($Ui.Message -like 'Started *' -and -not $Ui.Confirm -and ($now - $Ui.MsgAt).TotalSeconds -ge 6) {
+            $Ui.Message = ''; $Ui.MsgSeen = ''; Update-Layout
+        }
+        # programs that maximise over the whole monitor (Partition Expert): moved into the work area, checked once a second
+        if ($InPE -and (-not $Ui.LastWin -or ($now - $Ui.LastWin).TotalMilliseconds -ge 1000)) { $Ui.LastWin = $now; Sync-FullScreenWindows }
+        # Cairo's exit code, once, when it ends (1 Dec: the keyboard list ends the process with no managed crash note;
+        # the code says what killed it: C0000005 access violation, C00000FD stack overflow, C0000409 / 80131623 fail-fast)
+        if ($script:CairoProc -and -not $script:CairoExitLogged) {
+            try {
+                if ($script:CairoProc.HasExited) {
+                    $script:CairoExitLogged = $true
+                    $code = $script:CairoProc.ExitCode
+                    Write-MenuLog ('Cairo ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
+                    if ($script:CairoDumpDir) {
+                        $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter 'cairo-crash-*.dmp' -ErrorAction SilentlyContinue)
+                        Write-MenuLog ('Cairo crash dumps on the stick: ' + $dumps.Count)
+                    }
+                }
+            } catch { Write-MenuLog ('Cairo exit check: ' + $_.Exception.Message); $script:CairoExitLogged = $true }
+        }
+        # memory, every 30 s: WinPE has no page file, and the VM froze more than once (28 Nov); free RAM and the three
+        # biggest processes say whether memory runs out
+        if (-not $Ui.LastMem -or ($now - $Ui.LastMem).TotalSeconds -ge 30) {
+            $Ui.LastMem = $now
+            try {
+                $os = Get-CimInstance Win32_OperatingSystem
+                $top = Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 3 |
+                       ForEach-Object { '{0} {1:N0} MB' -f $_.ProcessName, ($_.WorkingSet64 / 1MB) }
+                Write-MenuLog ('memory: {0:N0} of {1:N0} MB free; biggest: {2}' -f ($os.FreePhysicalMemory / 1KB), ($os.TotalVisibleMemorySize / 1KB), ($top -join ', '))
+            } catch { Write-MenuLog ('memory: ' + $_.Exception.Message) }
+            # the logs to the stick (<stick>\ianitor\logs), so they outlive a frozen or restarted PE; X: is in memory.
+            # The VM went black twice about 20 minutes after boot, CPU 0, memory fine (28 Nov): these show what ran last.
+            if ($InPE) {
+                try {
+                    if (-not $Ui.LogStick) { $Ui.LogStick = Find-Stick }
+                    if ($Ui.LogStick) {
+                        $to = Join-Path $Ui.LogStick 'ianitor\logs'
+                        New-Item -ItemType Directory -Force -Path $to | Out-Null
+                        # the boot logs under the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt
+                        foreach ($lf in @($LogFile, (Join-Path $env:SystemDrive 'ianitor-notae.log'), (Join-Path $env:SystemDrive 'ianitor-notae-err.log'),
+                                          (Join-Path $env:SystemDrive 'ianitor-override.log'), (Join-Path $env:SystemDrive 'ianitor-wifi.log'))) {   # Wi-Fi (1 Dec): + the Wi-Fi boot log
+                            if (Test-Path $lf) {
+                                $nm = [IO.Path]::GetFileNameWithoutExtension($lf) + '-' + $LogStamp + '.txt'
+                                Copy-Item $lf (Join-Path $to $nm) -Force -ErrorAction SilentlyContinue
+                            }
+                        }
+                        # Cairo's own logs: in their own folder, under their own names (the Logs viewer lists them too)
+                        $cairoLogs = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\Cairo Desktop\Logs'
+                        if (Test-Path $cairoLogs) {
+                            $cto = Join-Path $to 'cairo'; New-Item -ItemType Directory -Force -Path $cto | Out-Null
+                            Copy-Item (Join-Path $cairoLogs '*') $cto -Force -ErrorAction SilentlyContinue
+                        }
+                    }
+                } catch { }
+            }
+        }
+        if ($showEvent.WaitOne(0)) { Write-MenuLog 'show (doorway)'; Show-Panel }
+    })
+    $timer.Start()
+    # the first seconds on top, so Cairo's desktop coming up late does not cover the panel
+    $form.TopMost = $true
+    $t2 = New-Object System.Windows.Forms.Timer
+    $t2.Interval = 3000
+    $t2.Add_Tick({ $form.TopMost = $false; $form.Activate(); $t2.Stop() })
+    $t2.Start()
+    if ($AutoCloseSeconds -gt 0) {
+        $t3 = New-Object System.Windows.Forms.Timer
+        $t3.Interval = $AutoCloseSeconds * 1000
+        $t3.Add_Tick({
+            if ($TestKeys) { foreach ($k in @($TestKeys -split ',' | Where-Object { $_ })) { Write-MenuLog "key $k"; Invoke-Key $k.Trim() } }
+            $png = Join-Path $env:TEMP 'ianitor-menu-window.png'
+            if ($form.Visible) {
+                $b = New-Object System.Drawing.Bitmap $form.Width, $form.Height
+                $form.DrawToBitmap($b, [System.Drawing.Rectangle]::new(0, 0, $form.Width, $form.Height)); $b.Save($png); $b.Dispose()
+                Write-Host "window shot: $png"
+            }
+            $Ui.Quit = $true; $form.Close()
+        })
+        $t3.Start()
+    }
+    Write-MenuLog ("panel {0}x{1} at {2},{3} on {4}x{5}" -f $Ui.Pw, $Ui.Ph, $Ui.Px, $Ui.Py, $Ui.ScreenW, $Ui.ScreenH)
+    [System.Windows.Forms.Application]::Run($form)
+}
+
+Write-MenuLog ("==== ianitor-menu.ps1 boot={0} pe={1} dryrun={2}" -f [bool]$Boot, $InPE, [bool]$DryRun)
+if ($Boot) {
+    # the stick's keyboard layout first, so Cairo and every program started after it get it
+    try { [void](Set-Keyboard $Ui.Kbd) } catch { Write-MenuLog ('keyboard: ' + $_.Exception.Message) }
+    Set-ZoneForKeyboard $Ui.Kbd
+    try { Start-Cairo } catch { Write-MenuLog ('Cairo: ' + $_.Exception.Message) }
+    while ($true) {
+        try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage) }
+        $Ui.Form = $null; $Ui.Quit = $false
+        Start-Fallback
+    }
+} else {
+    try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage); throw }
+}

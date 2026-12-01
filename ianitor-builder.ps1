@@ -1,0 +1,1021 @@
+<#
+  ianitor-builder.ps1 - "Ianitor builder": make your own Ianitor rescue stick on your own Windows PC.
+  Part of Ianitor. Licence: MIT (see LICENSE in the repo).
+
+  Why a builder and no ready ISO: Windows PE comes from Microsoft's ADK, whose licence allows it "for purposes of
+  installing and recovering Windows" and does not allow publishing it for others to copy. So every user builds from
+  their own ADK, and the builder fetches the other tools from their makers at build time.
+
+  One scrolling page (decisions 160-169, 1 Dec 2026):
+    This PC        administrator, Windows ADK + Windows PE add-on (install with winget, or pinget when winget is
+                   missing; Microsoft's page as the fallback), free space.
+    Windows source Windows' own ESD from Microsoft (Media Creation Tool catalog, SHA-1 checked), or the user's ISO /
+                   install.esd / install.wim. Ianitor takes the Wi-Fi stack and a few DLLs the PE lacks from it.
+    Tools          other people's tools from their makers (tools-manifest.json); closed freeware off by default.
+    Folders        work folder and output folder.
+    What to make   the ISO (always) and, if ticked, a USB stick (USB disks only, typed letter before erasing).
+    Build          one run: plain-words stage, %, time, bar, verdict, Open the log, Stop where it is safe.
+  The build itself is done by the engine (Build-Ianitor.ps1) from the settings file this window writes.
+
+  Usage (run elevated: Start-Builder.cmd asks Windows for administrator rights once):
+    ianitor-builder.ps1 [-SettingsPath <json>] [-Engine <Build-Ianitor.ps1>] [-RepoRoot <folder>] [-ThemeDir <folder>]
+  Test only: -RenderPng <png> draws the window and exits; -TestFacts <json> replaces what the PC reports;
+    -TestTool <fake.ps1> runs every job through that script (first argument = the job's name); -AutoBuild starts a
+    build when the window opens; -TestConfirm answers the typed confirm itself; -ScrollTo <y> scrolls before drawing.
+  ASCII only.
+#>
+[CmdletBinding()]
+param([string]$SettingsPath, [string]$Engine, [string]$RepoRoot, [string]$ThemeDir, [string]$RenderPng,
+      [string]$TestFacts, [string]$TestTool, [switch]$AutoBuild, [switch]$TestConfirm, [int]$ScrollTo = 0, [string]$RenderMid)
+
+$ErrorActionPreference = 'Stop'
+if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
+if (-not $ThemeDir) {
+    $cands = @($PSScriptRoot, (Join-Path $RepoRoot 'owntools'))
+    # a dev settings file names where the own tools are (Sources.OwnTools); the theme files sit there too
+    if ($SettingsPath -and (Test-Path -LiteralPath $SettingsPath)) {
+        try { $j = Get-Content -LiteralPath $SettingsPath -Raw | ConvertFrom-Json; if ($j.Sources -and $j.Sources.OwnTools) { $cands += [string]$j.Sources.OwnTools } } catch { }
+    }
+    foreach ($c in $cands) { if (Test-Path -LiteralPath (Join-Path $c 'IanitorCommon.ps1')) { $ThemeDir = $c; break } }
+}
+if (-not $ThemeDir) { throw 'IanitorTheme.ps1 and IanitorCommon.ps1 were not found (give -ThemeDir)' }
+. (Join-Path $ThemeDir 'IanitorTheme.ps1')
+. (Join-Path $ThemeDir 'IanitorCommon.ps1')
+$script:IbLib = Join-Path $PSScriptRoot 'IanitorBuild.ps1'
+. $script:IbLib
+if (-not $Engine) { $Engine = Join-Path $RepoRoot 'Build-Ianitor.ps1' }
+if (-not $SettingsPath) { $SettingsPath = Join-Path (Join-Path $env:SystemDrive 'IanitorBuild') 'ianitor-build-settings.json' }
+
+$script:S = Read-IbSettings $SettingsPath $RepoRoot
+$script:SettingsFile = $SettingsPath
+$script:Manifest = @(Read-IbManifest (Join-Path $RepoRoot 'tools-manifest.json'))
+$script:IconCache = @{}
+
+# ---------------------------------------------------------------- icons (drawn, so nothing to ship) -----------------
+
+function New-IbIcon {
+    # one small icon on a 16-unit grid; the same icon for the same thing everywhere
+    param([string]$Kind, [int]$Size = 16, $Color = $null)
+    if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
+    $key = $Kind + ':' + $Size + ':' + $Color.ToArgb()
+    if ($script:IconCache.ContainsKey($key)) { return $script:IconCache[$key] }
+    $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $k = $Size / 16.0
+    $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
+    $br = New-Object System.Drawing.SolidBrush($Color)
+    function P([double]$v) { return [float]($v * $k) }
+    function Pt([double]$x, [double]$y) { return (New-Object System.Drawing.PointF((P $x), (P $y))) }
+    switch ($Kind) {
+        'pc' { $g.DrawRectangle($pen, (P 1.5), (P 2), (P 13), (P 9)); $g.DrawLine($pen, (P 8), (P 11), (P 8), (P 13.5)); $g.DrawLine($pen, (P 4.5), (P 14), (P 11.5), (P 14)) }
+        'shield' { $g.DrawPolygon($pen, [System.Drawing.PointF[]]@((Pt 8 1.5), (Pt 14 3.5), (Pt 13 10), (Pt 8 14.5), (Pt 3 10), (Pt 2 3.5))) }
+        'kit' { $g.DrawRectangle($pen, (P 1.5), (P 5), (P 13), (P 9)); $g.DrawRectangle($pen, (P 5.5), (P 2), (P 5), (P 3)); $g.DrawLine($pen, (P 1.5), (P 9), (P 14.5), (P 9)) }
+        'pe' { $g.DrawRectangle($pen, (P 2), (P 1.5), (P 12), (P 13)); $g.DrawLine($pen, (P 5), (P 5), (P 11), (P 5)); $g.FillRectangle($br, (P 5), (P 8), (P 6), (P 4)) }
+        'space' { $g.DrawEllipse($pen, (P 2), (P 1.5), (P 12), (P 4)); $g.DrawLine($pen, (P 2), (P 3.5), (P 2), (P 12.5)); $g.DrawLine($pen, (P 14), (P 3.5), (P 14), (P 12.5)); $g.DrawArc($pen, (P 2), (P 10.5), (P 12), (P 4), 0, 180) }
+        'package' { $g.DrawRectangle($pen, (P 2), (P 4), (P 12), (P 10)); $g.DrawLine($pen, (P 2), (P 4), (P 5), (P 1.5)); $g.DrawLine($pen, (P 14), (P 4), (P 11), (P 1.5)); $g.DrawLine($pen, (P 5), (P 1.5), (P 11), (P 1.5)); $g.DrawLine($pen, (P 8), (P 6.5), (P 8), (P 11.5)) }
+        'windows' { foreach ($q in @(@(2, 2), @(8.5, 2), @(2, 8.5), @(8.5, 8.5))) { $g.FillRectangle($br, (P $q[0]), (P $q[1]), (P 5.5), (P 5.5)) } }
+        'download' { $g.DrawLine($pen, (P 8), (P 1.5), (P 8), (P 10)); $g.DrawLine($pen, (P 4.5), (P 6.5), (P 8), (P 10)); $g.DrawLine($pen, (P 11.5), (P 6.5), (P 8), (P 10)); $g.DrawLine($pen, (P 2), (P 14), (P 14), (P 14)) }
+        'disc' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawEllipse($pen, (P 6), (P 6), (P 4), (P 4)) }
+        'tools' { $g.DrawLine($pen, (P 3), (P 13), (P 10), (P 6)); $g.DrawEllipse($pen, (P 8.5), (P 1.5), (P 6), (P 6)); $g.FillRectangle((New-Object System.Drawing.SolidBrush($IanitorTheme.Slate)), (P 12), (P 1), (P 3), (P 3)) }
+        'folder' { $g.DrawPolygon($pen, [System.Drawing.PointF[]]@((Pt 1.5 3), (Pt 6 3), (Pt 7.5 5), (Pt 14.5 5), (Pt 14.5 13.5), (Pt 1.5 13.5))) }
+        'usb' { $g.DrawRectangle($pen, (P 4.5), (P 1.5), (P 7), (P 5)); $g.DrawRectangle($pen, (P 3), (P 6.5), (P 10), (P 8)); $g.FillRectangle($br, (P 6), (P 3), (P 1.5), (P 1.5)); $g.FillRectangle($br, (P 8.5), (P 3), (P 1.5), (P 1.5)) }
+        'build' { $g.FillPolygon($br, [System.Drawing.PointF[]]@((Pt 4 2), (Pt 13.5 8), (Pt 4 14))) }
+        'log' { $g.DrawRectangle($pen, (P 3), (P 1.5), (P 10), (P 13)); foreach ($y in 5, 8, 11) { $g.DrawLine($pen, (P 5), (P $y), (P 11), (P $y)) } }
+        'stop' { $g.FillRectangle($br, (P 3), (P 3), (P 10), (P 10)) }
+        'ok' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 4.5), (P 8.5), (P 7), (P 11)); $g.DrawLine($pen, (P 7), (P 11), (P 11.5), (P 5)) }
+        'bad' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 5), (P 5), (P 11), (P 11)); $g.DrawLine($pen, (P 11), (P 5), (P 5), (P 11)) }
+        'warn' { $g.DrawPolygon($pen, [System.Drawing.PointF[]]@((Pt 8 1.5), (Pt 15 14.5), (Pt 1 14.5))); $g.DrawLine($pen, (P 8), (P 6), (P 8), (P 10)); $g.FillEllipse($br, (P 7.2), (P 11.4), (P 1.6), (P 1.6)) }
+        'info' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 8), (P 7), (P 8), (P 12)); $g.FillEllipse($br, (P 7.2), (P 3.8), (P 1.6), (P 1.6)) }
+        'refresh' { $g.DrawArc($pen, (P 2.5), (P 2.5), (P 11), (P 11), 30, 290); $g.DrawLine($pen, (P 13.5), (P 2.5), (P 13.5), (P 6.5)); $g.DrawLine($pen, (P 13.5), (P 6.5), (P 9.5), (P 6.5)) }
+        'web' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawEllipse($pen, (P 5), (P 1.5), (P 6), (P 13)); $g.DrawLine($pen, (P 1.5), (P 8), (P 14.5), (P 8)) }
+        'raw' { $g.DrawRectangle($pen, (P 1.5), (P 2.5), (P 13), (P 11)); $g.DrawLine($pen, (P 4), (P 6), (P 6.5), (P 8)); $g.DrawLine($pen, (P 6.5), (P 8), (P 4), (P 10)); $g.DrawLine($pen, (P 8), (P 10.5), (P 12), (P 10.5)) }
+        'clock' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 8), (P 4), (P 8), (P 8)); $g.DrawLine($pen, (P 8), (P 8), (P 11), (P 10)) }
+        'code' { $g.DrawLines($pen, [System.Drawing.PointF[]]@((Pt 5 3.5), (Pt 1.5 8), (Pt 5 12.5))); $g.DrawLines($pen, [System.Drawing.PointF[]]@((Pt 11 3.5), (Pt 14.5 8), (Pt 11 12.5))); $g.DrawLine($pen, (P 9.5), (P 2.5), (P 6.5), (P 13.5)) }
+        'switch' { $g.DrawRectangle($pen, (P 1.5), (P 5), (P 13), (P 6)); $g.FillEllipse($br, (P 9), (P 6), (P 4), (P 4)) }
+        'save' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)); $g.DrawRectangle($pen, (P 5), (P 2), (P 6), (P 4)); $g.DrawRectangle($pen, (P 4.5), (P 9), (P 7), (P 5)) }
+    }
+    $pen.Dispose(); $br.Dispose(); $g.Dispose()
+    $script:IconCache[$key] = $bmp
+    return $bmp
+}
+
+function Get-IbKindColor([string]$Kind) {
+    switch ($Kind) { 'good' { return $IanitorTheme.Good } 'bad' { return $IanitorTheme.Bad } 'warn' { return $IanitorTheme.Warn } 'dim' { return $IanitorTheme.TextDim } default { return $IanitorTheme.Text } }
+}
+
+# ---------------------------------------------------------------- facts ----------------------------------------------
+
+function Get-IbFacts {
+    # what this PC reports; -TestFacts replaces it with a fixture (tests never depend on this laptop)
+    if ($TestFacts) {
+        $f = ConvertTo-IbOrdered (Get-Content -LiteralPath $TestFacts -Raw | ConvertFrom-Json)
+        if (-not $f.Usb) { $f.Usb = @() }
+        return $f
+    }
+    return [ordered]@{
+        Admin = Test-IbAdmin
+        Adk   = Find-IbAdk
+        Pkg   = Find-IbPackageManager $script:S.WorkDir
+        Free  = Get-IbFreeBytes $script:S.WorkDir
+        Usb   = @(Get-IbUsbDisks)
+        CatalogXml = $(if ($script:S.WorkDir) { $p = Join-Path $script:S.WorkDir 'cache\catalog\x\products.xml'; if (Test-Path -LiteralPath $p) { $p } })
+    }
+}
+
+# ---------------------------------------------------------------- the page -------------------------------------------
+
+$form = New-IanitorForm -Title 'Ianitor builder' -Width 900 -Height 820
+$page = New-IanitorScrollPage $form
+$root = $page.Root
+$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit ("Windows PE and DISM are Microsoft's and come from your own ADK; Windows comes from your own ISO or " +
+    "Microsoft's own download. Nothing of Microsoft's is shipped with Ianitor. Other tools come from their makers (see Tools). " +
+    'pinget: Devolutions, MIT. Ianitor: MIT.')
+
+$script:Col = New-Object System.Windows.Forms.FlowLayoutPanel
+$script:Col.FlowDirection = 'TopDown'; $script:Col.WrapContents = $false; $script:Col.AutoSize = $true; $script:Col.AutoSizeMode = 'GrowAndShrink'
+$script:Col.BackColor = $IanitorTheme.Slate; $script:Col.Location = New-Object System.Drawing.Point(18, 14)
+$root.Controls.Add($script:Col)
+$script:Lines = New-Object System.Collections.ArrayList   # every wrapping line, re-sized on resize
+
+function Get-IbWidth { return [Math]::Max(480, $root.ClientSize.Width - 40) }
+
+function Set-IbDoubleBuffer($Control) {
+    # DoubleBuffered is protected in WinForms; set it so a repaint never shows the white background first
+    try { $Control.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'Instance, NonPublic').SetValue($Control, $true, $null) } catch { }
+}
+
+function New-IbLabel([string]$Text, [string]$Kind, [switch]$Bold) {
+    $l = New-IanitorLabel -Text $Text
+    if ($Bold) { $l.Font = $IanitorTheme.UiFontBold }
+    if ($Kind) { $l.ForeColor = Get-IbKindColor $Kind }
+    $l.Margin = New-Object System.Windows.Forms.Padding(2, 5, 8, 3)
+    return $l
+}
+
+function New-IbButton([string]$Text, [string]$Icon, [scriptblock]$OnClick, [switch]$Primary) {
+    $b = New-IanitorButton -Text $Text -Width 10 -Height 30
+    $b.AutoSize = $true; $b.AutoSizeMode = 'GrowOnly'; $b.MinimumSize = New-Object System.Drawing.Size(90, 30)
+    $b.Padding = New-Object System.Windows.Forms.Padding(4, 0, 6, 0)
+    $b.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 4)
+    if ($Icon) { $b.Image = New-IbIcon $Icon 16 $(if ($Primary) { $IanitorTheme.Amber } else { $IanitorTheme.Text }); $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText' }
+    if ($Primary) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber; $b.ForeColor = $IanitorTheme.Amber; $b.Font = $IanitorTheme.UiFontBold }
+    $b.Add_Click($OnClick)
+    return $b
+}
+
+function New-IbLine([string]$Icon, $Label, [object[]]$More, [int]$Indent = 0, $IconColor = $null) {
+    # one line: the icon BESIDE its words, then any buttons; wraps to the page width
+    $line = New-Object System.Windows.Forms.FlowLayoutPanel
+    $line.FlowDirection = 'LeftToRight'; $line.WrapContents = $true; $line.AutoSize = $true; $line.AutoSizeMode = 'GrowAndShrink'
+    $line.BackColor = $IanitorTheme.Slate; $line.Margin = New-Object System.Windows.Forms.Padding($Indent, 0, 0, 2)
+    if ($Icon) {
+        $pic = New-Object System.Windows.Forms.PictureBox; $pic.Size = New-Object System.Drawing.Size(18, 18); $pic.SizeMode = 'CenterImage'
+        $pic.Margin = New-Object System.Windows.Forms.Padding(0, 6, 4, 0); $pic.Name = 'icon'
+        $pic.Image = New-IbIcon $Icon 16 $IconColor; $line.Controls.Add($pic)
+    }
+    if ($Label) { $Label.Name = 'text'; $line.Controls.Add($Label) }
+    foreach ($m in @($More)) { if ($m) { $line.Controls.Add($m) } }
+    [void]$script:Lines.Add($line)
+    Set-IbLineWidth $line
+    return $line
+}
+
+function Set-IbLineWidth($Line) {
+    $w = (Get-IbWidth) - $Line.Margin.Left
+    $Line.MaximumSize = New-Object System.Drawing.Size($w, 0); $Line.MinimumSize = New-Object System.Drawing.Size($w, 0)
+    $t = $Line.Controls['text']; if ($t -is [System.Windows.Forms.Label]) { $t.MaximumSize = New-Object System.Drawing.Size(($w - 40), 0) }
+    if ($Line.Tag -eq 'toolrow') {
+        # a tool row (221A): the folder line wraps in what the button column leaves free
+        $bw = $Line.Controls['btns'].PreferredSize.Width
+        $Line.Controls['path'].MaximumSize = New-Object System.Drawing.Size([Math]::Max(200, $w - $bw - 50), 0)
+    }
+}
+
+# ---- the tool lists (Erlend, 1 Dec 2026, 220A-223A): both lists grouped by where the tool goes, the tools file's order
+# inside a group, and a tool's GPL source right under it, indented (manifest "sourceOf")
+$script:IbGroups = @(
+    @{ Key = 'pe'; Icon = 'disc'; Title = 'In the PE'; Where = 'X:\Program Files and System32' },
+    @{ Key = 'web'; Icon = 'tools'; Title = 'In the Ianitor panel'; Where = 'X:\Windows\Web\Ianitor' },
+    @{ Key = 'stick'; Icon = 'usb'; Title = 'On the stick'; Where = '<stick>\ianitor' })
+
+function Get-IbToolGroup($T) {
+    if ($T.web) { return 'web' }
+    if ($T.stick) { return 'stick' }
+    return 'pe'
+}
+
+function Get-IbToolRows {
+    # -> rows @{ Group; Tool; Sub } in display order; Group is set on the first row of a group only
+    $all = @($script:Manifest | Where-Object { -not $_.helper })
+    $rows = @(); $done = @{}
+    foreach ($g in $script:IbGroups) {
+        $first = $true
+        foreach ($tool in @($all | Where-Object { -not $_.sourceOf -and (Get-IbToolGroup $_) -eq $g.Key })) {
+            $rows += @{ Group = $(if ($first) { $g } else { $null }); Tool = $tool; Sub = $false }; $first = $false; $done[$tool.Id] = $true
+            foreach ($srcTool in @($all | Where-Object { $_.sourceOf -eq $tool.Id })) { $rows += @{ Group = $null; Tool = $srcTool; Sub = $true }; $done[$srcTool.Id] = $true }
+        }
+    }
+    # a source whose tool is missing from the file is still listed (last), never dropped without a word
+    foreach ($tool in $all) { if (-not $done[$tool.Id]) { $rows += @{ Group = $null; Tool = $tool; Sub = $false } } }
+    return $rows
+}
+
+function Get-IbToolLabel($T, [bool]$Sub) { if ($Sub -and $T.subName) { return [string]$T.subName } return [string]$T.Name }
+
+function Add-IbGroupHead($G) {
+    $h = New-IbLabel $G.Title '' -Bold; $h.ForeColor = $IanitorTheme.Amber
+    $line = New-IbLine $G.Icon $h @((New-IbLabel $G.Where 'dim')) 0 $IanitorTheme.Amber
+    $line.Margin = New-Object System.Windows.Forms.Padding(0, 10, 0, 0)
+    [void](Add-IbLine $line)
+}
+
+function New-IbToolRow([string]$Name, [object[]]$Buttons, [int]$Indent) {
+    # 221A: the name on top, the folder under it, the buttons in a fixed column on the right (the same place on every row)
+    $tl = New-Object System.Windows.Forms.TableLayoutPanel
+    $tl.ColumnCount = 2; $tl.RowCount = 2; $tl.AutoSize = $true; $tl.AutoSizeMode = 'GrowAndShrink'; $tl.BackColor = $IanitorTheme.Slate
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::Percent, 100)))
+    [void]$tl.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle([System.Windows.Forms.SizeType]::AutoSize)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize)))
+    [void]$tl.RowStyles.Add((New-Object System.Windows.Forms.RowStyle([System.Windows.Forms.SizeType]::AutoSize)))
+    $tl.Margin = New-Object System.Windows.Forms.Padding($Indent, 2, 0, 4); $tl.Tag = 'toolrow'
+    $head = New-Object System.Windows.Forms.FlowLayoutPanel
+    $head.FlowDirection = 'LeftToRight'; $head.WrapContents = $false; $head.AutoSize = $true; $head.AutoSizeMode = 'GrowAndShrink'
+    $head.BackColor = $IanitorTheme.Slate; $head.Margin = New-Object System.Windows.Forms.Padding(0)
+    $pic = New-Object System.Windows.Forms.PictureBox; $pic.Size = New-Object System.Drawing.Size(18, 18); $pic.SizeMode = 'CenterImage'
+    $pic.Margin = New-Object System.Windows.Forms.Padding(0, 6, 4, 0); $pic.Image = New-IbIcon 'package' 16 $IanitorTheme.Amber
+    $head.Controls.Add($pic); $head.Controls.Add((New-IbLabel $Name '' -Bold))
+    $path = New-IbLabel '' 'dim'; $path.Name = 'path'; $path.Margin = New-Object System.Windows.Forms.Padding(24, 0, 8, 2)
+    $bp = New-Object System.Windows.Forms.FlowLayoutPanel; $bp.Name = 'btns'
+    $bp.FlowDirection = 'LeftToRight'; $bp.WrapContents = $false; $bp.AutoSize = $true; $bp.AutoSizeMode = 'GrowAndShrink'
+    $bp.BackColor = $IanitorTheme.Slate; $bp.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 0); $bp.Anchor = 'Top, Right'
+    foreach ($b in @($Buttons)) { if ($b) { $bp.Controls.Add($b) } }
+    $tl.Controls.Add($head, 0, 0); $tl.Controls.Add($path, 0, 1); $tl.Controls.Add($bp, 1, 0); $tl.SetRowSpan($bp, 2)
+    [void]$script:Lines.Add($tl)
+    Set-IbLineWidth $tl
+    return @{ Row = $tl; Path = $path }
+}
+
+function Set-IbLine($Line, [string]$Icon, [string]$Text, [string]$Kind) {
+    $t = $Line.Controls['text']; if ($t) { $t.Text = $Text; $t.ForeColor = Get-IbKindColor $Kind }
+    $p = $Line.Controls['icon']
+    if ($p) {
+        $c = $(if ($Kind -eq 'good' -or $Kind -eq 'bad' -or $Kind -eq 'warn') { Get-IbKindColor $Kind } else { $IanitorTheme.Amber })
+        $p.Image = New-IbIcon $Icon 16 $c
+    }
+}
+
+function Add-IbSection([string]$Icon, [string]$Title) {
+    $h = New-IanitorLabel -Text $Title; $h.Font = (New-Object System.Drawing.Font('Calibri', 13, [System.Drawing.FontStyle]::Bold))
+    $h.ForeColor = $IanitorTheme.Amber; $h.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 2)
+    $line = New-IbLine $Icon $h @() 0
+    $line.Margin = New-Object System.Windows.Forms.Padding(0, 14, 0, 4)
+    $line.Controls['icon'].Image = New-IbIcon $Icon 18; $line.Controls['icon'].Size = New-Object System.Drawing.Size(20, 20)
+    $rule = New-Object System.Windows.Forms.Panel; $rule.Height = 1; $rule.BackColor = $IanitorTheme.Line; $rule.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $rule.Width = Get-IbWidth; $rule.Tag = 'rule'
+    $script:Col.Controls.Add($line); $script:Col.Controls.Add($rule)
+}
+
+function Add-IbLine($Line) { $script:Col.Controls.Add($Line); return $Line }
+
+function Set-IbComboTheme($Combo) {
+    # a drop-down list paints itself white with visual styles on; draw the items in the palette instead
+    $Combo.DrawMode = 'OwnerDrawFixed'; $Combo.ItemHeight = 20
+    $Combo.Add_DrawItem({
+        param($s, $e)
+        $sel = ($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -and -not ($e.State -band [System.Windows.Forms.DrawItemState]::ComboBoxEdit)
+        $bg = $(if ($sel) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise })
+        $fg = $(if ($s.Enabled) { $IanitorTheme.Text } else { $IanitorTheme.TextFaint })
+        $b = New-Object System.Drawing.SolidBrush($bg); $e.Graphics.FillRectangle($b, $e.Bounds); $b.Dispose()
+        if ($e.Index -ge 0) {
+            [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$s.Items[$e.Index], $s.Font, $e.Bounds, $fg,
+                ([System.Windows.Forms.TextFormatFlags]::VerticalCenter -bor [System.Windows.Forms.TextFormatFlags]::Left -bor [System.Windows.Forms.TextFormatFlags]::EndEllipsis))
+        }
+    })
+}
+
+# heading + intro
+$head = New-IanitorHeader -Text 'Ianitor builder'
+$head.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 4)
+$script:Col.Controls.Add($head)
+$intro = New-IbLabel ('Makes your own Ianitor rescue stick on this PC. Microsoft does not allow Windows PE to be handed out ready-made, so ' +
+    'the builder uses your own copy of Microsoft' + [char]39 + 's ADK and fetches the other tools from their makers. Fill in the sections ' +
+    'from the top; each one shows a mark when it is ready. Then press Build Ianitor.') 'dim'
+[void](Add-IbLine (New-IbLine 'info' $intro @() 0))
+
+# --- This PC
+Add-IbSection 'pc' 'This PC'
+$lnAdmin = Add-IbLine (New-IbLine 'shield' (New-IbLabel '' '') @())
+$btnAdk = New-IbButton 'Install the ADK' 'download' { Start-IbInstallAdk }
+$btnAdkPage = New-IbButton ("Microsoft's ADK page") 'web' { Open-IbUrl $IbAdkPage }
+$lnAdk = Add-IbLine (New-IbLine 'kit' (New-IbLabel '' '') @($btnAdk, $btnAdkPage))
+$lnPe = Add-IbLine (New-IbLine 'pe' (New-IbLabel '' '') @())
+$lnPkg = Add-IbLine (New-IbLine 'package' (New-IbLabel '' 'dim') @())
+$lnFree = Add-IbLine (New-IbLine 'space' (New-IbLabel '' '') @())
+$btnLook = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
+[void](Add-IbLine (New-IbLine $null $null @($btnLook)))
+
+# --- Windows source
+Add-IbSection 'windows' 'Windows source'
+$why = New-IbLabel ('Ianitor takes the Wi-Fi parts and a few files Windows PE lacks (for the desktop icons, Dossier, PEroxide and ' +
+    'Partition Expert) from a Windows image. Without one those parts would be missing, so the builder needs one of these two.') 'dim'
+[void](Add-IbLine (New-IbLine 'info' $why @()))
+$rbDl = New-Object System.Windows.Forms.RadioButton; $rbDl.Text = 'Download Windows from Microsoft'; $rbDl.AutoSize = $true
+$rbDl.ForeColor = $IanitorTheme.Text; $rbDl.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbDl.UseMnemonic = $false
+$cbLang = New-Object System.Windows.Forms.ComboBox; $cbLang.DropDownStyle = 'DropDownList'; $cbLang.Width = 230
+$cbLang.BackColor = $IanitorTheme.SlateRise; $cbLang.ForeColor = $IanitorTheme.Text; $cbLang.FlatStyle = 'Flat'
+$cbLang.Margin = New-Object System.Windows.Forms.Padding(2, 3, 6, 2); Set-IbComboTheme $cbLang
+$btnLangs = New-IbButton ("Get Microsoft's list") 'refresh' { Start-IbCatalog }
+$lnDl = Add-IbLine (New-IbLine 'download' $rbDl @($cbLang, $btnLangs))
+$lnDlNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
+$rbOwn = New-Object System.Windows.Forms.RadioButton; $rbOwn.Text = 'Use my own Windows 11 ISO, install.esd or install.wim'; $rbOwn.AutoSize = $true
+$rbOwn.ForeColor = $IanitorTheme.Text; $rbOwn.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbOwn.UseMnemonic = $false
+$btnOwn = New-IbButton 'Choose...' 'folder' { Select-IbOwnSource }
+$lnOwn = Add-IbLine (New-IbLine 'disc' $rbOwn @($btnOwn))
+$lnOwnNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
+$rbDl.Add_CheckedChanged({ if ($rbDl.Checked) { $script:S.Source.Kind = 'download'; Update-IbState } })
+$rbOwn.Add_CheckedChanged({ if ($rbOwn.Checked) { $script:S.Source.Kind = 'file'; Update-IbState } })
+$cbLang.Add_SelectedIndexChanged({ if ($cbLang.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S.Source.Language = $script:LangCodes[$cbLang.SelectedIndex]; Update-IbState } })
+
+# --- Tools
+Add-IbSection 'tools' 'Tools'
+[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('Fetched from each maker when you build, and checked against a pinned hash. Closed freeware is off until you ' +
+    'tick it: its licence is yours to accept.') 'dim') @()))
+$script:ToolBoxes = @{}
+# 223A: the same groups and order as Developer, Local builds (build-time helpers such as 7zr are not listed)
+foreach ($row in @(Get-IbToolRows)) {
+    $t = $row.Tool
+    if ($row.Group) { Add-IbGroupHead $row.Group }
+    $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false
+    $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
+    $cb.Text = Get-IbToolLabel $t $row.Sub; $cb.Tag = $t.Id
+    $cb.Checked = Test-IbToolWanted $t $script:S
+    # a required tool stays ticked but readable (a disabled box greys its words out)
+    if ($t.required) { $cb.Checked = $true; $cb.AutoCheck = $false; $cb.Text = $cb.Text + ' (always included)' }
+    $cb.Add_CheckedChanged({ param($s, $e) $script:S.Tools[$s.Tag] = $s.Checked; Update-IbState })
+    $note = $t.licence
+    $more = @()
+    $pinned = [bool]($t.url -and $t.sha256)
+    # Tools is a plain tick list (Erlend, 1 Dec 2026, "C"): every own-folder choice lives once, under Developer, Local builds
+    if (-not $pinned -and $t.required) {
+        $note += ' - no release to fetch yet: choose a local build under Developer, Local builds'
+    } elseif (-not $pinned) { $note += ' - no pinned link yet, left out of the build' }
+    $nl = New-IbLabel $note $(if (-not $pinned) { 'warn' } else { 'dim' }); $nl.Name = 'note'
+    $line = Add-IbLine (New-IbLine $(if ($t.closed) { 'warn' } else { 'package' }) $cb (@($nl) + $more) $(if ($row.Sub) { 26 } else { 0 }) $(if ($t.closed) { $IanitorTheme.Warn } else { $null }))
+    $script:ToolBoxes[$t.Id] = @{ Box = $cb; Note = $nl; Tool = $t; BaseNote = $note }
+}
+
+# --- Folders
+Add-IbSection 'folder' 'Folders'
+$btnWork = New-IbButton 'Choose...' 'folder' { Select-IbFolder 'WorkDir' }
+$lnWork = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnWork))
+$btnOut = New-IbButton 'Choose...' 'folder' { Select-IbFolder 'OutputDir' }
+$lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
+
+# --- What to make
+Add-IbSection 'package' 'What to make'
+$lnIso = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @())
+$cbStick = New-Object System.Windows.Forms.CheckBox; $cbStick.Text = 'Also write it to a USB stick'; $cbStick.AutoSize = $true; $cbStick.UseMnemonic = $false
+$cbStick.ForeColor = $IanitorTheme.Text; $cbStick.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
+$cbUsb = New-Object System.Windows.Forms.ComboBox; $cbUsb.DropDownStyle = 'DropDownList'; $cbUsb.Width = 300
+$cbUsb.BackColor = $IanitorTheme.SlateRise; $cbUsb.ForeColor = $IanitorTheme.Text; $cbUsb.FlatStyle = 'Flat'; $cbUsb.Margin = New-Object System.Windows.Forms.Padding(2, 3, 6, 2); Set-IbComboTheme $cbUsb
+$btnUsb = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
+$lnStick = Add-IbLine (New-IbLine 'usb' $cbStick @($cbUsb, $btnUsb))
+$lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Writing the stick ERASES everything on it. You type its letter to confirm before anything is written.' 'warn') @() 26)
+$cbStick.Add_CheckedChanged({ Update-IbState })
+
+# --- Developer (dogfood: the Ianitor test builds go through this same window and engine)
+Add-IbSection 'code' 'Developer'
+[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('For building and testing Ianitor itself. The test builds use this same window and engine with ' +
+    'their own settings file, so every test round also tests what users get.') 'dim') @()))
+$script:OptBoxes = @{}
+foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
+                 @('CairoShell', 'RodaPE as the PE shell, an experiment (-CairoShell)'))) {
+    $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false; $cb.Text = $o[1]; $cb.Tag = $o[0]
+    $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
+    $cb.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
+    [void](Add-IbLine (New-IbLine 'switch' $cb @()))
+    $script:OptBoxes[$o[0]] = $cb
+}
+$script:LocalLines = @{}
+[void](Add-IbLine (New-IbLine 'folder' (New-IbLabel ('Local builds instead of downloads (your own RodaPE publish, a Dossier build folder, ' +
+    'a tool you are testing). Ianitor' + [char]39 + 's own tools always come from this repo.') '' -Bold) @()))
+# 220A-222A: grouped by where the tool goes, two-line rows, a source right under its tool
+foreach ($row in @(Get-IbToolRows)) {
+    $t = $row.Tool
+    if ($row.Group) { Add-IbGroupHead $row.Group }
+    $bc = New-IbButton 'Choose folder...' 'folder' { param($s, $e) Select-IbToolPath $s.Tag }; $bc.Tag = $t.Id
+    $bx = New-IbButton 'Use the download' 'download' { param($s, $e) if ($script:S.ToolPaths.Contains($s.Tag)) { $script:S.ToolPaths.Remove($s.Tag) }; Update-IbState }; $bx.Tag = $t.Id
+    # "Use the download" left of "Choose folder...", so "Choose folder..." is at the right edge on every row
+    $tr = New-IbToolRow (Get-IbToolLabel $t $row.Sub) @($bx, $bc) $(if ($row.Sub) { 26 } else { 0 })
+    [void](Add-IbLine $tr.Row)
+    $script:LocalLines[$t.Id] = @{ Line = $tr.Row; Path = $tr.Path; Clear = $bx; Tool = $t }
+}
+$btnLoad = New-IbButton 'Load settings...' 'folder' { Open-IbSettingsFile }
+$btnSaveAs = New-IbButton 'Save settings as...' 'save' { Save-IbSettingsFile }
+$lnSettings = Add-IbLine (New-IbLine 'save' (New-IbLabel '' 'dim') @($btnLoad, $btnSaveAs))
+
+# --- Build
+Add-IbSection 'build' 'Build'
+$btnBuild = New-IbButton 'Build Ianitor' 'build' { Start-IbBuild } -Primary
+$lnReady = New-IbLabel '' 'dim'
+[void](Add-IbLine (New-IbLine $null $null @($btnBuild, $lnReady)))
+$lnReady.Margin = New-Object System.Windows.Forms.Padding(4, 8, 6, 2)
+
+$script:RunCol = New-Object System.Windows.Forms.FlowLayoutPanel
+$script:RunCol.FlowDirection = 'TopDown'; $script:RunCol.WrapContents = $false; $script:RunCol.AutoSize = $true; $script:RunCol.AutoSizeMode = 'GrowAndShrink'
+$script:RunCol.BackColor = $IanitorTheme.Slate; $script:RunCol.Margin = New-Object System.Windows.Forms.Padding(0, 6, 0, 0)
+$script:Col.Controls.Add($script:RunCol)
+$btnLog = New-IbButton 'Open the log' 'log' { Open-IbLog }
+$btnStop = New-IbButton 'Stop' 'stop' { Stop-IbJob }
+$btnRaw = New-IbButton ("Show the build's own output") 'raw' { Switch-IbRaw }
+$btnOutDir = New-IbButton 'Open the output folder' 'folder' { Open-IbFolder $script:S.OutputDir }
+$script:Verdict = New-IbLabel '' 'dim' -Bold
+$lnVerdict = Add-IbLine (New-IbLine 'info' $script:Verdict @())
+$lnRunBtns = Add-IbLine (New-IbLine $null $null @($btnLog, $btnStop, $btnRaw, $btnOutDir))
+$script:Raw = New-Object System.Windows.Forms.TextBox
+$script:Raw.Multiline = $true; $script:Raw.ReadOnly = $true; $script:Raw.ScrollBars = 'Vertical'; $script:Raw.WordWrap = $false
+$script:Raw.BackColor = $IanitorTheme.SlateDark; $script:Raw.ForeColor = $IanitorTheme.Text; $script:Raw.BorderStyle = 'FixedSingle'
+$script:Raw.Font = (New-Object System.Drawing.Font('Consolas', 9)); $script:Raw.Height = 260; $script:Raw.Visible = $false
+$script:Col.Controls.Add($script:Raw)
+$script:RawBuf = New-Object System.Text.StringBuilder   # the output lines of one tick (Send-IbRaw)
+foreach ($c in @($lnVerdict, $lnRunBtns)) { $c.Visible = $false }
+# no white flash when the page re-lays itself during a run (1 Dec 2026)
+foreach ($c in @($root, $script:Col, $script:RunCol)) { Set-IbDoubleBuffer $c }
+
+function Update-IbLayout {
+    $root.SuspendLayout()
+    foreach ($l in $script:Lines) { Set-IbLineWidth $l }
+    foreach ($c in $script:Col.Controls) { if ($c.Tag -eq 'rule') { $c.Width = Get-IbWidth } }
+    $intro.MaximumSize = New-Object System.Drawing.Size(((Get-IbWidth) - 40), 0)
+    $script:Raw.Width = Get-IbWidth
+    foreach ($r in $script:RunCol.Controls) { Set-IbRowWidth $r }
+    $root.ResumeLayout()
+}
+
+# ---------------------------------------------------------------- state ----------------------------------------------
+
+function Update-IbFacts {
+    $script:F = Get-IbFacts
+    # languages: from Microsoft's list when it is in the work folder, else English only until "Get Microsoft's list"
+    $script:Catalog = $null
+    if ($script:F.CatalogXml -and (Test-Path -LiteralPath $script:F.CatalogXml)) { try { $script:Catalog = @(Read-IbCatalog $script:F.CatalogXml) } catch { $script:Catalog = $null } }
+    # combo items are plain strings; the codes / disks sit in lists at the same index
+    $script:Filling = $true
+    $cbLang.Items.Clear(); $script:LangCodes = @()
+    $langs = [ordered]@{ 'en-us' = 'English (United States)' }
+    if ($script:Catalog) { $langs = Get-IbLanguages $script:Catalog }
+    foreach ($k in $langs.Keys) { [void]$cbLang.Items.Add([string]$langs[$k]); $script:LangCodes += $k }
+    $i = [array]::IndexOf($script:LangCodes, $script:S.Source.Language)
+    if ($i -lt 0) { $i = [array]::IndexOf($script:LangCodes, 'en-us') }
+    if ($cbLang.Items.Count) { $cbLang.SelectedIndex = [Math]::Max(0, $i) }
+    # USB disks
+    $cbUsb.Items.Clear(); $script:UsbDisks = @()
+    foreach ($u in @($script:F.Usb)) {
+        [void]$cbUsb.Items.Add(($(if ($u.Letter) { $u.Letter + ': ' } else { 'Disk ' + $u.Number + ': ' }) + $u.Name + ', ' + (Format-IbSize $u.Size)))
+        $script:UsbDisks += , $u
+    }
+    if ($cbUsb.Items.Count) { $cbUsb.SelectedIndex = 0 }
+    $script:Filling = $false
+    Update-IbState
+}
+
+function Get-IbMissing {
+    # what still stands between the user and a build, in plain words (empty = ready)
+    $m = @()
+    if (-not $script:F.Admin) { $m += 'administrator rights' }
+    if (-not $script:F.Adk.Found) { $m += 'the Windows ADK' }
+    if (-not $script:F.Adk.PeFound) { $m += 'the Windows PE add-on' }
+    if ($script:S.Source.Kind -eq 'file') {
+        if (-not $script:S.Source.Path) { $m += 'your Windows ISO or image' }
+    }
+    if ($null -ne $script:F.Free -and $script:F.Free -lt $IbMinFree) { $m += ('free space (' + (Format-IbSize $IbMinFree) + ')') }
+    if ($cbStick.Checked -and $cbUsb.SelectedIndex -lt 0) { $m += 'a USB stick' }
+    foreach ($t in $script:Manifest) {
+        $lp = Get-IbToolPath $t.Id
+        if ($lp -and -not (Test-Path -LiteralPath $lp)) { $m += ('the local build folder of ' + $t.Name + ' (gone: ' + $lp + ')') }
+        if ($t.required -and -not ($t.url -and $t.sha256) -and -not (Get-IbToolPath $t.Id)) { $m += ('a local build of ' + $t.Name + ' (Developer, Local builds: Choose folder...)') }
+    }
+    return $m
+}
+
+function Update-IbState {
+    $f = $script:F; $s = $script:S
+    if ($f.Admin) { Set-IbLine $lnAdmin 'shield' 'Running as administrator.' 'good' }
+    else { Set-IbLine $lnAdmin 'shield' 'Not running as administrator. Close this window and start the builder with Start-Builder.cmd.' 'bad' }
+    $a = $f.Adk
+    if ($a.Found) {
+        $v = $(if ($a.Version) { ' ' + $a.Version } else { '' })
+        if ($a.Version -eq $IbAdkTested) { Set-IbLine $lnAdk 'kit' ('Windows ADK' + $v + ', the version Ianitor is tested with.') 'good' }
+        else { Set-IbLine $lnAdk 'kit' ('Windows ADK' + $v + '. Ianitor is tested with ' + $IbAdkTested + '; this one will probably work.') 'warn' }
+    } else { Set-IbLine $lnAdk 'kit' 'Windows ADK: not found.' 'bad' }
+    if ($a.PeFound) {
+        $pv = $(if ($a.PeVersion) { ' ' + $a.PeVersion } else { '' })
+        Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + '.') $(if ($a.PeVersion -and $a.PeVersion -ne $IbAdkTested) { 'warn' } else { 'good' })
+    } else { Set-IbLine $lnPe 'pe' 'Windows PE add-on: not found.' 'bad' }
+    $btnAdk.Visible = -not ($a.Found -and $a.PeFound); $btnAdkPage.Visible = $btnAdk.Visible
+    switch ($f.Pkg.Kind) {
+        'winget' { Set-IbLine $lnPkg 'package' ('Install the ADK uses winget (found on this PC) and asks for version ' + $IbAdkTested + '.') 'dim' }
+        'pinget' { Set-IbLine $lnPkg 'package' ('Install the ADK uses pinget ' + $IbPinget.Version + ' (in the work folder) and asks for version ' + $IbAdkTested + '.') 'dim' }
+        default  { Set-IbLine $lnPkg 'package' ('No winget on this PC: Install the ADK first fetches pinget ' + $IbPinget.Version + ' (Devolutions, MIT, ' + (Format-IbSize $IbPinget.Size) + ', signature checked). Or install the ADK and its Windows PE add-on from Microsoft' + [char]39 + 's page.') 'dim' }
+    }
+    if ($null -eq $f.Free) { Set-IbLine $lnFree 'space' 'Free space: could not be read for the work folder.' 'warn' }
+    else {
+        $drive = [IO.Path]::GetPathRoot($s.WorkDir)
+        $ok = $f.Free -ge $IbMinFree
+        Set-IbLine $lnFree 'space' ((Format-IbSize $f.Free) + ' free on ' + $drive + ' (a build needs about ' + (Format-IbSize $IbMinFree) + ', the Windows download included).') $(if ($ok) { 'good' } else { 'bad' })
+    }
+    # source
+    $rbDl.Checked = ($s.Source.Kind -eq 'download'); $rbOwn.Checked = ($s.Source.Kind -eq 'file')
+    $cbLang.Enabled = $rbDl.Checked; $btnLangs.Enabled = $rbDl.Checked; $btnOwn.Enabled = $rbOwn.Checked
+    $e = $null; if ($script:Catalog) { $e = Select-IbEsd $script:Catalog $s.Source.Language }
+    if ($e) { $dlText = ('Windows 11 ' + $e.Build + ', ' + $e.LanguageName + ', Home/Pro: ' + (Format-IbSize $e.Size) + ', checked against the SHA-1 in Microsoft' + [char]39 + 's list. Kept in the work folder for the next build.') }
+    else { $dlText = ('About 4.4 GB, checked against the hash in Microsoft' + [char]39 + 's own list. Kept in the work folder for the next build. Other languages: press "Get Microsoft' + [char]39 + 's list".') }
+    Set-IbLine $lnDlNote $null $dlText 'dim'
+    if ($s.Source.Path) {
+        $fs = Find-IbSourceImage $s.Source.Path
+        $okSrc = [bool]($fs.Image -or $fs.Iso)
+        Set-IbLine $lnOwnNote $null ($s.Source.Path + $(if ($fs.Note) { ' (' + $fs.Note + ')' } else { '' })) $(if ($okSrc) { 'dim' } else { 'bad' })
+    } else { Set-IbLine $lnOwnNote $null 'None chosen. Any Windows 11 x64 ISO from Microsoft works.' 'dim' }
+    # folders and outputs
+    Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir + '  (downloads and the build; reused next time)') ''
+    Set-IbLine $lnOut 'disc' ('Output folder: ' + $s.OutputDir) ''
+    Set-IbLine $lnIso 'disc' ('ISO file: ' + (Join-Path $s.OutputDir $s.Output.IsoName) + '  (always made; boot.wim is kept beside it)') ''
+    $cbUsb.Enabled = $cbStick.Checked; $btnUsb.Enabled = $cbStick.Checked
+    if (-not $cbUsb.Items.Count) { $cbStick.Text = 'Also write it to a USB stick (no USB stick found)' } else { $cbStick.Text = 'Also write it to a USB stick' }
+    $lnStickNote.Visible = $cbStick.Checked
+    $script:Filling = $true
+    foreach ($k in $script:OptBoxes.Keys) { $script:OptBoxes[$k].Checked = [bool]$s.Options[$k] }
+    $script:Filling = $false
+    foreach ($ll in $script:LocalLines.Values) {
+        $lp = Get-IbToolPath $ll.Tool.Id
+        $dl = [bool]($ll.Tool.url -and $ll.Tool.sha256)
+        # the row's second line (221A): where this tool comes from
+        if ($lp) { $ll.Path.Text = 'your local build: ' + $lp; $ll.Path.ForeColor = $IanitorTheme.Good }
+        elseif ($dl) { $ll.Path.Text = 'downloaded from its maker'; $ll.Path.ForeColor = $IanitorTheme.TextDim }
+        elseif ($ll.Tool.required) { $ll.Path.Text = 'no download yet: choose a folder (the build needs it)'; $ll.Path.ForeColor = $IanitorTheme.Warn }
+        else { $ll.Path.Text = 'no download yet: left out of the build until you choose a folder'; $ll.Path.ForeColor = $IanitorTheme.Warn }
+        # "Use the download" only where a download exists: elsewhere it would quietly drop the tool from the build
+        $ll.Clear.Visible = [bool]($lp -and $dl)
+        Set-IbLineWidth $ll.Line
+    }
+    Set-IbLine $lnSettings 'save' ('Settings file: ' + $script:SettingsFile + '  (a build saves a copy in the work folder)') 'dim'
+    foreach ($tb in $script:ToolBoxes.Values) {
+        $lp = Get-IbToolPath $tb.Tool.Id
+        if ($lp) { $tb.Note.Text = ($tb.Tool.licence + ' - your local build: ' + $lp); $tb.Note.ForeColor = $IanitorTheme.Good }
+        else { $tb.Note.Text = $tb.BaseNote; $tb.Note.ForeColor = $(if ($tb.Tool.url -and $tb.Tool.sha256) { $IanitorTheme.TextDim } else { $IanitorTheme.Warn }) }
+    }
+    # ready?
+    $miss = @(Get-IbMissing)
+    $running = [bool]$script:Running
+    $btnBuild.Enabled = (-not $miss.Count) -and -not $running
+    foreach ($b in @($btnAdk, $btnLook, $btnLangs, $btnOwn, $btnWork, $btnOut, $btnUsb)) { if ($running) { $b.Enabled = $false } }
+    if (-not $running) { $btnLook.Enabled = $true; $btnWork.Enabled = $true; $btnOut.Enabled = $true; $btnAdk.Enabled = $true }
+    if ($running) { $lnReady.Text = 'Building...'; $lnReady.ForeColor = $IanitorTheme.TextDim }
+    elseif ($miss.Count) { $lnReady.Text = ('Still needed: ' + ($miss -join ', ') + '.'); $lnReady.ForeColor = $IanitorTheme.Warn }
+    else { $lnReady.Text = 'Ready.'; $lnReady.ForeColor = $IanitorTheme.Good }
+    Update-IbLayout
+}
+
+# ---------------------------------------------------------------- choices --------------------------------------------
+
+function Select-IbOwnSource {
+    $d = New-Object System.Windows.Forms.OpenFileDialog
+    $d.Title = 'Choose a Windows 11 ISO, install.esd or install.wim'
+    $d.Filter = 'Windows images (*.iso;*.esd;*.wim)|*.iso;*.esd;*.wim|All files (*.*)|*.*'
+    if ($d.ShowDialog($form) -eq 'OK') { $script:S.Source.Path = $d.FileName; $script:S.Source.Kind = 'file' }
+    $d.Dispose(); Update-IbState
+}
+
+function Get-IbToolPath([string]$Id) {
+    if ($script:S.Contains('ToolPaths') -and $script:S.ToolPaths -and $script:S.ToolPaths.Contains($Id)) { return [string]$script:S.ToolPaths[$Id] }
+    return $null
+}
+
+function Select-IbToolPath([string]$Id) {
+    # a tool with no release to fetch yet (RodaPE before its first release): use a folder the user built themselves
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = 'Choose the folder with your own build of this tool'
+    if ($d.ShowDialog($form) -eq 'OK') {
+        if (-not $script:S.Contains('ToolPaths') -or -not $script:S.ToolPaths) { $script:S['ToolPaths'] = [ordered]@{} }
+        $script:S.ToolPaths[$Id] = $d.SelectedPath
+    }
+    $d.Dispose(); Update-IbState
+}
+
+function Open-IbSettingsFile {
+    $d = New-Object System.Windows.Forms.OpenFileDialog
+    $d.Title = 'Load a builder settings file'; $d.Filter = 'Builder settings (*.json)|*.json|All files (*.*)|*.*'
+    if ($d.ShowDialog($form) -eq 'OK') {
+        try { $script:S = Read-IbSettings $d.FileName $RepoRoot; $script:SettingsFile = $d.FileName; Update-IbFacts }
+        catch { Set-IbVerdict ('Could not read ' + $d.FileName + ': ' + $_.Exception.Message) 'bad' }
+    }
+    $d.Dispose()
+}
+
+function Save-IbSettingsFile {
+    $d = New-Object System.Windows.Forms.SaveFileDialog
+    $d.Title = 'Save the builder settings'; $d.Filter = 'Builder settings (*.json)|*.json'; $d.FileName = 'ianitor-build-settings.json'
+    if ($d.ShowDialog($form) -eq 'OK') {
+        try { Save-IbSettings $script:S $d.FileName; $script:SettingsFile = $d.FileName; Update-IbState }
+        catch { Set-IbVerdict ('Could not save ' + $d.FileName + ': ' + $_.Exception.Message) 'bad' }
+    }
+    $d.Dispose()
+}
+
+function Select-IbFolder([string]$Which) {
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = $(if ($Which -eq 'WorkDir') { 'Work folder: downloads and the build (needs about 20 GB)' } else { 'Output folder: the ISO and boot.wim' })
+    $d.SelectedPath = $script:S[$Which]
+    if ($d.ShowDialog($form) -eq 'OK') {
+        $script:S[$Which] = $d.SelectedPath
+        if ($Which -eq 'WorkDir') { $script:F.Free = Get-IbFreeBytes $d.SelectedPath }
+    }
+    $d.Dispose(); Update-IbState
+}
+
+function Open-IbUrl([string]$Url) { try { Start-Process $Url | Out-Null } catch { Set-IbVerdict ('Could not open ' + $Url + ': ' + $_.Exception.Message) 'bad' } }
+function Open-IbFolder([string]$Path) { if ($Path -and (Test-Path -LiteralPath $Path)) { Start-Process -FilePath 'explorer.exe' -ArgumentList @(('"' + $Path + '"')) | Out-Null } }
+
+function Show-IbPrompt([string]$Title, [string[]]$Lines, [string]$OkText) {
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
+    $y = 14
+    foreach ($ln in $Lines) {
+        $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(468, 0)
+        $l.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($l); $y += $l.GetPreferredSize((New-Object System.Drawing.Size(468, 0))).Height + 8
+    }
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.BackColor = $IanitorTheme.SlateRise; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'
+    $tb.Location = New-Object System.Drawing.Point(16, ($y + 2)); $tb.Size = New-Object System.Drawing.Size(468, 24); $dlg.Controls.Add($tb); $y += 40
+    $ok = New-IanitorButton -Text $OkText -Width 130 -Height 30; $ok.Location = New-Object System.Drawing.Point(354, $y)
+    $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(254, $y)
+    $ok.DialogResult = 'OK'; $cancel.DialogResult = 'Cancel'
+    $dlg.Controls.Add($ok); $dlg.Controls.Add($cancel); $dlg.AcceptButton = $ok; $dlg.CancelButton = $cancel
+    $dlg.ClientSize = New-Object System.Drawing.Size(500, ($y + 44))
+    $r = $dlg.ShowDialog($form); $text = $tb.Text.Trim(); $dlg.Dispose()
+    if ($r -ne 'OK') { return $null }
+    return $text
+}
+
+function Confirm-IbStick($U) {
+    # the stick is named the way the user sees it: its letter, else its disk number
+    $want = $(if ($U.Letter) { $U.Letter } else { [string]$U.Number })
+    if ($TestConfirm) { return $true }
+    $t = Show-IbPrompt 'Erase the USB stick?' @(('The build will ERASE everything on ' + $(if ($U.Letter) { $U.Letter + ': ' } else { 'disk ' + $U.Number + ': ' }) + $U.Name + ' (' + (Format-IbSize $U.Size) + ').'),
+        'Copy anything you want to keep off it first.', ('Type "' + $want + '" to confirm.')) 'Erase and build'
+    return ($null -ne $t -and $t.TrimEnd(':').ToUpperInvariant() -eq $want.ToUpperInvariant())
+}
+
+# ---------------------------------------------------------------- the runner -----------------------------------------
+
+function New-IbBar {
+    # our own progress bar (1 Dec 2026, Erlend: "an ugly white flash"): the Windows ProgressBar re-created itself (white)
+    # at every switch between marquee and percent, i.e. at every DISM step, and ignored the palette. This one is a panel
+    # painted in the Ianitor colours; Tag.Pct = $null runs the moving block, a number fills to that percent.
+    $p = New-Object System.Windows.Forms.Panel
+    $p.Name = 'bar'; $p.BackColor = $IanitorTheme.SlateDark; $p.Tag = @{ Pct = $null; Phase = 0.0 }
+    Set-IbDoubleBuffer $p
+    $p.Add_Paint({
+        param($snd, $ev)
+        $st = $snd.Tag; $w = $snd.ClientSize.Width; $h = $snd.ClientSize.Height
+        $br = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber)
+        if ($null -ne $st.Pct) { $ev.Graphics.FillRectangle($br, 0, 0, [int]($w * [Math]::Min(100, [Math]::Max(0, $st.Pct)) / 100), $h) }
+        else { $seg = [int]($w * 0.2); $x = [int](($w + $seg) * $st.Phase) - $seg; $ev.Graphics.FillRectangle($br, $x, 0, $seg, $h) }
+        $br.Dispose()
+    })
+    return $p
+}
+
+function Set-IbBar($Bar, $Pct) {
+    # $Pct = $null: the moving block, one step further per call; a number: filled to that percent. Repaints the bar only.
+    $st = $Bar.Tag
+    if ($null -eq $Pct) { $st.Pct = $null; $st.Phase = ($st.Phase + 0.035) % 1.0; $Bar.Invalidate(); return }
+    $v = [Math]::Round([double]$Pct, 1)
+    if ($st.Pct -ne $v) { $st.Pct = $v; $Bar.Invalidate() }
+}
+
+function New-IbRow([string]$Title) {
+    $w = Get-IbWidth
+    $row = New-IanitorCard -Width $w -Height 56
+    Set-IbDoubleBuffer $row
+    $row.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $t = New-IanitorLabel -Text $Title -Heading; $t.Name = 'title'; $t.BackColor = $IanitorTheme.SlateRise; $t.Location = New-Object System.Drawing.Point(14, 6); $row.Controls.Add($t)
+    $res = New-IanitorLabel -Text 'Waiting' -Dim; $res.Name = 'res'; $res.BackColor = $IanitorTheme.SlateRise; $res.Location = New-Object System.Drawing.Point(14, 28); $row.Controls.Add($res)
+    $bar = New-IbBar
+    $bar.Location = New-Object System.Drawing.Point(14, 52); $bar.Size = New-Object System.Drawing.Size(($w - 30), 8)
+    $bar.Visible = $false; $row.Controls.Add($bar)
+    Set-IbRowWidth $row
+    return $row
+}
+
+function Set-IbRowWidth($Row) {
+    $w = Get-IbWidth; $Row.Width = $w
+    $res = $Row.Controls['res']; $bar = $Row.Controls['bar']
+    $res.MaximumSize = New-Object System.Drawing.Size(($w - 30), 0)
+    $y = $res.Top + $res.GetPreferredSize((New-Object System.Drawing.Size(($w - 30), 0))).Height + 4
+    $bar.Width = $w - 30; $bar.Top = $y
+    if ($bar.Visible) { $y = $bar.Bottom + 4 }
+    $Row.Height = [Math]::Max(56, $y + 4)
+}
+
+function Set-IbRow($Row, [string]$Text, [string]$Kind, [switch]$Bar) {
+    $res = $Row.Controls['res']; $res.Text = $Text; $res.ForeColor = Get-IbKindColor $Kind
+    $Row.Controls['bar'].Visible = [bool]$Bar
+    Set-IbRowWidth $Row
+}
+
+function Set-IbVerdict([string]$Text, [string]$Kind) {
+    $lnVerdict.Visible = $true; $lnRunBtns.Visible = $true
+    $icon = switch ($Kind) { 'good' { 'ok' } 'bad' { 'bad' } 'warn' { 'warn' } default { 'clock' } }
+    Set-IbLine $lnVerdict $icon $Text $Kind
+    Update-IbLayout
+}
+
+function Write-IbLog([string]$Text) {
+    if (-not $script:RunLog) { return }
+    try { [IO.File]::AppendAllText($script:RunLog, $Text + "`r`n") } catch { }
+}
+
+function New-IbJob([string]$Name, [string]$Title, [string]$Exe, [string[]]$Arguments, [bool]$Safe, [bool]$Protocol) {
+    return @{ Name = $Name; Title = $Title; Exe = $Exe; Args = $Arguments; Safe = $Safe; Protocol = $Protocol; Row = $null }
+}
+
+function Get-IbPsJob([string]$Name, [string]$Title, [string]$Script, [string[]]$More, [bool]$Safe) {
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + $More
+    return (New-IbJob $Name $Title 'powershell.exe' $a $Safe $true)
+}
+
+function Start-IbJobs([object[]]$Jobs, [string]$What) {
+    if ($script:Running) { return }
+    $dir = Join-Path $script:S.WorkDir 'logs'
+    try { New-Item -ItemType Directory -Force -Path $dir | Out-Null } catch { }
+    $script:RunLog = Join-Path $dir ('ianitor-builder-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    Write-IbLog ('Ianitor builder, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ', run: ' + $What)
+    $script:RunCol.Controls.Clear(); $script:Raw.Clear(); [void]$script:RawBuf.Clear()
+    foreach ($j in $Jobs) { $j.Row = New-IbRow $j.Title; $script:RunCol.Controls.Add($j.Row) }
+    $script:Jobs = $Jobs; $script:JobIdx = -1; $script:Running = $true; $script:Stopped = $false
+    $script:RunStart = Get-Date; $script:RunWhat = $What; $script:Outputs = @(); $script:Warned = $false
+    Set-IbVerdict ($What + ' is running. You can scroll and read; Stop is offered where stopping is safe.') ''
+    Update-IbState
+    Start-IbNext
+}
+
+function Start-IbNext {
+    $script:JobIdx++
+    if ($script:JobIdx -ge $script:Jobs.Count) { Stop-IbRun ''; return }
+    $j = $script:Jobs[$script:JobIdx]
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    if ($TestTool) {
+        $psi.FileName = 'powershell.exe'
+        $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $TestTool + '" ' + $j.Name
+    } else { $psi.FileName = $j.Exe; $psi.Arguments = ($j.Args -join ' ') }
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    Write-IbLog ''; Write-IbLog ('== ' + $j.Title); Write-IbLog ('> ' + $psi.FileName + ' ' + $psi.Arguments)
+    $script:Raw.AppendText('> ' + $psi.FileName + ' ' + $psi.Arguments + "`r`n")
+    try { $script:Proc = [System.Diagnostics.Process]::Start($psi) }
+    catch {
+        $msg = 'Could not start: ' + $_.Exception.Message; Write-IbLog $msg
+        Set-IbRow $j.Row $msg 'bad'; Stop-IbRun $msg; return
+    }
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    $script:Readers = @(
+        @{ S = $script:Proc.StandardOutput.BaseStream; Buf = (New-Object byte[] 8192); Task = $null; Done = $false; Dec = $enc.GetDecoder() },
+        @{ S = $script:Proc.StandardError.BaseStream; Buf = (New-Object byte[] 8192); Task = $null; Done = $false; Dec = $enc.GetDecoder() })
+    $script:Line = ''; $script:JobStart = Get-Date
+    $script:Stage = $null; $script:Pct = $null; $script:Result = $null; $script:SafeNow = $j.Safe; $script:Tail = New-Object System.Collections.ArrayList
+    Set-IbRow $j.Row 'Starting...' 'run' -Bar
+    $btnStop.Enabled = $script:SafeNow
+    $script:Timer.Start()
+}
+
+function Add-IbText([string]$Text) {
+    # whole chunks split at line ends (it went one character at a time, which made the window slow during DISM).
+    # The parameter is NOT $s: names ignore case, and $s would hide the settings $S from every function it calls.
+    $buf = $script:Line + $Text.Replace([string][char]0, '')
+    $parts = [regex]::Split($buf, "`r`n|`r|`n")
+    for ($i = 0; $i -lt $parts.Count - 1; $i++) { if ($parts[$i]) { Add-IbOutLine $parts[$i].TrimEnd() } }
+    $script:Line = $parts[$parts.Count - 1]
+}
+
+function Send-IbRaw {
+    # the build's own output goes into its box once per tick, not once per line (each AppendText repaints the box)
+    if ($script:RawBuf.Length) { $script:Raw.AppendText($script:RawBuf.ToString()); [void]$script:RawBuf.Clear() }
+}
+
+function Add-IbOutLine([string]$L) {
+    Write-IbLog $L
+    $j = $script:Jobs[$script:JobIdx]
+    $p = $(if ($j.Protocol) { ConvertFrom-IbLine $L } else { @{ Kind = 'raw'; Text = $L } })
+    switch ($p.Kind) {
+        'stage'  { $script:Stage = $p; $script:Pct = $null; $script:SafeNow = $p.Safe; $btnStop.Enabled = $p.Safe }
+        'pct'    { $script:Pct = $p.Pct }
+        'output' { $script:Outputs += $p.Path }
+        'result' { $script:Result = $p }
+        default  {
+            [void]$script:RawBuf.Append($L + "`r`n")
+            [void]$script:Tail.Add($L); if ($script:Tail.Count -gt 6) { $script:Tail.RemoveAt(0) }
+            if (-not $j.Protocol) { $m = [regex]::Matches($L, '(\d{1,3}(?:[.,]\d+)?)\s*%'); if ($m.Count) { $script:Pct = [double]($m[$m.Count - 1].Groups[1].Value -replace ',', '.') } }
+        }
+    }
+}
+
+function Format-IbSince($Start) {
+    $t = (Get-Date) - $Start
+    if ($t.TotalMinutes -lt 1) { return ([int]$t.TotalSeconds).ToString() + ' s' }
+    return ([int][Math]::Floor($t.TotalMinutes)).ToString() + ' min ' + $t.Seconds + ' s'
+}
+
+function Update-IbProgress {
+    $j = $script:Jobs[$script:JobIdx]; $bar = $j.Row.Controls['bar']
+    $words = $(if ($script:Stage) { 'Step ' + $script:Stage.N + ' of ' + $script:Stage.Of + ': ' + $script:Stage.Text } else { 'Running' })
+    $pct = ''
+    if ($null -ne $script:Pct -and $script:Pct -le 100) { Set-IbBar $bar $script:Pct; $pct = '  -  ' + [int]$script:Pct + '%' }
+    else { Set-IbBar $bar $null }
+    $safe = $(if ($script:SafeNow) { '' } else { '  -  this step changes the image: let it finish' })
+    $text = $words + $pct + '  -  ' + (Format-IbSince $script:JobStart) + $safe
+    # only when the words changed (about once a second): re-measuring the row every tick re-laid the whole page
+    $res = $j.Row.Controls['res']
+    if ($res.Text -ne $text) { $res.Text = $text; Set-IbRowWidth $j.Row }
+}
+
+function Invoke-IbTick {
+    if (-not $script:Proc) { $script:Timer.Stop(); return }
+    foreach ($r in $script:Readers) {
+        if ($r.Done) { continue }
+        try {
+            if ($null -eq $r.Task) { $r.Task = $r.S.ReadAsync($r.Buf, 0, $r.Buf.Length) }
+            while ($r.Task.IsCompleted) {
+                $n = $r.Task.Result
+                if ($n -le 0) { $r.Done = $true; break }
+                $chars = New-Object char[] ($r.Dec.GetCharCount($r.Buf, 0, $n))
+                [void]$r.Dec.GetChars($r.Buf, 0, $n, $chars, 0)
+                Add-IbText (New-Object string (, $chars))
+                $r.Task = $r.S.ReadAsync($r.Buf, 0, $r.Buf.Length)
+            }
+        } catch { $r.Done = $true }
+    }
+    Send-IbRaw
+    Update-IbProgress
+    $done = @($script:Readers | Where-Object { -not $_.Done }).Count -eq 0
+    if ($done -and $script:Proc.HasExited) { $script:Timer.Stop(); Complete-IbJob }
+}
+
+function Complete-IbJob {
+    $j = $script:Jobs[$script:JobIdx]
+    if ($script:Line) { Add-IbOutLine $script:Line; $script:Line = '' }
+    Send-IbRaw
+    $code = 0; try { $code = $script:Proc.ExitCode } catch { }
+    $script:Proc.Dispose(); $script:Proc = $null; $btnStop.Enabled = $false
+    Write-IbLog ('exit ' + $code + ' after ' + (Format-IbSince $script:JobStart))
+    if ($script:Stopped) {
+        Set-IbRow $j.Row 'Stopped by you. Downloads already finished stay in the work folder.' 'dim'
+        for ($i = $script:JobIdx + 1; $i -lt $script:Jobs.Count; $i++) { Set-IbRow $script:Jobs[$i].Row 'Not run.' 'dim' }
+        Stop-IbRun 'Stopped.'; return
+    }
+    $r = $script:Result
+    if ($code -eq 0 -and (-not $r -or $r.Result -ne 'fail')) {
+        $kind = $(if ($r -and $r.Result -eq 'warn') { 'warn' } else { 'good' })
+        if ($kind -eq 'warn') { $script:Warned = $true }
+        $text = $(if ($r -and $r.Text) { $r.Text } else { 'Done.' })
+        Set-IbRow $j.Row ($text + '  (' + (Format-IbSince $script:JobStart) + ')') $kind
+        Start-IbNext; return
+    }
+    $why = $(if ($r -and $r.Text) { $r.Text } elseif ($script:Tail.Count) { 'Failed (exit ' + $code + '): ' + $script:Tail[$script:Tail.Count - 1] } else { 'Failed (exit ' + $code + ').' })
+    Set-IbRow $j.Row $why 'bad'
+    for ($i = $script:JobIdx + 1; $i -lt $script:Jobs.Count; $i++) { Set-IbRow $script:Jobs[$i].Row 'Not run: an earlier step failed.' 'dim' }
+    Stop-IbRun $why
+}
+
+function Stop-IbJob {
+    if (-not $script:Proc -or -not $script:SafeNow) { return }
+    $script:Stopped = $true
+    try { $script:Proc.Kill() } catch { }
+}
+
+function Stop-IbRun([string]$Why) {
+    $script:Running = $false; $btnStop.Enabled = $false
+    $took = Format-IbSince $script:RunStart
+    if ($Why -eq 'Stopped.') { Set-IbVerdict ($script:RunWhat + ': stopped after ' + $took + '. Nothing half-done was kept.') 'warn' }
+    elseif ($Why) { Set-IbVerdict ($script:RunWhat + ' failed after ' + $took + ': ' + $Why + '  Open the log for the details.') 'bad' }
+    else {
+        $out = $(if ($script:Outputs.Count) { '  Made: ' + ($script:Outputs -join ', ') } else { '' })
+        Set-IbVerdict ($script:RunWhat + ': finished in ' + $took + $(if ($script:Warned) { ', with a note (amber line).' } else { '.' }) + $out) $(if ($script:Warned) { 'warn' } else { 'good' })
+    }
+    Write-IbLog ''; Write-IbLog ('End: ' + $lnVerdict.Controls['text'].Text)
+    if ($script:AfterRun) { $a = $script:AfterRun; $script:AfterRun = $null; & $a }
+    Update-IbState
+}
+
+function Switch-IbRaw {
+    $script:Raw.Visible = -not $script:Raw.Visible
+    $btnRaw.Text = $(if ($script:Raw.Visible) { "Hide the build's own output" } else { "Show the build's own output" })
+    Update-IbLayout
+}
+
+function Open-IbLog {
+    if ($script:RunLog -and (Test-Path -LiteralPath $script:RunLog)) { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $script:RunLog + '"')) | Out-Null }
+}
+
+# ---------------------------------------------------------------- the runs -------------------------------------------
+
+function Save-IbRunSettings {
+    $p = Join-Path $script:S.WorkDir 'ianitor-build-settings.json'
+    Save-IbSettings $script:S $p
+    $script:RunSettings = $p
+    return $p
+}
+
+function Start-IbCatalog {
+    $p = Save-IbRunSettings
+    $script:AfterRun = { Update-IbFacts }
+    Start-IbJobs @((Get-IbPsJob 'catalog' ("Microsoft's list of Windows downloads") $script:IbLib @('-Do', 'Catalog', '-Settings', ('"' + $p + '"')) $true)) ("Getting Microsoft's list")
+}
+
+function Start-IbInstallAdk {
+    $p = Save-IbRunSettings
+    $jobs = @()
+    $kind = $script:F.Pkg.Kind; $exe = $script:F.Pkg.Exe
+    if ($kind -eq 'none') {
+        $jobs += Get-IbPsJob 'pinget' ('Fetch pinget ' + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
+        $kind = 'pinget'; $exe = Join-Path $script:S.WorkDir 'cache\pinget\pinget.exe'
+    }
+    $names = @{ 'Microsoft.WindowsADK' = 'Install the Windows ADK'; 'Microsoft.WindowsADK.WinPEAddon' = 'Install the Windows PE add-on' }
+    foreach ($id in $IbAdkIds) { $jobs += New-IbJob ('install-' + $id) ($names[$id] + ' ' + $IbAdkTested + ' (' + $kind + ')') $exe (Get-IbAdkInstallArgs $kind $id) $false $false }
+    $script:AfterRun = { Update-IbFacts }
+    Start-IbJobs $jobs 'Installing the ADK'
+}
+
+function Start-IbBuild {
+    if (@(Get-IbMissing).Count) { Update-IbState; return }
+    $s = $script:S
+    $s.Output.Stick = $null
+    if ($cbStick.Checked) {
+        $u = $script:UsbDisks[$cbUsb.SelectedIndex]
+        if (-not (Confirm-IbStick $u)) { Set-IbVerdict 'Not started: the stick was not confirmed. Nothing was changed.' 'warn'; return }
+        $s.Output.Stick = [ordered]@{ Number = $u.Number; Serial = $u.Serial; Name = $u.Name; Size = $u.Size; Letter = $u.Letter; Confirmed = (Get-Date -Format 's') }
+    }
+    if ($s.Source.Kind -eq 'download') {
+        $e = $null; if ($script:Catalog) { $e = Select-IbEsd $script:Catalog $s.Source.Language }
+        $s.Source.Esd = $e
+    }
+    $p = Save-IbRunSettings
+    $jobs = @()
+    if ($s.Source.Kind -eq 'download') { $jobs += Get-IbPsJob 'esd' 'Windows from Microsoft' $script:IbLib @('-Do', 'FetchEsd', '-Settings', ('"' + $p + '"')) $true }
+    $jobs += Get-IbPsJob 'tools' 'Tools from their makers' $script:IbLib @('-Do', 'FetchTools', '-Settings', ('"' + $p + '"')) $true
+    if (-not $TestTool -and -not (Test-Path -LiteralPath $Engine)) {
+        $jobs += New-IbJob 'engine' 'Build Ianitor' 'cmd.exe' @('/c', 'echo', ('The build engine is not here: ' + $Engine), '&', 'exit', '1') $true $false
+    } else {
+        $jobs += Get-IbPsJob 'engine' 'Build Ianitor' $Engine @('-Settings', ('"' + $p + '"')) $false
+    }
+    Start-IbJobs $jobs 'The build'
+}
+
+# ---------------------------------------------------------------- window events --------------------------------------
+
+$script:Timer = New-Object System.Windows.Forms.Timer
+$script:Timer.Interval = 250
+$script:Timer.Add_Tick({ Invoke-IbTick })
+
+$form.Add_FormClosing({
+    param($s, $e)
+    if ($script:Running -and $script:Proc) {
+        if (-not $script:SafeNow) {
+            $e.Cancel = $true
+            Set-IbVerdict 'A step that changes the image or the stick is running. Let it finish before closing.' 'bad'
+            return
+        }
+        try { $script:Proc.Kill() } catch { }
+    }
+})
+$form.Add_Resize({ Update-IbLayout })
+
+$form.Add_Shown({
+    Update-IbFacts
+    $form.ActiveControl = $btnLook   # not the language list (a focused list paints white)
+    [System.Windows.Forms.Application]::DoEvents()
+    if ($AutoBuild) {
+        if ($TestConfirm -and $cbUsb.Items.Count) { $cbStick.Checked = $true }   # the test also takes the stick path
+        Start-IbBuild
+        while ($script:Running) {
+            [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 50
+            # test: -RenderMid draws the window halfway through the engine's third stage, then lets the run finish
+            if ($RenderMid -and -not $script:MidDone -and $script:JobIdx -eq ($script:Jobs.Count - 1) -and $script:Stage -and $script:Stage.N -ge 3 -and $script:Pct -ge 40) {
+                $script:MidDone = $true; $root.AutoScrollPosition = New-Object System.Drawing.Point(0, 3000); [System.Windows.Forms.Application]::DoEvents()
+                $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+                $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+                $bmp.Save($RenderMid, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+            }
+        }
+    }
+    if ($RenderPng) {
+        if ($ScrollTo -gt 0) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, $ScrollTo); [System.Windows.Forms.Application]::DoEvents() }
+        $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+        $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $form.Close()
+    }
+})
+
+if ($RenderPng) { $form.ShowInTaskbar = $false }
+[void]$form.ShowDialog()
+if ($RenderPng) { 'wrote ' + $RenderPng }

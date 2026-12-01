@@ -1,0 +1,20 @@
+{
+    "Admin":  false,
+    "Adk":  {
+                "Found":  false,
+                "Root":  "",
+                "Version":  null,
+                "PeFound":  false,
+                "PeVersion":  null,
+                "Tested":  false
+            },
+    "Pkg":  {
+                "Kind":  "none",
+                "Exe":  null
+            },
+    "Free":  12884901888,
+    "Usb":  [
+
+            ],
+    "CatalogXml":  null
+}

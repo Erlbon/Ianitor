@@ -1,0 +1,1 @@
+IANITOR-CLAMAV-TEST-MARKER-INFECTOR: harmless; our own test signature plays a file infector.

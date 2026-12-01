@@ -1,0 +1,22 @@
+# Run-UiTest.ps1 - host test of ianitor-virusscan.ps1 against the fake target (test tool; ASCII only).
+# Copies the tool + theme from the repo's owntools into tests\clamav\tool, runs one auto-scan with a render, kills it
+# after -TimeoutSec. -Engine = a ClamAV engine folder (clamscan.exe); -Db = a signature folder (default tests\clamav\db).
+param([Parameter(Mandatory)][string]$Engine, [string]$Kind = 'quick', [string]$Png = 'quick.png', [int]$TimeoutSec = 180,
+      [string]$Db = '', [int]$Height = 0, [switch]$Quarantine)
+$t = $PSScriptRoot
+$src = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools'
+New-Item -ItemType Directory -Force (Join-Path $t 'tool'), (Join-Path $t 'logs'), (Join-Path $t 'render') | Out-Null
+foreach ($f in 'ianitor-virusscan.ps1', 'IanitorQuarantine.ps1', 'IanitorTheme.ps1', 'IanitorCommon.ps1') { Copy-Item (Join-Path $src $f) (Join-Path $t 'tool') -Force }
+if (-not $Db) { $Db = Join-Path $t 'db' }
+$out = Join-Path $t ('logs\ui-' + $Kind + '.out')
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $t 'tool\ianitor-virusscan.ps1') + '"'),
+       '-Engine', ('"' + $Engine + '"'), '-Database', ('"' + $Db + '"'),
+       '-Target', ('"' + (Join-Path $t 'fake-target') + '"'), '-LogDir', ('"' + (Join-Path $t 'logs') + '"'),
+       '-RenderPng', ('"' + (Join-Path $t ('render\' + $Png)) + '"'))
+if ($Kind -ne 'none') { $a += @('-AutoScan', $Kind) }
+if ($Height) { $a += @('-TestHeight', $Height) }
+if ($Quarantine) { $a += '-TestQuarantine' }
+$p = Start-Process -FilePath 'powershell.exe' -ArgumentList $a -PassThru -RedirectStandardOutput $out -RedirectStandardError ($out + '.err')
+if (-not $p.WaitForExit($TimeoutSec * 1000)) { Stop-Process -Id $p.Id -Force; 'TIMEOUT' }
+'exit ' + $p.ExitCode
+Get-Content $out, ($out + '.err') -ErrorAction SilentlyContinue

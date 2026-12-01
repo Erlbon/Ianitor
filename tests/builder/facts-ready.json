@@ -1,0 +1,26 @@
+{
+    "Admin":  true,
+    "Adk":  {
+                "Found":  true,
+                "Root":  "C:\\Program Files (x86)\\Windows Kits\\10\\Assessment and Deployment Kit",
+                "Version":  "10.1.26100.9457",
+                "PeFound":  true,
+                "PeVersion":  "10.1.26100.9457",
+                "Tested":  true
+            },
+    "Pkg":  {
+                "Kind":  "winget",
+                "Exe":  "winget.exe"
+            },
+    "Free":  128849018880,
+    "Usb":  [
+                {
+                    "Number":  2,
+                    "Name":  "SanDisk Ultra",
+                    "Size":  30752636928,
+                    "Serial":  "TEST0001",
+                    "Letter":  "E"
+                }
+            ],
+    "CatalogXml":  "C:\\Temp\\Claude\\ianitor-dism\\dl\\esdcat-x\\products.xml"
+}
