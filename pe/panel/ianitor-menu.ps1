@@ -937,11 +937,16 @@ function Update-LayoutTools([double]$s, [double]$tx) {
 function Get-ToolIcon($t) {
     # the program's own icon (the first icon in the exe), or the Ianitor doorway for our own tools; cached. $null = draw
     # the name's first letter instead (a tool whose icon cannot be read, or a render on a PC without the PE's files).
-    $key = if ($t.Own) { '*own' } else { [string]$t.Path }
+    # an own tool with an icon of its own (1 Dec 2026, Footgun): <script name>.ico beside its script
+    $ownIco = $null
+    # (looked up in $Dir, where ianitor.ico is too: X:\Windows\Web\Ianitor in the PE, a test folder in a render)
+    if ($t.Own -and $t.Check) { try { $c = Join-Path $Dir ([IO.Path]::GetFileNameWithoutExtension([string]$t.Check) + '.ico'); if (Test-Path -LiteralPath $c) { $ownIco = $c } } catch { } }
+    $key = if ($ownIco) { $ownIco } elseif ($t.Own) { '*own' } else { [string]$t.Path }
     if ($Ui.Icons.ContainsKey($key)) { return $Ui.Icons[$key] }
     $bmp = $null
     try {
-        if ($t.Own) {
+        if ($ownIco) { $i = New-Object System.Drawing.Icon $ownIco, 48, 48; $bmp = $i.ToBitmap(); $i.Dispose() }
+        elseif ($t.Own) {
             $ico = Join-Path $Dir 'ianitor.ico'
             if (Test-Path $ico) { $i = New-Object System.Drawing.Icon $ico, 48, 48; $bmp = $i.ToBitmap(); $i.Dispose() }
         } elseif ($t.Path -and (Test-Path -LiteralPath $t.Path)) {
