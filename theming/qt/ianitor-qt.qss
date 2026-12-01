@@ -1,0 +1,207 @@
+/* ianitor-qt.qss - Qt Widgets stylesheet in the Ianitor palette (dark slate #171C27 + amber #E8A33D).
+ * Part of the Ianitor rescue-PE common graphical theme.
+ * TARGET: qphotorec_win.exe (TestDisk/PhotoRec 7.2, the Qt GUI). TestDisk's own
+ *         testdisk_win.exe is a CONSOLE TUI (ncurses-style) - NOT Qt, no qss; its
+ *         colours come from the console palette, left as-is.
+ * HOW IT IS APPLIED - DECIDED Q41A (Erlend, 29 Nov): launch with the argument
+ *         qphotorec_win.exe -stylesheet X:\Program Files\testdisk\ianitor-qt.qss
+ *         A Cairo menu entry / shortcut passes that argument. ONE VM check: if the exe
+ *         ignores the arg, fall back to QT_STYLE_OVERRIDE=Fusion + this file via a tiny
+ *         launcher (see ../README.md). Try the one-liner first.
+ * Palette: slate 171C27 | slate-dark 121722 | slate-rise 1E2535 | slate-sel 2A3344
+ *          line 313B4F | amber E8A33D | amber-dim B8812F | gold F6C76A
+ *          text E6E9EF | text-warm FFF6E2 | text-dim 8A93A3 | good 7FB98A | bad D9776B
+ */
+
+* {
+    color: #E6E9EF;
+    background-color: #171C27;
+    selection-background-color: #2A3344;
+    selection-color: #FFF6E2;
+}
+
+QWidget {
+    background-color: #171C27;
+    color: #E6E9EF;
+}
+
+QToolTip {
+    color: #FFF6E2;
+    background-color: #121722;
+    border: 1px solid #E8A33D;
+    padding: 3px;
+}
+
+/* --- Group boxes / frames --- */
+QGroupBox {
+    border: 1px solid #313B4F;
+    border-radius: 4px;
+    margin-top: 10px;
+    padding-top: 6px;
+}
+QGroupBox::title {
+    subcontrol-origin: margin;
+    left: 8px;
+    padding: 0 4px;
+    color: #E8A33D;
+}
+
+/* --- Buttons --- */
+QPushButton {
+    background-color: #1E2535;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+    border-radius: 4px;
+    padding: 4px 14px;
+    min-height: 18px;
+}
+QPushButton:hover {
+    background-color: #2A3344;
+    border: 1px solid #E8A33D;
+}
+QPushButton:pressed {
+    background-color: #121722;
+}
+QPushButton:default {
+    border: 1px solid #E8A33D;
+}
+QPushButton:focus {
+    border: 1px solid #E8A33D;
+}
+QPushButton:disabled {
+    color: #5A6678;
+    background-color: #161B25;
+    border: 1px solid #222A38;
+}
+
+/* --- Text inputs --- */
+QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox {
+    background-color: #121722;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+    border-radius: 3px;
+    padding: 2px 4px;
+    selection-background-color: #E8A33D;
+    selection-color: #171C27;
+}
+QLineEdit:focus, QPlainTextEdit:focus, QTextEdit:focus {
+    border: 1px solid #E8A33D;
+}
+
+/* --- Combo box --- */
+QComboBox {
+    background-color: #1E2535;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+    border-radius: 3px;
+    padding: 2px 6px;
+}
+QComboBox:hover { border: 1px solid #E8A33D; }
+QComboBox QAbstractItemView {
+    background-color: #121722;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+    selection-background-color: #2A3344;
+    selection-color: #FFF6E2;
+}
+QComboBox::drop-down { border: 0; width: 18px; }
+QComboBox::down-arrow { width: 8px; height: 8px; }
+
+/* --- Lists, trees, tables (the disk/partition list) --- */
+QTreeView, QListView, QTableView, QTableWidget, QTreeWidget, QListWidget {
+    background-color: #121722;
+    alternate-background-color: #171C27;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+    gridline-color: #2A3344;
+    outline: 0;
+}
+QTreeView::item:selected, QListView::item:selected, QTableView::item:selected,
+QTreeWidget::item:selected, QListWidget::item:selected {
+    background-color: #2A3344;
+    color: #FFF6E2;
+}
+QTreeView::item:hover, QListView::item:hover, QTableView::item:hover {
+    background-color: #1E2535;
+}
+QHeaderView::section {
+    background-color: #1E2535;
+    color: #E8A33D;
+    border: 0;
+    border-right: 1px solid #313B4F;
+    border-bottom: 1px solid #313B4F;
+    padding: 4px 6px;
+}
+QTableCornerButton::section { background-color: #1E2535; border: 0; }
+
+/* --- Progress bar (carving progress) --- */
+QProgressBar {
+    background-color: #121722;
+    color: #FFF6E2;
+    border: 1px solid #313B4F;
+    border-radius: 3px;
+    text-align: center;
+}
+QProgressBar::chunk {
+    background-color: #E8A33D;
+    border-radius: 2px;
+}
+
+/* --- Menus --- */
+QMenuBar { background-color: #121722; color: #E6E9EF; }
+QMenuBar::item:selected { background-color: #2A3344; color: #FFF6E2; }
+QMenu {
+    background-color: #121722;
+    color: #E6E9EF;
+    border: 1px solid #313B4F;
+}
+QMenu::item:selected { background-color: #2A3344; color: #FFF6E2; }
+QMenu::separator { height: 1px; background: #313B4F; margin: 4px 8px; }
+
+/* --- Check boxes / radio buttons --- */
+QCheckBox, QRadioButton { color: #E6E9EF; spacing: 6px; }
+QCheckBox::indicator, QRadioButton::indicator {
+    width: 14px; height: 14px;
+    border: 1px solid #313B4F;
+    background-color: #121722;
+}
+QCheckBox::indicator:checked, QRadioButton::indicator:checked {
+    background-color: #E8A33D;
+    border: 1px solid #E8A33D;
+}
+QRadioButton::indicator { border-radius: 7px; }
+
+/* --- Tabs --- */
+QTabWidget::pane { border: 1px solid #313B4F; top: -1px; }
+QTabBar::tab {
+    background-color: #121722;
+    color: #8A93A3;
+    border: 1px solid #313B4F;
+    padding: 5px 12px;
+}
+QTabBar::tab:selected {
+    background-color: #1E2535;
+    color: #FFF6E2;
+    border-bottom: 2px solid #E8A33D;
+}
+QTabBar::tab:hover { color: #E6E9EF; }
+
+/* --- Scrollbars --- */
+QScrollBar:vertical { background: #121722; width: 12px; margin: 0; }
+QScrollBar:horizontal { background: #121722; height: 12px; margin: 0; }
+QScrollBar::handle {
+    background: #313B4F;
+    border-radius: 5px;
+    min-height: 24px; min-width: 24px;
+}
+QScrollBar::handle:hover { background: #4A566E; }
+QScrollBar::add-line, QScrollBar::sub-line { height: 0; width: 0; background: none; }
+QScrollBar::add-page, QScrollBar::sub-page { background: none; }
+
+/* --- Labels, status bar --- */
+QLabel { background: transparent; color: #E6E9EF; }
+QStatusBar { background-color: #121722; color: #8A93A3; }
+QStatusBar QLabel { color: #8A93A3; }
+
+/* --- Links (PhotoRec "About" etc.) --- */
+QLabel[openExternalLinks="true"] { color: #F6C76A; }

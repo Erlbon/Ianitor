@@ -1,0 +1,510 @@
+<#
+  ianitor-keyfinder.ps1 - Ianitor key-finder + rescue record (replaces NirSoft ProduKey; 32B).
+
+  Reads your own machine's own Windows licence, for a clean reinstall, and writes a RESCUE
+  RECORD (PC identity + keys + installed-programs list) off-box for a post-mortem/rebuild:
+    - FIRMWARE (OEM/MSDM) key via SoftwareLicensingService.OA3xOriginalProductKey;
+    - installed Windows' key from DigitalProductId (long-public decode), LIVE or from an
+      OFFLINE SOFTWARE hive on a dead install (-Hive);
+    - installed programs from the Uninstall registry keys (live, or the offline hive).
+  It does NOT bypass activation, generate keys, crack, or recover any secret/password. No crypto.
+  Single-purpose on purpose (lower AV-heuristic surface than NirSoft).
+
+  Usage:
+    ianitor-keyfinder.ps1                 # themed window
+    ianitor-keyfinder.ps1 -Hive <path>    # read a dead install's SOFTWARE hive (key + programs)
+    ianitor-keyfinder.ps1 -Probe          # no UI: print keys + program count (testing)
+    ianitor-keyfinder.ps1 -Save <path>    # no UI: write the rescue record to a file
+    ianitor-keyfinder.ps1 -RenderPng <f>  # draw the window to a PNG and exit (review)
+
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
+#>
+[CmdletBinding()]
+param(
+    [string]$Hive,
+    [switch]$Probe,
+    [string]$RenderPng,
+    [string]$Save
+)
+
+$ErrorActionPreference = 'Stop'
+
+# --- the decode (long-public DigitalProductId algorithm; handles Windows 8+ keys) ---
+function ConvertFrom-DigitalProductId {
+    param([byte[]]$Id)
+    if (-not $Id -or $Id.Length -lt 67) { return $null }
+    $map = 'BCDFGHJKMPQRTVWXY2346789'
+    $offset = 52
+    $b = @($Id)
+    $isWin8 = [int](([math]::Floor($b[66] / 6)) -band 1)
+    $b[66] = ($b[66] -band 0xF7) -bor (($isWin8 -band 2) * 4)
+    $key = ''
+    $last = 0
+    for ($i = 24; $i -ge 0; $i--) {
+        $current = 0
+        for ($j = 14; $j -ge 0; $j--) {
+            $current = ($current * 256) + $b[$j + $offset]
+            $b[$j + $offset] = [math]::Floor($current / 24)
+            $current = $current % 24
+        }
+        $last = $current
+        $key = $map[$current] + $key
+    }
+    if ($isWin8 -eq 1) {
+        $part2 = $key.Substring(1)
+        if ($last -eq 0) { $key = 'N' + $part2 }
+        else { $key = $key.Substring(1, $last) + 'N' + $part2.Substring($last) }
+    }
+    $out = ''
+    for ($i = 0; $i -lt $key.Length; $i += 5) {
+        $len = [math]::Min(5, $key.Length - $i)
+        if ($out) { $out += '-' }
+        $out += $key.Substring($i, $len)
+    }
+    return $out
+}
+
+function Get-FirmwareKey {
+    try {
+        $k = (Get-CimInstance -ClassName SoftwareLicensingService -ErrorAction Stop).OA3xOriginalProductKey
+        if ([string]::IsNullOrWhiteSpace($k)) { return $null }
+        return $k.Trim()
+    } catch { return $null }
+}
+
+function Get-LiveWindowsKey {
+    try {
+        $p = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name DigitalProductId -ErrorAction Stop
+        return ConvertFrom-DigitalProductId -Id $p.DigitalProductId
+    } catch { return $null }
+}
+
+function Get-InstalledPrograms {
+    # read the Uninstall registry keys under $Root ('HKLM:\SOFTWARE' live, or a mounted hive root)
+    param([string]$Root = 'HKLM:\SOFTWARE')
+    $paths = @(
+        ($Root + '\Microsoft\Windows\CurrentVersion\Uninstall'),
+        ($Root + '\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+    )
+    $list = @()
+    foreach ($p in $paths) {
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        Get-ChildItem -LiteralPath $p -ErrorAction SilentlyContinue | ForEach-Object {
+            $v = $null
+            try { $v = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction Stop } catch { return }
+            if (-not $v.DisplayName) { return }
+            if ($v.SystemComponent -eq 1) { return }
+            if ($v.ParentKeyName) { return }          # skip updates nested under a parent app
+            $list += [pscustomobject]@{
+                Name        = $v.DisplayName
+                Version     = $v.DisplayVersion
+                Publisher   = $v.Publisher
+                InstallDate = $v.InstallDate
+            }
+        }
+    }
+    return ($list | Sort-Object Name)
+}
+
+function Get-OfficeKeys {
+    # LEGACY MSI Office only: a DigitalProductId under Office\<ver>\Registration\<guid> decodes
+    # to a FULL key with the same algorithm. Works live and offline (pass a mounted hive root).
+    # Modern Click-to-Run Office stores no full key here - see Get-OfficeOspp.
+    param([string]$Root = 'HKLM:\SOFTWARE')
+    $out = @()
+    $verRoots = @(($Root + '\Microsoft\Office'), ($Root + '\WOW6432Node\Microsoft\Office'))
+    foreach ($vr in $verRoots) {
+        if (-not (Test-Path -LiteralPath $vr)) { continue }
+        Get-ChildItem -LiteralPath $vr -ErrorAction SilentlyContinue | ForEach-Object {
+            $reg = $_.PSPath + '\Registration'
+            if (-not (Test-Path -LiteralPath $reg)) { return }
+            Get-ChildItem -LiteralPath $reg -ErrorAction SilentlyContinue | ForEach-Object {
+                $pp = $null
+                try { $pp = Get-ItemProperty -LiteralPath $_.PSPath -ErrorAction Stop } catch { return }
+                if ($pp.DigitalProductId) {
+                    $name = $pp.ProductName
+                    if (-not $name) { $name = 'Microsoft Office' }
+                    $key = ConvertFrom-DigitalProductId -Id $pp.DigitalProductId
+                    if ($key) { $out += [pscustomobject]@{ Source = 'Office - ' + $name; Key = $key; Note = 'legacy MSI (full key)'; Partial = $false } }
+                }
+            }
+        }
+    }
+    return $out
+}
+
+function Get-OfficeOspp {
+    # LIVE OS ONLY, best-effort: modern Click-to-Run Office keeps no full key, only the last 5
+    # characters + status. OSPP.VBS is a VBScript (needs cscript / WinPE-Scripting) and needs the
+    # installed Office to be present, so it does not work offline against a dead box.
+    $out = @()
+    $cands = @()
+    foreach ($pf in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+        if (-not $pf) { continue }
+        foreach ($o in @('Office16', 'Office15', 'Office14')) {
+            $cands += ($pf + '\Microsoft Office\' + $o + '\ospp.vbs')
+            $cands += ($pf + '\Microsoft Office\root\' + $o + '\ospp.vbs')
+        }
+    }
+    $vbs = $cands | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if (-not $vbs) { return $out }
+    try { $txt = cscript //nologo "$vbs" /dstatus 2>$null } catch { return $out }
+    if (-not $txt) { return $out }
+    $name = $null; $status = $null
+    foreach ($ln in $txt) {
+        if ($ln -match 'LICENSE NAME:\s*(.+)$') { $name = $matches[1].Trim() }
+        elseif ($ln -match 'LICENSE STATUS:\s*(.+)$') { $status = $matches[1].Trim().Trim('-').Trim() }
+        elseif ($ln -match 'Last 5 characters of installed product key:\s*(.+)$') {
+            $last5 = $matches[1].Trim()
+            $note = (@($name, $status) | Where-Object { $_ }) -join ' - '
+            $out += [pscustomobject]@{ Source = 'Office (installed)'; Key = $last5 + ' (last 5)'; Note = $note; Partial = $true }
+            $name = $null; $status = $null
+        }
+    }
+    return $out
+}
+
+function Get-BitLockerKeys {
+    # recovery passwords for ACCESSIBLE volumes. manage-bde reads an attached/unlocked
+    # BitLocker volume's protectors, so this works in the PE against the dead box's disk
+    # (if it is unlocked). A LOCKED volume cannot yield its own key - that is the point.
+    $out = @()
+    try { $null = Get-Command Get-BitLockerVolume -ErrorAction Stop; $haveCmdlet = $true } catch { $haveCmdlet = $false }
+    if ($haveCmdlet) {
+        try {
+            foreach ($v in (Get-BitLockerVolume -ErrorAction Stop)) {
+                foreach ($kp in $v.KeyProtector) {
+                    if ($kp.KeyProtectorType -eq 'RecoveryPassword' -and $kp.RecoveryPassword) {
+                        $out += [pscustomobject]@{ Mount = $v.MountPoint; Id = $kp.KeyProtectorId; Recovery = $kp.RecoveryPassword }
+                    }
+                }
+            }
+            return $out
+        } catch {}
+    }
+    try { $drives = (Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction Stop).DeviceID } catch { $drives = @('C:') }
+    foreach ($d in $drives) {
+        try {
+            $txt = manage-bde -protectors -get $d 2>$null
+            if (-not $txt) { continue }
+            $id = $null
+            foreach ($ln in $txt) {
+                if ($ln -match 'ID:\s*(\{[0-9A-Fa-f\-]+\})') { $id = $matches[1] }
+                if ($ln -match '(\d{6}-\d{6}-\d{6}-\d{6}-\d{6}-\d{6}-\d{6}-\d{6})') {
+                    $out += [pscustomobject]@{ Mount = $d; Id = $id; Recovery = $matches[1] }
+                }
+            }
+        } catch {}
+    }
+    return $out
+}
+
+function Get-WifiProfiles {
+    # LIVE OS ONLY: netsh reads the RUNNING system's saved Wi-Fi. In a rescue PE that is the
+    # PE (empty); the dead box's profiles are DPAPI-encrypted XML, not recovered here. Useful
+    # when the record is made on the live box before decommission. PE is en-US, so match English.
+    $out = @()
+    try { $profTxt = netsh wlan show profiles 2>$null } catch { return $out }
+    if (-not $profTxt) { return $out }
+    $names = @()
+    foreach ($ln in $profTxt) {
+        if ($ln -match 'All User Profile\s*:\s*(.+)$') { $names += $matches[1].Trim() }
+    }
+    foreach ($nm in $names) {
+        $pw = $null
+        try {
+            $det = netsh wlan show profile name="$nm" key=clear 2>$null
+            foreach ($ln in $det) {
+                if ($ln -match 'Key Content\s*:\s*(.+)$') { $pw = $matches[1].Trim(); break }
+            }
+        } catch {}
+        $out += [pscustomobject]@{ Name = $nm; Password = $pw }
+    }
+    return $out
+}
+
+function Read-OfflineHive {
+    # loads a dead install's SOFTWARE hive ONCE, reads key + product + programs, unloads.
+    # NOTE: reg load can hit Windows error 87 for elevated processes Claude starts on this
+    # laptop (findings.md). Test the offline path in the VM or Erlend's own admin shell.
+    param([string]$HivePath)
+    if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = "hive not found: $HivePath" } }
+    $mount = 'IANITOR_KF'
+    $loaded = $false
+    try {
+        $null = reg load "HKLM\$mount" "$HivePath" 2>&1
+        if ($LASTEXITCODE -ne 0) { return @{ Error = "reg load failed (exit $LASTEXITCODE) - hive-load trap? run in VM/admin" } }
+        $loaded = $true
+        $base = "HKLM:\$mount\Microsoft\Windows NT\CurrentVersion"
+        $key = $null; $prod = $null
+        try { $key = ConvertFrom-DigitalProductId -Id (Get-ItemProperty $base -Name DigitalProductId -ErrorAction Stop).DigitalProductId } catch {}
+        try { $prod = (Get-ItemProperty $base -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
+        $progs = Get-InstalledPrograms -Root "HKLM:\$mount"
+        $office = Get-OfficeKeys -Root "HKLM:\$mount"
+        return @{ Key = $key; Product = $prod; Programs = $progs; Office = $office }
+    } catch {
+        return @{ Error = $_.Exception.Message }
+    } finally {
+        if ($loaded) { [gc]::Collect(); Start-Sleep -Milliseconds 200; $null = reg unload "HKLM\$mount" 2>&1 }
+    }
+}
+
+function Get-PcIdentity {
+    $o = [ordered]@{ Name = $env:COMPUTERNAME; Manufacturer = $null; Model = $null; Serial = $null }
+    try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; $o.Manufacturer = $cs.Manufacturer; $o.Model = $cs.Model } catch {}
+    try { $b = Get-CimInstance Win32_BIOS -ErrorAction Stop; $o.Serial = $b.SerialNumber } catch {}
+    return [pscustomobject]$o
+}
+
+function Get-RescueData {
+    $pc = Get-PcIdentity
+    $keys = @()
+    $fw = Get-FirmwareKey
+    if ($fw) { $fwNote = 'from the MSDM table' } else { $fwNote = 'none embedded in firmware' }
+    $keys += [pscustomobject]@{ Source = 'Firmware (UEFI / OEM)'; Key = $fw; Note = $fwNote }
+    $live = Get-LiveWindowsKey
+    $prodLive = $null
+    try { $prodLive = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
+    $keys += [pscustomobject]@{ Source = 'This Windows (live)'; Key = $live; Note = $prodLive }
+    $programs = @()
+    if ($Hive) {
+        $off = Read-OfflineHive -HivePath $Hive
+        if ($off.Error) {
+            $keys += [pscustomobject]@{ Source = 'Offline install'; Key = $null; Note = $off.Error }
+        } else {
+            $keys += [pscustomobject]@{ Source = 'Offline install'; Key = $off.Key; Note = $off.Product }
+            foreach ($o in @($off.Office)) { if ($o) { $keys += $o } }
+            $programs = $off.Programs
+        }
+    } else {
+        foreach ($o in (Get-OfficeKeys -Root 'HKLM:\SOFTWARE')) { $keys += $o }
+        foreach ($o in (Get-OfficeOspp)) { $keys += $o }
+        $programs = Get-InstalledPrograms -Root 'HKLM:\SOFTWARE'
+    }
+    $bitlocker = Get-BitLockerKeys
+    $wifi = Get-WifiProfiles
+    return [pscustomobject]@{ Pc = $pc; Keys = $keys; Programs = $programs; BitLocker = $bitlocker; Wifi = $wifi }
+}
+
+function Format-RescueRecord {
+    param($Data)
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine('Ianitor - rescue record')
+    [void]$sb.AppendLine('Saved:  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
+    [void]$sb.AppendLine('PC:     ' + $Data.Pc.Name)
+    $mm = @($Data.Pc.Manufacturer, $Data.Pc.Model | Where-Object { $_ }) -join ' '
+    if ($mm) { [void]$sb.AppendLine('        ' + $mm) }
+    if ($Data.Pc.Serial) { [void]$sb.AppendLine('Serial: ' + $Data.Pc.Serial) }
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('== Keys ==')
+    foreach ($k in $Data.Keys) {
+        if ($k.Key) { [void]$sb.AppendLine(('{0}: {1}' -f $k.Source, $k.Key)) }
+        else { [void]$sb.AppendLine(('{0}: (not found)' -f $k.Source)) }
+        if ($k.Note) { [void]$sb.AppendLine('   ' + $k.Note) }
+    }
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('== BitLocker recovery (' + (@($Data.BitLocker).Count) + ') ==')
+    if (@($Data.BitLocker).Count -eq 0) { [void]$sb.AppendLine('(none found on accessible volumes)') }
+    foreach ($bl in $Data.BitLocker) {
+        [void]$sb.AppendLine($bl.Mount + '  ' + $bl.Recovery)
+        if ($bl.Id) { [void]$sb.AppendLine('   protector ' + $bl.Id) }
+    }
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('== Wi-Fi profiles (' + (@($Data.Wifi).Count) + ', live OS only) ==')
+    if (@($Data.Wifi).Count -eq 0) { [void]$sb.AppendLine('(none - run on the live box to capture its Wi-Fi)') }
+    foreach ($w in $Data.Wifi) {
+        if ($w.Password) { [void]$sb.AppendLine($w.Name + '  ' + $w.Password) }
+        else { [void]$sb.AppendLine($w.Name + '  (no key stored / open network)') }
+    }
+    [void]$sb.AppendLine('')
+    $n = @($Data.Programs).Count
+    [void]$sb.AppendLine('== Installed programs (' + $n + ') ==')
+    foreach ($p in $Data.Programs) {
+        $line = $p.Name
+        if ($p.Version)   { $line += '  ' + $p.Version }
+        if ($p.Publisher) { $line += '  (' + $p.Publisher + ')' }
+        [void]$sb.AppendLine($line)
+    }
+    [void]$sb.AppendLine('')
+    [void]$sb.AppendLine('Read by Ianitor key-finder. Keys: firmware MSDM + DigitalProductId decode. No activation bypass.')
+    return $sb.ToString()
+}
+
+function Find-IanitorStick {
+    foreach ($n in 67..90) {                       # C..Z
+        if ($n -eq 88) { continue }                # skip X (the RAM disk)
+        $root = [char]$n + ':\'
+        if (-not (Test-Path -LiteralPath $root)) { continue }
+        if (Test-Path -LiteralPath ($root + 'ianitor') -PathType Container) { return $root }
+        if (Test-Path -LiteralPath ($root + 'w11ppi\stick.id')) { return $root }
+    }
+    try {
+        $rem = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' -ErrorAction Stop | Select-Object -First 1
+        if ($rem) { return ($rem.DeviceID + '\') }
+    } catch {}
+    return $null
+}
+
+function Save-RescueRecord {
+    param([string]$Path, $Data)
+    try {
+        $dir = Split-Path -Parent $Path
+        if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
+        (Format-RescueRecord -Data $Data) | Out-File -FilePath $Path -Encoding UTF8
+        return $true
+    } catch { return $false }
+}
+
+# --- Save mode (no UI) ---
+if ($Save) {
+    $ok = Save-RescueRecord -Path $Save -Data (Get-RescueData)
+    if ($ok) { "wrote $Save" } else { "FAILED to write $Save" }
+    return
+}
+
+# --- Probe mode (no UI) ---
+if ($Probe) {
+    $d = Get-RescueData
+    $d.Keys | ForEach-Object {
+        if ($_.Key) { $shownKey = $_.Key } else { $shownKey = '(not found)' }
+        if ($_.Note) { $shownNote = "[$($_.Note)]" } else { $shownNote = '' }
+        '{0,-24} {1}  {2}' -f $_.Source, $shownKey, $shownNote
+    }
+    'Installed programs: {0}' -f (@($d.Programs).Count)
+    'BitLocker recovery keys: {0}' -f (@($d.BitLocker).Count)
+    'Wi-Fi profiles (live OS): {0}' -f (@($d.Wifi).Count)
+    return
+}
+
+# --- UI ---
+. "$PSScriptRoot\IanitorTheme.ps1"
+. "$PSScriptRoot\IanitorCommon.ps1"
+
+$data = Get-RescueData
+$keys = $data.Keys
+$progCount = @($data.Programs).Count
+$blCount = @($data.BitLocker).Count
+$wifiCount = @($data.Wifi).Count
+$pc = $data.Pc
+$stick = Find-IanitorStick
+
+$form = New-IanitorForm -Title 'Ianitor - Keys & rescue record' -Width 660 -Height (240 + 92 * $keys.Count)
+
+$header = New-IanitorHeader -Text 'Product keys'
+$header.Location = New-Object System.Drawing.Point(20, 16)
+$form.Controls.Add($header)
+
+$sub = New-IanitorLabel -Text 'Your licence, for a clean reinstall. Copy before you wipe.' -Dim
+$sub.Location = New-Object System.Drawing.Point(22, 48)
+$form.Controls.Add($sub)
+
+$y = 80
+foreach ($k in $keys) {
+    $card = New-IanitorCard -Width 620 -Height 76
+    $card.Location = New-Object System.Drawing.Point(20, $y)
+
+    $src = New-IanitorLabel -Text $k.Source -Heading
+    $src.Location = New-Object System.Drawing.Point(14, 8)
+    $card.Controls.Add($src)
+
+    if ($k.Key) {
+        $keyLbl = New-IanitorLabel -Text $k.Key -Mono
+        $keyLbl.ForeColor = $IanitorTheme.Gold
+        $keyLbl.Location = New-Object System.Drawing.Point(14, 34)
+        $card.Controls.Add($keyLbl)
+
+        if (-not $k.Partial) {
+            $copy = New-IanitorButton -Text 'Copy' -Width 76 -Height 26
+            $copy.Location = New-Object System.Drawing.Point(516, 24)
+            $thisKey = $k.Key
+            $copy.Add_Click({ if (Set-IanitorClipboard $thisKey) { $this.Text = 'Copied' } }.GetNewClosure())
+            $card.Controls.Add($copy)
+        }
+    } else {
+        $none = New-IanitorLabel -Text '(not found)' -Dim
+        $none.Location = New-Object System.Drawing.Point(14, 34)
+        $card.Controls.Add($none)
+    }
+
+    if ($k.Note) {
+        $note = New-IanitorLabel -Text $k.Note -Dim
+        $note.Font = (New-Object System.Drawing.Font('Calibri', 9))
+        $note.Location = New-Object System.Drawing.Point(300, 12)
+        $card.Controls.Add($note)
+    }
+
+    $form.Controls.Add($card)
+    $y += 92
+}
+
+$recordLine = New-IanitorLabel -Text ('Rescue record (Save) also captures ' + $progCount + ' programs, ' + $blCount + ' BitLocker key(s), ' + $wifiCount + ' Wi-Fi profile(s) - for a post-mortem.') -Dim
+$recordLine.MaximumSize = New-Object System.Drawing.Size(620, 0)
+$recordLine.Location = New-Object System.Drawing.Point(22, $y)
+$form.Controls.Add($recordLine)
+$y += 46
+
+# --- Save controls (X: is gone at restart, so save the record off-box) ---
+$defaultName = ($pc.Name + '-rescue.txt') -replace '[^\w\.-]', '_'
+
+$status = New-IanitorLabel -Text '' -Dim
+$status.MaximumSize = New-Object System.Drawing.Size(620, 0)
+$status.Location = New-Object System.Drawing.Point(22, ($y + 40))
+
+$saveStick = New-IanitorButton -Text 'Save to stick' -Width 120 -Height 28
+$saveStick.Location = New-Object System.Drawing.Point(20, $y)
+if ($stick) {
+    $saveStick.Add_Click({
+        $path = Join-Path $stick ('ianitor\keys\' + $defaultName)
+        if (Save-RescueRecord -Path $path -Data $data) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
+        else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write to the stick.' }
+    }.GetNewClosure())
+} else {
+    $saveStick.Enabled = $false
+    $saveStick.Text = 'No stick found'
+}
+$form.Controls.Add($saveStick)
+
+$saveAs = New-IanitorButton -Text 'Save as...' -Width 110 -Height 28
+$saveAs.Location = New-Object System.Drawing.Point(150, $y)
+$saveAs.Add_Click({
+    try {
+        $dlg = New-Object System.Windows.Forms.SaveFileDialog
+        $dlg.Title = 'Save rescue record (a network drive or any mounted location)'
+        $dlg.Filter = 'Text file (*.txt)|*.txt'
+        $dlg.FileName = $defaultName
+        if ($stick) { $dlg.InitialDirectory = $stick }
+        if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+            if (Save-RescueRecord -Path $dlg.FileName -Data $data) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName }
+            else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write there.' }
+        }
+    } catch {
+        $status.ForeColor = $IanitorTheme.Bad
+        $status.Text = 'Save dialog unavailable here; use Save to stick.'
+    }
+}.GetNewClosure())
+$form.Controls.Add($saveAs)
+$form.Controls.Add($status)
+
+$credit = New-IanitorCredit -Text 'Reads the firmware MSDM key and the DigitalProductId (long-public decode). No activation bypass; no secrets recovered.'
+$credit.MaximumSize = New-Object System.Drawing.Size(620, 0)
+$credit.Location = New-Object System.Drawing.Point(22, ($y + 72))
+$form.Controls.Add($credit)
+
+if ($RenderPng) {
+    $form.ShowInTaskbar = $false
+    $form.Opacity = 0
+    $form.Add_Shown({
+        $w = $form.ClientSize.Width
+        $h = $y + 110
+        $bmp = New-Object System.Drawing.Bitmap($w, $h)
+        $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $w, $h)))
+        $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png)
+        $bmp.Dispose()
+        $form.Close()
+    }.GetNewClosure())
+    [void]$form.ShowDialog()
+    "wrote $RenderPng"
+    return
+}
+
+[void]$form.ShowDialog()

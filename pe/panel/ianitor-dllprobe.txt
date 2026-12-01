@@ -1,0 +1,45 @@
+X:/Windows/System32/ntdll.dll
+X:/Windows/System32/kernelbase.dll
+X:/Windows/System32/rpcrt4.dll
+X:/Windows/System32/msvcrt.dll
+X:/Windows/System32/kernel32.dll
+X:/Windows/System32/sechost.dll
+X:/Windows/System32/advapi32.dll
+X:/Windows/System32/msvcp_win.dll
+X:/Windows/System32/combase.dll
+X:/Windows/System32/oleaut32.dll
+X:/Windows/System32/uiautomationcore.dll
+X:/Program Files/Dossier/_internal/VCRUNTIME140.dll
+X:/Program Files/Dossier/_internal/VCRUNTIME140_1.dll
+X:/Windows/System32/win32u.dll
+X:/Windows/System32/gdi32.dll
+X:/Windows/System32/user32.dll
+X:/Windows/System32/ole32.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/bin/MSVCP140.dll
+X:/Windows/System32/shlwapi.dll
+X:/Windows/System32/dwmapi.dll
+X:/Windows/System32/userenv.dll
+X:/Windows/System32/netapi32.dll
+X:/Windows/System32/ws2_32.dll
+X:/Windows/System32/version.dll
+X:/Windows/System32/shell32.dll
+X:/Windows/System32/authz.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/bin/MSVCP140_1.dll
+X:/Windows/System32/mpr.dll
+X:/Windows/System32/winmm.dll
+X:/Windows/System32/icuuc.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/bin/Qt6Core.dll
+X:/Windows/System32/comctl32.dll
+X:/Windows/System32/comdlg32.dll
+X:/Windows/System32/uxtheme.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/bin/MSVCP140_2.dll
+X:/Windows/System32/dxgi.dll
+X:/Windows/System32/d3d12.dll
+X:/Windows/System32/d3d11.dll
+X:/Windows/System32/dwrite.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/bin/Qt6Gui.dll
+X:/Windows/System32/d3d9.dll
+X:/Windows/System32/wtsapi32.dll
+X:/Windows/System32/imm32.dll
+X:/Windows/System32/setupapi.dll
+X:/Program Files/Dossier/_internal/PyQt6/Qt6/plugins/platforms/qwindows.dll

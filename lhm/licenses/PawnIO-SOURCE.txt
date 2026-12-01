@@ -1,0 +1,6 @@
+PawnIO (the sensor driver installed by PawnIO_setup.exe 2.2.0)
+Licence: GNU General Public License version 2 (see PawnIO-COPYING.txt), with the author's exception for programs
+that talk to PawnIO only through its device IO control interface, as stated in the project's README.
+Source code: https://github.com/namazso/PawnIO
+Signed releases: https://github.com/namazso/PawnIO.Setup/releases (project site: https://pawnio.eu)
+Unmodified; Ianitor ships the official signed installer and runs it as is.

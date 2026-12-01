@@ -1,0 +1,92 @@
+# Ianitor - what never goes into git (HANDOVER section 6, 1 Dec 2026)
+
+# Microsoft-derived Wi-Fi build inputs: made from the user's own Windows image / registry; they may lie in the tree
+wifi/wlan-dll-closure/
+wifi/wlan-stack-files/
+wifi/wifi-cat/
+wifi/wifi-cat-map.txt
+wifi/wlan-services.reg
+wifi/reg-raw/
+wifi/reg-split/
+wifi/stick-drivers/
+wifi/esd_list.txt
+wifi/closure-run.txt
+wifi/*.py
+*.before-*.ps1
+
+# Microsoft files of any kind
+*.wim
+*.esd
+*.iso
+*.cat
+*.cab
+*.vhd
+*.vhdx
+*.avhdx
+*.dll
+*.sys
+!tests/clamav/fake-target/Windows/System32/drivers/marker-copy.sys
+*.mui
+*.ttf
+products.xml
+pe-extra-dlls/
+pe-extra-proxy/
+*-proxy.reg
+
+# other people's binaries (fetched at build time or named in ToolPaths)
+*.exe
+*.msi
+*.zip
+*.7z
+*.tar.gz
+*.cvd
+*.cld
+*.cud
+tools-raw/
+proto/
+src-v*/
+Winapp2.ini
+
+# the pre-push hook's scratch
+.check-work/
+.check-work.log
+
+# build work, logs, dumps, output
+*.log
+logs/
+cache/
+output/
+adkpe/
+plan/
+vmtest/
+vmlogs/
+*.dmp
+dump-*.txt
+traces-*.txt
+round-settings.json
+# the ONE dev settings file (216A) names the developer's own folders: kept beside the example, never committed
+dev/ianitor-dev-settings.json
+__pycache__/
+*.pyc
+
+# test leftovers (made by the tests, may hold copies of this PC's files)
+tests/startupdoctor/fake/
+tests/startupdoctor/bin/
+tests/startupdoctor/work/
+tests/clamav/db/
+tests/clamav/logs/
+tests/clamav/render/
+tests/clamav/stick/
+tests/footgun/out/
+footgun/test/
+tests/clamav/tool/
+tests/footgun/renders/
+dryrun/
+render/
+*.sdundo
+IanitorQuarantine-*/
+
+# keyring, Rescue Record output (keys!)
+gnupg/
+.gnupg/
+rescue-record*.txt

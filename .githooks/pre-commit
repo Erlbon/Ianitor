@@ -1,0 +1,32 @@
+#!/bin/sh
+# Ianitor pre-commit (from Veritas' hooks, 1 Dec 2026). Switch on per clone: git config core.hooksPath .githooks
+# Syntax gate: a staged .py must parse; a staged .ps1 must parse and be ASCII; a staged .cmd must be ASCII.
+# Control-character gate: a patch script can turn backslash-b / backslash-n into real control characters inside a
+# string, which still parses; no source or text file may contain one (tab, LF, CR and form feed are fine).
+fail=0
+ps=""
+for f in $(git diff --cached --name-only --diff-filter=ACM); do
+  case "$f" in
+    *.py)
+      python -c "import ast,sys; ast.parse(open(sys.argv[1], encoding='utf-8').read())" "$f" || { echo "pre-commit: syntax error in $f" >&2; fail=1; } ;;
+    *.ps1|*.cmd)
+      ps="$ps $f" ;;
+  esac
+  case "$f" in
+    *.py|*.ps1|*.cmd|*.md|*.json|*.txt|*.xml|*.qss|*.conf)
+      python - "$f" <<'PYEOF' || { echo "pre-commit: control character in $f (a backslash escape was turned into a real character?)" >&2; fail=1; }
+import sys
+data = open(sys.argv[1], "rb").read()
+bad = sorted({c for c in data if c < 32 and c not in (9, 10, 12, 13)})   # 12 = form feed, normal in licence texts
+if bad:
+    line = data[:data.index(bytes([bad[0]]))].count(b"\n") + 1
+    print(f"{sys.argv[1]}: byte(s) {[hex(c) for c in bad]}, first on line {line}", file=sys.stderr)
+    sys.exit(1)
+PYEOF
+      ;;
+  esac
+done
+if [ -n "$ps" ]; then
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File .githooks/check-ps.ps1 $ps || fail=1
+fi
+exit $fail

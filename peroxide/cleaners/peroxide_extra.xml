@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  PEroxide extras (Ianitor, 1 Dec 2026). GPL-3.0-or-later, part of the PEroxide fork of BleachBit.
+  Big space items a rescue stick cares about that BleachBit's own cleaners do not cover (patch P4).
+  Paths follow the environment PEroxide sets per target Windows and profile.
+-->
+<cleaner id="peroxide" os="windows">
+  <label>PEroxide extras</label>
+  <description>Large Windows caches for an offline clean-up</description>
+  <option id="update_download">
+    <label>Windows Update download cache</label>
+    <description>Delete downloaded update files; Windows fetches again what it still needs</description>
+    <action command="delete" search="walk.all" path="%WinDir%\SoftwareDistribution\Download"/>
+  </option>
+  <option id="delivery_optimization">
+    <label>Delivery Optimization cache</label>
+    <description>Delete update files kept for sharing with other PCs</description>
+    <action command="delete" search="walk.all" path="%WinDir%\ServiceProfiles\NetworkService\AppData\Local\Microsoft\Windows\DeliveryOptimization\Cache"/>
+    <action command="delete" search="walk.all" path="%WinDir%\SoftwareDistribution\DeliveryOptimization"/>
+  </option>
+  <option id="cbs_logs">
+    <label>Servicing logs</label>
+    <description>Delete CBS and DISM logs</description>
+    <action command="delete" search="glob" path="%WinDir%\Logs\CBS\*.log"/>
+    <action command="delete" search="glob" path="%WinDir%\Logs\CBS\*.cab"/>
+    <action command="delete" search="glob" path="%WinDir%\Logs\DISM\*.log"/>
+  </option>
+  <option id="recycle_bin">
+    <label>Recycle Bin</label>
+    <description>Empty the Recycle Bin of every user on the Windows drive</description>
+    <action command="delete" search="walk.all" path="%SystemDrive%\$Recycle.Bin\*" nregex="^desktop\.ini$"/>
+  </option>
+  <option id="shader_cache">
+    <label>Shader caches</label>
+    <description>Delete graphics shader caches; the driver rebuilds them</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\D3DSCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\NVIDIA\DXCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\NVIDIA\GLCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppDataLow%\NVIDIA\PerDriverVersion\DXCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\AMD\DxCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\AMD\DxcCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\AMD\GLCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Intel\ShaderCache"/>
+  </option>
+  <option id="nvidia_installer">
+    <label>NVIDIA installer leftovers</label>
+    <description>Delete unpacked NVIDIA driver installers</description>
+    <warning>A driver repair or reinstall downloads them again.</warning>
+    <action command="delete" search="walk.all" path="%ProgramData%\NVIDIA Corporation\Installer2"/>
+    <action command="delete" search="walk.all" path="%ProgramFiles%\NVIDIA Corporation\Installer2"/>
+  </option>
+</cleaner>

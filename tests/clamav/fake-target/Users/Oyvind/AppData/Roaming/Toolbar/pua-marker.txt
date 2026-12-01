@@ -1,0 +1,1 @@
+IANITOR-CLAMAV-TEST-MARKER-PUA: harmless; only our own test signature names it a toolbar.
