@@ -60,7 +60,7 @@ function Get-WrLabelHeight($Label, [int]$Width) {
 }
 
 function Get-WrLogDir {
-    # the Ianitor stick's \ianitor\logs, else X:\ (as CHKDSK and Save report in Disks & hardware)
+    # the Ianitor stick's \ianitor\logs, else X:\ (as CHKDSK and Save report in Disks)
     if ($LogDir) { return $LogDir }
     $s = Find-WrStick
     if ($s) { return "$s\ianitor\logs" }
@@ -329,7 +329,7 @@ $script:WrBotRow.Location = New-Object System.Drawing.Point(18, 30); $script:WrB
 $bottom.Controls.Add($script:WrBotRow)
 $btnRaw = New-WrButton "Show DISM's own output" 200 { Switch-WrRaw }
 $btnStop = New-WrButton 'Stop' 90 { Stop-WrStep }; $btnStop.Enabled = $false
-$btnDisks = New-WrButton 'Open Disks & hardware' 190 { Open-WrDisks }; $btnDisks.Visible = $false
+$btnDisks = New-WrButton 'Open Disks' 190 { Open-WrDisks }; $btnDisks.Visible = $false
 $btnLogs = New-WrButton 'Open the log' 120 { Open-WrLog }; $btnLogs.Visible = $false
 foreach ($b in @($btnRaw, $btnStop, $btnDisks, $btnLogs)) { $script:WrBotRow.Controls.Add($b) }
 $foot = New-IanitorCredit -Text ('Shut Windows down fully first (no Fast startup or hibernation) and unlock BitLocker. DISM repairs ' +
@@ -648,7 +648,7 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             elseif ($Code -eq 2) { $r.Kind = 'good'; $r.Text = 'No errors; chkdsk suggests a small clean-up (harmless).' }
             else {
                 $r.Kind = 'bad'; $r.Stop = $true; $btnDisks.Visible = $true
-                $r.Text = 'chkdsk found file system errors (exit ' + $Code + '). Repair the disk first: Disks & hardware, select ' + $script:WrTarget.Letter +
+                $r.Text = 'chkdsk found file system errors (exit ' + $Code + '). Repair the disk first: Disks, select ' + $script:WrTarget.Letter +
                           ':, Repair disk. Then run this again.'
             }
         }
@@ -956,7 +956,7 @@ function Stop-WrRun([string]$Why) {
 function Open-WrDisks {
     $p = Join-Path $PSScriptRoot 'ianitor-disks-hardware.ps1'
     if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
-    else { Set-WrStatus 'Disks & hardware is not beside this tool. Open it from the Ianitor menu.' 'warn' }
+    else { Set-WrStatus 'Disks is not beside this tool. Open it from the Ianitor menu.' 'warn' }
 }
 
 function Open-WrLog {

@@ -674,7 +674,7 @@ function Find-PxTargetsUi {
     }
     if ($script:PxTargets.Count -eq 0) {
         $msg = 'No installed Windows found on the attached disks.'
-        if ($locked.Count -gt 0) { $msg += ' ' + $locked.Count + ' drive(s) are BitLocker-locked: unlock them first (Disks & hardware or the Ianitor menu), then reopen this tool.' }
+        if ($locked.Count -gt 0) { $msg += ' ' + $locked.Count + ' drive(s) are BitLocker-locked: unlock them first (Disks or the Ianitor menu), then reopen this tool.' }
         Set-PxLabel $script:PxWhere $msg 'warn'
     } elseif ($script:PxTargets.Count -eq 1) {
         Set-PxTarget $script:PxTargets[0]

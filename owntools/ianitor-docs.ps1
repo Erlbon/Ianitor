@@ -51,7 +51,8 @@ Add-DocCard 'The doorway (Ianitor menu)' ('Open it from the desktop icon or the 
 Add-DocCard 'Save your work - X: is wiped on restart' ('The X: drive is a RAM disk. Everything on it disappears at every ' +
     'restart. Save anything you make or rescue to the stick or to a network drive, never to X:.')   # plain, not amber (Erlend, 30 Nov: A)
 
-Add-DocCard 'Testing a machine' ('Disks & hardware reads the disks, their SMART health and the sensors. CrystalDiskInfo ' +
+Add-DocCard 'Testing a machine' ('Disks reads the disks and their SMART health; Sensors shows temperatures, fans and ' +
+    'voltages and runs a CPU stress test. CrystalDiskInfo ' +
     'gives a second SMART view. Memory test restarts the PC into the Windows memory check. Minidump Reader reads crash ' +
     'dumps from every drive''s \Windows\Minidump.')
 

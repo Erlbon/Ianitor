@@ -1,13 +1,10 @@
 <#
-  ianitor-disks-hardware.ps1 - the Ianitor "Disks & hardware" surface.
+  ianitor-disks-hardware.ps1 - the Ianitor "Disks" window (the file keeps its old name).
 
-  One themed window with three tabs (decision B, 29 Nov: pair the disk + hardware tools rather than
-  ship standalones):
+  One themed window with two tabs (decision B, 29 Nov: pair the disk tools; 225A, 1 Dec 2026: Sensors left this
+  window - it is about the machine, not the drives - and is its own tool, ianitor-sensors.ps1):
     - Disks:   the Storage-API disk manager (New-DiskPanel from IanitorDisks.ps1).
     - Health:  drive health / SMART (New-HealthPanel from IanitorHealth.ps1).
-    - Sensors: live ACPI temperatures (driver-free) + a CPU stress test (New-SensorsPanel from
-               IanitorSensors.ps1). Detailed per-core temps / voltages / fan speeds join this tab
-               once Step 0 proves a ring-0 sensor driver loads under Secure Boot.
 
   The tab strip is drawn from the shared palette (no OS TabControl chrome to fight). Each tool also
   still runs standalone (IanitorDisks.ps1 / IanitorHealth.ps1 directly); this shell just hosts both.
@@ -26,7 +23,7 @@ param(
     [switch]$Probe,
     [string]$Save,
     [string]$RenderPng,
-    [ValidateSet('Disks','Health','Sensors')]
+    [ValidateSet('Disks','Health')]
     [string]$Tab = 'Disks'
 )
 
@@ -36,21 +33,18 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorCommon.ps1"
 . "$PSScriptRoot\IanitorDisks.ps1"
 . "$PSScriptRoot\IanitorHealth.ps1"
-. "$PSScriptRoot\IanitorSensors.ps1"
 
-# ---- no-UI modes (all reports) ----
+# ---- no-UI modes (both reports) ----
 if ($Probe) {
     Format-DiskReport -Disks (Get-DiskModel)
     ''
     Format-HealthReport -Model (Get-HealthModel)
-    ''
-    Format-SensorReport -Temps (Get-SensorTemps)
     return
 }
 if ($Save) {
     $ok = $false
     try {
-        ((Format-DiskReport -Disks (Get-DiskModel)) + "`r`n" + (Format-HealthReport -Model (Get-HealthModel)) + "`r`n" + (Format-SensorReport -Temps (Get-SensorTemps))) | Out-File -FilePath $Save -Encoding UTF8
+        ((Format-DiskReport -Disks (Get-DiskModel)) + "`r`n" + (Format-HealthReport -Model (Get-HealthModel))) | Out-File -FilePath $Save -Encoding UTF8
         $ok = $true
     } catch {}
     if ($ok) { "wrote $Save" } else { "FAILED to write $Save" }
@@ -58,7 +52,7 @@ if ($Save) {
 }
 
 # ---- window ----
-$form = New-IanitorForm -Title 'Ianitor - Disks & hardware' -Width 760 -Height 640
+$form = New-IanitorForm -Title 'Ianitor - Disks' -Width 760 -Height 640
 $form.MinimumSize = New-Object System.Drawing.Size(640, 480)
 
 # tab strip
@@ -74,13 +68,11 @@ $content.BringToFront()
 
 $diskPanel = New-DiskPanel -Owner $form
 $healthPanel = New-HealthPanel -Owner $form
-$sensorPanel = New-SensorsPanel -Owner $form
 $content.Controls.Add($diskPanel)
 $content.Controls.Add($healthPanel)
-$content.Controls.Add($sensorPanel)
 
 $script:TabButtons = @{}
-$script:TabPanels = @{ 'Disks' = $diskPanel; 'Health' = $healthPanel; 'Sensors' = $sensorPanel }
+$script:TabPanels = @{ 'Disks' = $diskPanel; 'Health' = $healthPanel }
 
 function Set-ActiveTab {
     param([string]$Name)
@@ -113,7 +105,6 @@ function New-TabButton {
 
 $strip.Controls.Add((New-TabButton -Name 'Disks' -X 12))
 $strip.Controls.Add((New-TabButton -Name 'Health' -X 148))
-$strip.Controls.Add((New-TabButton -Name 'Sensors' -X 284))
 Set-ActiveTab $Tab
 
 if ($RenderPng) {
