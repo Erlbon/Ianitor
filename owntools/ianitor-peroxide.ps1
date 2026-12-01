@@ -83,12 +83,12 @@ function Get-PxLockedDrives {
 }
 
 function Find-PxEngine {
-    # where PEroxide's engine folder is: -EngineDir, the stick's data partition, X: (if the build put it there), beside us
+    # where PEroxide's engine folder is (243A: it lives on the stick, never in boot.wim): -EngineDir, the stick's data
+    # partition, beside us (dev and test runs)
     $cands = @()
     if ($EngineDir) { $cands += $EngineDir }
     $s = Find-PxStick
     if ($s) { $cands += "$s\ianitor\peroxide\engine" }
-    $cands += 'X:\Windows\Web\Ianitor\peroxide\engine'
     if ($PSScriptRoot) { $cands += (Join-Path $PSScriptRoot 'peroxide\engine') }
     foreach ($c in $cands) {
         if ((Test-Path -LiteralPath (Join-Path $c 'python.exe')) -and (Test-Path -LiteralPath (Join-Path $c 'app\peroxide.py'))) { return $c }
@@ -700,7 +700,7 @@ function Set-PxTarget($t) {
     else { Set-PxLabel $script:PxUsers ('Users (from the Users folder; this Windows'' own list could not be read): ' + ($names -join ', ')) 'warn' }
     Write-PxLog ('Target: ' + $txt)
     foreach ($p in $t.Hives.Profiles) { Write-PxLog ('  profile ' + $p.Sid + ' = ' + $p.Path) }
-    if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine was not found (\ianitor\peroxide\engine on the stick). The other parts work without it.' 'bad' }
+    if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine lives on the Ianitor stick (\ianitor\peroxide\engine): put the stick in and open this window again. The other parts work without it.' 'bad' }
     else { Set-PxJunkStatus 'Press "Look for junk" to see what can go and how big it is.' 'dim' }
     Update-PxSwap
     Start-PxMeasure
