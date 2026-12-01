@@ -455,7 +455,8 @@ try {
     # stays out, and its menu entry and panel tile with it (the panel shows a tile only when its script is there).
     $newIn = @{}
     foreach ($f in @('IanitorLhm.ps1', 'IanitorQuarantine.ps1', 'ianitor-peroxide.ps1', 'ianitor-virusscan.ps1',
-                     'ianitor-startupdoctor.ps1', 'IanitorStartupScan.ps1', 'IanitorHive.ps1')) {
+                     'ianitor-startupdoctor.ps1', 'IanitorStartupScan.ps1', 'IanitorHive.ps1',
+                     'ianitor-hardware.ps1', 'IanitorHardware.ps1')) {   # + the Hardware tool (201A, 2 Dec 2026)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -467,10 +468,12 @@ try {
         peroxide = [bool]$newIn['ianitor-peroxide.ps1']
         virusscan = [bool]($newIn['ianitor-virusscan.ps1'] -and $newIn['IanitorQuarantine.ps1'])
         startupdoctor = [bool]($newIn['ianitor-startupdoctor.ps1'] -and $newIn['IanitorStartupScan.ps1'] -and $newIn['IanitorHive.ps1'] -and $newIn['IanitorQuarantine.ps1'])
+        hardware = [bool]($newIn['ianitor-hardware.ps1'] -and $newIn['IanitorHardware.ps1'] -and $newIn['IanitorLhm.ps1'])
     }
+    if (-not $newTool.hardware -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-hardware.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
-    Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
+    Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
     # LibreHardwareMonitorLib + the PawnIO installer (197A): flat into X:\Windows\Web\Ianitor\lhm, licences in lhm\licenses.
     # Nothing else: PawnIO installs itself at run time. Without them the Sensors tab keeps its ACPI view. NON-FATAL.
     try {
@@ -513,8 +516,11 @@ try {
     }
     $menuLnk = 'X:\Windows\Web\Ianitor\Ianitor menu.lnk'
     $apps = [ordered]@{
-        # 225A: Disks and Sensors are two tools (the file names stay)
-        'Rescue: Component and OS testing' = @((Own 'Disks' 'ianitor-disks-hardware.ps1'), (Own 'Sensors' 'ianitor-sensors.ps1'), (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
+        # 225A: Disks and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from Sensors
+        # (its "Sensors and stress" page); without it in the build, the Sensors window keeps its entry
+        'Rescue: Component and OS testing' = @((Own 'Disks' 'ianitor-disks-hardware.ps1'),
+                               $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }),
+                               (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                (Own 'Minidump Reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),

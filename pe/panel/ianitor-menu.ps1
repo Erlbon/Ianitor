@@ -298,7 +298,10 @@ $Tools = @{
                       Desc = 'Create, resize, format or delete partitions' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives)
     'diskshw'    = (New-OwnTool 'Disks' 'ianitor-disks-hardware.ps1' 'Disks, partitions and drive health (SMART)')
-    'sensors'    = (New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test')
+    # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
+    # Sensors tile shows only when a build has no Hardware tool (Unless)
+    'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
+    'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
     'record'     = (New-OwnTool 'Rescue Record' 'ianitor-keyfinder.ps1' 'Save the PC''s keys and program list to the stick')
     'minidump'   = (New-OwnTool 'Minidump Reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
@@ -344,7 +347,7 @@ $Tabs = @(
         @{ Title = 'Component and OS testing'; Sub = "Something is wrong, and I don't know what it is"
            # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
            # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
-           Tools = @('diskshw', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') },
+           Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') },
         @{ Title = 'Data retrieval'; Sub = 'Get my data off this thing'
            Tools = @('bitlocker', 'dossier', 'dmde', 'photorec', 'record', 'pluteus') },
         # Repair (42A, Erlend 30 Nov); boot repair and samreset shown as planned
@@ -461,6 +464,7 @@ function Save-StickKeyboard([string]$Code) {
 
 function Test-ToolHere($t) {
     if ($t.Planned) { return $true }
+    if ($t.Unless -and (Test-Path -LiteralPath $t.Unless)) { return $false }   # a newer tool that replaces this one is here
     if ($RenderPng -or $DryRun) { return ($t.When -ne 'locked' -or $Ui.Locked) }
     if ($t.When -eq 'locked') { return [bool]$Ui.Locked }
     if ($t.Always) { return $true }
