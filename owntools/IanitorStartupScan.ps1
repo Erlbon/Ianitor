@@ -59,7 +59,7 @@ function New-SdContext([string]$Root, [string]$TestRegRoot) {
     $r = $Root.TrimEnd('\') + '\'
     return @{
         Root = $r; Hives = @{}; Facts = @{}; SysLetter = 'C'; Notes = New-Object System.Collections.ArrayList
-        TestRegRoot = $TestRegRoot; Backed = @{}; Users = @(); Cs = 1
+        TestRegRoot = $TestRegRoot; Backed = @{}; Users = @(); Cs = 1; Texts = @{}; Com = @{}
         Software = (Join-Path $r 'Windows\System32\config\SOFTWARE'); System = (Join-Path $r 'Windows\System32\config\SYSTEM')
     }
 }
@@ -300,6 +300,129 @@ function Get-SdFileFacts($Ctx, [string]$Path) {
     return $f
 }
 
+# 228A: who counts as an ordinary user (by SID): Everyone, Authenticated Users, Users, Interactive
+$SdUserSids = @('S-1-1-0', 'S-1-5-11', 'S-1-5-32-545', 'S-1-5-4')
+
+function Test-SdAclGrants($Acl, [int64]$Mask) {
+    # an Allow entry for an ordinary user that applies to this object itself and holds any right in $Mask
+    foreach ($r in $Acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {
+        if ([string]$r.AccessControlType -ne 'Allow') { continue }
+        if ($r.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly) { continue }
+        if ([string]$r.IdentityReference.Value -notin $SdUserSids) { continue }
+        if (([int64][int]$r.FileSystemRights -band $Mask) -ne 0) { return $true }
+    }
+    return $false
+}
+
+function Test-SdUserCanChange($Ctx, [string]$File) {
+    # 228A: can an ordinary user change or replace this file? From the NTFS access lists on the target disk: write,
+    # append, delete, change-permissions or take-ownership on the file (or generic write/all), or delete-children on
+    # its folder. Creating NEW files in the folder does not count: ProgramData lets Users do that in every folder, and
+    # it does not touch the file that starts. $null when the lists cannot be read.
+    $f = Get-SdFileFacts $Ctx $File
+    if ($f.ContainsKey('UserCanChange')) { return $f.UserCanChange }
+    $res = $null
+    try {
+        $fa = Get-Acl -LiteralPath $File -ErrorAction Stop
+        $da = Get-Acl -LiteralPath (Split-Path -Parent $File) -ErrorAction Stop
+        # file: WriteData 0x2, AppendData 0x4, Delete 0x10000, WriteDAC 0x40000, WriteOwner 0x80000, GENERIC_ALL, GENERIC_WRITE
+        # folder: DeleteSubdirectoriesAndFiles 0x40, GENERIC_ALL, GENERIC_WRITE
+        $res = (Test-SdAclGrants $fa 0x500D0006) -or (Test-SdAclGrants $da 0x50000040)
+    } catch { $res = $null }
+    $f.UserCanChange = $res
+    return $res
+}
+
+function Get-SdInstallDate($Ctx) {
+    # 229A: when this Windows was installed (SOFTWARE ...\Windows NT\CurrentVersion InstallTime, else InstallDate)
+    if ($Ctx.ContainsKey('InstallDate')) { return $Ctx.InstallDate }
+    $d = $null
+    $sw = Get-SdHive $Ctx $Ctx.Software
+    if ($sw) {
+        $k = Get-IhKey $sw 'Microsoft\Windows NT\CurrentVersion'
+        if ($k) {
+            $it = Get-IhValue $sw $k 'InstallTime'
+            if ($it) { try { $d = [DateTime]::FromFileTimeUtc([int64]$it).ToLocalTime() } catch { } }
+            if (-not $d) { $id = Get-IhValue $sw $k 'InstallDate'; if ($id) { try { $d = [DateTime]::new(1970, 1, 1, 0, 0, 0, 'Utc').AddSeconds([double]$id).ToLocalTime() } catch { } } }
+        }
+    }
+    $Ctx.InstallDate = $d
+    return $d
+}
+
+function Add-SdNewReason($Ctx, $E, [datetime]$When, [string]$Text) {
+    # 229A: "New" (1 point) unless it was made within 2 days of this Windows' install: then a 0-point note
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $inst = Get-SdInstallDate $Ctx
+    if ($inst -and [Math]::Abs(($When - $inst).TotalDays) -le 2) { Add-SdReason $E 0 ('Made when this Windows was installed (' + $inst.ToString('d MMM yyyy', $inv) + ').') }
+    else { Add-SdReason $E 1 ($Text + $When.ToString('d MMM yyyy', $inv) + '.') }
+}
+
+$script:SdNative = $null
+function Get-SdResourceText([string]$File, [int]$Id) {
+    # 242A: a text from a Windows file's string table (its .mui beside it is found by Windows), via SHLoadIndirectString.
+    # Reflection emit, no C# compiler (the PE has none). '' when it fails.
+    try {
+        if (-not $script:SdNative) {
+            $ex = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorSdNative' } | Select-Object -First 1
+            if ($ex) { $script:SdNative = $ex.GetType('IanitorSdNative') }
+            else {
+                $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorSdNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+                $tb = $ab.DefineDynamicModule('IanitorSdNative').DefineType('IanitorSdNative', 'Public, Class, Sealed')
+                $ctor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
+                $fCs = [System.Runtime.InteropServices.DllImportAttribute].GetField('CharSet')
+                $m = $tb.DefineMethod('SHLoadIndirectString', [System.Reflection.MethodAttributes]'Public, Static, PinvokeImpl', [int], [Type[]]@([string], [Text.StringBuilder], [uint32], [IntPtr]))
+                $m.SetCustomAttribute((New-Object System.Reflection.Emit.CustomAttributeBuilder($ctor, [object[]]@('shlwapi.dll'), [System.Reflection.FieldInfo[]]@($fCs), [object[]]@([System.Runtime.InteropServices.CharSet]::Unicode))))
+                $script:SdNative = $tb.CreateType()
+            }
+        }
+        $sb = New-Object Text.StringBuilder 512
+        $hr = $script:SdNative::SHLoadIndirectString(('@' + $File + ',' + $Id), $sb, [uint32]512, [IntPtr]::Zero)
+        if ($hr -eq 0) { return $sb.ToString().Trim() }
+    } catch { }
+    return ''
+}
+
+function Get-SdIndirectText($Ctx, [string]$Text) {
+    # 242A: '$(@%SystemRoot%\system32\x.dll,-600)' or '@x.dll,-600' -> that text, read from the file on the target
+    # Windows (never the PE's own copy); fallback 'a Windows file (x.dll)'. Plain text comes back as it is.
+    $t = $Text.Trim()
+    $m = [regex]::Match($t, '^(?:\$\()?@([^,]+),\s*(-?\d+)\)?$')
+    if (-not $m.Success) { return $Text }
+    if ($Ctx.Texts.ContainsKey($t)) { return $Ctx.Texts[$t] }
+    $out = ''
+    $file = Resolve-SdExe $Ctx $m.Groups[1].Value $null
+    if ($file -and $file.StartsWith($Ctx.Root, [StringComparison]::OrdinalIgnoreCase) -and (Test-Path -LiteralPath $file -PathType Leaf)) {
+        $out = Get-SdResourceText $file ([int]$m.Groups[2].Value)
+    }
+    if (-not $out) { $leaf = ''; try { $leaf = [IO.Path]::GetFileName($m.Groups[1].Value) } catch { }; $out = 'a Windows file (' + $leaf + ')' }
+    $Ctx.Texts[$t] = $out
+    return $out
+}
+
+function Get-SdComFile($Ctx, [string]$ClassId) {
+    # 240A: a COM handler's file: SOFTWARE Classes\CLSID\{id}\InprocServer32 (then LocalServer32, then the 32-bit
+    # view), as a path on the target disk; '' when the class is not registered
+    $id = $ClassId.Trim()
+    if (-not $id) { return '' }
+    if ($Ctx.Com.ContainsKey($id)) { return $Ctx.Com[$id] }
+    $out = ''
+    $sw = Get-SdHive $Ctx $Ctx.Software
+    if ($sw) {
+        foreach ($base in @('Classes\CLSID\', 'Wow6432Node\Classes\CLSID\')) {
+            foreach ($srv in @('InprocServer32', 'LocalServer32')) {
+                $k = Get-IhKey $sw ($base + $id + '\' + $srv)
+                if (-not $k) { continue }
+                $v = [string](Get-IhValue $sw $k '')
+                if ($v) { $out = (Split-SdCommand $Ctx $v $null).Exe; break }
+            }
+            if ($out) { break }
+        }
+    }
+    $Ctx.Com[$id] = $out
+    return $out
+}
+
 # ---------------------------------------------------------------- reasons and the mark -------------------------------
 
 function New-SdEntry([string]$Cat, [string]$Where, [string]$Name, [string]$Command) {
@@ -326,14 +449,26 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
         Add-SdReason $E 1 'The file it starts is not there (perhaps left over from an uninstall). Turning it off is harmless.'
     } else {
         switch ($f.Place) {
-            'user' { Add-SdReason $E 1 'Lives in a user or temporary folder (AppData, Temp, ProgramData, Downloads), where programs can be put without admin rights.' }
+            'user' {
+                # 228A: ProgramData and Public are shared folders; the point only when ordinary users can change the file
+                $relU = Get-SdRel $Ctx $File
+                if ($relU -match '^(?i)(ProgramData|Users\\Public)\\') {
+                    $inU = $(if ($relU -match '^(?i)ProgramData\\') { 'ProgramData' } else { 'the Public folder' })
+                    $canU = Test-SdUserCanChange $Ctx $File
+                    if ($canU -eq $false) { Add-SdReason $E 0 ('In ' + $inU + ', where only admins can change or replace it.') }
+                    elseif ($canU) { Add-SdReason $E 1 ('In ' + $inU + ', where ordinary users can change or replace it.') }
+                    else { Add-SdReason $E 1 ('In ' + $inU + ', a shared folder; who may change the file could not be read.') }
+                } else {
+                    Add-SdReason $E 1 'Lives in a user or temporary folder (AppData, Temp, Downloads), where programs can be put without admin rights.'
+                }
+            }
             'windows' { Add-SdReason $E 0 'In the Windows folder.' }
             'programs' { Add-SdReason $E 0 'In Program Files.' }
         }
         $dateNew = $null
         if ($f.Created -and $f.Created -gt (Get-Date).AddDays(-$SdNewDays)) { $dateNew = $f.Created }
         elseif ($f.FolderCreated -and $f.Place -eq 'user' -and $f.FolderCreated -gt (Get-Date).AddDays(-$SdNewDays)) { $dateNew = $f.FolderCreated }
-        if ($dateNew) { Add-SdReason $E 1 ('New: the file or its folder appeared on ' + $dateNew.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') }
+        if ($dateNew) { Add-SdNewReason $Ctx $E $dateNew 'New: the file or its folder appeared on ' }
         $sig = $f.Sig
         switch ($sig.Kind) {
             'ms' { Add-SdReason $E -2 'Signed by Microsoft.' }
@@ -349,7 +484,9 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
             }
         }
         if ($f.Company -and $f.Sig.Kind -ne 'ms' -and -not ($f.Place -eq 'windows' -and $f.Company -match 'Microsoft')) { Add-SdReason $E 0 ('Made by (from the file details): ' + $f.Company + '.') }
-        if ($f.Place -eq 'windows' -and $f.Company -notmatch 'Microsoft' -and $f.Sig.Kind -in 'none', 'unknown') {
+        # 241A: scripts never carry file details, so "no maker" is not held against them
+        $isScript = $false; try { $isScript = ([IO.Path]::GetExtension($File).ToLowerInvariant() -in $SdScriptExt) } catch { }
+        if ($f.Place -eq 'windows' -and -not $isScript -and $f.Company -notmatch 'Microsoft' -and $f.Sig.Kind -in 'none', 'unknown') {
             Add-SdReason $E 1 $(if ($f.Company) { 'In the Windows folder but not from Microsoft by its details, and not signed.' } else { 'In the Windows folder, with no maker in its file details and no signature.' })
         }
     }
@@ -518,7 +655,7 @@ function Read-SdServices($Ctx, $List, [scriptblock]$Progress) {
         $e = New-SdEntry 'Services and drivers' ($kindText + ', starts ' + $startText) $dn $img
         Add-SdFileReasons $Ctx $e $file $argv
         $kt = Get-IhKeyTime $h $s.Off
-        if ($kt -and $kt -gt (Get-Date).AddDays(-$SdNewDays) -and ($e.Reasons -join ' ') -notmatch 'New:') { Add-SdReason $e 0 ('Its settings changed on ' + $kt.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') }
+        if ($kt -and $kt -gt (Get-Date).AddDays(-$SdNewDays) -and (($e.Reasons + $e.Notes) -join ' ') -notmatch 'New:|Made when this Windows was installed') { Add-SdReason $e 0 ('Its settings changed on ' + $kt.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') }
         $e.Action = @{ Kind = 'service'; Hive = $Ctx.System; Key = ($csName + '\Services\' + $s.Name); Old = $start; Boot = ($start -le 1)
                        Text = $(if ($start -le 1) { 'set this driver to Disabled (Undo sets it back). Careful: a needed driver off can stop Windows from starting' } else { 'set this service to Disabled (Undo sets it back)' }) }
         Set-SdMark $e; [void]$List.Add($e)
@@ -549,7 +686,14 @@ function Read-SdTasks($Ctx, $List, [scriptblock]$Progress) {
         $execs = @($x.SelectNodes("//*[local-name()='Actions']/*[local-name()='Exec']"))
         $com = @($x.SelectNodes("//*[local-name()='Actions']/*[local-name()='ComHandler']"))
         if (-not $execs.Count) {
-            if ($com.Count) { $e.Command = 'COM handler ' + $com[0].InnerText.Trim(); Add-SdReason $e 0 'Runs a Windows component (COM handler), not a program file.' }
+            if ($com.Count) {
+                $e.Command = 'COM handler ' + $com[0].InnerText.Trim()
+                # 240A: the handler's file from the offline registry, checked like any other file
+                $cid = $com[0].SelectSingleNode("*[local-name()='ClassId']")
+                $comFile = $(if ($cid) { Get-SdComFile $Ctx ([string]$cid.InnerText) } else { '' })
+                if ($comFile) { Add-SdReason $e 0 'Runs a COM handler (a component, not a program); the file below is the one it loads.'; Add-SdFileReasons $Ctx $e $comFile '' }
+                else { Add-SdReason $e 0 'Runs a COM handler (a component, not a program); its file is not registered in this Windows.' }
+            }
             else { continue }
         } else {
             $ex = $execs[0]
@@ -571,9 +715,17 @@ function Read-SdTasks($Ctx, $List, [scriptblock]$Progress) {
         }
         if ($trig.Count) { Add-SdReason $e 0 ('Runs ' + ($trig -join ', ') + '.') }
         $hid = $x.SelectSingleNode("//*[local-name()='Settings']/*[local-name()='Hidden']")
-        if ($hid -and $hid.InnerText -eq 'true') { Add-SdReason $e 1 'Marked hidden in the Task Scheduler.' }
+        if ($hid -and $hid.InnerText -eq 'true') {
+            # 240A: hidden counts only when the file it starts is not a Windows file by its details in the Windows folder
+            $hf = $(if ($e.File) { Get-SdFileFacts $Ctx $e.File } else { $null })
+            # a host program (powershell, cmd, rundll32 ...) left as "the file" means the real payload is a command line:
+            # that is not a Windows component, so hidden still counts
+            $hostRun = ($e.File -and ([IO.Path]::GetFileName($e.File).ToLowerInvariant() -in $SdHostExe))
+            if ($hf -and $hf.Exists -and -not $hf.IsDir -and -not $hostRun -and $hf.Place -eq 'windows' -and $hf.Company -match 'Microsoft') { Add-SdReason $e 0 'Marked hidden in the Task Scheduler (common for Windows'' own tasks).' }
+            else { Add-SdReason $e 1 'Marked hidden in the Task Scheduler.' }
+        }
         $au = $x.SelectSingleNode("//*[local-name()='RegistrationInfo']/*[local-name()='Author']")
-        if ($au -and $au.InnerText) { Add-SdReason $e 0 ('Author: ' + $au.InnerText + '.') }
+        if ($au -and $au.InnerText) { Add-SdReason $e 0 ('Author: ' + (Get-SdIndirectText $Ctx ([string]$au.InnerText)) + '.') }
         if ($tree -and -not $guid) { Add-SdReason $e 0 'Not registered in the Task Scheduler''s registry (it may not run).' }
         Set-SdMark $e; [void]$List.Add($e)
     }
@@ -788,7 +940,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
                     if ($perms -contains 'management') { Add-SdReason $e 1 'Can manage (turn off or remove) other extensions.' }
                     if ($Forced.ContainsKey($id)) { Add-SdReason $e 2 ('Forced on by a policy (' + $Forced[$id] + '); it cannot be removed in the browser.') }
                     if ((Get-SdProp $st 'state') -eq 0 -or (Get-SdProp $st 'disable_reasons')) { Add-SdReason $e 0 'Turned off in the browser.' }
-                    try { $ct = (Get-Item -LiteralPath $dir -Force).CreationTime; if ($ct -gt (Get-Date).AddDays(-$SdNewDays)) { Add-SdReason $e 1 ('New: installed on ' + $ct.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') } } catch { }
+                    try { $ct = (Get-Item -LiteralPath $dir -Force).CreationTime; if ($ct -gt (Get-Date).AddDays(-$SdNewDays)) { Add-SdNewReason $Ctx $e $ct 'New: installed on ' } } catch { }
                     $e.Action = @{ Kind = 'folder'; Path = $dir; Text = 'move this extension''s folder to the quarantine (Undo puts it back); the browser then drops it' }
                     $e.Advice = 'If a policy forces it on, turn off the policy entry too, or the browser installs it again.'
                     Set-SdMark $e; [void]$List.Add($e)
@@ -850,7 +1002,7 @@ function Read-SdFirefox($Ctx, $List) {
                 if ($origins | Where-Object { $_ -in '<all_urls>', '*://*/*' }) { Add-SdReason $e 1 'Can read and change every website you visit.' }
                 if ((Get-SdProp $a 'active') -eq $false) { Add-SdReason $e 0 'Turned off in Firefox.' }
                 $it = Get-SdProp $a 'installDate'
-                if ($it) { try { $d = [DateTime]::new(1970, 1, 1, 0, 0, 0, 'Utc').AddMilliseconds([double]$it).ToLocalTime(); if ($d -gt (Get-Date).AddDays(-$SdNewDays)) { Add-SdReason $e 1 ('New: installed on ' + $d.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') } } catch { } }
+                if ($it) { try { $d = [DateTime]::new(1970, 1, 1, 0, 0, 0, 'Utc').AddMilliseconds([double]$it).ToLocalTime(); if ($d -gt (Get-Date).AddDays(-$SdNewDays)) { Add-SdNewReason $Ctx $e $d 'New: installed on ' } } catch { } }
                 if ($path -and (Test-Path -LiteralPath $path -PathType Leaf)) { $e.Action = @{ Kind = 'file'; Path = $path; Text = 'move this extension file to the quarantine (Undo puts it back); Firefox then drops it' } }
                 elseif ($path -and (Test-Path -LiteralPath $path)) { $e.Action = @{ Kind = 'folder'; Path = $path; Text = 'move this extension''s folder to the quarantine (Undo puts it back)' } }
                 Set-SdMark $e; [void]$List.Add($e)
@@ -977,7 +1129,7 @@ function Read-SdProxyHosts($Ctx, $List) {
 function Invoke-SdScan($Ctx, [scriptblock]$Progress) {
     # returns the entry list (each with a running Id); notes about the reading are in $Ctx.Notes
     $list = New-Object System.Collections.ArrayList
-    $Ctx.Hives = @{}; $Ctx.Facts = @{}; $Ctx.Notes.Clear()
+    $Ctx.Hives = @{}; $Ctx.Facts = @{}; $Ctx.Notes.Clear(); $Ctx.Com = @{}; $Ctx.Texts = @{}; $Ctx.Remove('InstallDate')
     $Ctx.Users = Get-SdUsers $Ctx
     $sw = Get-SdHive $Ctx $Ctx.Software
     if ($sw) {
