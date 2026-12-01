@@ -73,7 +73,49 @@ function New-IanitorButton {
     $b.FlatAppearance.BorderSize = 1
     $b.FlatAppearance.MouseOverBackColor = $IanitorTheme.SlateSel
     $b.FlatAppearance.MouseDownBackColor = $IanitorTheme.SlateDark
+    Set-IanitorRounded $b
     return $b
+}
+
+# rounded buttons (Erlend, 2 Dec 2026, 227A: "every button", 8 px like the panel's tiles and RodaPE's bars)
+$IanitorButtonRadius = 8
+
+function New-IanitorRoundPath([float]$X, [float]$Y, [float]$W, [float]$H, [float]$R) {
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    if (-not ($R -gt 0)) { $R = 8 }   # a tool that dot-sourced this inside a function cannot see $IanitorButtonRadius
+    $d = [Math]::Min(2 * $R, [Math]::Min($W, $H))
+    $p.AddArc($X, $Y, $d, $d, 180, 90); $p.AddArc($X + $W - $d, $Y, $d, $d, 270, 90)
+    $p.AddArc($X + $W - $d, $Y + $H - $d, $d, $d, 0, 90); $p.AddArc($X, $Y + $H - $d, $d, $d, 90, 90)
+    $p.CloseFigure()
+    return , $p
+}
+
+function Set-IanitorRounded($Button) {
+    # WinForms has no corner radius: the button is clipped to a rounded shape (Region, kept in step with its size) and
+    # its border is drawn smooth on top, in FlatAppearance.BorderColor - so a caller that turns the border amber (a
+    # primary or selected button) still works. A button with no border colour (tabs) gets the shape only.
+    $Button.FlatAppearance.BorderSize = 0
+    $Button.Add_SizeChanged({
+        param($snd, $ev)
+        if ($snd.Width -lt 4 -or $snd.Height -lt 4) { return }
+        $path = New-IanitorRoundPath 0 0 $snd.Width $snd.Height $IanitorButtonRadius
+        $old = $snd.Region; $snd.Region = New-Object System.Drawing.Region($path); $path.Dispose()
+        if ($old) { $old.Dispose() }
+    })
+    $Button.Add_Paint({
+        param($snd, $ev)
+        $c = $snd.FlatAppearance.BorderColor
+        if ($c.IsEmpty -or $c.A -eq 0) { return }
+        $ev.Graphics.SmoothingMode = 'AntiAlias'
+        $pen = New-Object System.Drawing.Pen($c, 1)
+        $path = New-IanitorRoundPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonRadius
+        $ev.Graphics.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
+    })
+    # the shape for the size it has now (SizeChanged only fires on a change)
+    if ($Button.Width -ge 4 -and $Button.Height -ge 4) {
+        $path = New-IanitorRoundPath 0 0 $Button.Width $Button.Height $IanitorButtonRadius
+        $Button.Region = New-Object System.Drawing.Region($path); $path.Dispose()
+    }
 }
 
 function New-IanitorCard {
