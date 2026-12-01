@@ -451,8 +451,8 @@ $LgKnown = @(
     @('^ianitor-winrepair-([a-z])-', 'Windows repair {0}:', "Windows repair's run: every step, its result and the end verdict.", "Ianitor's Windows repair"),
     @('^ianitor-dism-([a-z])-', 'DISM detail {0}:', "DISM's own detailed log of a Windows repair run.", 'DISM, started by Windows repair'),
     @('^ianitor-sfc-([a-z])-', 'SFC {0}:', "System File Checker's report from a Windows repair run.", 'SFC, started by Windows repair'),
-    @('^ianitor-chkdsk-([a-z])-', 'Disk check {0}:', 'A disk check (chkdsk) of one drive.', 'chkdsk, started by Disks & hardware'),
-    @('^ianitor-disks-', 'Disks report', 'The disks, partitions and drive health, as saved from Disks & hardware.', "Ianitor's Disks & hardware"),
+    @('^ianitor-chkdsk-([a-z])-', 'Disk check {0}:', 'A disk check (chkdsk) of one drive.', 'chkdsk, started by Disks'),
+    @('^ianitor-disks-', 'Disks report', 'The disks, partitions and drive health, as saved from Disks.', "Ianitor's Disks"),
     @('^ianitor-check', 'Checks', 'The Checks tile: a test of this PE and its tools.', "Ianitor's Checks"),
     @('^ianitor-menu', 'Menu', "The Ianitor menu's own log: start-up, every click, and free memory every 30 seconds.", 'The Ianitor menu'),
     @('^ianitor-notae-err', 'Startup errors', 'Error text from the start-up sequence (usually empty).', 'The start-up sequence'),
@@ -1222,7 +1222,7 @@ function Save-LgCopy {
         $dlg.Title = 'Save a copy of this log'; $dlg.InitialDirectory = $dir; $dlg.FileName = $name; $dlg.Filter = 'All files|*.*'
         if ($dlg.ShowDialog($form) -eq 'OK') { $path = $dlg.FileName } else { return }
     } catch {
-        # the PE's common dialog may not open (it failed for Save report in Disks & hardware): ask for the path instead
+        # the PE's common dialog may not open (it failed for Save report in Disks): ask for the path instead
         $path = Show-LgPrompt 'Save a copy' @('Save a copy of this log as:') 'Save' (Join-Path $dir $name)
         if (-not $path) { return }
     }

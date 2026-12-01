@@ -315,7 +315,7 @@ function Show-SdTargets {
     $locked = @(); if (-not $Target) { $locked = @(Get-SdLockedDrives) }
     if (-not $script:SdTargets.Count) {
         $t = 'No installed Windows found on the disks.'
-        if ($locked.Count) { $t += ' Locked by BitLocker: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + ' - unlock it in Disks & hardware, then Look again.' }
+        if ($locked.Count) { $t += ' Locked by BitLocker: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + ' - unlock it in Disks, then Look again.' }
         $script:SdWhere.Text = $t; $script:SdWhere.ForeColor = $IanitorTheme.Warn
     } else {
         $t = 'Pick the Windows to check.'

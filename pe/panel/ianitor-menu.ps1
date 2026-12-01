@@ -296,7 +296,9 @@ $Tools = @{
                       Desc = 'Is the disk healthy? Good, caution or bad, from its own SMART data' }
     'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
                       Desc = 'Create, resize, format or delete partitions' }
-    'diskshw'    = (New-OwnTool 'Disks & hardware' 'ianitor-disks-hardware.ps1' 'Disks, drive health, temperatures and a CPU test')
+    # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives)
+    'diskshw'    = (New-OwnTool 'Disks' 'ianitor-disks-hardware.ps1' 'Disks, partitions and drive health (SMART)')
+    'sensors'    = (New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test')
     'record'     = (New-OwnTool 'Rescue Record' 'ianitor-keyfinder.ps1' 'Save the PC''s keys and program list to the stick')
     'minidump'   = (New-OwnTool 'Minidump Reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
@@ -342,7 +344,7 @@ $Tabs = @(
         @{ Title = 'Component and OS testing'; Sub = "Something is wrong, and I don't know what it is"
            # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
            # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
-           Tools = @('diskshw', 'cdi', 'minidump', 'logs', 'memtest') },
+           Tools = @('diskshw', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') },
         @{ Title = 'Data retrieval'; Sub = 'Get my data off this thing'
            Tools = @('bitlocker', 'dossier', 'dmde', 'photorec', 'record', 'pluteus') },
         # Repair (42A, Erlend 30 Nov); boot repair and samreset shown as planned

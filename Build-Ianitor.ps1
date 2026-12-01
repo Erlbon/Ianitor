@@ -513,7 +513,8 @@ try {
     }
     $menuLnk = 'X:\Windows\Web\Ianitor\Ianitor menu.lnk'
     $apps = [ordered]@{
-        'Rescue: Component and OS testing' = @((Own 'Disks & hardware' 'ianitor-disks-hardware.ps1'), (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
+        # 225A: Disks and Sensors are two tools (the file names stay)
+        'Rescue: Component and OS testing' = @((Own 'Disks' 'ianitor-disks-hardware.ps1'), (Own 'Sensors' 'ianitor-sensors.ps1'), (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                (Own 'Minidump Reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),

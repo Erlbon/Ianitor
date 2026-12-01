@@ -1,9 +1,10 @@
 <#
-  ianitor-sensors.ps1 - standalone launcher for the Ianitor sensors & CPU-stress panel.
+  ianitor-sensors.ps1 - the Ianitor "Sensors" tool: sensors and the CPU stress test.
 
-  Logic lives in the library IanitorSensors.ps1 (shared with the "Disks & hardware" shell).
-  Live ACPI temperatures (driver-free) + a user-mode CPU stress test. Detailed per-core temps,
-  voltages and fan speeds are the driver-gated follow-up (Step 0).
+  Its own tile and Programs entry since 225A (1 Dec 2026; it left the Disks window). The logic lives in IanitorSensors.ps1:
+  LibreHardwareMonitorLib through the PawnIO driver (installed at run time, 198A) when IanitorLhm.ps1 and the lhm folder
+  are there, else the ACPI thermal zones; plus a user-mode CPU stress test. Next round it becomes the "Sensors and stress"
+  page of the Hardware tool (201A).
 
   Usage:
     ianitor-sensors.ps1              # the window
@@ -33,7 +34,8 @@ if ($Probe) { Format-SensorReport -Temps (Get-SensorTemps); return }
 
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-$form = New-IanitorForm -Title 'Ianitor - Sensors & stress' -Width 740 -Height 520
+# its own tool since 225A (1 Dec 2026); the same size as the Disks window it came from
+$form = New-IanitorForm -Title 'Ianitor - Sensors and stress' -Width 760 -Height 640
 $form.Controls.Add((New-SensorsPanel -Owner $form))
 
 if ($RenderPng) {
