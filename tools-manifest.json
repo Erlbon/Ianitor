@@ -58,7 +58,7 @@
       "pe": { "folder": "Macrorit Partition Expert", "exe": "dm.exe" }, "page": "https://macrorit.com/"
     },
     {
-      "id": "peroxide-engine", "name": "PEroxide engine for Free up space (BleachBit 6.0.6 + embeddable Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
+      "id": "peroxide-engine", "name": "PEroxide dejunker engine (BleachBit 6.0.6 + embeddable Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": null, "stick": "ianitor\\peroxide\\engine", "page": "https://www.bleachbit.org/",
       "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."

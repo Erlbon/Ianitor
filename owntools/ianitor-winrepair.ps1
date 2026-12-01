@@ -23,7 +23,7 @@
     exe's name); -AutoRun check|repair starts a run when the window opens; -TestConfirm answers confirms itself;
     -LogDir <dir> overrides the log folder.
     -Target <letter> (D, D: or D:\) starts with the Windows on that drive chosen, when it is found (Virus scan's and
-    Free up space's "Windows repair" buttons pass it; 212A, 1 Dec 2026). Otherwise the first one found, as before.
+    PEroxide dejunker's "Windows repair" buttons pass it; 212A, 1 Dec 2026). Otherwise the first one found, as before.
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1. ASCII only.
 #>
@@ -578,7 +578,7 @@ function Find-WrTargetsUi {
     }
     $first = $script:WrTargets[0]
     if ($Target) {
-        # -Target from another tool (Virus scan, Free up space): that Windows, when it is one of those found
+        # -Target from another tool (Virus scan, PEroxide dejunker): that Windows, when it is one of those found
         $want = ([string]$Target).Trim().TrimEnd('\').TrimEnd(':')
         $hit = @($script:WrTargets | Where-Object { [string]$_.Letter -eq $want })
         if ($hit.Count) { $first = $hit[0] }

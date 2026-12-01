@@ -444,7 +444,7 @@ try {
     [void](Test-IbScript (Join-Path $src.Samreset 'samreset.ps1')); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Samreset 'samreset.ps1') -Destination $web -Force }
     foreach ($f in @('ianitor-footgun.ps1', 'IanitorWipe.ps1', 'IanitorWipeWorker.ps1')) { [void](Test-IbScript (Join-Path $src.Footgun $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Footgun $f) -Destination $web -Force } }
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
-    # the four new tools (212A, 1 Dec 2026): Free up space (PEroxide), Virus scan (ClamAV), the detailed sensors (LibreHW)
+    # the four new tools (212A, 1 Dec 2026): PEroxide dejunker, Virus scan (ClamAV), the detailed sensors (LibreHW)
     # and the Startup doctor. Never run against a real image yet, so NON-FATAL: a file that is missing or does not parse
     # stays out, and its menu entry and panel tile with it (the panel shows a tile only when its script is there).
     $newIn = @{}
@@ -464,7 +464,7 @@ try {
     }
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
-    Write-Log ('   new tools: Free up space ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
+    Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
     # LibreHardwareMonitorLib + the PawnIO installer (197A): flat into X:\Windows\Web\Ianitor\lhm, licences in lhm\licenses.
     # Nothing else: PawnIO installs itself at run time. Without them the Sensors tab keeps its ACPI view. NON-FATAL.
     try {
@@ -514,9 +514,9 @@ try {
                                (Own 'Rescue Record' 'ianitor-keyfinder.ps1'))
         'Rescue: Repair' = @((Prog 'testdisk' 'TestDisk' ''), @('Registry Editor', 'X:\Windows\regedit.exe'),
                                (Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
-                               # 212A: Free up space after Windows repair (PEroxide wiring note); Virus scan and Startup
+                               # 212A: PEroxide dejunker after Windows repair (PEroxide wiring note); Virus scan and Startup
                                # doctor beside it until Erlend wants a group of their own
-                               $(if ($newTool.peroxide) { (Own 'Free up space' 'ianitor-peroxide.ps1') }),
+                               $(if ($newTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
                                $(if ($newTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
                                $(if ($newTool.startupdoctor) { (Own 'Startup doctor' 'ianitor-startupdoctor.ps1') }),
                                (Own 'Account unlock' 'ianitor-accountunlock.ps1'),

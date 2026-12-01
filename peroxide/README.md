@@ -1,4 +1,4 @@
-# peroxide - "Free up space" engine patch set
+# peroxide - "PEroxide dejunker" engine patch set
 
 **This folder is GPL-3.0-or-later** (the licence text is `COPYING`, BleachBit's own). Its files import and extend
 BleachBit 6.0.6, so they carry BleachBit's licence. The rest of Ianitor is MIT (see the repo's `LICENSE`).
