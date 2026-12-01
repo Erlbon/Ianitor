@@ -1,5 +1,5 @@
 <#
-  ianitor-peroxide.ps1 - "Free up space": the PEroxide front-end (decision 74A, Erlend 1 Dec 2026).
+  ianitor-peroxide.ps1 - "PEroxide dejunker": the front-end (decision 74A, Erlend 1 Dec 2026).
   Cleans an INSTALLED, offline Windows from the Ianitor PE. Nothing is deleted before a preview with sizes and a
   typed confirm.
 
@@ -406,7 +406,7 @@ function Write-PxLog([string]$Text) {
             $d = Get-PxLogDir
             if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
             $script:PxLog = Join-Path $d ('ianitor-peroxide-' + (Get-Date).ToString('yyyyMMdd-HHmmss') + '.txt')
-            Add-Content -LiteralPath $script:PxLog -Value ('Ianitor Free up space (PEroxide) ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + $(if ($DryRun) { '   DRY RUN: nothing is deleted' } else { '' })) -Encoding ASCII
+            Add-Content -LiteralPath $script:PxLog -Value ('Ianitor PEroxide dejunker ' + (Get-Date).ToString('yyyy-MM-dd HH:mm:ss') + $(if ($DryRun) { '   DRY RUN: nothing is deleted' } else { '' })) -Encoding ASCII
         }
         Add-Content -LiteralPath $script:PxLog -Value ((Get-Date).ToString('HH:mm:ss') + '  ' + $Text) -Encoding ASCII
     } catch { }
@@ -556,12 +556,12 @@ if ($script:PxEngine) {
 
 # ---------------------------------------------------------------- the window ------------------------------------------
 
-$form = New-IanitorForm -Title 'Ianitor - Free up space' -Width 900 -Height 760
+$form = New-IanitorForm -Title 'Ianitor - PEroxide dejunker' -Width 900 -Height 760
 $form.MinimumSize = New-Object System.Drawing.Size(720, 560)
 $page = New-IanitorScrollPage $form
 $root = $page.Root
 
-$head = New-IanitorHeader -Text 'Free up space'
+$head = New-IanitorHeader -Text 'PEroxide dejunker'
 $head.Location = New-Object System.Drawing.Point(22, 14); $root.Controls.Add($head)
 $script:PxIntro = New-IanitorLabel -Text ('Frees space on an installed Windows that is not running: caches, temporary files, update downloads, ' +
     'Windows.old, the page and hibernation files, crash dumps. Every part shows what it found and its size first; nothing ' +

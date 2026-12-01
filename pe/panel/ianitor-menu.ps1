@@ -313,7 +313,7 @@ $Tools = @{
     # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
-    'peroxide'   = (& { $h = New-OwnTool 'Free up space' 'ianitor-peroxide.ps1' 'Clear caches, Windows.old, dumps and page files off a full disk'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, Windows.old, dumps and page files off a full disk'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'What starts with Windows, marked; turn off with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Serve this PC's files to another machine over the network" }

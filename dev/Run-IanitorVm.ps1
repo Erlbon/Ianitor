@@ -145,7 +145,7 @@ $peWimPath = $IdPeWim   # the engine's boot.wim (<WorkDir>\adkpe\media\sources\b
 function Add-StickParts([string]$Data) {
     # 212A: the engine's staged stick parts, then the stick's own freshclam. NON-FATAL: the PE boots without them.
     $from = Join-Path $IdStage 'ianitor'
-    if (-not (Test-Path -LiteralPath $from)) { Write-Host ('No stick parts staged (' + $from + '): Free up space and Virus scan will say their engine is missing.') -ForegroundColor Yellow; return }
+    if (-not (Test-Path -LiteralPath $from)) { Write-Host ('No stick parts staged (' + $from + '): PEroxide dejunker and Virus scan will say their engine is missing.') -ForegroundColor Yellow; return }
     & robocopy.exe $from (Join-Path $Data 'ianitor') /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Write-Host ('STICK PARTS NOT COPIED (robocopy exit ' + $LASTEXITCODE + ')') -ForegroundColor Yellow; return }
     $mb = (Get-ChildItem (Join-Path $Data 'ianitor') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB

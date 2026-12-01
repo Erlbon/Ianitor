@@ -72,7 +72,7 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `Start-Builder.cmd` | starts the window with administrator rights |
 | `pe\` | `pe\panel\` = the Ianitor panel and boot scripts; `pe\w11ppi-start.cmd` = the start script |
 | `owntools\` | Ianitor's own tool windows and their shared modules (`IanitorTheme.ps1`, `IanitorCommon.ps1`, `IanitorQuarantine.ps1`, ...) |
-| `peroxide\` | "Free up space": our patch set for BleachBit. **This folder is GPL-3.0-or-later** (`peroxide\COPYING`) |
+| `peroxide\` | "PEroxide dejunker": our patch set for BleachBit. **This folder is GPL-3.0-or-later** (`peroxide\COPYING`) |
 | `clamav\` | our `freshclam.conf` for Virus scan (ClamAV itself is fetched, never kept here) |
 | `lhm\licenses\` | licence texts for LibreHardwareMonitorLib and PawnIO (shipped beside their DLLs) |
 | `theming\`, `art\` | app skins, the palette, background pictures and the icon |
