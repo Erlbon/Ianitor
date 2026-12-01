@@ -640,7 +640,7 @@ function Get-HwDiskFacts($D) {
     if ($null -ne $D.Hours -and $D.Hours -gt 0) { $r += , @('Power-on time', ([string]::Format($script:HwIc, '{0:0} h ({1:0.0} years)', $D.Hours, ($D.Hours / 8760.0)))) }
     if ($null -ne $D.Wear) { $r += , @('Life used', ([string]$D.Wear + ' %')) }
     if (@($D.Letters).Count) { $r += , @('Drive letters', ($D.Letters -join ' ')) }
-    if ($D.IsStick) { $r += , @('Note', 'This is the Ianitor stick') }
+    if ($D.IsStick) { $r += , @('Note', 'This is the IanitorPE stick') }
     return $r
 }
 

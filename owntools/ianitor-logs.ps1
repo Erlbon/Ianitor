@@ -454,12 +454,12 @@ $LgKnown = @(
     @('^ianitor-chkdsk-([a-z])-', 'Disk check {0}:', 'A disk check (chkdsk) of one drive.', 'chkdsk, started by Disks'),
     @('^ianitor-disks-', 'Disks report', 'The disks, partitions and drive health, as saved from Disks.', "Ianitor's Disks"),
     @('^ianitor-check', 'Checks', 'The Checks tile: a test of this PE and its tools.', "Ianitor's Checks"),
-    @('^ianitor-menu', 'Menu', "The Ianitor menu's own log: start-up, every click, and free memory every 30 seconds.", 'The Ianitor menu'),
+    @('^ianitor-menu', 'Menu', "The IanitorPE menu's own log: start-up, every click, and free memory every 30 seconds.", 'The IanitorPE menu'),
     @('^ianitor-notae-err', 'Startup errors', 'Error text from the start-up sequence (usually empty).', 'The start-up sequence'),
     @('^ianitor-notae', 'Startup', 'The start-up sequence: the splash, finding the stick, starting the desktop.', 'The start-up sequence (notae)'),
     @('^ianitor-override', 'Stick override', 'The boot step that lets the stick replace files in this PE.', 'The stick-override step at boot'),
     @('^ianitor-bootfix', 'Boot repair', "Boot repair's log: the boot files it rebuilt and the disk checks it ran.", "Ianitor's Boot repair"),
-    @('^(ianitor-)?heartbeat', 'Heartbeat', 'A time stamp every 30 seconds while this PE runs: the last line says when it stopped.', 'The Ianitor menu'),
+    @('^(ianitor-)?heartbeat', 'Heartbeat', 'A time stamp every 30 seconds while this PE runs: the last line says when it stopped.', 'The IanitorPE menu'),
     @('^(ianitor-)?install', 'Install Windows', 'Install Windows: which installer ran, with what answers, and how it ended.', "Ianitor's Install Windows"),
     @('^cbs\.log$', 'CBS.log', "Component-Based Servicing: every update and repair of Windows' system components, and SFC's results.", 'Windows Update, DISM and SFC'),
     @('^dism\.log$', 'DISM log', 'Every DISM run: updates, features and repairs of the component store.', 'DISM'),
@@ -580,9 +580,9 @@ function Find-LgAll {
     $sg = New-LgGroup 'Ianitor on the stick' '' '' 'Stick'
     if ($stick) {
         $sg.Name = "Ianitor on the stick ($stick)"
-        $sg.About = "Ianitor's own logs, kept on the stick in $stick\ianitor\logs. They outlive a restart."
-        $files = @(Get-ChildItem -LiteralPath "$stick\ianitor\logs" -File -Recurse -Depth 1 -ErrorAction SilentlyContinue)
-        $old = Join-Path $stick 'ianitor\install-log.txt'
+        $sg.About = "Ianitor's own logs, kept on the stick in $stick\ianitorpe\logs. They outlive a restart."
+        $files = @(Get-ChildItem -LiteralPath "$stick\ianitorpe\logs" -File -Recurse -Depth 1 -ErrorAction SilentlyContinue)
+        $old = Join-Path $stick 'ianitorpe\install-log.txt'
         if (Test-Path -LiteralPath $old) { $files += Get-Item -LiteralPath $old }
         foreach ($f in @($files | Sort-Object LastWriteTime -Descending)) {
             # the Cairo logs are copied into logs\cairo\ under their own date names (VM 1 Dec: showed as a bare "11-30-2026.log")
@@ -591,7 +591,7 @@ function Find-LgAll {
             } else { Add-LgTo $sg (New-LgItem $f.FullName 'text') $true }
         }
     } else {
-        $sg.About = 'No Ianitor stick was found (a drive with \w11ppi\stick.id). Until it is plugged in, Ianitor keeps its logs on X:, which is lost at restart.'
+        $sg.About = 'No IanitorPE stick was found (a drive with \w11ppi\stick.id). Until it is plugged in, Ianitor keeps its logs on X:, which is lost at restart.'
     }
     [void]$groups.Add($sg)
     $pe = Get-LgPeRoot
@@ -735,7 +735,7 @@ function Save-LgBundle($Items, [string]$Dest, [scriptblock]$Say) {
 function Get-LgBundleDir {
     $stamp = (Get-Date).ToString('yyyyMMdd-HHmm', $Inv)
     $s = Find-LgStick
-    if ($s) { return (Join-Path $s ('ianitor\bundles\logs-' + $stamp)) }
+    if ($s) { return (Join-Path $s ('ianitorpe\bundles\logs-' + $stamp)) }
     $pe = Get-LgPeRoot; if (-not $pe) { $pe = $env:TEMP }
     return (Join-Path $pe ('ianitor-bundle-' + $stamp))
 }
@@ -1182,7 +1182,7 @@ function Show-LgBundle {
     $dlg.Controls.Add($bAll); $dlg.Controls.Add($bNone); $y += 40
     $dest = Get-LgBundleDir
     $note = 'The folder:'
-    if (-not (Find-LgStick)) { $note = 'No Ianitor stick was found, and X: is lost at restart: type a folder on a USB disk.' }
+    if (-not (Find-LgStick)) { $note = 'No IanitorPE stick was found, and X: is lost at restart: type a folder on a USB disk.' }
     $lab = New-IanitorLabel -Text $note -Dim; $lab.MaximumSize = New-Object System.Drawing.Size(628, 0)
     $lab.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($lab); $y += (Get-LgLabelHeight $lab 628) + 4
     $tb = New-Object System.Windows.Forms.TextBox
@@ -1212,7 +1212,7 @@ function Save-LgCopy {
     $it = $script:LgCur
     if (-not $it -or ($it.Kind -ne 'text' -and $it.Kind -ne 'evtx')) { return }
     $s = Find-LgStick
-    $dir = 'X:\'; if ($s) { $dir = "$s\ianitor\copies" } elseif (-not (Get-LgPeRoot)) { $dir = $env:TEMP }
+    $dir = 'X:\'; if ($s) { $dir = "$s\ianitorpe\copies" } elseif (-not (Get-LgPeRoot)) { $dir = $env:TEMP }
     $name = $it.Prefix + $it.FileName
     if ($it.Kind -eq 'evtx') { $name = $it.Prefix + (Get-LgSafeName $it.Name) + '-' + $script:LgMode + '.txt' }
     $path = $null
@@ -1237,7 +1237,7 @@ function Save-LgCopy {
 function Open-LgMinidump {
     $it = $script:LgCur
     $p = Join-Path $PSScriptRoot 'ianitor-minidump.ps1'
-    if (-not (Test-Path $p)) { Set-LgLine 'The Minidump Reader is not beside this tool. Open it from the Ianitor menu.' 'warn'; return }
+    if (-not (Test-Path $p)) { Set-LgLine 'The Minidump Reader is not beside this tool. Open it from the IanitorPE menu.' 'warn'; return }
     Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $it.Path + '"')) | Out-Null
     Set-LgLine 'The Minidump Reader is opening.' 'good'
 }
@@ -1257,7 +1257,7 @@ function Add-LgOpened([string]$Path) {
 
 function Open-LgFile {
     $start = Find-LgStick
-    if ($start) { $start = "$start\ianitor\logs" } else { $start = Get-LgPeRoot; if (-not $start) { $start = $env:TEMP } }
+    if ($start) { $start = "$start\ianitorpe\logs" } else { $start = Get-LgPeRoot; if (-not $start) { $start = $env:TEMP } }
     $path = $null
     try {
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -1297,7 +1297,7 @@ function Build-LgTree {
     }
     $tree.EndUpdate()
     $s = Find-LgStick
-    $where = 'no Ianitor stick found'; if ($s) { $where = "$s\ianitor\logs" }
+    $where = 'no IanitorPE stick found'; if ($s) { $where = "$s\ianitorpe\logs" }
     $foot.Text = 'Read-only: nothing here changes or deletes a log. Ianitor''s own logs: ' + $where + '. Hover over an error code in the text to read what it means.'
 }
 

@@ -1,7 +1,7 @@
 <#
   ianitor-check.ps1 - one-click checks inside the PE, so nothing has to be typed into the VM (Hyper-V gives WinPE no
   shared clipboard, and "Type clipboard text" did not type in the 30 Nov VM). Started from the panel's F8 test row
-  "Run checks". Writes <stick>\ianitor\logs\ianitor-check-<time>.txt (else X:\); Run-IanitorVm.ps1 -Logs
+  "Run checks". Writes <stick>\ianitorpe\logs\ianitor-check-<time>.txt (else X:\); Run-IanitorVm.ps1 -Logs
   brings it home. READ-ONLY: changes nothing on any disk or boot menu.
   It never writes secrets: the key finder runs, but only "ran / failed" and its error text are kept, not its output.
 #>
@@ -51,7 +51,7 @@ $kbds = @(Get-ChildItem $sys -Filter 'kbd*.dll' -ErrorAction SilentlyContinue)
 Add-Line ('layout DLLs in System32: ' + $kbds.Count + '; kbdno.dll ' + $(if (Test-Path (Join-Path $sys 'kbdno.dll')) { 'present' } else { 'MISSING' }) +
           '; kbdus.dll ' + $(if (Test-Path (Join-Path $sys 'kbdus.dll')) { 'present' } else { 'MISSING' }))
 try { $pre = Get-ItemProperty 'HKCU:\Keyboard Layout\Preload' -ErrorAction Stop; Add-Line ('HKCU Preload: ' + (($pre.PSObject.Properties | Where-Object { $_.Name -match '^\d+$' } | ForEach-Object { $_.Name + '=' + $_.Value }) -join ', ')) } catch { Add-Line 'HKCU Preload: none' }
-$kt = if ($stick) { Join-Path $stick 'ianitor\keyboard.txt' } else { $null }
+$kt = if ($stick) { Join-Path $stick 'ianitorpe\keyboard.txt' } else { $null }
 Add-Line ('stick keyboard.txt: ' + $(if ($kt -and (Test-Path $kt)) { (Get-Content $kt | Where-Object { $_ -and $_ -notmatch '^#' }) -join ' ' } else { 'none (Norwegian default)' }))
 
 Add-Head 'time zone'
@@ -97,7 +97,7 @@ Test-OwnTool 'ianitor-logs.ps1' @('-Probe')
 
 # one naming for Ianitor's own logs (67A, Erlend 30 Nov): ianitor-check-<time>.txt
 $cname = 'ianitor-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
-$dest = if ($stick) { Join-Path $stick ('ianitor\logs\' + $cname) } else { Join-Path $env:SystemDrive $cname }
+$dest = if ($stick) { Join-Path $stick ('ianitorpe\logs\' + $cname) } else { Join-Path $env:SystemDrive $cname }
 try {
     New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
     [IO.File]::WriteAllLines($dest, $out)

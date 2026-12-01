@@ -10,10 +10,10 @@
       NDIS user-mode I/O protocol (MS_NDISUIO). They are NDIS lightweight filters/protocols: a service key alone does
       not make NDIS attach them.
    3. hardware driver: the PC's devices without a driver are matched by hardware ID against the inbox Wi-Fi packages on
-      the stick (<stick>\ianitor\drivers\wifi\, from Stage-WifiInbox.ps1); only a package whose INF names the device is
+      the stick (<stick>\ianitorpe\drivers\wifi\, from Stage-WifiInbox.ps1); only a package whose INF names the device is
       installed (pnputil /add-driver /install). W11DI with an SDI pack still runs after it when it is on the stick.
    4. WLAN AutoConfig: sc config + net start wlansvc (SCM pulls in Wcmsvc, Ndisuio, NativeWifiP).
-   5. a diagnostic report on the stick: <stick>\ianitor\logs\ianitor-wifi-diag-<time>.txt (+ setupapi.dev.log copy).
+   5. a diagnostic report on the stick: <stick>\ianitorpe\logs\ianitor-wifi-diag-<time>.txt (+ setupapi.dev.log copy).
 
   Manual re-run in the PE (a console): powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\System32\ianitor-wifi-up.ps1 -Foreground
   THE GATE (spec G): whether the driver binds and associates can only be proven on a PHYSICAL x64 PC.
@@ -53,10 +53,10 @@ function Run-Native([string]$Exe, [string[]]$ArgList) {
 }
 WLog "ianitor-wifi-up start (worker; build $((Get-Content (Join-Path $Sys 'ianitor-build.txt') -ErrorAction SilentlyContinue) -join ' '))"
 
-# --- the stick: the drive with \w11ppi\stick.id (as the panel finds it); else one with \ianitor\drivers -------------
+# --- the stick: the drive with \w11ppi\stick.id (as the panel finds it); else one with \ianitorpe\drivers -------------
 $stick = $null
 foreach ($d in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($d):\w11ppi\stick.id") { $stick = "$($d):"; break } }
-if (-not $stick) { foreach ($d in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($d):\ianitor\drivers") { $stick = "$($d):"; break } } }
+if (-not $stick) { foreach ($d in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($d):\ianitorpe\drivers") { $stick = "$($d):"; break } } }
 WLog ("stick: " + $(if ($stick) { $stick } else { 'not found' }))
 
 # --- 1. catalogs into the catalog database --------------------------------------------------------------------------
@@ -110,7 +110,7 @@ $need = @($devs | Where-Object { $_.ConfigManagerErrorCode -ne 0 -and $_.DeviceI
 WLog "devices with a problem (PCI/USB/SDIO): $($need.Count)"
 foreach ($d in $need) { WLog ("    code {0}  {1}  [{2}]" -f $d.ConfigManagerErrorCode, $d.Name, ((@($d.HardwareID) | Select-Object -First 2) -join ' | ')) }
 foreach ($d in @($devs | Where-Object { $_.PNPClass -eq 'Net' })) { WLog ("    net: {0}  code {1}  [{2}]" -f $d.Name, $d.ConfigManagerErrorCode, (@($d.HardwareID) | Select-Object -First 1)) }
-$pkRoot = if ($stick) { Join-Path $stick 'ianitor\drivers\wifi' } else { $null }
+$pkRoot = if ($stick) { Join-Path $stick 'ianitorpe\drivers\wifi' } else { $null }
 $installed = 0
 if (-not $pkRoot -or -not (Test-Path $pkRoot)) { WLog "no inbox Wi-Fi packages at $pkRoot (copy stick-drivers\ianitor to the stick)" }
 elseif ($need.Count) {
@@ -136,10 +136,10 @@ elseif ($need.Count) {
 
 # W11DI + an SDI pack, when they are on the stick (the 29 Nov route; optional now)
 if ($stick) {
-    $w11di = @((Join-Path $stick 'ianitor\tools\W11DI\W11DI.exe'), 'X:\Program Files\W11DI\W11DI.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
-    $packs = Join-Path $stick 'ianitor\drivers'
+    $w11di = @((Join-Path $stick 'ianitorpe\tools\W11DI\W11DI.exe'), 'X:\Program Files\W11DI\W11DI.exe') | Where-Object { Test-Path $_ } | Select-Object -First 1
+    $packs = Join-Path $stick 'ianitorpe\drivers'
     if ($w11di) {
-        $report = Join-Path $stick ('ianitor\logs\ianitor-wifi-w11di-' + $Stamp + '.json')
+        $report = Join-Path $stick ('ianitorpe\logs\ianitor-wifi-w11di-' + $Stamp + '.json')
         WLog "W11DI: $w11di -Packs $packs -Headless -Mode Missing"
         try {
             $p = Start-Process -FilePath $w11di -ArgumentList @('-Packs', "`"$packs`"", '-Headless', '-Mode', 'Missing', '-Report', "`"$report`"") -PassThru -WindowStyle Hidden
@@ -166,7 +166,7 @@ if ($LASTEXITCODE -eq 0 -and ($ifs -join "`n") -match '(?m)^\s*Name\s*:') {
 # --- 5. the diagnostic report on the stick --------------------------------------------------------------------------
 if ($stick) {
     try {
-        $ld = Join-Path $stick 'ianitor\logs'
+        $ld = Join-Path $stick 'ianitorpe\logs'
         New-Item -ItemType Directory -Force -Path $ld | Out-Null
         $rep = Join-Path $ld ('ianitor-wifi-diag-' + $Stamp + '.txt')
         $r = New-Object System.Collections.Generic.List[string]

@@ -1,5 +1,5 @@
 <#
-  ianitor-winrepair.ps1 - "Windows repair": DISM and SFC on an INSTALLED Windows, run from the Ianitor PE
+  ianitor-winrepair.ps1 - "Windows repair": DISM and SFC on an INSTALLED Windows, run from the IanitorPE
   (Erlend, 30 Nov 2026: "let us start to gui dism/sfc"; decision page questions 54-61, answers 54B 55B 56B 57B 58B 59A
   60A 61A).
 
@@ -13,7 +13,7 @@
   - SFC (54B): the TARGET's own Windows\System32\sfc.exe in offline mode; nothing of Microsoft's is shipped. If it does
     not run inside the PE the tool says so; DISM covers the component store.
   - Runs inside the tool (58B): progress bar read from the tool's output, a plain-words result per step, "Show DISM's
-    own output" for the raw text; everything logged to <stick>\ianitor\logs (X:\ fallback).
+    own output" for the raw text; everything logged to <stick>\ianitorpe\logs (X:\ fallback).
   - DISM scratch (60A): <target>\Ianitor-scratch (removed afterwards); the stick when the target has < 4 GB free.
 
   Usage:
@@ -60,10 +60,10 @@ function Get-WrLabelHeight($Label, [int]$Width) {
 }
 
 function Get-WrLogDir {
-    # the Ianitor stick's \ianitor\logs, else X:\ (as CHKDSK and Save report in Disks)
+    # the IanitorPE stick's \ianitorpe\logs, else X:\ (as CHKDSK and Save report in Disks)
     if ($LogDir) { return $LogDir }
     $s = Find-WrStick
-    if ($s) { return "$s\ianitor\logs" }
+    if ($s) { return "$s\ianitorpe\logs" }
     return 'X:\'
 }
 
@@ -741,7 +741,7 @@ function Get-WrScratchDir {
     # 60A: on the target (fast, DISM writes there anyway), the stick when the target is short of space, X: last
     if ($TestTool) { $c = Join-Path (Get-WrLogDir) 'scratch'; New-Item -ItemType Directory -Force -Path $c | Out-Null; return $c }   # tests never write to a real C:\
     $cands = @(($script:WrTarget.Root + 'Ianitor-scratch'))
-    $s = Find-WrStick; if ($s) { $cands += "$s\ianitor\scratch" }
+    $s = Find-WrStick; if ($s) { $cands += "$s\ianitorpe\scratch" }
     foreach ($c in $cands) {
         try {
             $free = (New-Object System.IO.DriveInfo($c.Substring(0, 1))).AvailableFreeSpace
@@ -956,7 +956,7 @@ function Stop-WrRun([string]$Why) {
 function Open-WrDisks {
     $p = Join-Path $PSScriptRoot 'ianitor-disks-hardware.ps1'
     if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
-    else { Set-WrStatus 'Disks is not beside this tool. Open it from the Ianitor menu.' 'warn' }
+    else { Set-WrStatus 'Disks is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
 }
 
 function Open-WrLog {

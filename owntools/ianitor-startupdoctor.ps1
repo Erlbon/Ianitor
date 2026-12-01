@@ -1,6 +1,6 @@
 <#
   ianitor-startupdoctor.ps1 - "Startup doctor": what starts automatically on an INSTALLED (not running) Windows, from
-  the Ianitor PE, with a mark and plain-words reasons for each entry, and a reversible Turn off (feature thread,
+  the IanitorPE, with a mark and plain-words reasons for each entry, and a reversible Turn off (feature thread,
   1 Dec 2026). The adware tool of Ianitor (adware research, 1 Dec): ClamAV answers "is this file known-bad", this
   answers "what starts, from where, and does it look right".
 
@@ -92,7 +92,7 @@ function Find-SdTargets {
 function Get-SdLogDir {
     if ($LogDir) { return $LogDir }
     $s = Find-SdStick
-    if ($s) { return "$s\ianitor\logs" }
+    if ($s) { return "$s\ianitorpe\logs" }
     return 'X:\'
 }
 

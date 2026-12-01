@@ -25,7 +25,7 @@ $page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page
 $head = New-IanitorHeader -Text 'What has changed'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text 'Change notes for the Ianitor rescue system, newest first.' -Dim
+$intro = New-IanitorLabel -Text 'Change notes for the IanitorPE rescue system, newest first.' -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, 48)
 $root.Controls.Add($intro)
 

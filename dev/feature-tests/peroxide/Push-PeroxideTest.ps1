@@ -1,9 +1,9 @@
 <#
   Push-PeroxideTest.ps1 - copy the PEroxide prototype test onto the ianitor-test VM's stick (feature thread, 1 Dec 2026).
   Erlend runs this in his admin shell (it mounts stick.vhdx). It touches NO build file: it only writes
-  <stick data partition>\ianitor\peroxide-test\ (engine + run.cmd + fake_target_test.py), then starts the VM again.
-  In the PE: open Command Prompt and run  D:\ianitor\peroxide-test\run.cmd  (the letter may differ: the drive that
-  has \ianitor). Afterwards: Run-IanitorVm.ps1 -Logs copies \ianitor\logs (with peroxide-test.txt) to the host.
+  <stick data partition>\ianitorpe\peroxide-test\ (engine + run.cmd + fake_target_test.py), then starts the VM again.
+  In the PE: open Command Prompt and run  D:\ianitorpe\peroxide-test\run.cmd  (the letter may differ: the drive that
+  has \ianitor). Afterwards: Run-IanitorVm.ps1 -Logs copies \ianitorpe\logs (with peroxide-test.txt) to the host.
   -Remove deletes the test folder from the stick again.
 #>
 param([switch]$Remove, [switch]$NoStart, [switch]$NoPause)   # -NoStart/-NoPause (main thread, 1 Dec): for Push-FeatureTests.ps1
@@ -20,7 +20,7 @@ try {
     $data = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter } |
               ForEach-Object { "$($_.DriveLetter):\" } | Where-Object { Test-Path (Join-Path $_ 'w11ppi\stick.id') })[0]
     if (-not $data) { throw 'data partition (w11ppi\stick.id) not found on the stick' }
-    $to = Join-Path $data 'ianitor\peroxide-test'
+    $to = Join-Path $data 'ianitorpe\peroxide-test'
     if (Test-Path $to) { Remove-Item -LiteralPath $to -Recurse -Force }
     if ($Remove) { Write-Host "Removed $to" } else {
         New-Item -ItemType Directory -Force -Path $to | Out-Null
@@ -35,6 +35,6 @@ try {
 if (-not $NoStart -and (Get-VM -Name $name -ErrorAction SilentlyContinue)) {
     Start-VM -Name $name
     Start-Process vmconnect.exe -ArgumentList 'localhost', $name | Out-Null
-    Write-Host "VM $name started. In the PE: Command Prompt, then  D:\ianitor\peroxide-test\run.cmd"
+    Write-Host "VM $name started. In the PE: Command Prompt, then  D:\ianitorpe\peroxide-test\run.cmd"
 }
 if (-not $NoPause) { Write-Host 'Press Enter to close this window.'; [void](Read-Host) }

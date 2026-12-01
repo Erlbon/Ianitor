@@ -47,8 +47,8 @@ function Test-FgIsPe {
 }
 
 function Get-FgLogDir {
-    # the Ianitor stick's \ianitor\logs (found by w11ppi\stick.id), else X:\ (the Disks tool's rule)
-    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitor\logs" } }
+    # the IanitorPE stick's \ianitorpe\logs (found by w11ppi\stick.id), else X:\ (the Disks tool's rule)
+    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitorpe\logs" } }
     return 'X:\'
 }
 
@@ -533,7 +533,7 @@ function Get-FgDisks {
         $media = ''; $pd = $phys[[string]$d.Number]; if ($pd) { $media = [string]$pd.MediaType }
         if ($d.BusType -eq 'NVMe' -and ($media -eq '' -or $media -eq 'Unspecified')) { $media = 'SSD' }
         $refuse = @()
-        foreach ($l in $letters) { if ($stickLetters -contains $l) { $refuse += 'This is the Ianitor stick. It cannot be wiped from here.'; break } }
+        foreach ($l in $letters) { if ($stickLetters -contains $l) { $refuse += 'This is the IanitorPE stick. It cannot be wiped from here.'; break } }
         if ($peSource -and ($letters -contains $peSource) -and -not ($refuse.Count)) { $refuse += 'Ianitor was started from this disk. It cannot be wiped from here.' }
         if ($letters -contains 'X') { $refuse += 'This holds the running Ianitor (X:).' }
         if ($d.IsBoot -or $d.IsSystem) { $refuse += 'This is the disk the running system started from.' }

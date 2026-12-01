@@ -52,7 +52,7 @@ also APPENDS svchost group membership into SOFTWARE (`LocalSystemNetworkRestrict
 
 ## PART B - the hardware driver = W11DI + SDI pack on the stick (wired, one .NET decision)
 
-`ianitor-wifi-up.ps1` runs `W11DI.exe -Packs <stick>\ianitor\drivers -Headless -Mode Missing` at boot; **pnputil.exe
+`ianitor-wifi-up.ps1` runs `W11DI.exe -Packs <stick>\ianitorpe\drivers -Headless -Mode Missing` at boot; **pnputil.exe
 and drvload.exe are both in the PE** (verified), so the binding mechanism is present. Pack + W11DI live on the stick,
 off the RAM-loaded WIM.
 

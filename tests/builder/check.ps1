@@ -89,7 +89,7 @@ Check 'manifest read' ($man.Count -ge 5 -and @($man | Where-Object { $_.required
 Check 'closed tools off by default' (@($man | Where-Object { $_.closed -and $_.default }).Count -eq 0) 'a closed tool is on'
 $placed = @($man | Where-Object { -not $_.helper -and ($_.pe -or $_.stick -or $_.web) })
 Check 'every tool has one place (pe, stick or web)' ($placed.Count -eq @($man | Where-Object { -not $_.helper }).Count -and @($man | Where-Object { @($_.pe, $_.stick, $_.web | Where-Object { $_ }).Count -gt 1 }).Count -eq 0) 'a tool with no place or two'
-Check 'stick parts are relative ianitor\ folders' (@($man | Where-Object { $_.stick -and -not ([string]$_.stick -match '^ianitor\\[A-Za-z0-9\\.\-]+$') }).Count -eq 0) 'bad stick folder'
+Check 'stick parts are relative ianitorpe\ folders' (@($man | Where-Object { $_.stick -and -not ([string]$_.stick -match '^ianitorpe\\[A-Za-z0-9\\.\-]+$') }).Count -eq 0) 'bad stick folder'
 Check 'the four 212A parts are in the manifest' (@('peroxide-engine', 'peroxide-source', 'clamav', 'clamav-source', 'lhm' | Where-Object { $i = $_; -not @($man | Where-Object { $_.id -eq $i }).Count }).Count -eq 0) 'missing'
 Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -not ($_.sha256 -match '^[0-9a-f]{64}$') }).Count -eq 0) 'bad hash'
 

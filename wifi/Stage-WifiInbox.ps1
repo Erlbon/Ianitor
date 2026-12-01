@@ -13,7 +13,7 @@
   finds them; Inject-WlanStack.ps1 puts them in the image's CatRoot at build time.
 
   Output:
-    <Backend>\stick-drivers\ianitor\drivers\wifi\<package>\   copy to the stick's NTFS partition (\ianitor\drivers\wifi)
+    <Backend>\stick-drivers\ianitorpe\drivers\wifi\<package>\   copy to the stick's NTFS partition (\ianitorpe\drivers\wifi)
     <Backend>\wifi-cat\*.cat                                   used by Inject-WlanStack.ps1 at build time
     <Backend>\wifi-cat-map.txt                                 file -> catalog(s), for the record
 #>
@@ -70,7 +70,7 @@ if ($LASTEXITCODE -ne 0) { throw "7z failed extracting the .mui files (exit $LAS
 # Every miniport INF does Include=netvwifibus.inf + Needs=VWiFiBus.CopyFiles, which copies vwifibus.sys into the
 # package's own store folder (DIRID 13). Full Windows resolves that from the inbox netvwifibus package; the PE has no
 # DriverStore record of it, so a copy beside each miniport lets the install find the file in the package itself.
-$dest = Join-Path $Backend 'stick-drivers\ianitor\drivers\wifi'
+$dest = Join-Path $Backend 'stick-drivers\ianitorpe\drivers\wifi'
 # only the inbox folders are replaced: an extra driver folder added by hand (e.g. this laptop's own Netwtw6e, 1 Dec) stays
 New-Item -ItemType Directory -Force $dest | Out-Null
 foreach ($p in $pkgs) {

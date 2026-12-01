@@ -7,9 +7,9 @@ it works as a real rescue stick). Prefer a common chip the SDI pack covers (Inte
 ## Prerequisites on the stick before the pass
 - A PE built with `Inject-WlanStack.ps1` run against the mounted image (Part A in).
 - `ianitor-wifi-up.ps1` placed in System32 and wired into winpeshl after wpeinit (ianitor-tools).
-- `<stick>\ianitor\drivers\` = an SDI/SDIO **network** pack (Intel/Realtek/Qualcomm/MediaTek). Build the W11DI index
-  once: `W11DI.exe -Packs <stick>\ianitor\drivers -Index`.
-- `<stick>\ianitor\tools\W11DI\W11DI.exe` (+ 7z.exe beside it, or 7z in Program Files). See the .NET note below.
+- `<stick>\ianitorpe\drivers\` = an SDI/SDIO **network** pack (Intel/Realtek/Qualcomm/MediaTek). Build the W11DI index
+  once: `W11DI.exe -Packs <stick>\ianitorpe\drivers -Index`.
+- `<stick>\ianitorpe\tools\W11DI\W11DI.exe` (+ 7z.exe beside it, or 7z in Program Files). See the .NET note below.
 
 ## Step 0 - does W11DI even run in the PE (this part IS VM-testable; do it first, no Wi-Fi needed)
 ianitor-tools can test this in the normal VM round: put W11DI + a tiny pack on the stick, boot, and run
@@ -21,7 +21,7 @@ ianitor-tools can test this in the normal VM round: put W11DI + a tiny pack on t
 ## The hardware pass (checklist, in order)
 1. **Radio on.** BIOS WLAN enabled, no airplane/Fn block. (No rfkill UI in a PE - note it if a laptop gates the radio.)
 2. **Boot the stick, Secure Boot on.** Reach the Cairo desktop as usual.
-3. **Driver bind (Part B).** Read `X:\ianitor-wifi.log` and `<stick>\ianitor\logs\wifi-drivers.json`:
+3. **Driver bind (Part B).** Read `X:\ianitor-wifi.log` and `<stick>\ianitorpe\logs\wifi-drivers.json`:
    - W11DI exit 0/3010, and a Wi-Fi driver listed as installed.
    - `pnputil /enum-devices /class Net` (or Device: `Get-PnpDevice -Class Net`) shows the Wi-Fi miniport **started**
      (no yellow bang). This is **the #1 unknown**: pnputil binding a Wi-Fi miniport in a PE at runtime.

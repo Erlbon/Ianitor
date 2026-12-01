@@ -92,7 +92,7 @@ function New-IbSettings([string]$RepoRoot) {
         Tools         = [ordered]@{}
         ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
         Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false }   # the engine's build switches
-        Output        = [ordered]@{ Iso = $true; IsoName = 'Ianitor.iso'; Stick = $null }
+        Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null }
     }
 }
 

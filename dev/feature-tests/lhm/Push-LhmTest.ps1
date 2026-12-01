@@ -1,7 +1,7 @@
 <#
   Push-LhmTest.ps1 - copy the LibreHardwareMonitor driver test onto the VM's stick, no PE rebuild needed.
   Run ELEVATED on the host (Mount-VHD). Same pattern as Run-IanitorVm.ps1 -Override, but it touches only
-  <data>\ianitor\lhm-test\ on the stick. Turns the VM off, copies, starts it again and opens vmconnect.
+  <data>\ianitorpe\lhm-test\ on the stick. Turns the VM off, copies, starts it again and opens vmconnect.
   Source: Dev.FeatureTests.Lhm in dev\ianitor-dev-settings.json (lib\, PawnIO_setup.exe) + lhm-driver-test.ps1 beside this.
   ASCII only.
 #>
@@ -26,7 +26,7 @@ try {
     $data = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter } |
               ForEach-Object { "$($_.DriveLetter):\" } | Where-Object { Test-Path (Join-Path $_ 'w11ppi\stick.id') })[0]
     if (-not $data) { throw 'data partition (w11ppi\stick.id) not found on the stick' }
-    $to = Join-Path $data 'ianitor\lhm-test'
+    $to = Join-Path $data 'ianitorpe\lhm-test'
     if (Test-Path $to) { Remove-Item $to -Recurse -Force }
     Copy-Item $src $to -Recurse -Force
     Copy-Item (Join-Path $PSScriptRoot 'lhm-driver-test.ps1') $to -Force

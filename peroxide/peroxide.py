@@ -1,6 +1,6 @@
 r"""PEroxide engine wrapper (Ianitor feature thread, 1 Dec 2026). GPL-3.0-or-later, like BleachBit it drives.
 
-Runs BleachBit 6.0.6 (unchanged, in app\bleachbit) against an OFFLINE Windows from the Ianitor PE.
+Runs BleachBit 6.0.6 (unchanged, in app\bleachbit) against an OFFLINE Windows from the IanitorPE.
 Decisions 70A (marked patch set), 71B (no registry deletes), 73A (space only), 74A (own front-end).
 
 PEROXIDE PATCH SET (all here, nothing in BleachBit's own files is edited):

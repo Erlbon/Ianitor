@@ -60,26 +60,26 @@
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker engine (BleachBit 6.0.6 + embeddable Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": null, "stick": "ianitor\\peroxide\\engine", "page": "https://www.bleachbit.org/",
+      "pe": null, "stick": "ianitorpe\\peroxide\\engine", "page": "https://www.bleachbit.org/",
       "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
     },
     {
       "id": "peroxide-source", "name": "BleachBit 6.0.6 source (GPL Corresponding Source for PEroxide)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": null, "stick": "ianitor\\peroxide\\source\\bleachbit-6.0.6", "page": "https://github.com/bleachbit/bleachbit/tree/v6.0.6",
+      "pe": null, "stick": "ianitorpe\\peroxide\\source\\bleachbit-6.0.6", "page": "https://github.com/bleachbit/bleachbit/tree/v6.0.6",
       "sourceOf": "peroxide-engine", "subName": "its source (GPL): BleachBit 6.0.6",
       "note": "Shipped beside the engine on every stick, with the repo's peroxide folder (our patch set) in ianitor\\peroxide\\source\\peroxide."
     },
     {
       "id": "clamav", "name": "ClamAV 1.4.7 x64 for Virus scan (clamscan, freshclam)", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": null, "stick": "ianitor\\clamav\\bin", "page": "https://www.clamav.net/downloads",
+      "pe": null, "stick": "ianitorpe\\clamav\\bin", "page": "https://www.clamav.net/downloads",
       "note": "212A: the trimmed official zip (about 60 MB) goes to the stick, never boot.wim. Signatures are fetched by the stick's own freshclam (76C), never shipped."
     },
     {
       "id": "clamav-source", "name": "ClamAV 1.4.7 source tarball (GPL Corresponding Source)", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "copy",
-      "pe": null, "stick": "ianitor\\clamav\\src", "page": "https://www.clamav.net/downloads",
+      "pe": null, "stick": "ianitorpe\\clamav\\src", "page": "https://www.clamav.net/downloads",
       "sourceOf": "clamav", "subName": "its source (GPL): ClamAV 1.4.7 tarball",
       "note": "clamav-1.4.7.tar.gz, 46,034,197 bytes, PGP-checked 1 Dec 2026; ships with every stick."
     },

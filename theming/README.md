@@ -71,7 +71,7 @@ returns later (far2l is the first candidate), revisit a skin then.
 ## Testing a skin without a full rebuild (stick-override)
 
 Per findings.md "Stick-override dev loop": the PE overlays scripts/config from
-`<stick>\ianitor\override\` at boot. A theme file that lands via a copied script or a config
+`<stick>\ianitorpe\override\` at boot. A theme file that lands via a copied script or a config
 the override already handles (`CairoAppConfig.xml` / `settings.json`) can be tried with a
 reboot, not a rebuild. For the tool skins here (which live beside each tool's exe under
 `Program Files\`), the override currently copies `*.ps1`/`*.cmd` into System32 only - so the

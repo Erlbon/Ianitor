@@ -1,6 +1,6 @@
 <#
   ianitor-peroxide.ps1 - "PEroxide dejunker": the front-end (decision 74A, Erlend 1 Dec 2026).
-  Cleans an INSTALLED, offline Windows from the Ianitor PE. Nothing is deleted before a preview with sizes and a
+  Cleans an INSTALLED, offline Windows from the IanitorPE. Nothing is deleted before a preview with sizes and a
   typed confirm.
 
   - Finds the installed Windows on the attached disks (never X: or the stick); BitLocker-locked drives are shown as
@@ -14,7 +14,7 @@
         about; optional "turn hibernation off" in the target's SYSTEM hive.
       Crash dumps: after offering the Minidump reader.
     Ownership is taken by SID (*S-1-5-32-544, Administrators), never by name.
-  - Everything is logged to <stick>\ianitor\logs (X:\ fallback).
+  - Everything is logged to <stick>\ianitorpe\logs (X:\ fallback).
 
   Usage:
     ianitor-peroxide.ps1                       # the window
@@ -63,7 +63,7 @@ function Find-PxStick {
 function Get-PxLogDir {
     if ($LogDir) { return $LogDir }
     $s = Find-PxStick
-    if ($s) { return "$s\ianitor\logs" }
+    if ($s) { return "$s\ianitorpe\logs" }
     return 'X:\'
 }
 
@@ -88,7 +88,7 @@ function Find-PxEngine {
     $cands = @()
     if ($EngineDir) { $cands += $EngineDir }
     $s = Find-PxStick
-    if ($s) { $cands += "$s\ianitor\peroxide\engine" }
+    if ($s) { $cands += "$s\ianitorpe\peroxide\engine" }
     if ($PSScriptRoot) { $cands += (Join-Path $PSScriptRoot 'peroxide\engine') }
     foreach ($c in $cands) {
         if ((Test-Path -LiteralPath (Join-Path $c 'python.exe')) -and (Test-Path -LiteralPath (Join-Path $c 'app\peroxide.py'))) { return $c }
@@ -634,7 +634,7 @@ foreach ($c in @($script:PxDumpText, $script:PxDumpNote, $script:PxDumpRow)) { $
 foreach ($s in @($s1, $s2, $s3, $s4, $s5)) { $script:PxList.Controls.Add($s.Card) }
 
 $btnClose = Add-IanitorPageFoot -Page $page -Form $form -Credit ('PEroxide: a 64-bit offline fork of BleachBit 6.0.6 (GPL-3.0-or-later, (c) Andrew Ziem), with ' +
-    'Ianitor''s patch set; source and licence on the stick in \ianitor\peroxide. Shut Windows down fully first and unlock BitLocker. ' +
+    'Ianitor''s patch set; source and licence on the stick in \ianitorpe\peroxide. Shut Windows down fully first and unlock BitLocker. ' +
     'Log: ' + (Get-PxLogDir))
 $btnLog = New-IanitorButton -Text 'Open the log' -Width 120 -Height 30
 $btnLog.Add_Click({ Open-PxLog }); $page.Foot.Controls.Add($btnLog)
@@ -674,7 +674,7 @@ function Find-PxTargetsUi {
     }
     if ($script:PxTargets.Count -eq 0) {
         $msg = 'No installed Windows found on the attached disks.'
-        if ($locked.Count -gt 0) { $msg += ' ' + $locked.Count + ' drive(s) are BitLocker-locked: unlock them first (Disks or the Ianitor menu), then reopen this tool.' }
+        if ($locked.Count -gt 0) { $msg += ' ' + $locked.Count + ' drive(s) are BitLocker-locked: unlock them first (Disks or the IanitorPE menu), then reopen this tool.' }
         Set-PxLabel $script:PxWhere $msg 'warn'
     } elseif ($script:PxTargets.Count -eq 1) {
         Set-PxTarget $script:PxTargets[0]
@@ -700,7 +700,7 @@ function Set-PxTarget($t) {
     else { Set-PxLabel $script:PxUsers ('Users (from the Users folder; this Windows'' own list could not be read): ' + ($names -join ', ')) 'warn' }
     Write-PxLog ('Target: ' + $txt)
     foreach ($p in $t.Hives.Profiles) { Write-PxLog ('  profile ' + $p.Sid + ' = ' + $p.Path) }
-    if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine lives on the Ianitor stick (\ianitor\peroxide\engine): put the stick in and open this window again. The other parts work without it.' 'bad' }
+    if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine lives on the IanitorPE stick (\ianitorpe\peroxide\engine): put the stick in and open this window again. The other parts work without it.' 'bad' }
     else { Set-PxJunkStatus 'Press "Look for junk" to see what can go and how big it is.' 'dim' }
     Update-PxSwap
     Start-PxMeasure
@@ -1008,7 +1008,7 @@ function Open-PxReader {
     if (Test-Path -LiteralPath $p) {
         Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
         $script:PxReaderOpened = $true; Write-PxLog ('Opened the Minidump reader at ' + $dir)
-    } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is not beside this tool. Open it from the Ianitor menu.' 'warn' }
+    } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
 }
 
 function Start-PxRemoveDumps {

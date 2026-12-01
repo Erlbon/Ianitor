@@ -56,7 +56,7 @@ $script:RunOn = Get-RunOn
 
 function Write-Certificate([string]$Result) {
     $L = New-Object System.Collections.Generic.List[string]
-    $L.Add('FOOTGUN WIPE CERTIFICATE - Ianitor rescue stick')
+    $L.Add('FOOTGUN WIPE CERTIFICATE - IanitorPE rescue stick')
     $L.Add('==============================================')
     $L.Add('Result:          ' + $Result)
     $L.Add('')

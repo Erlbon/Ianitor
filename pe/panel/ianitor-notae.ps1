@@ -257,7 +257,7 @@ $TEXT = New-Brush 236 235 230; $AMBER = New-Brush 232 163 61; $GREY = New-Brush 
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
 $y = [single]($Height * 0.17)
 $fName = New-Font $family 78
-foreach ($ch in 'IANITOR'.ToCharArray()) {
+foreach ($ch in 'IANITORPE'.ToCharArray()) {   # the boot image's name (Erlend, 2 Dec 2026: IanitorPE)
     $g.DrawString([string]$ch, $fName, $TEXT, $x, $y)
     $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + 16 * $s
 }

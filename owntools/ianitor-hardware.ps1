@@ -474,7 +474,7 @@ function Show-HwWhy {
     $t = $o.Text + "`r`n`r`n" +
          'Detailed temperatures, clocks, voltages and fans are read through PawnIO, a small signed kernel driver, by LibreHardwareMonitor. ' +
          'Windows only loads a kernel driver that is signed and not on its block list; with Secure Boot on, a driver that fails that check is refused. ' +
-         "In the Ianitor rescue system the driver lives in memory only and is gone after a restart. On a normal Windows it stays installed until it is removed in Apps.`r`n`r`n" +
+         "In the IanitorPE rescue system the driver lives in memory only and is gone after a restart. On a normal Windows it stays installed until it is removed in Apps.`r`n`r`n" +
          'Without the driver the summary and the component pages still work (they come from Windows itself), the thermal zones and the disk temperatures (SMART) still show, and the stress test still runs.'
     Show-HwText -Title 'Why the sensor driver matters' -Text $t
 }
@@ -931,12 +931,12 @@ function Copy-HwReport([string]$PageName) {
 }
 
 function Save-HwReport([string]$PageName) {
-    # to <stick>\ianitor\reports\ when the stick is there; else a Save dialog (the stand-alone tool on Windows)
+    # to <stick>\ianitorpe\reports\ when the stick is there; else a Save dialog (the stand-alone tool on Windows)
     $name = 'hardware-' + (Get-Date).ToString('yyyyMMdd-HHmm', $script:HwIc) + '.txt'
     $file = $null
     $stick = Get-HwStickRoot
     if ($stick) {
-        $dir = Join-Path $stick 'ianitor\reports'
+        $dir = Join-Path $stick 'ianitorpe\reports'
         try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) }; $file = Join-Path $dir $name } catch { $file = $null }
     }
     if (-not $file) {

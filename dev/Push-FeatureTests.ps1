@@ -2,12 +2,12 @@
   Push-FeatureTests.ps1 - the three feature prototypes onto the ianitor-test VM's stick in one go (1 Dec 2026, Erlend:
   "We want the peroxide and LHW also in on this"). Run ELEVATED. No PE rebuild.
   1. Run-IanitorVm.ps1 -Logs: the current round's logs are saved (vmlogs\) and checked; the VM is turned off
-  2. Push-PeroxideTest, Push-ClamavTest, Push-LhmTest, each with -NoStart (they only write <data>\ianitor\*-test\)
-  3. <data>\ianitor\run-tests.cmd: runs the three tests one after the other (PEroxide, ClamAV, then LibreHW last,
-     because it installs the PawnIO driver), each writing its result to \ianitor\logs; plus the -Override push of
+  2. Push-PeroxideTest, Push-ClamavTest, Push-LhmTest, each with -NoStart (they only write <data>\ianitorpe\*-test\)
+  3. <data>\ianitorpe\run-tests.cmd: runs the three tests one after the other (PEroxide, ClamAV, then LibreHW last,
+     because it installs the PawnIO driver), each writing its result to \ianitorpe\logs; plus the -Override push of
      the repo's pe\panel\*.ps1 / *.cmd (the newest panel)
   4. the stick first in the boot order, start the VM, open the console
-  In the PE: Command Prompt, then  D:\ianitor\run-tests.cmd   (the drive that has \ianitor). Afterwards:
+  In the PE: Command Prompt, then  D:\ianitorpe\run-tests.cmd   (the drive that has \ianitor). Afterwards:
   dev\Run-IanitorVm.ps1 -Logs. Places: dev\ianitor-dev-settings.json (216A).
   ASCII only.
 #>
@@ -30,7 +30,7 @@ Write-Host '== 2/4 push the three tests' -ForegroundColor Cyan
 Write-Host '== 3/4 write run-tests.cmd on the stick' -ForegroundColor Cyan
 $cmd = @(
     '@echo off',
-    'rem Ianitor feature tests (written by Push-FeatureTests.ps1, 1 Dec 2026): PEroxide, ClamAV, LibreHW. Results in \ianitor\logs.',
+    'rem Ianitor feature tests (written by Push-FeatureTests.ps1, 1 Dec 2026): PEroxide, ClamAV, LibreHW. Results in \ianitorpe\logs.',
     'setlocal',
     'set "HERE=%~dp0"',
     'set "PS=X:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"',
@@ -50,12 +50,12 @@ try {
               ForEach-Object { "$($_.DriveLetter):\" } | Where-Object { Test-Path (Join-Path $_ 'w11ppi\stick.id') })[0]
     if (-not $data) { throw 'data partition (w11ppi\stick.id) not found on the stick' }
     foreach ($d in 'peroxide-test', 'clamav-test', 'lhm-test') {
-        if (-not (Test-Path (Join-Path $data "ianitor\$d"))) { Write-Host "MISSING on the stick: \ianitor\$d" -ForegroundColor Yellow }
+        if (-not (Test-Path (Join-Path $data "ianitorpe\$d"))) { Write-Host "MISSING on the stick: \ianitorpe\$d" -ForegroundColor Yellow }
     }
-    [IO.File]::WriteAllText((Join-Path $data 'ianitor\run-tests.cmd'), (($cmd -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
-    Write-Host ('Written: ' + (Join-Path $data 'ianitor\run-tests.cmd'))
+    [IO.File]::WriteAllText((Join-Path $data 'ianitorpe\run-tests.cmd'), (($cmd -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
+    Write-Host ('Written: ' + (Join-Path $data 'ianitorpe\run-tests.cmd'))
     # the panel/boot scripts too, as Run-IanitorVm.ps1 -Override does, so one boot tests the newest panel as well
-    $ov = Join-Path $data 'ianitor\override'
+    $ov = Join-Path $data 'ianitorpe\override'
     New-Item -ItemType Directory -Force -Path $ov | Out-Null
     $pushed = @()
     foreach ($f in (Get-ChildItem $IdPanel -File |Where-Object { $_.Extension -in '.ps1', '.cmd' })) {
@@ -77,5 +77,5 @@ try {
 } catch { Write-Host ('Could not set the stick first: ' + $_.Exception.Message) -ForegroundColor Yellow }
 Start-VM -Name $name
 Start-Process vmconnect.exe -ArgumentList 'localhost', $name | Out-Null
-Write-Host ('VM started {0}. In the PE: Command Prompt, then  D:\ianitor\run-tests.cmd' -f (Get-Date -Format 'HH:mm'))
+Write-Host ('VM started {0}. In the PE: Command Prompt, then  D:\ianitorpe\run-tests.cmd' -f (Get-Date -Format 'HH:mm'))
 Write-Host 'Press Enter to close this window.'; [void](Read-Host)

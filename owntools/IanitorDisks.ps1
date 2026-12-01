@@ -517,8 +517,8 @@ function Add-DmDiskActions {
 }
 
 function Get-DmLogDir {
-    # the Ianitor stick's \ianitor\logs (found by w11ppi\stick.id), else X:\ - a place that exists in a bare PE
-    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitor\logs" } }
+    # the IanitorPE stick's \ianitorpe\logs (found by w11ppi\stick.id), else X:\ - a place that exists in a bare PE
+    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitorpe\logs" } }
     return 'X:\'
 }
 
@@ -902,10 +902,10 @@ function New-DiskPanel {
     $saveBtn = New-IanitorButton -Text 'Save report...' -Width 120 -Height 28
     $saveBtn.Add_Click({
         # A bare WinPE has no Documents/shell folders, so a SaveFileDialog that defaults there failed with "could not save
-        # here" (Erlend, 30 Nov). Default to a place that exists and is writable: the Ianitor stick (w11ppi\stick.id), else
+        # here" (Erlend, 30 Nov). Default to a place that exists and is writable: the IanitorPE stick (w11ppi\stick.id), else
         # X:. If the PE common dialog cannot open at all, save straight to that default path and say where. Save always works.
         $dir = $null
-        foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { $dir = "$($l):\ianitor\logs"; break } }
+        foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { $dir = "$($l):\ianitorpe\logs"; break } }
         if (-not $dir) { $dir = 'X:\' }
         try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
         $default = Join-Path $dir ('ianitor-disks-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')

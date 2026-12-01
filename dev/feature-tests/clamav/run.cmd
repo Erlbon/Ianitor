@@ -1,8 +1,8 @@
 @echo off
-rem ClamAV prototype test inside the Ianitor PE (feature thread, 1 Dec 2026). READ ONLY: nothing is moved or deleted.
+rem ClamAV prototype test inside the IanitorPE (feature thread, 1 Dec 2026). READ ONLY: nothing is moved or deleted.
 rem 1) our harmless marker file found by our own test signature (also under a folder with a Norwegian letter);
 rem 2) the same with PUA signatures on; 3) a timing scan of X:\Windows\System32; 4) freshclam without network.
-rem Result: \ianitor\logs\clamav-test.txt on the stick (Run-IanitorVm.ps1 -Logs copies it to the host).
+rem Result: \ianitorpe\logs\clamav-test.txt on the stick (Run-IanitorVm.ps1 -Logs copies it to the host).
 setlocal
 set "HERE=%~dp0"
 set "LOGS=%~dp0..\logs"

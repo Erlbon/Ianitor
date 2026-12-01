@@ -6,7 +6,7 @@
 # (Dev.LegacyBuilder in the settings).
 # Logs: engine <WorkDir>\logs\ianitor-build-*.log, VM <Dev.VmRoot>\run.log.
 # -CairoShell: experiment build where Cairo runs as the PE shell. -NoWifi: build without the WLAN stack. -Aero: stock look.
-# -Iso: the engine also makes Ianitor.iso (off by default in a VM round: the VM boots the stick, not the ISO).
+# -Iso: the engine also makes IanitorPE.iso (off by default in a VM round: the VM boots the stick, not the ISO).
 param([switch]$CairoShell, [switch]$Aero, [switch]$NoWifi, [switch]$Legacy, [switch]$Iso)
 . (Join-Path $PSScriptRoot 'IanitorDev.ps1')
 $started = Get-Date

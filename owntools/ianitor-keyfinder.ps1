@@ -335,7 +335,7 @@ function Find-IanitorStick {
         if ($n -eq 88) { continue }                # skip X (the RAM disk)
         $root = [char]$n + ':\'
         if (-not (Test-Path -LiteralPath $root)) { continue }
-        if (Test-Path -LiteralPath ($root + 'ianitor') -PathType Container) { return $root }
+        if (Test-Path -LiteralPath ($root + 'ianitorpe') -PathType Container) { return $root }
         if (Test-Path -LiteralPath ($root + 'w11ppi\stick.id')) { return $root }
     }
     try {
@@ -454,7 +454,7 @@ $saveStick = New-IanitorButton -Text 'Save to stick' -Width 120 -Height 28
 $saveStick.Location = New-Object System.Drawing.Point(20, $y)
 if ($stick) {
     $saveStick.Add_Click({
-        $path = Join-Path $stick ('ianitor\keys\' + $defaultName)
+        $path = Join-Path $stick ('ianitorpe\keys\' + $defaultName)
         if (Save-RescueRecord -Path $path -Data $data) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
         else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write to the stick.' }
     }.GetNewClosure())

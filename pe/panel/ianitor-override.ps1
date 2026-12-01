@@ -1,8 +1,8 @@
 <#
   ianitor-override.ps1 - boot overlay for the dev loop. Runs after wpeinit, first in the splash's winpeshl line (output to
-  nul, so no console of its own flashes; 30 Nov), BEFORE ianitor-notae.ps1 and the panel. It copies panel/notae scripts and the Cairo menu config from the stick's \ianitor\override\ OVER the baked copies,
+  nul, so no console of its own flashes; 30 Nov), BEFORE ianitor-notae.ps1 and the panel. It copies panel/notae scripts and the Cairo menu config from the stick's \ianitorpe\override\ OVER the baked copies,
   so panel and menu tweaks can be tested with `Run-IanitorVm.ps1 -Override` + a reboot instead of a full PE rebuild.
-  No \ianitor\override folder on any drive => the baked files are used unchanged. A .ps1 that does not parse is SKIPPED, so
+  No \ianitorpe\override folder on any drive => the baked files are used unchanged. A .ps1 that does not parse is SKIPPED, so
   a broken stick script cannot brick boot (the winpeshl cmd-menu fallback is a last resort, not a licence to ship one).
   Log: X:\ianitor-override.log. Must EXIT (not loop): winpeshl runs it to the end, then runs notae, then the panel.
 #>
@@ -14,16 +14,16 @@ function Write-Ov([string]$m) {
 }
 Write-Ov 'ianitor-override: start'
 
-# find the override folder: \ianitor\override on any drive C..Z except X (the RAM disk). The stick's data partition carries
-# \w11ppi\stick.id and \ianitor\, so \ianitor\override there is where Run-IanitorVm.ps1 -Override drops the files.
+# find the override folder: \ianitorpe\override on any drive C..Z except X (the RAM disk). The stick's data partition carries
+# \w11ppi\stick.id and \ianitorpe\, so \ianitorpe\override there is where Run-IanitorVm.ps1 -Override drops the files.
 $over = $null
 foreach ($n in 67..90) {
     $dl = [char]$n
     if ($dl -eq 'X') { continue }
-    $p = "${dl}:\ianitor\override"
+    $p = "${dl}:\ianitorpe\override"
     try { if (Test-Path -LiteralPath $p) { $over = $p; break } } catch { }
 }
-if (-not $over) { Write-Ov 'no \ianitor\override on any drive; using the baked files'; return }
+if (-not $over) { Write-Ov 'no \ianitorpe\override on any drive; using the baked files'; return }
 Write-Ov "override folder: $over"
 
 $sys = Join-Path $env:SystemRoot 'System32'

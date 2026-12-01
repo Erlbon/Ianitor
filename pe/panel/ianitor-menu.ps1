@@ -47,7 +47,7 @@ if (-not $Dir) { $Dir = Join-Path $env:SystemRoot 'Web\Ianitor' }
 if (-not $Background) { $Background = Join-Path $Dir 'desktop.png' }
 $LogFile = Join-Path $env:SystemDrive 'ianitor-menu.log'
 if (-not $InPE) { $LogFile = Join-Path $env:TEMP 'ianitor-menu.log' }
-# one naming for Ianitor's own logs on the stick (67A, Erlend 30 Nov): <stick>\ianitor\logs\ianitor-<tool>-<time>.txt.
+# one naming for Ianitor's own logs on the stick (67A, Erlend 30 Nov): <stick>\ianitorpe\logs\ianitor-<tool>-<time>.txt.
 # The boot logs start on X: before the stick is known; the copies on the stick carry this session's start time.
 $LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Me = $PSCommandPath
@@ -185,9 +185,9 @@ function Invoke-Install {
     $ErrorActionPreference = 'Continue'
     $host.UI.RawUI.WindowTitle = 'Ianitor - Install Windows'
     $st = Find-Stick
-    # one naming (67A): <stick>\ianitor\logs\ianitor-install-<time>.txt, X: only without a stick
+    # one naming (67A): <stick>\ianitorpe\logs\ianitor-install-<time>.txt, X: only without a stick
     $iname = 'ianitor-install-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
-    $log = if ($st) { Join-Path $st ('ianitor\logs\' + $iname) } else { Join-Path $env:SystemDrive $iname }
+    $log = if ($st) { Join-Path $st ('ianitorpe\logs\' + $iname) } else { Join-Path $env:SystemDrive $iname }
     try { New-Item -ItemType Directory -Force -Path (Split-Path $log) | Out-Null } catch { $log = Join-Path $env:SystemDrive $iname }
     function Say([string]$t) { Write-Host $t; try { Add-Content -Path $log -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $t) } catch { } }
     function Q([string]$p) { if ($p -match '\s') { '"' + $p + '"' } else { $p } }
@@ -241,7 +241,7 @@ function Invoke-Install {
     } elseif ($setup) { Say "not found: $setup" }
     Write-Host ''
     Write-Host "Log: $log"
-    Write-Host 'Windows Setup ended without restarting. Press Enter to close this window (the Ianitor menu is in the dock).'
+    Write-Host 'Windows Setup ended without restarting. Press Enter to close this window (the IanitorPE menu is in the dock).'
     [void](Read-Host)
 }
 
@@ -364,7 +364,7 @@ $Tabs = @(
         @{ Title = ''; Sub = ''; Tools = @('install', 'record', 'partexp', 'footgun', 'diskshw', 'w11di') }) }
 )
 
-# ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitor\keyboard.txt
+# ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt
 # (a short name from this list, or a raw layout code such as 0414:00000414), Norwegian when the file is missing; set at
 # boot before Cairo starts, and switchable from the panel's Keyboard item. The PE itself stays English.
 # Time zone (Erlend, 30 Nov: "connected to the keyboard fix"): the build sets W. Europe; at boot, and when a layout is
@@ -402,7 +402,7 @@ function Get-StickKeyboard {
     # the stick's setting: the first line that is not empty and not a # comment; a name from $Keyboards or a raw code
     $code = '0414:00000414'
     $st = Find-Stick
-    $f = if ($st) { Join-Path $st 'ianitor\keyboard.txt' } else { $null }
+    $f = if ($st) { Join-Path $st 'ianitorpe\keyboard.txt' } else { $null }
     if ($f -and (Test-Path -LiteralPath $f)) {
         try {
             $line = @(Get-Content -LiteralPath $f | ForEach-Object { $_.Trim() } | Where-Object { $_ -and $_ -notmatch '^#' })[0]
@@ -451,7 +451,7 @@ function Save-StickKeyboard([string]$Code) {
     if (-not $st) { $Ui.Message = 'The stick was not found: the default was not saved.'; return }
     $id = @($Keyboards | Where-Object { $_.Code -eq $Code })[0]
     $val = if ($id) { $id.Id } else { $Code }
-    $f = Join-Path $st 'ianitor\keyboard.txt'
+    $f = Join-Path $st 'ianitorpe\keyboard.txt'
     if ($DryRun) { Write-Host "DRYRUN: would write '$val' to $f"; $Ui.Message = "Saved: $(Get-KeyboardName $Code) is the stick's default."; return }
     try {
         New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
@@ -1432,13 +1432,13 @@ function Start-Cairo {
         Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList ('/v:on ' + $pcCmd) -WindowStyle Hidden
         Write-MenuLog ('powercfg: 5 settings started in the background (log ' + $pcLog + ')')
     } catch { Write-MenuLog ('powercfg: ' + $_.Exception.Message) }
-    # a heartbeat apart from this panel: a hidden cmd loop writes the time to <stick>\ianitor\logs\ianitor-heartbeat-<time>.txt every
+    # a heartbeat apart from this panel: a hidden cmd loop writes the time to <stick>\ianitorpe\logs\ianitor-heartbeat-<time>.txt every
     # 30 s. Third VM run (28 Nov): the panel's logs stopped reaching the stick 10 min after boot. If the heartbeat goes on
     # after the panel's log stops, only the panel stood still; if both stop, the whole PE (or its disk) did.
     try {
         $hbStick = Find-Stick
         if ($hbStick) {
-            $hbDir = Join-Path $hbStick 'ianitor\logs'
+            $hbDir = Join-Path $hbStick 'ianitorpe\logs'
             New-Item -ItemType Directory -Force -Path $hbDir | Out-Null
             $hbFile = Join-Path $hbDir ('ianitor-heartbeat-' + $LogStamp + '.txt')
             $hbCmd = '/v:on /c "for /l %i in (0,0,1) do @(echo !date! !time!>>' + $hbFile + ' & ping -n 31 127.0.0.1 >nul)"'
@@ -1467,7 +1467,7 @@ function Start-Cairo {
     # a native fault, to the stick's logs folder. Set for Cairo only (removed again after the start).
     $script:CairoDumpDir = $null
     if ($hbStick) {
-        $script:CairoDumpDir = Join-Path $hbStick 'ianitor\logs'
+        $script:CairoDumpDir = Join-Path $hbStick 'ianitorpe\logs'
         $env:DOTNET_DbgEnableMiniDump = '1'
         $env:DOTNET_DbgMiniDumpType = '2'
         $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'cairo-crash-%p.dmp'
@@ -1511,7 +1511,7 @@ function Show-Menu {
     $Ui.ScreenW = if ($Width) { $Width } else { $scr.Width }; $Ui.ScreenH = if ($Height) { $Height } else { $scr.Height }
     $Ui.Wall = Get-Wall
     $form = New-Object System.Windows.Forms.Form
-    $form.Text = 'Ianitor'
+    $form.Text = 'IanitorPE'
     $form.FormBorderStyle = 'None'
     $form.StartPosition = 'Manual'
     $form.ShowInTaskbar = $true
@@ -1609,13 +1609,13 @@ function Show-Menu {
                        ForEach-Object { '{0} {1:N0} MB' -f $_.ProcessName, ($_.WorkingSet64 / 1MB) }
                 Write-MenuLog ('memory: {0:N0} of {1:N0} MB free; biggest: {2}' -f ($os.FreePhysicalMemory / 1KB), ($os.TotalVisibleMemorySize / 1KB), ($top -join ', '))
             } catch { Write-MenuLog ('memory: ' + $_.Exception.Message) }
-            # the logs to the stick (<stick>\ianitor\logs), so they outlive a frozen or restarted PE; X: is in memory.
+            # the logs to the stick (<stick>\ianitorpe\logs), so they outlive a frozen or restarted PE; X: is in memory.
             # The VM went black twice about 20 minutes after boot, CPU 0, memory fine (28 Nov): these show what ran last.
             if ($InPE) {
                 try {
                     if (-not $Ui.LogStick) { $Ui.LogStick = Find-Stick }
                     if ($Ui.LogStick) {
-                        $to = Join-Path $Ui.LogStick 'ianitor\logs'
+                        $to = Join-Path $Ui.LogStick 'ianitorpe\logs'
                         New-Item -ItemType Directory -Force -Path $to | Out-Null
                         # the boot logs under the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt
                         foreach ($lf in @($LogFile, (Join-Path $env:SystemDrive 'ianitor-notae.log'), (Join-Path $env:SystemDrive 'ianitor-notae-err.log'),

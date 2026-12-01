@@ -34,7 +34,7 @@
                 },
     "Output":  {
                    "Iso":  true,
-                   "IsoName":  "Ianitor.iso",
+                   "IsoName":  "IanitorPE.iso",
                    "Stick":  null
                },
     "Dev":  {
