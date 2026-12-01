@@ -444,6 +444,12 @@ try {
     [void](Test-IbScript (Join-Path $src.Samreset 'samreset.ps1')); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Samreset 'samreset.ps1') -Destination $web -Force }
     foreach ($f in @('ianitor-footgun.ps1', 'IanitorWipe.ps1', 'IanitorWipeWorker.ps1')) { [void](Test-IbScript (Join-Path $src.Footgun $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Footgun $f) -Destination $web -Force } }
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
+    # a tool's own icon (1 Dec 2026): <script name>.ico beside the script; the panel tile and the Programs entry use it.
+    # NON-FATAL: without it the tool keeps the Ianitor doorway.
+    foreach ($ic in @((Join-Path $src.Footgun 'ianitor-footgun.ico'))) {
+        try { if (Test-Path -LiteralPath $ic) { if (-not $Plan) { Copy-Item -LiteralPath $ic -Destination $web -Force }; Write-Log ('   own icon: ' + (Split-Path $ic -Leaf)) } }
+        catch { Write-Log ('   OWN ICON NOT IN THIS BUILD (' + $ic + '): ' + $_.Exception.Message) }
+    }
     # the four new tools (212A, 1 Dec 2026): PEroxide dejunker, Virus scan (ClamAV), the detailed sensors (LibreHW)
     # and the Startup doctor. Never run against a real image yet, so NON-FATAL: a file that is missing or does not parse
     # stays out, and its menu entry and panel tile with it (the panel shows a tile only when its script is there).
@@ -543,7 +549,12 @@ try {
                     if ($ws) {
                         $lnk = $ws.CreateShortcut((Join-Path $progDir ($base + '.lnk')))
                         $lnk.TargetPath = $a[1]; $lnk.Arguments = $a[2]; $lnk.WorkingDirectory = Split-Path $a[1]
-                        if ($a[2] -match 'Web\\Ianitor\\.+\.ps1') { $lnk.IconLocation = 'X:\Windows\Web\Ianitor\ianitor.ico,0'; $lnk.WindowStyle = 7 } else { $lnk.IconLocation = ($a[1] + ',0') }
+                        if ($a[2] -match 'Web\\Ianitor\\(.+)\.ps1') {
+                            # the tool's own icon when the build put one beside it (ianitor-footgun.ico), else the doorway
+                            $ownIco = $Matches[1] + '.ico'
+                            $lnk.IconLocation = $(if (Test-Path -LiteralPath (Join-Path $web $ownIco)) { 'X:\Windows\Web\Ianitor\' + $ownIco + ',0' } else { 'X:\Windows\Web\Ianitor\ianitor.ico,0' })
+                            $lnk.WindowStyle = 7
+                        } else { $lnk.IconLocation = ($a[1] + ',0') }
                         $lnk.Save()
                     }
                     $list += , @($a[0], ('X:\Windows\Web\Ianitor\Programs\' + $base + '.lnk'))
