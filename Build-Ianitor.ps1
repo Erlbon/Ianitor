@@ -514,7 +514,7 @@ try {
         $t = Get-IbTool $Id
         return , @($Label, ('X:\Program Files\' + $t.pe.folder + $bs + $t.pe.exe), $ExeArgs)
     }
-    $menuLnk = 'X:\Windows\Web\Ianitor\Ianitor menu.lnk'
+    $menuLnk = 'X:\Windows\Web\Ianitor\IanitorPE menu.lnk'
     $apps = [ordered]@{
         # 225A: Disks and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from Sensors
         # (its "Sensors and stress" page); without it in the build, the Sensors window keeps its entry
@@ -537,7 +537,7 @@ try {
         # Dossier's OWN notepad (29 Nov): `dossier edit <file>`; a file that does not exist opens empty
         'Temp Work: Files' = @((Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'), (Prog 'sumatra' 'Sumatra PDF' ''))
         'Temp Work: Internet' = @()
-        'Install' = @(@('Ianitor menu', $menuLnk), (Prog 'macrorit' 'Partition Expert' ''), (Own 'Footgun (wipe a disk)' 'ianitor-footgun.ps1'))
+        'Install' = @(@('IanitorPE menu', $menuLnk), (Prog 'macrorit' 'Partition Expert' ''), (Own 'Footgun (wipe a disk)' 'ianitor-footgun.ps1'))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
     if (-not $noWifi) { $apps['Temp Work: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
@@ -576,7 +576,7 @@ try {
         $apps.Remove('About')
         # the left-most top-bar button (Erlend, 1 Dec 2026, 173B: the doorway + "Ianitor") opens the system menu; RodaPE
         # puts the lines of system-menu.txt (same format) at its top
-        Save-IbText (Join-Path $cairoDir 'system-menu.txt') ((@('# RodaPE system menu, top entries (written by Build-Ianitor.ps1): Label|Target|Arguments', ('Ianitor panel|' + $menuLnk)) -join "`r`n") + "`r`n")
+        Save-IbText (Join-Path $cairoDir 'system-menu.txt') ((@('# RodaPE system menu, top entries (written by Build-Ianitor.ps1): Label|Target|Arguments', ('IanitorPE panel|' + $menuLnk)) -join "`r`n") + "`r`n")
         $esc = { param($s) [Security.SecurityElement]::Escape($s) }
         $x = @('<CategoryList>')   # NO xml declaration: Cairo takes ChildNodes[0] as the root (VM 28 Nov)
         foreach ($c in $apps.Keys) {
@@ -589,7 +589,7 @@ try {
         Save-IbText (Join-Path $prof 'AppData\Roaming\CairoAppConfig.xml') (($x -join "`r`n") + "`r`n")
     }
     if ($ws) {
-        # the desktop: Dossier, Command prompt, PowerShell + the Ianitor menu doorway
+        # the desktop: Dossier, Command prompt, PowerShell + the IanitorPE menu doorway
         $webDesk = Join-Path $web 'Desktop'; New-Item -ItemType Directory -Force -Path $webDesk | Out-Null
         $desk = @(@('Command prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
         if ($placed['dossier']) { $desk = @(, @('Dossier', 'X:\Program Files\Dossier\dossier.exe')) + $desk }
@@ -600,14 +600,14 @@ try {
                 $lnk = $ws.CreateShortcut((Join-Path $d ($dk[0] + '.lnk'))); $lnk.TargetPath = $dk[1]; $lnk.WorkingDirectory = Split-Path $dk[1]; $lnk.Save()
             }
         }
-        foreach ($to in @((Join-Path $prof 'Desktop\Ianitor menu.lnk'), (Join-Path $webDesk 'Ianitor menu.lnk'), (Join-Path $web 'Ianitor menu.lnk'))) {
+        foreach ($to in @((Join-Path $prof 'Desktop\IanitorPE menu.lnk'), (Join-Path $webDesk 'IanitorPE menu.lnk'), (Join-Path $web 'IanitorPE menu.lnk'))) {
             $lnk = $ws.CreateShortcut($to); $lnk.TargetPath = $psExe
             $lnk.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File X:\Windows\System32\ianitor-menu.ps1'
             $lnk.WorkingDirectory = 'X:\Windows\System32'; $lnk.IconLocation = 'X:\Windows\Web\Ianitor\ianitor.ico,0'; $lnk.WindowStyle = 7
-            $lnk.Description = 'Show the Ianitor menu'; $lnk.Save()
+            $lnk.Description = 'Show the IanitorPE menu'; $lnk.Save()
         }
     }
-    Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, Ianitor menu')
+    Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, IanitorPE menu')
 
     Step $false 'Adding the start scripts (winpeshl.ini, scratch space, time zone)'
     foreach ($f in @('ianitor-menu.ps1', 'ianitor-menu.cmd', 'ianitor-isotest.cmd', 'ianitor-dllprobe.ps1', 'ianitor-dllprobe.txt', 'ianitor-notae.ps1', 'ianitor-override.ps1', 'ianitor-check.ps1')) {
@@ -645,7 +645,7 @@ try {
         Write-Log '   firewall: X:\Unattend.xml EnableFirewall=false'
     } catch { Write-Log ('   firewall answer file NOT written (firewall stays on): ' + $_.Exception.Message) }
     # boot watch (1 Dec 2026, the blue hang): wpeinit runs under ianitor-bootwatch.ps1 (timestamped lines, wpeinit.log +
-    # setupapi logs to <stick>\ianitor\logs\boot every 15 s, goes on after 180 s); "|| wpeinit" runs the plain wpeinit
+    # setupapi logs to <stick>\ianitorpe\logs\boot every 15 s, goes on after 180 s); "|| wpeinit" runs the plain wpeinit
     # if the watch cannot start it. NON-FATAL: any problem here keeps the plain wpeinit line.
     $wpeLine = '%SYSTEMROOT%\System32\wpeinit.exe' + $wpeUnattend
     try {
@@ -663,14 +663,14 @@ try {
     $mounted = $false
     if (-not $Plan) { Write-Log ('   boot.wim {0:n0} MB' -f ((Get-Item $wim).Length / 1MB)); Write-IbOut ('IANITOR-OUTPUT ' + $wim) }
 
-    # the stick parts (212A): <output>\stick\ianitor\... = what goes on the stick's data partition beside the PE. NEW, so
+    # the stick parts (212A): <output>\stick\ianitorpe\... = what goes on the stick's data partition beside the PE. NEW, so
     # NON-FATAL per part; ClamAV's signatures are never staged (the stick's own freshclam fetches them, 76C).
     $stage = Join-Path $S.OutputDir 'stick'
     $stickParts = @($tools.Keys | Where-Object { (Get-IbTool $_).stick })
     Step $true $(if ($stickParts.Count) { 'Staging the stick parts (' + ($stickParts -join ', ') + ')' } else { 'Stick parts: none in this build' })
     if ($stickParts.Count) {
         try {
-            $stageIan = Join-Path $stage 'ianitor'
+            $stageIan = Join-Path $stage 'ianitorpe'
             if ((Test-Path -LiteralPath $stageIan) -and -not $Plan) { Remove-Item -LiteralPath $stageIan -Recurse -Force }
             Write-Log ('   ' + $(if ($Plan) { 'would stage in ' } else { 'staging in ' }) + $stage)
         } catch { Write-Log ('   OLD STICK PARTS NOT CLEARED: ' + $_.Exception.Message) }
@@ -685,13 +685,13 @@ try {
         try {
             if ($stickParts -contains 'peroxide-engine' -or $stickParts -contains 'peroxide-source') {
                 # our patch set beside BleachBit's source: together they are the Corresponding Source (GPL-3, section 6)
-                Copy-IbTree (Join-Path $S.RepoRoot 'peroxide') (Join-Path $stage 'ianitor\peroxide\source\peroxide') @('/XD', '__pycache__')
+                Copy-IbTree (Join-Path $S.RepoRoot 'peroxide') (Join-Path $stage 'ianitorpe\peroxide\source\peroxide') @('/XD', '__pycache__')
             }
             if ($stickParts -contains 'clamav') {
                 $fc = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
                 if (-not (Test-Path -LiteralPath $fc)) { throw ('missing ' + $fc) }
-                if (-not $Plan) { New-Item -ItemType Directory -Force -Path (Join-Path $stage 'ianitor\clamav\conf') | Out-Null; Copy-Item -LiteralPath $fc -Destination (Join-Path $stage 'ianitor\clamav\conf') -Force }
-                Write-Log '   freshclam.conf -> <stick>\ianitor\clamav\conf (signatures: the stick fetches its own)'
+                if (-not $Plan) { New-Item -ItemType Directory -Force -Path (Join-Path $stage 'ianitorpe\clamav\conf') | Out-Null; Copy-Item -LiteralPath $fc -Destination (Join-Path $stage 'ianitorpe\clamav\conf') -Force }
+                Write-Log '   freshclam.conf -> <stick>\ianitorpe\clamav\conf (signatures: the stick fetches its own)'
             }
         } catch { Write-Log ('   STICK PART NOT STAGED: ' + $_.Exception.Message) }
         if (-not $Plan) { Write-IbOut ('IANITOR-OUTPUT ' + $stage) }
@@ -725,9 +725,9 @@ try {
             Write-IbOut ('IANITOR-OUTPUT ' + $stick.Letter + ':')
         }
         # the stick parts (212A) beside the PE; NEW, so NON-FATAL (the stick still boots without them)
-        $stageIan = Join-Path $stage 'ianitor'
+        $stageIan = Join-Path $stage 'ianitorpe'
         if ($stickParts.Count) {
-            try { Copy-IbTree $stageIan ($stick.Letter + ':' + $bs + 'ianitor') @(); Write-Log ('   stick parts -> ' + $stick.Letter + ':\ianitor') }
+            try { Copy-IbTree $stageIan ($stick.Letter + ':' + $bs + 'ianitorpe') @(); Write-Log ('   stick parts -> ' + $stick.Letter + ':\ianitorpe') }
             catch { Write-Log ('   STICK PARTS NOT COPIED to ' + $stick.Letter + ': ' + $_.Exception.Message) }
         }
     }

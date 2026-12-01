@@ -1,5 +1,5 @@
 """make_icon.py - Ianitor's doorway icon (decision 6A: the doorway doubles as the icon), for Cairo's dock, the desktop
-shortcut "Ianitor menu" and the menu panel's window. Same shape as make_background.py: amber frame, dark gap, lit opening.
+shortcut "IanitorPE menu" and the menu panel's window. Same shape as make_background.py: amber frame, dark gap, lit opening.
 
     python make_icon.py [<out folder>]      -> ianitor.ico (16..256 px) and ianitor-icon.png (256 px preview)
 Needs Pillow and numpy.

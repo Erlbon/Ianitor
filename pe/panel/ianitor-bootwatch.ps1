@@ -6,7 +6,7 @@
   but nothing could show it. This step:
     - is winpeshl's FIRST line (in a visible console titled "Ianitor - starting Windows PE");
     - starts wpeinit hidden and waits for it, printing a timestamped line every 15 s with the running processes;
-    - copies its own log, wpeinit.log and the setupapi logs to <stick>\ianitor\logs\boot\ every 15 s while it waits
+    - copies its own log, wpeinit.log and the setupapi logs to <stick>\ianitorpe\logs\boot\ every 15 s while it waits
       and once at the end, so a hang leaves evidence on the stick;
     - after 180 s goes on WITHOUT wpeinit (which keeps running), so the splash and the panel still come up.
   Exit 0 = wpeinit finished or timed out; exit 1 = wpeinit could not be started (winpeshl's line then runs plain
@@ -36,7 +36,7 @@ function Find-BwStick {
 function Save-BwToStick {
     $s = Find-BwStick
     if (-not $s) { return 'no stick found yet' }
-    $to = "$s\ianitor\logs\boot"
+    $to = "$s\ianitorpe\logs\boot"
     try { New-Item -ItemType Directory -Force -Path $to -ErrorAction Stop | Out-Null } catch { return "cannot write to $to" }
     foreach ($f in @($log, (Join-Path $env:SystemRoot 'System32\wpeinit.log'), (Join-Path $env:SystemRoot 'INF\setupapi.dev.log'),
                      (Join-Path $env:SystemRoot 'INF\setupapi.offline.log'))) {

@@ -7,7 +7,7 @@
 #
 # Where the files are looked for (first hit wins; never a fixed drive letter):
 #   1. <this folder>\lhm\                 (in boot.wim: X:\Windows\Web\Ianitor\lhm\)
-#   2. <stick data partition>\ianitor\lhm\  (the partition that holds w11ppi\stick.id)
+#   2. <stick data partition>\ianitorpe\lhm\  (the partition that holds w11ppi\stick.id)
 # Each holds LibreHardwareMonitorLib.dll + its dependency DLLs, and PawnIO_setup.exe.
 #
 # Order matters: the lib reads PawnIO's registry key ONCE, when its PawnIo class first loads. So PawnIO is installed
@@ -30,7 +30,7 @@ function Find-IanitorLhm {
     if ($PSScriptRoot) { $cands += (Join-Path $PSScriptRoot 'lhm') }
     try {
         foreach ($r in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root })) {
-            if ($r -and (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { $cands += (Join-Path $r 'ianitor\lhm') }
+            if ($r -and (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { $cands += (Join-Path $r 'ianitorpe\lhm') }
         }
     } catch {}
     foreach ($c in $cands) {

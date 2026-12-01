@@ -26,7 +26,7 @@ $head = New-IanitorHeader -Text 'How to use Ianitor'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
 
 $intro = New-IanitorLabel -Text ('Ianitor is a rescue and repair workbench that boots from the stick and runs in memory. ' +
-    'Everything starts from the doorway - the Ianitor menu.') -Dim
+    'Everything starts from the doorway - the IanitorPE menu.') -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, 48)
 $root.Controls.Add($intro)
 
@@ -44,7 +44,7 @@ function Add-DocCard([string]$Title, [string]$Body, $TitleColour) {
     $list.Controls.Add($card)
 }
 
-Add-DocCard 'The doorway (Ianitor menu)' ('Open it from the desktop icon or the dock. It has three tabs: Rescue (test, ' +
+Add-DocCard 'The doorway (IanitorPE menu)' ('Open it from the desktop icon or the dock. It has three tabs: Rescue (test, ' +
     'recover and repair a machine), Temp Work (files and remote access while you work) and Install (set Windows up again). ' +
     'Each tile says in plain words what the tool is for; a key hint sits at the foot.')
 

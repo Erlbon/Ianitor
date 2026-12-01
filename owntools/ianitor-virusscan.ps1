@@ -1,13 +1,13 @@
 <#
   ianitor-virusscan.ps1 - "Virus scan": scan an INSTALLED Windows for viruses and unwanted programs with ClamAV, from
-  the Ianitor PE (feature thread, 1-2 Dec 2026). Decisions: 75B (ClamAV 1.4 LTS), 76C (signatures refreshed on the
+  the IanitorPE (feature thread, 1-2 Dec 2026). Decisions: 75B (ClamAV 1.4 LTS), 76C (signatures refreshed on the
   host now, Update button in the PE when there is network), 77B (PUA on for Quick, off for Full), 78A (quarantine on the
   target's own disk, with Undo, shared with the Startup doctor), 176B (every PUA hit's Authenticode signature is
   checked; Microsoft-signed = "probably a false alarm", never quarantined by default).
 
   - ClamAV (clamscan.exe, unchanged, GPL-2) runs as its own hidden process; this window reads its output on a timer,
     so it stays alive during a scan that can take hours. A second background runspace counts the files for the %.
-  - Engine and signatures live on the stick: <stick>\ianitor\clamav\bin, \db, \conf (the letter is found, never fixed).
+  - Engine and signatures live on the stick: <stick>\ianitorpe\clamav\bin, \db, \conf (the letter is found, never fixed).
   - Never deletes by default. A hit is reported; Quarantine moves it to <target>\IanitorQuarantine with Undo; a hit on a
     Windows system file is sent to Windows repair (DISM + SFC put back Microsoft's clean copy) before any quarantine.
 
@@ -52,8 +52,8 @@ function Get-VsLetters {
 }
 
 function Find-VsStick {
-    # the Ianitor stick's data partition: has \ianitor\clamav or \w11ppi\stick.id (E: in the VM, D: elsewhere)
-    foreach ($l in @(Get-VsLetters)) { if (Test-Path "$($l):\ianitor\clamav\bin\clamscan.exe") { return "$($l):" } }
+    # the IanitorPE stick's data partition: has \ianitorpe\clamav or \w11ppi\stick.id (E: in the VM, D: elsewhere)
+    foreach ($l in @(Get-VsLetters)) { if (Test-Path "$($l):\ianitorpe\clamav\bin\clamscan.exe") { return "$($l):" } }
     foreach ($l in @(Get-VsLetters)) { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
     return $null
 }
@@ -61,14 +61,14 @@ function Find-VsStick {
 function Get-VsPaths {
     $s = Find-VsStick
     $p = @{ Stick = $s; Bin = $Engine; Db = $Database; Conf = $null; Logs = $LogDir }
-    if (-not $p.Bin -and $s) { $p.Bin = "$s\ianitor\clamav\bin" }
-    if (-not $p.Db -and $s) { $p.Db = "$s\ianitor\clamav\db" }
+    if (-not $p.Bin -and $s) { $p.Bin = "$s\ianitorpe\clamav\bin" }
+    if (-not $p.Db -and $s) { $p.Db = "$s\ianitorpe\clamav\db" }
     if ($p.Bin) {
         foreach ($c in @((Join-Path (Split-Path -Parent $p.Bin) 'conf\freshclam.conf'), (Join-Path $p.Bin 'freshclam.conf'))) {
             if (Test-Path -LiteralPath $c) { $p.Conf = $c; break }
         }
     }
-    if (-not $p.Logs) { if ($s) { $p.Logs = "$s\ianitor\logs" } else { $p.Logs = 'X:\' } }
+    if (-not $p.Logs) { if ($s) { $p.Logs = "$s\ianitorpe\logs" } else { $p.Logs = 'X:\' } }
     return $p
 }
 
@@ -521,8 +521,8 @@ function Show-VsSigs {
     $haveEngine = $p.Bin -and (Test-Path -LiteralPath (Join-Path $p.Bin 'clamscan.exe'))
     $si = Read-VsSigInfo $p.Db
     if (-not $haveEngine) {
-        $script:VsSigText.Text = ('ClamAV is not on this stick (looked for \ianitor\clamav\bin\clamscan.exe' +
-            $(if ($p.Stick) { ' on ' + $p.Stick } else { '; no Ianitor stick found' }) + '). Refresh the stick on a PC with the stick refresh script.')
+        $script:VsSigText.Text = ('ClamAV is not on this stick (looked for \ianitorpe\clamav\bin\clamscan.exe' +
+            $(if ($p.Stick) { ' on ' + $p.Stick } else { '; no IanitorPE stick found' }) + '). Refresh the stick on a PC with the stick refresh script.')
         $script:VsSigText.ForeColor = $IanitorTheme.Bad
     } elseif (-not $si.Found) {
         $script:VsSigText.Text = 'No signatures on the stick (' + $p.Db + '). Update them below, or refresh the stick on a PC.'
@@ -973,7 +973,7 @@ function Invoke-VsDelete {
 
 function Open-VsRepair {
     $p = Join-Path $PSScriptRoot 'ianitor-winrepair.ps1'
-    if (-not (Test-Path $p)) { Set-VsStatus 'Windows repair is not beside this tool. Open it from the Ianitor menu.' 'warn'; return }
+    if (-not (Test-Path $p)) { Set-VsStatus 'Windows repair is not beside this tool. Open it from the IanitorPE menu.' 'warn'; return }
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'))
     # the main thread adds -Target <letter> to Windows repair (wiring note); pass it only when the tool knows it
     try { if ((Get-Content -LiteralPath $p -TotalCount 40 | Out-String) -match 'param\([^)]*\$Target') { $a += @('-Target', $script:VsTarget.Letter) } } catch { }

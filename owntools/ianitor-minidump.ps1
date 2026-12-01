@@ -262,7 +262,7 @@ $panel.BackColor = $IanitorTheme.Slate
 $form.Controls.Add($panel)
 
 if ($count -eq 0) {
-    $empty = New-IanitorLabel -Text 'No crash dumps found. Every drive''s \Windows\Minidump was searched. A BitLocker drive must be unlocked first (Ianitor menu), and Windows only writes these small dumps when it is set to.' -Dim
+    $empty = New-IanitorLabel -Text 'No crash dumps found. Every drive''s \Windows\Minidump was searched. A BitLocker drive must be unlocked first (IanitorPE menu), and Windows only writes these small dumps when it is set to.' -Dim
     $empty.MaximumSize = New-Object System.Drawing.Size(640, 0)
     $panel.Controls.Add($empty)
 } else {
@@ -328,7 +328,7 @@ $stick = $null
 foreach ($n in 67..90) {
     if ($n -eq 88) { continue }
     $root = [char]$n + ':\'
-    if ((Test-Path -LiteralPath $root) -and (Test-Path -LiteralPath ($root + 'ianitor') -PathType Container)) { $stick = $root; break }
+    if ((Test-Path -LiteralPath $root) -and (Test-Path -LiteralPath ($root + 'ianitorpe') -PathType Container)) { $stick = $root; break }
 }
 
 $by = 76 + $panelH + 10

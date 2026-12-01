@@ -35,7 +35,7 @@ function Close-OldConsoles {
 Close-OldConsoles
 
 # Logs live OUTSIDE vmtest (1 Dec 2026): -Remove deletes vmtest, and the 19:56 round took logs-172858 and its crash dump
-# with it. Save-StickLogs copies the stick's \ianitor\logs to vmlogs\logs-<date-time><tag>; the VM must be off.
+# with it. Save-StickLogs copies the stick's \ianitorpe\logs to vmlogs\logs-<date-time><tag>; the VM must be off.
 $logRoot = $IdLogRoot
 function Save-StickLogs([string]$Tag) {
     $stick = Join-Path $root 'stick.vhdx'
@@ -44,8 +44,8 @@ function Save-StickLogs([string]$Tag) {
     $disk = Mount-VHD -Path $stick -ReadOnly -Passthru | Get-Disk
     try {
         $src = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter } |
-                 ForEach-Object { "$($_.DriveLetter):\ianitor\logs" } | Where-Object { Test-Path $_ })[0]
-        if (-not $src) { Write-Host 'No \ianitor\logs on the stick.' -ForegroundColor Yellow; return $null }
+                 ForEach-Object { "$($_.DriveLetter):\ianitorpe\logs" } | Where-Object { Test-Path $_ })[0]
+        if (-not $src) { Write-Host 'No \ianitorpe\logs on the stick.' -ForegroundColor Yellow; return $null }
         New-Item -ItemType Directory -Force -Path $to | Out-Null
         Copy-Item (Join-Path $src '*') $to -Recurse -Force
     } finally { Dismount-VHD -Path $stick }
@@ -54,7 +54,7 @@ function Save-StickLogs([string]$Tag) {
 
 if ($Logs) {
     # -Logs: turn the test VM off (it is a throwaway test PE; used when it has frozen), mount the stick read-only and copy
-    # the logs the panel writes to it every 30 s (\ianitor\logs) to vmlogs\logs-<date-time>, then print the checks
+    # the logs the panel writes to it every 30 s (\ianitorpe\logs) to vmlogs\logs-<date-time>, then print the checks
     # (Show-IanitorLogs.ps1). The VM stays, turned off.
     $to = Join-Path $logRoot ('logs-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     New-Item -ItemType Directory -Force -Path $to | Out-Null
@@ -96,7 +96,7 @@ if ($Logs) {
     return
 }
 if ($Override) {
-    # dev loop: push the repo's current pe\panel\*.ps1 / *.cmd to the stick's \ianitor\override\, where the PE's ianitor-override.ps1
+    # dev loop: push the repo's current pe\panel\*.ps1 / *.cmd to the stick's \ianitorpe\override\, where the PE's ianitor-override.ps1
     # overlays them at boot - panel/script tweaks WITHOUT a PE rebuild (needs the override mechanism baked once first). Turns
     # the VM off (to mount the VHD r/w), copies, and starts it again. Menu-XML regen is not pushed yet - that rides a rebuild
     # until -Override learns to generate CairoAppConfig.xml (a host-only follow-up; the PE already picks it up if present).
@@ -110,7 +110,7 @@ if ($Override) {
         $data = @(Get-Partition -DiskNumber $disk.Number | Where-Object { $_.DriveLetter } |
                   ForEach-Object { "$($_.DriveLetter):\" } | Where-Object { Test-Path (Join-Path $_ 'w11ppi\stick.id') })[0]
         if (-not $data) { throw 'data partition (w11ppi\stick.id) not found on the stick' }
-        $ov = Join-Path $data 'ianitor\override'
+        $ov = Join-Path $data 'ianitorpe\override'
         New-Item -ItemType Directory -Force -Path $ov | Out-Null
         $copied = @()
         foreach ($f in (Get-ChildItem $test -File | Where-Object { $_.Extension -in '.ps1', '.cmd' })) {
@@ -144,20 +144,20 @@ $peWimPath = $IdPeWim   # the engine's boot.wim (<WorkDir>\adkpe\media\sources\b
 
 function Add-StickParts([string]$Data) {
     # 212A: the engine's staged stick parts, then the stick's own freshclam. NON-FATAL: the PE boots without them.
-    $from = Join-Path $IdStage 'ianitor'
+    $from = Join-Path $IdStage 'ianitorpe'
     if (-not (Test-Path -LiteralPath $from)) { Write-Host ('No stick parts staged (' + $from + '): PEroxide dejunker and Virus scan will say their engine is missing.') -ForegroundColor Yellow; return }
-    & robocopy.exe $from (Join-Path $Data 'ianitor') /E /NFL /NDL /NJH /NJS /NP | Out-Null
+    & robocopy.exe $from (Join-Path $Data 'ianitorpe') /E /NFL /NDL /NJH /NJS /NP | Out-Null
     if ($LASTEXITCODE -ge 8) { Write-Host ('STICK PARTS NOT COPIED (robocopy exit ' + $LASTEXITCODE + ')') -ForegroundColor Yellow; return }
-    $mb = (Get-ChildItem (Join-Path $Data 'ianitor') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
+    $mb = (Get-ChildItem (Join-Path $Data 'ianitorpe') -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
     Write-Host ('Stick parts copied to {0}ianitor ({1:n0} MB): {2}' -f $Data, $mb, ((Get-ChildItem $from -Directory | ForEach-Object Name) -join ', '))
-    $fc = Join-Path $Data 'ianitor\clamav\bin\freshclam.exe'
+    $fc = Join-Path $Data 'ianitorpe\clamav\bin\freshclam.exe'
     if (-not (Test-Path -LiteralPath $fc)) { return }
-    $db = Join-Path $Data 'ianitor\clamav\db'
+    $db = Join-Path $Data 'ianitorpe\clamav\db'
     New-Item -ItemType Directory -Force -Path $db | Out-Null
     try {
         if (Test-Path -LiteralPath $IdClamDbCache) { & robocopy.exe $IdClamDbCache $db /E /NFL /NDL /NJH /NJS /NP | Out-Null }
         Write-Host ('{0} freshclam (the stick''s own) fetches the ClamAV signatures ...' -f (Get-Date -Format 'HH:mm:ss'))
-        $conf = Join-Path $Data 'ianitor\clamav\conf\freshclam.conf'
+        $conf = Join-Path $Data 'ianitorpe\clamav\conf\freshclam.conf'
         # PS 5.1: stderr through 2>&1 under 'Stop' would throw on freshclam's first warning line
         $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         & $fc ('--config-file=' + $conf) ('--datadir=' + $db) 2>&1 | ForEach-Object { Write-Host ('   ' + $_) }

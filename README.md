@@ -1,6 +1,6 @@
 # Ianitor builder
 
-Make your own Ianitor rescue stick on your own Windows PC.
+Make your own IanitorPE rescue stick on your own Windows PC.
 
 ## Why there is no ready-made ISO
 
@@ -70,7 +70,7 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `IanitorPe.ps1` | image helpers for the engine: import tables, the DLLs Windows PE lacks, COM proxy keys, driver catalogs, offline service keys (no Python needed) |
 | `tools-manifest.json` | other people's tools: maker's URL, pinned hash, licence, on or off by default, where they go |
 | `Start-Builder.cmd` | starts the window with administrator rights |
-| `pe\` | `pe\panel\` = the Ianitor panel and boot scripts; `pe\w11ppi-start.cmd` = the start script |
+| `pe\` | `pe\panel\` = the IanitorPE panel and boot scripts; `pe\w11ppi-start.cmd` = the start script |
 | `owntools\` | Ianitor's own tool windows and their shared modules (`IanitorTheme.ps1`, `IanitorCommon.ps1`, `IanitorQuarantine.ps1`, ...) |
 | `peroxide\` | "PEroxide dejunker": our patch set for BleachBit. **This folder is GPL-3.0-or-later** (`peroxide\COPYING`) |
 | `clamav\` | our `freshclam.conf` for Virus scan (ClamAV itself is fetched, never kept here) |

@@ -4,12 +4,12 @@
   The name says what it is: a tool that makes it easy to shoot yourself in the foot. So it is the most careful thing
   on the stick:
     - no disk is ever selected for you; each disk has its own card and its own Wipe button
-    - the Ianitor stick, the disk the PE started from and the running system are refused (and, outside the PE, every
+    - the IanitorPE stick, the disk the PE started from and the running system are refused (and, outside the PE, every
       disk except a virtual test disk)
     - each card shows model, serial, size, bus, partitions and any Windows on it (with its computer name)
     - you type a code (the last 6 characters of the serial, or a made-up code), then a 10-second countdown with a big
       STOP; the worker checks again that it is the same disk right before it writes
-    - every wipe is checked (a sample always, every sector when ticked) and leaves a certificate in <stick>\ianitor\logs
+    - every wipe is checked (a sample always, every sector when ticked) and leaves a certificate in <stick>\ianitorpe\logs
   Every action is a visible button; keys are only shortcuts.
 
   Usage:
@@ -726,7 +726,7 @@ $h1 = New-IanitorHeader -Text 'Footgun'; $h1.Location = New-Object System.Drawin
 $h2 = New-IanitorLabel -Text 'Wipe a disk, so nothing on it can be read back.' -Dim; $h2.Location = New-Object System.Drawing.Point(60, 30); $head.Controls.Add($h2)
 $script:FgHead = $head; $page.Root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text 'Nothing is selected for you. Read every line on a disk''s card before you press its Wipe button: the model, the serial (also printed on the drive''s label), the size, the partitions and any Windows on it. The Ianitor stick is never offered. You then type a code and get 10 seconds to change your mind.'
+$intro = New-IanitorLabel -Text 'Nothing is selected for you. Read every line on a disk''s card before you press its Wipe button: the model, the serial (also printed on the drive''s label), the size, the partitions and any Windows on it. The IanitorPE stick is never offered. You then type a code and get 10 seconds to change your mind.'
 $script:FgIntro = $intro; $page.Root.Controls.Add($intro)
 
 $top = New-FgButtonRow; $top.BackColor = $IanitorTheme.Slate
@@ -779,8 +779,8 @@ if ($RenderPng) {
             'confirm'   { $st.Mode = 'confirm'; Build-FgCard $st; $tb = $st.Card.Tag.Controls | Where-Object { $_ -is [System.Windows.Forms.TextBox] } | Select-Object -First 1; if ($tb) { $tb.Text = $st.Code.Substring(0, 4) } }
             'countdown' { $st.Mode = 'countdown'; Build-FgCard $st; $st.UiCount.Text = 'Wiping disk ' + $st.Disk.Number + ' in 7 seconds...' }
             'running'   { $st.Mode = 'running'; $st.Status = [pscustomobject]@{ State = 'writing'; Phase = 'Writing random data'; Pct = 41; Eta = 4500; Speed = 182; CanStop = $true; Message = ''; Result = ''; Refused = $false }; Build-FgCard $st }
-            'done'      { $st.Mode = 'finished'; $st.CertPath = 'D:\ianitor\logs\footgun-disk' + $st.Disk.Number + '-example.txt'; $st.Status = [pscustomobject]@{ State = 'done'; Result = 'WIPED'; Message = 'Wiped in 0:42. Sample: 256 of 256 places held data before the erase; none of them came back unchanged. PASSED.'; Refused = $false }; Build-FgCard $st }
-            'refused'   { $st.Mode = 'finished'; $st.CertPath = 'D:\ianitor\logs\footgun-disk' + $st.Disk.Number + '-example.txt'; $st.Status = [pscustomobject]@{ State = 'failed'; Result = 'NOT WIPED (the drive refused its own erase)'; Message = 'The drive refused Sanitize (The request is not supported, status 255).'; Refused = $true }; Build-FgCard $st }
+            'done'      { $st.Mode = 'finished'; $st.CertPath = 'D:\ianitorpe\logs\footgun-disk' + $st.Disk.Number + '-example.txt'; $st.Status = [pscustomobject]@{ State = 'done'; Result = 'WIPED'; Message = 'Wiped in 0:42. Sample: 256 of 256 places held data before the erase; none of them came back unchanged. PASSED.'; Refused = $false }; Build-FgCard $st }
+            'refused'   { $st.Mode = 'finished'; $st.CertPath = 'D:\ianitorpe\logs\footgun-disk' + $st.Disk.Number + '-example.txt'; $st.Status = [pscustomobject]@{ State = 'failed'; Result = 'NOT WIPED (the drive refused its own erase)'; Message = 'The drive refused Sanitize (The request is not supported, status 255).'; Refused = $true }; Build-FgCard $st }
         }
         Update-FgLayout
         [System.Windows.Forms.Application]::DoEvents()

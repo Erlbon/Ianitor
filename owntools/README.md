@@ -40,7 +40,7 @@ on purpose (lower AV-heuristic surface than NirSoft; Defender-safe by design, de
   post-mortem / rebuild, holding: PC identity (name / make / model / serial, from WMI), **keys**
   (firmware + Windows), **BitLocker recovery key(s)**, **Wi-Fi profiles**, and the **installed-
   programs list** (from the Uninstall registry keys - 110 on this laptop in test). Two buttons:
-  **Save to stick** (writes `<stick>\ianitor\keys\<PC>-rescue.txt` directly - auto-detects the
+  **Save to stick** (writes `<stick>\ianitorpe\keys\<PC>-rescue.txt` directly - auto-detects the
   stick, PE-robust, no dialog) and **Save as...** (SaveFileDialog for a network drive / any
   location). Plaintext, opt-in. `-Save <path>` does the same headless (tested).
   - **BitLocker:** recovery passwords for ACCESSIBLE volumes via Get-BitLockerVolume, else

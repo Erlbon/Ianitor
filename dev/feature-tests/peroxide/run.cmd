@@ -1,7 +1,7 @@
 @echo off
-rem PEroxide prototype test inside the Ianitor PE (feature thread, 1 Dec 2026). PREVIEW ONLY: nothing is deleted.
+rem PEroxide prototype test inside the IanitorPE (feature thread, 1 Dec 2026). PREVIEW ONLY: nothing is deleted.
 rem Builds a fake offline Windows under this folder, previews every BleachBit option against it, and writes the
-rem result to \ianitor\logs\peroxide-test.txt on the stick (Run-IanitorVm.ps1 -Logs copies it to the host).
+rem result to \ianitorpe\logs\peroxide-test.txt on the stick (Run-IanitorVm.ps1 -Logs copies it to the host).
 setlocal
 set "HERE=%~dp0"
 set "LOGS=%~dp0..\logs"

@@ -1,5 +1,5 @@
 <#
-  ianitor-builder.ps1 - "Ianitor builder": make your own Ianitor rescue stick on your own Windows PC.
+  ianitor-builder.ps1 - "Ianitor builder": make your own IanitorPE rescue stick on your own Windows PC.
   Part of Ianitor. Licence: MIT (see LICENSE in the repo).
 
   Why a builder and no ready ISO: Windows PE comes from Microsoft's ADK, whose licence allows it "for purposes of
@@ -195,8 +195,8 @@ function Set-IbLineWidth($Line) {
 # inside a group, and a tool's GPL source right under it, indented (manifest "sourceOf")
 $script:IbGroups = @(
     @{ Key = 'pe'; Icon = 'disc'; Title = 'In the PE'; Where = 'X:\Program Files and System32' },
-    @{ Key = 'web'; Icon = 'tools'; Title = 'In the Ianitor panel'; Where = 'X:\Windows\Web\Ianitor' },
-    @{ Key = 'stick'; Icon = 'usb'; Title = 'On the stick'; Where = '<stick>\ianitor' })
+    @{ Key = 'web'; Icon = 'tools'; Title = 'In the IanitorPE panel'; Where = 'X:\Windows\Web\Ianitor' },
+    @{ Key = 'stick'; Icon = 'usb'; Title = 'On the stick'; Where = '<stick>\ianitorpe' })
 
 function Get-IbToolGroup($T) {
     if ($T.web) { return 'web' }
@@ -297,7 +297,7 @@ function Set-IbComboTheme($Combo) {
 $head = New-IanitorHeader -Text 'Ianitor builder'
 $head.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 4)
 $script:Col.Controls.Add($head)
-$intro = New-IbLabel ('Makes your own Ianitor rescue stick on this PC. Microsoft does not allow Windows PE to be handed out ready-made, so ' +
+$intro = New-IbLabel ('Makes your own IanitorPE rescue stick on this PC. Microsoft does not allow Windows PE to be handed out ready-made, so ' +
     'the builder uses your own copy of Microsoft' + [char]39 + 's ADK and fetches the other tools from their makers. Fill in the sections ' +
     'from the top; each one shows a mark when it is ready. Then press Build Ianitor.') 'dim'
 [void](Add-IbLine (New-IbLine 'info' $intro @() 0))

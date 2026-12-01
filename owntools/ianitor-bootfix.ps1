@@ -14,7 +14,7 @@
     -Probe            list what it finds, to the console
     -DryRun           the window, but the commands are only written to the log, never run
     -RenderPng <f>    draw the window to a PNG and exit
-  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1. Log: <stick>\ianitor\logs\
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1. Log: <stick>\ianitorpe\logs\
   ianitor-bootfix-<time>.txt (67A); X:\ when there is no stick, copied to the stick when it is found.
 #>
 [CmdletBinding()]
@@ -27,14 +27,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $EspGuid = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 $Sys = Join-Path $env:SystemRoot 'System32'
-# one naming for Ianitor's own logs (67A, Erlend 30 Nov): <stick>\ianitor\logs\ianitor-bootfix-<time>.txt, straight on
+# one naming for Ianitor's own logs (67A, Erlend 30 Nov): <stick>\ianitorpe\logs\ianitor-bootfix-<time>.txt, straight on
 # the stick when it is there; X: otherwise, copied to the stick when it turns up (Save-LogToStick)
 $LogName = 'ianitor-bootfix-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
 $LogFile = Join-Path $env:SystemDrive $LogName
 if (-not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')) { $LogFile = Join-Path $env:TEMP $LogName }
 foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
     if (Test-Path "$($l):\w11ppi\stick.id") {
-        try { New-Item -ItemType Directory -Force -Path "$($l):\ianitor\logs" | Out-Null; $LogFile = "$($l):\ianitor\logs\$LogName" } catch { }
+        try { New-Item -ItemType Directory -Force -Path "$($l):\ianitorpe\logs" | Out-Null; $LogFile = "$($l):\ianitorpe\logs\$LogName" } catch { }
         break
     }
 }
@@ -173,7 +173,7 @@ function Save-LogToStick {
     $st = Find-StickRoot
     if (-not $st) { return }
     try {
-        $to = Join-Path $st 'ianitor\logs'
+        $to = Join-Path $st 'ianitorpe\logs'
         if ((Split-Path $LogFile) -eq $to) { return }   # already written there
         New-Item -ItemType Directory -Force -Path $to | Out-Null
         if (Test-Path $LogFile) { Copy-Item $LogFile (Join-Path $to $LogName) -Force }
@@ -223,7 +223,7 @@ $form.Controls.Add($panel)
 
 if ($Installs.Count -eq 0) {
     $t = 'No Windows found on any drive.'
-    if ($Locked.Count) { $t += ' Locked BitLocker drive(s): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock them from the Ianitor menu first, then open Boot repair again.' }
+    if ($Locked.Count) { $t += ' Locked BitLocker drive(s): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock them from the IanitorPE menu first, then open Boot repair again.' }
     $empty = New-IanitorLabel -Text $t -Dim
     $empty.MaximumSize = New-Object System.Drawing.Size(640, 0)
     $panel.Controls.Add($empty)
@@ -271,7 +271,7 @@ if ($Installs.Count -eq 0) {
         $panel.Controls.Add($card)
     }
     if ($Locked.Count) {
-        $lk = New-IanitorLabel -Text ('Also locked (BitLocker): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock from the Ianitor menu to see a Windows on it.') -Dim
+        $lk = New-IanitorLabel -Text ('Also locked (BitLocker): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock from the IanitorPE menu to see a Windows on it.') -Dim
         $lk.MaximumSize = New-Object System.Drawing.Size(640, 0)
         $panel.Controls.Add($lk)
     }

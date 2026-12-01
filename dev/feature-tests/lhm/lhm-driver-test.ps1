@@ -3,16 +3,16 @@
   Answers ONE question: does the PawnIO ring-0 driver load in our ADK WinPE x64 with Secure Boot on, and does
   LibreHardwareMonitorLib (net472 build) load from Windows PowerShell 5.1 and read sensors?
 
-  Layout expected beside this script (copied to the stick as <data>\ianitor\lhm-test\):
+  Layout expected beside this script (copied to the stick as <data>\ianitorpe\lhm-test\):
     lib\                LibreHardwareMonitorLib.dll and every dependency DLL from the LHM release zip (net472 build)
     PawnIO_setup.exe    the official signed PawnIO installer (optional; without it only the lib is tested)
 
   Run in the PE (from a PowerShell prompt, or Run in the panel):
-    powershell -NoProfile -ExecutionPolicy Bypass -File <data>:\ianitor\lhm-test\lhm-driver-test.ps1
+    powershell -NoProfile -ExecutionPolicy Bypass -File <data>:\ianitorpe\lhm-test\lhm-driver-test.ps1
   Options:
     -NoInstall           do not run PawnIO_setup.exe (test the lib without the driver, or a driver already installed)
     -SetupArgs '<args>'  arguments for PawnIO_setup.exe (default '-install -silent'; the switches are unverified)
-    -LogDir <path>       where the log goes (default: <data>\ianitor\logs, the folder the panel already uses)
+    -LogDir <path>       where the log goes (default: <data>\ianitorpe\logs, the folder the panel already uses)
   Writes lhm-test-<time>.txt. Nothing else on the stick is changed; PawnIO installs into the PE's RAM disk only.
   ASCII only.
 #>
@@ -22,11 +22,11 @@ $ErrorActionPreference = 'Continue'
 $here = Split-Path -Parent $MyInvocation.MyCommand.Path
 $libDir = Join-Path $here 'lib'
 
-# --- log location: <stick data>\ianitor\logs (the stick holds w11ppi\stick.id), else beside the script ---
+# --- log location: <stick data>\ianitorpe\logs (the stick holds w11ppi\stick.id), else beside the script ---
 if (-not $LogDir) {
     $data = @(Get-PSDrive -PSProvider FileSystem | ForEach-Object { $_.Root } |
               Where-Object { Test-Path (Join-Path $_ 'w11ppi\stick.id') })[0]
-    if ($data) { $LogDir = Join-Path $data 'ianitor\logs' } else { $LogDir = $here }
+    if ($data) { $LogDir = Join-Path $data 'ianitorpe\logs' } else { $LogDir = $here }
 }
 New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
 $log = Join-Path $LogDir ('lhm-test-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
