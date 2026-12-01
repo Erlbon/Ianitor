@@ -1,0 +1,694 @@
+# PURE LIBRARY - dot-source this (defines functions, runs no UI). The window is ianitor-hardware.ps1.
+#
+# IanitorHardware.ps1 - the data side of Ianitor's Hardware tool (decision 201A, 1 Dec 2026; Erlend's mockups
+# of 1 Dec, kept with the LibreHW feature records). Summary and component pages need NO driver: everything here
+# comes from WMI/CIM (incl. SMBIOS through Win32_*), the Storage API and the registry. Live sensors come from
+# IanitorLhm.ps1 / IanitorSensors.ps1 (LibreHardwareMonitorLib + PawnIO, ACPI thermal zones); this file only reads
+# what they already give.
+#
+# Every reader is best-effort: a class that is missing in the PE (or on a VM) gives $null fields, never an error.
+# Get-HwModel returns one plain object; Get-HwSampleModel returns the same shape with sample values (for -RenderPng
+# on a machine where real data is missing; the window says so on the render).
+#
+# ASCII only.
+
+$script:HwIc = [System.Globalization.CultureInfo]::InvariantCulture
+
+function Get-HwCim {
+    param([string]$Class, [string]$Namespace = 'root/cimv2', [string]$Filter)
+    try {
+        if ($Filter) { return @(Get-CimInstance -Namespace $Namespace -ClassName $Class -Filter $Filter -ErrorAction Stop -OperationTimeoutSec 10) }
+        return @(Get-CimInstance -Namespace $Namespace -ClassName $Class -ErrorAction Stop -OperationTimeoutSec 10)
+    } catch { return @() }
+}
+
+function Get-HwClean([string]$S) {
+    # SMBIOS strings full of filler ("To be filled by O.E.M.", "Default string", "System Product Name") -> $null
+    if (-not $S) { return $null }
+    $t = ($S -replace '\((R|TM|C)\)', '' -replace '\s+', ' ').Trim()
+    if ($t -match '^(To be filled.*|Default string|System (manufacturer|Product Name|Version|Serial Number)|Not Applicable|None|N/A|0+|x+|Unknown|INVALID)$') { return $null }
+    return $t
+}
+
+function Format-HwBytes {
+    param([double]$Bytes, [switch]$Binary)
+    # disks in decimal units (as printed on the box), memory in binary units (16 GB stick = 16 GiB)
+    if ($Bytes -le 0) { return '-' }
+    $k = 1000.0; if ($Binary) { $k = 1024.0 }
+    $u = @('B', 'KB', 'MB', 'GB', 'TB'); $i = 0; $v = $Bytes
+    while ($v -ge $k -and $i -lt 4) { $v = $v / $k; $i++ }
+    if ($v -ge 100 -or $i -le 1) { return [string]::Format($script:HwIc, '{0:0} {1}', $v, $u[$i]) }
+    if ([Math]::Abs($v - [Math]::Round($v)) -lt 0.05) { return [string]::Format($script:HwIc, '{0:0} {1}', $v, $u[$i]) }
+    return [string]::Format($script:HwIc, '{0:0.#} {1}', $v, $u[$i])
+}
+
+function Format-HwMhz {
+    param($Mhz)
+    if ($null -eq $Mhz -or [double]$Mhz -le 0) { return '-' }
+    if ([double]$Mhz -ge 1000) { return [string]::Format($script:HwIc, '{0:0.0#} GHz', ([double]$Mhz / 1000.0)) }
+    return [string]::Format($script:HwIc, '{0:0} MHz', [double]$Mhz)
+}
+
+function Format-HwTemp {
+    param($C)
+    if ($null -eq $C) { return '' }
+    return [string]::Format($script:HwIc, '{0:0} C', [double]$C)
+}
+
+# ---------------------------------------------------------------------------
+# Windows found on the disks, and what is running
+# ---------------------------------------------------------------------------
+
+function Get-HwWindowsName {
+    # name + version of a Windows from its CurrentVersion values (a hashtable/map with ProductName, DisplayVersion,
+    # CurrentBuild(Number)). ProductName still says "Windows 10" on Windows 11; the build number decides.
+    param($V)
+    if (-not $V) { return $null }
+    $name = [string]$V['ProductName']; $build = 0
+    foreach ($k in 'CurrentBuildNumber', 'CurrentBuild') { if ($V[$k]) { [void][int]::TryParse([string]$V[$k], [ref]$build); if ($build) { break } } }
+    if ($build -ge 22000 -and $name -match 'Windows 10') { $name = $name -replace 'Windows 10', 'Windows 11' }
+    $ver = [string]$V['DisplayVersion']; if (-not $ver) { $ver = [string]$V['ReleaseId'] }
+    $out = $name
+    if ($ver) { $out += ' ' + $ver }
+    if ($build) { $out += ' (build ' + $build + ')' }
+    return $out
+}
+
+function Get-HwWindowsFound {
+    # every Windows on a fixed drive other than the PE's X: -> @( @{ Drive; Name } ). The running Windows is read from
+    # the live registry (its hive file is locked); any other one from its SOFTWARE hive file through IanitorHive.ps1
+    # (read-only, nothing mounted), with ntoskrnl.exe's version as the fallback.
+    $out = @()
+    $sysDrive = ''; try { $sysDrive = ($env:SystemDrive).TrimEnd('\').ToUpper() } catch {}
+    $roots = @()
+    try { $roots = @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root }) } catch {}
+    foreach ($r in $roots) {
+        if (-not $r -or $r -like 'X:*') { continue }
+        $drive = $r.TrimEnd('\').ToUpper()
+        $hive = Join-Path $r 'Windows\System32\config\SOFTWARE'
+        # [IO.File]::Exists, not Test-Path: Test-Path throws "access denied" on the running Windows' locked hive
+        $there = $false; try { $there = [IO.File]::Exists($hive) -or [IO.File]::Exists((Join-Path $r 'Windows\System32\ntoskrnl.exe')) } catch {}
+        if (-not $there) { continue }
+        $name = $null
+        if ($drive -eq $sysDrive -and -not (Test-HwInPe)) {
+            try {
+                $p = Get-ItemProperty -Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+                $m = @{}; foreach ($k in 'ProductName', 'DisplayVersion', 'ReleaseId', 'CurrentBuildNumber', 'CurrentBuild') { $m[$k] = $p.$k }
+                $name = Get-HwWindowsName $m
+            } catch {}
+        } elseif (Get-Command Open-IhHive -ErrorAction SilentlyContinue) {
+            try {
+                if ((New-Object IO.FileInfo $hive).Length -lt 400MB) {
+                    $h = Open-IhHive $hive
+                    $k = Get-IhKey $h 'Microsoft\Windows NT\CurrentVersion'
+                    if ($null -ne $k) { $name = Get-HwWindowsName (Get-IhValueMap $h $k) }
+                    $h = $null
+                }
+            } catch {}
+        }
+        if (-not $name) {
+            try {
+                $vi = (Get-Item -LiteralPath (Join-Path $r 'Windows\System32\ntoskrnl.exe') -ErrorAction Stop).VersionInfo
+                $b = [int]$vi.FileBuildPart
+                $fam = 'Windows'; if ($b -ge 22000) { $fam = 'Windows 11' } elseif ($b -ge 10240) { $fam = 'Windows 10' }
+                $name = $fam + ' (build ' + $b + ')'
+            } catch { $name = 'Windows (version not readable)' }
+        }
+        $out += [pscustomobject]@{ Drive = $drive; Name = $name }
+    }
+    return $out
+}
+
+function Test-HwInPe { return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WinPE') }
+
+function Get-HwRunning {
+    if (Test-HwInPe) {
+        $a = 'x64'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $a = 'ARM64' }
+        return 'Ianitor (WinPE ' + $a + ')'
+    }
+    $os = Get-HwCim Win32_OperatingSystem | Select-Object -First 1
+    if ($os) { return ([string]$os.Caption + ' (build ' + [string]$os.BuildNumber + ')').Trim() }
+    return 'Windows'
+}
+
+# ---------------------------------------------------------------------------
+# Components (no driver)
+# ---------------------------------------------------------------------------
+
+function Get-HwCpu {
+    $p = Get-HwCim Win32_Processor
+    if ($p.Count -eq 0) { return $null }
+    $f = $p[0]
+    $cores = 0; $threads = 0
+    foreach ($x in $p) { $cores += [int]$x.NumberOfCores; $threads += [int]$x.NumberOfLogicalProcessors }
+    if ($threads -le 0) { $threads = [Environment]::ProcessorCount }
+    $name = Get-HwClean ([string]$f.Name); if (-not $name) { $name = 'Processor' }
+    $name = $name -replace '\((R|TM)\)', '' -replace '\s+CPU\s+@.*$', '' -replace '\s+', ' '
+    $sock = Get-HwClean ([string]$f.SocketDesignation)
+    $virt = $null; try { if ($null -ne $f.VirtualizationFirmwareEnabled) { $virt = [bool]$f.VirtualizationFirmwareEnabled } } catch {}
+    # with a hypervisor running (Hyper-V on, or inside a VM) Windows reports the firmware switch as off: say so instead
+    try { $cs = Get-HwCim Win32_ComputerSystem | Select-Object -First 1; if ($cs -and $cs.HypervisorPresent) { $virt = 'hv' } } catch {}
+    return [pscustomobject]@{
+        Name = $name.Trim(); Maker = Get-HwClean ([string]$f.Manufacturer)
+        Sockets = $p.Count; Cores = $cores; Threads = $threads
+        BaseMhz = [int]$f.MaxClockSpeed; MaxMhz = $null      # the top boost clock comes from the sensors when they run
+        L2KB = [int]$f.L2CacheSize; L3KB = [int]$f.L3CacheSize
+        Socket = $sock; Virt = $virt
+    }
+}
+
+function Get-HwMemType([int]$Smbios, [int]$Legacy) {
+    switch ($Smbios) {
+        18 { return 'DDR' } 19 { return 'DDR2' } 20 { return 'DDR2' } 24 { return 'DDR3' } 26 { return 'DDR4' }
+        27 { return 'LPDDR' } 28 { return 'LPDDR2' } 29 { return 'LPDDR3' } 30 { return 'LPDDR4' } 34 { return 'DDR5' }
+        35 { return 'LPDDR5' }
+    }
+    switch ($Legacy) { 20 { return 'DDR' } 21 { return 'DDR2' } 24 { return 'DDR3' } 26 { return 'DDR4' } }
+    return $null
+}
+
+function Get-HwMemory {
+    $sticks = @()
+    foreach ($m in (Get-HwCim Win32_PhysicalMemory)) {
+        $type = Get-HwMemType ([int]$m.SMBIOSMemoryType) ([int]$m.MemoryType)
+        $spd = [int]$m.ConfiguredClockSpeed; if ($spd -le 0) { $spd = [int]$m.Speed }
+        $ff = switch ([int]$m.FormFactor) { 8 { 'DIMM' } 12 { 'SO-DIMM' } 0 { $null } default { $null } }
+        $sticks += [pscustomobject]@{
+            Slot = (Get-HwClean ([string]$m.DeviceLocator)); Bank = (Get-HwClean ([string]$m.BankLabel))
+            Bytes = [double]$m.Capacity; Type = $type; Speed = $spd; Form = $ff
+            Maker = (Get-HwClean ([string]$m.Manufacturer)); Part = (Get-HwClean ([string]$m.PartNumber))
+        }
+    }
+    $slots = 0; $maxB = 0
+    foreach ($a in (Get-HwCim Win32_PhysicalMemoryArray)) {
+        if ([int]$a.Use -eq 3 -or [int]$a.Use -eq 0) { $slots += [int]$a.MemoryDevices; $mx = [double]$a.MaxCapacityEx; if ($mx -le 0) { $mx = [double]$a.MaxCapacity }; $maxB += $mx * 1024 }
+    }
+    $total = 0.0; foreach ($s in $sticks) { $total += $s.Bytes }
+    if ($total -le 0) { $cs = Get-HwCim Win32_ComputerSystem | Select-Object -First 1; if ($cs) { $total = [double]$cs.TotalPhysicalMemory } }
+    $types = @($sticks | Where-Object { $_.Type } | ForEach-Object { $_.Type } | Select-Object -Unique)
+    $spds = @($sticks | Where-Object { $_.Speed -gt 0 } | ForEach-Object { $_.Speed } | Sort-Object | Select-Object -First 1)
+    return [pscustomobject]@{
+        TotalBytes = $total; Sticks = $sticks; SlotsUsed = $sticks.Count; Slots = $slots; MaxBytes = $maxB
+        Type = ($types -join '/'); Speed = $(if ($spds.Count) { [int]$spds[0] } else { 0 })
+    }
+}
+
+function Get-HwBoard {
+    $cs = Get-HwCim Win32_ComputerSystem | Select-Object -First 1
+    $csp = Get-HwCim Win32_ComputerSystemProduct | Select-Object -First 1
+    $bb = Get-HwCim Win32_BaseBoard | Select-Object -First 1
+    $bios = Get-HwCim Win32_BIOS | Select-Object -First 1
+    $maker = $null; $model = $null; $family = $null
+    if ($cs) { $maker = Get-HwClean ([string]$cs.Manufacturer); $model = Get-HwClean ([string]$cs.Model); try { $family = Get-HwClean ([string]$cs.SystemFamily) } catch {} }
+    # Lenovo keeps the friendly name ("ThinkPad X1 Carbon Gen 11") in Win32_ComputerSystemProduct.Version
+    $friendly = $null; if ($csp) { $friendly = Get-HwClean ([string]$csp.Version) }
+    $bdate = $null
+    if ($bios -and $bios.ReleaseDate) { try { $bdate = ([datetime]$bios.ReleaseDate).ToString('d MMM yyyy', $script:HwIc) } catch {} }
+    # firmware type and Secure Boot from the registry (PEFirmwareType exists in WinPE; firmware_type on a full Windows)
+    $fw = $null
+    try { $t = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name PEFirmwareType -ErrorAction Stop).PEFirmwareType; if ($t -eq 2) { $fw = 'UEFI' } elseif ($t -eq 1) { $fw = 'BIOS' } } catch {}
+    if (-not $fw -and $env:firmware_type) { if ($env:firmware_type -eq 'Legacy') { $fw = 'BIOS' } else { $fw = [string]$env:firmware_type } }
+    $sb = $null
+    try { $sb = ([int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled -eq 1) } catch {}
+    $tpm = $null; $tp = $null
+    # the TPM class answers only an elevated / SYSTEM session (the PE is SYSTEM); unelevated it hangs ~5 s, so skip it
+    $adm = $false; try { $adm = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch {}
+    if ($adm) { $tp = Get-HwCim -Class Win32_Tpm -Namespace 'root/cimv2/Security/MicrosoftTpm' | Select-Object -First 1 }
+    if ($tp) {
+        $sv = ([string]$tp.SpecVersion -split ',')[0].Trim()
+        $tpm = 'TPM ' + $sv; if ($null -ne $tp.IsEnabled_InitialValue -and -not $tp.IsEnabled_InitialValue) { $tpm += ' (off)' }
+    }
+    return [pscustomobject]@{
+        Maker = $maker; Model = $model; Friendly = $friendly; Family = $family
+        BoardMaker = $(if ($bb) { Get-HwClean ([string]$bb.Manufacturer) }); BoardProduct = $(if ($bb) { Get-HwClean ([string]$bb.Product) })
+        BoardVersion = $(if ($bb) { Get-HwClean ([string]$bb.Version) })
+        Serial = $(if ($bios) { Get-HwClean ([string]$bios.SerialNumber) })
+        BiosMaker = $(if ($bios) { Get-HwClean ([string]$bios.Manufacturer) }); BiosVersion = $(if ($bios) { Get-HwClean ([string]$bios.SMBIOSBIOSVersion) })
+        BiosDate = $bdate; Firmware = $fw; SecureBoot = $sb; Tpm = $tpm
+    }
+}
+
+function Get-HwGraphics {
+    $gpus = @()
+    foreach ($v in (Get-HwCim Win32_VideoController)) {
+        $ram = [double]$v.AdapterRAM; if ($ram -lt 0) { $ram = $ram + 4294967296.0 }
+        $dd = $null; if ($v.DriverDate) { try { $dd = ([datetime]$v.DriverDate).ToString('d MMM yyyy', $script:HwIc) } catch {} }
+        $gpus += [pscustomobject]@{
+            Name = (Get-HwClean ([string]$v.Name)); Maker = (Get-HwClean ([string]$v.AdapterCompatibility))
+            VramBytes = $ram; Driver = (Get-HwClean ([string]$v.DriverVersion)); DriverDate = $dd
+            Mode = $(if ($v.CurrentHorizontalResolution) { [string]$v.CurrentHorizontalResolution + ' x ' + [string]$v.CurrentVerticalResolution } else { $null })
+            Hz = [int]$v.CurrentRefreshRate
+        }
+    }
+    $disp = @()
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+        $i = 1
+        foreach ($s in [System.Windows.Forms.Screen]::AllScreens) {
+            $disp += [pscustomobject]@{ Name = ('Display ' + $i); W = $s.Bounds.Width; H = $s.Bounds.Height; Primary = [bool]$s.Primary }
+            $i++
+        }
+    } catch {}
+    return [pscustomobject]@{ Gpus = $gpus; Displays = $disp }
+}
+
+function Get-HwStickRoot {
+    # the stick's data partition root (holds w11ppi\stick.id), or $null
+    try {
+        foreach ($r in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root })) {
+            if ($r -and (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { return $r }
+        }
+    } catch {}
+    return $null
+}
+
+function Get-HwStorage {
+    # one row per physical disk: Storage API health + SMART counters (temperature needs SYSTEM/admin) + its letters
+    $out = @()
+    $stick = Get-HwStickRoot; $stickDisk = $null
+    if ($stick) { try { $stickDisk = [int](Get-Partition -DriveLetter $stick.Substring(0, 1) -ErrorAction Stop).DiskNumber } catch {} }
+    $pds = @(); try { $pds = @(Get-PhysicalDisk -ErrorAction Stop) } catch {}
+    foreach ($d in ($pds | Sort-Object { [int]$_.DeviceId })) {
+        $num = -1; try { $num = [int]$d.DeviceId } catch {}
+        $temp = $null; $tmax = $null; $hours = $null; $wear = $null
+        try {
+            $rc = $d | Get-StorageReliabilityCounter -ErrorAction Stop
+            if ($rc) {
+                if ($rc.Temperature) { $temp = [int]$rc.Temperature }
+                if ($rc.TemperatureMax) { $tmax = [int]$rc.TemperatureMax }
+                if ($null -ne $rc.PowerOnHours) { $hours = [int]$rc.PowerOnHours }
+                if ($null -ne $rc.Wear) { $wear = [int]$rc.Wear }
+            }
+        } catch {}
+        $letters = @()
+        try { $letters = @(Get-Partition -DiskNumber $num -ErrorAction Stop | Where-Object { $_.DriveLetter } | ForEach-Object { [string]$_.DriveLetter + ':' }) } catch {}
+        $media = [string]$d.MediaType; $bus = [string]$d.BusType
+        $kind = 'Disk'
+        if ($bus -eq 'NVMe') { $kind = 'NVMe SSD' } elseif ($media -eq 'SSD') { $kind = 'SSD' } elseif ($media -eq 'HDD') { $kind = 'Hard disk' }
+        if ($bus -eq 'USB') { $kind = 'USB ' + $(if ($media -eq 'SSD') { 'SSD' } elseif ($media -eq 'HDD') { 'disk' } else { 'drive' }) }
+        $out += [pscustomobject]@{
+            Number = $num; Name = (Get-HwClean ([string]$d.FriendlyName)); Kind = $kind; Bus = $bus; Bytes = [double]$d.Size
+            Health = [string]$d.HealthStatus; Temp = $temp; TempMax = $tmax; Hours = $hours; Wear = $wear
+            Letters = $letters; IsStick = ($null -ne $stickDisk -and $num -eq $stickDisk)
+        }
+    }
+    return $out
+}
+
+function Get-HwNetwork {
+    $out = @()
+    $cfg = @{}
+    foreach ($c in (Get-HwCim Win32_NetworkAdapterConfiguration)) { $cfg[[int]$c.Index] = $c }
+    foreach ($n in (Get-HwCim -Class Win32_NetworkAdapter -Filter 'PhysicalAdapter = TRUE')) {
+        $name = Get-HwClean ([string]$n.Name); if (-not $name) { continue }
+        $kind = 'Network'
+        if ($name -match 'Wi-?Fi|Wireless|WLAN|802\.11') { $kind = 'Wi-Fi' }
+        elseif ($name -match 'Bluetooth') { $kind = 'Bluetooth' }
+        elseif ($name -match 'Ethernet|GbE|Gigabit|LAN|Realtek PCIe|Hyper-V Network') { $kind = 'Ethernet' }
+        if ($kind -eq 'Bluetooth') { continue }
+        if ($name -match 'Virtual|Tunnel|TAP-|VPN|Tailscale|WireGuard|WAN Miniport|Loopback|Kernel Debug') { continue }   # not hardware
+        $ip = $null; $c = $cfg[[int]$n.Index]
+        if ($c -and $c.IPAddress) { $ip = @($c.IPAddress | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' }) -join ', ' }
+        $out += [pscustomobject]@{
+            Name = $name; Kind = $kind; Mac = [string]$n.MACAddress
+            Connected = ([int]$n.NetConnectionStatus -eq 2); Speed = [double]$n.Speed; Ip = $ip
+        }
+    }
+    return $out
+}
+
+function Get-HwModel {
+    # everything the Summary and component pages show; each part on its own so one slow/missing class costs only itself
+    $b = Get-HwBoard
+    $title = $b.Friendly; if (-not $title) { $title = $b.Model }
+    if ($b.Maker -and $title -and $title -notmatch ('^' + [regex]::Escape($b.Maker))) { $title = $b.Maker + ' ' + $title }
+    if (-not $title) { $title = 'This computer' }
+    return [pscustomobject]@{
+        Sample = $false; ReadAt = (Get-Date).ToString('HH:mm', $script:HwIc); Title = $title
+        Windows = @(Get-HwWindowsFound); Running = (Get-HwRunning)
+        Cpu = (Get-HwCpu); Memory = (Get-HwMemory); Board = $b; Graphics = (Get-HwGraphics)
+        Storage = @(Get-HwStorage); Network = @(Get-HwNetwork)
+    }
+}
+
+function Get-HwSampleModel {
+    # SAMPLE values only (the mockup's), for renders on a machine where a part is missing. Never shown as real.
+    $st = @(
+        [pscustomobject]@{ Slot = 'DIMM A'; Bank = 'Channel A'; Bytes = 16GB; Type = 'DDR5'; Speed = 5600; Form = 'SO-DIMM'; Maker = 'Samsung'; Part = 'M425R2GA3BB0 (sample)' },
+        [pscustomobject]@{ Slot = 'DIMM B'; Bank = 'Channel B'; Bytes = 16GB; Type = 'DDR5'; Speed = 5600; Form = 'SO-DIMM'; Maker = 'Samsung'; Part = 'M425R2GA3BB0 (sample)' })
+    return [pscustomobject]@{
+        Sample = $true; ReadAt = '09:41'; Title = 'LENOVO ThinkPad (sample)'
+        Windows = @([pscustomobject]@{ Drive = 'C:'; Name = 'Windows 11 Pro 24H2 (build 26100)' }); Running = 'Ianitor (WinPE x64)'
+        Cpu = [pscustomobject]@{ Name = 'Intel Core i7 (sample)'; Maker = 'GenuineIntel'; Sockets = 1; Cores = 8; Threads = 16; BaseMhz = 2600; MaxMhz = 4700
+                                 L2KB = 10240; L3KB = 24576; Socket = 'BGA (soldered)'; Virt = $true }
+        Memory = [pscustomobject]@{ TotalBytes = 32GB; Sticks = $st; SlotsUsed = 2; Slots = 2; MaxBytes = 64GB; Type = 'DDR5'; Speed = 5600 }
+        Board = [pscustomobject]@{ Maker = 'LENOVO'; Model = '21XX (sample)'; Friendly = 'ThinkPad (sample)'; Family = 'ThinkPad'
+                                   BoardMaker = 'LENOVO'; BoardProduct = '21XX (sample)'; BoardVersion = 'SDK0T76530 WIN'; Serial = 'PF-SAMPLE'
+                                   BiosMaker = 'LENOVO'; BiosVersion = 'N3XET42W'; BiosDate = '12 Mar 2026'; Firmware = 'UEFI'; SecureBoot = $true; Tpm = 'TPM 2.0' }
+        Graphics = [pscustomobject]@{
+            Gpus = @([pscustomobject]@{ Name = 'Intel Graphics (sample)'; Maker = 'Intel Corporation'; VramBytes = 128MB; Driver = '32.0.101.5768'; DriverDate = '4 Feb 2026'; Mode = '1920 x 1200'; Hz = 60 })
+            Displays = @([pscustomobject]@{ Name = 'Display 1'; W = 1920; H = 1200; Primary = $true }, [pscustomobject]@{ Name = 'Display 2'; W = 2560; H = 1440; Primary = $false }) }
+        Storage = @(
+            [pscustomobject]@{ Number = 0; Name = 'Samsung NVMe 1 TB (sample)'; Kind = 'NVMe SSD'; Bus = 'NVMe'; Bytes = 1e12; Health = 'Healthy'; Temp = 61; TempMax = 79; Hours = 3120; Wear = 4; Letters = @('C:'); IsStick = $false },
+            [pscustomobject]@{ Number = 1; Name = 'USB stick 64 GB (sample)'; Kind = 'USB drive'; Bus = 'USB'; Bytes = 64e9; Health = 'Healthy'; Temp = $null; TempMax = $null; Hours = $null; Wear = $null; Letters = @('E:'); IsStick = $true })
+        Network = @(
+            [pscustomobject]@{ Name = 'Intel Wi-Fi 7 (sample)'; Kind = 'Wi-Fi'; Mac = '00:11:22:33:44:55'; Connected = $false; Speed = 0; Ip = $null },
+            [pscustomobject]@{ Name = 'Intel Ethernet (sample)'; Kind = 'Ethernet'; Mac = '00:11:22:33:44:66'; Connected = $false; Speed = 0; Ip = $null })
+    }
+}
+
+function Get-HwSampleSnapshot {
+    # SAMPLE sensor snapshot in Get-LhmSnapshot's shape (the mockup's numbers), for the "driver loaded" render
+    $S = { param($id, $n, $t, $v, $mn, $mx) [pscustomobject]@{ Id = $id; Name = $n; Type = $t; Value = $v; Min = $mn; Max = $mx } }
+    $cpu = @((& $S 't0' 'CPU Package' 'Temperature' 84 45 87), (& $S 't9' 'Core Max' 'Temperature' 86 46 91))
+    for ($i = 1; $i -le 8; $i++) { $cpu += (& $S ('t' + $i) ('Core #' + $i) 'Temperature' (78 + ($i % 4)) 44 (84 + ($i % 5))) }
+    for ($i = 1; $i -le 8; $i++) { $cpu += (& $S ('c' + $i) ('Core #' + $i) 'Clock' (3350 + 20 * ($i % 3)) 800 4600) }
+    for ($i = 1; $i -le 8; $i++) { $cpu += (& $S ('l' + $i) ('Core #' + $i) 'Load' (96 + ($i % 4)) 1 100) }
+    $cpu += (& $S 'p0' 'CPU Package' 'Power' 28.4 3.1 35.0)
+    $cpu += (& $S 'v0' 'CPU Core' 'Voltage' 0.98 0.71 1.21)
+    return @(
+        [pscustomobject]@{ Id = '/cpu/0'; Name = 'Intel Core i7 (sample)'; Kind = 'cpu'; Sensors = $cpu },
+        [pscustomobject]@{ Id = '/mb'; Name = 'Motherboard (sample)'; Kind = 'board'; Sensors = @((& $S 'f1' 'CPU fan' 'Fan' 4210 0 4400), (& $S 's1' 'System' 'Temperature' 44 38 45)) },
+        [pscustomobject]@{ Id = '/ram'; Name = 'Memory (sample)'; Kind = 'memory'; Sensors = @((& $S 'm1' 'DIMM #1' 'Temperature' 41 36 43)) },
+        [pscustomobject]@{ Id = '/gpu'; Name = 'Intel Graphics (sample)'; Kind = 'gpu'; Sensors = @((& $S 'g1' 'GPU Core' 'Temperature' 46 40 52)) },
+        [pscustomobject]@{ Id = '/nvme/0'; Name = 'Samsung NVMe (sample)'; Kind = 'storage'; Sensors = @((& $S 'n1' 'Composite' 'Temperature' 62 58 63)) })
+}
+
+# ---------------------------------------------------------------------------
+# Live CPU numbers (no driver): the "Processor Information" performance counters
+# ---------------------------------------------------------------------------
+
+function Get-HwCpuPerf {
+    # @{ ClockMhz (actual, = rated x % performance); LimitPct (< 100 = the firmware is holding the CPU back);
+    #    LoadPct; PerCpu = @( @{ Name; Load } ) } - all $null when the counters are missing (some PE builds)
+    $r = [pscustomobject]@{ ClockMhz = $null; LimitPct = $null; LoadPct = $null; PerCpu = @() }
+    foreach ($c in (Get-HwCim Win32_PerfFormattedData_Counters_ProcessorInformation)) {
+        $n = [string]$c.Name
+        if ($n -eq '_Total') {
+            try { if ($c.ProcessorFrequency) { $r.ClockMhz = [double]$c.ProcessorFrequency * [double]$c.PercentProcessorPerformance / 100.0 } } catch {}
+            try { if ($null -ne $c.PercentPerformanceLimit) { $r.LimitPct = [int]$c.PercentPerformanceLimit } } catch {}
+            try { $r.LoadPct = [int]$c.PercentProcessorTime } catch {}
+        } elseif ($n -notmatch '_Total') {
+            $r.PerCpu += [pscustomobject]@{ Name = $n; Load = [int]$c.PercentProcessorTime }
+        }
+    }
+    return $r
+}
+
+function Get-HwCoreRows {
+    # one row per CPU core for the Processor page: @( @{ Name; ClockMhz; TempC; Load } ) from a sensor snapshot
+    # ("Core #n" / "CPU Core #n" sensors), else per logical CPU from the performance counters (load only)
+    param($Snap, $Perf)
+    $rows = [ordered]@{}
+    foreach ($g in @($Snap)) {
+        if ($g.Kind -ne 'cpu') { continue }
+        foreach ($s in $g.Sensors) {
+            if ($s.Name -notmatch 'Core #(\d+)$') { continue }
+            $k = 'core' + $Matches[1]   # a string key: an [int] on an ordered dictionary indexes by position
+            if (-not $rows.Contains($k)) { $rows[$k] = [pscustomobject]@{ Name = ('Core ' + $Matches[1]); ClockMhz = $null; TempC = $null; Load = $null } }
+            if ($null -eq $s.Value) { continue }
+            switch ($s.Type) {
+                'Clock'       { $rows[$k].ClockMhz = [double]$s.Value }
+                'Temperature' { if ($s.Name -notmatch 'Distance') { $rows[$k].TempC = [double]$s.Value } }
+                'Load'        { if ($s.Name -match '^CPU Core #|^Core #') { $rows[$k].Load = [double]$s.Value } }
+            }
+        }
+    }
+    if ($rows.Count -gt 0) { return @($rows.Values) }
+    $out = @()
+    if ($Perf) {
+        foreach ($p in ($Perf.PerCpu | Sort-Object { $a = 0; [void][int]::TryParse((($_.Name -split ',')[-1]), [ref]$a); $a })) {
+            $out += [pscustomobject]@{ Name = ('CPU ' + (($p.Name -split ',')[-1])); ClockMhz = $null; TempC = $null; Load = [double]$p.Load }
+        }
+    }
+    return $out
+}
+
+function Get-HwSnapPick {
+    # first sensor value of a type whose name matches one of the patterns, from the cpu groups (or a given kind)
+    param($Snap, [string]$Type, [string[]]$Names, [string]$Kind = 'cpu', [switch]$Max)
+    $best = $null
+    foreach ($pat in $Names) {
+        foreach ($g in @($Snap)) {
+            if ($Kind -and $g.Kind -ne $Kind) { continue }
+            foreach ($s in $g.Sensors) {
+                if ($s.Type -ne $Type -or $null -eq $s.Value -or $s.Name -notmatch $pat) { continue }
+                if ($Max) { if ($null -eq $best -or [double]$s.Value -gt $best) { $best = [double]$s.Value } }
+                else { return [double]$s.Value }
+            }
+        }
+        if ($Max -and $null -ne $best) { return $best }
+    }
+    return $best
+}
+
+function Get-HwHottest {
+    # hottest temperature per kind (cpu, memory, board, gpu, storage) from a snapshot, plus SMART disk temps
+    param($Snap, $Storage)
+    $h = @{}
+    foreach ($g in @($Snap)) {
+        foreach ($s in $g.Sensors) {
+            if ($s.Type -ne 'Temperature' -or $null -eq $s.Value -or $s.Name -match 'Distance|Limit|Critical|Warning') { continue }
+            $v = [double]$s.Value; if ($v -le 0 -or $v -gt 150) { continue }
+            if (-not $h.ContainsKey($g.Kind) -or $v -gt $h[$g.Kind]) { $h[$g.Kind] = $v }
+        }
+    }
+    foreach ($d in @($Storage)) {
+        if ($null -ne $d.Temp -and $d.Temp -gt 0 -and (-not $h.ContainsKey('storage') -or $d.Temp -gt $h['storage'])) { $h['storage'] = [double]$d.Temp }
+    }
+    return $h
+}
+
+# ---------------------------------------------------------------------------
+# Words for the pages and the report (one place, so the window and the text report say the same)
+# ---------------------------------------------------------------------------
+
+function Get-HwLines {
+    # @{ Key = @( [Label, Main, Sub] ) } for the Summary, built from the model
+    param($M)
+    $L = [ordered]@{}
+    if (@($M.Windows).Count -gt 0) { $w = ($M.Windows | ForEach-Object { $_.Name + ' on ' + $_.Drive }) -join '; ' } else { $w = 'No Windows found on the disks' }
+    $L['windows'] = @('Windows found', $w, ('Running: ' + $M.Running))
+    $c = $M.Cpu
+    if ($c) {
+        $main = $c.Name; if ($c.Cores) { $main += ', ' + $c.Cores + ' cores / ' + $c.Threads + ' threads' }
+        $sub = @(); if ($c.BaseMhz) { $sub += ((Format-HwMhz $c.BaseMhz) + ' base') }; if ($c.MaxMhz) { $sub += ((Format-HwMhz $c.MaxMhz) + ' max') }
+        if ($c.L3KB) { $sub += ((Format-HwBytes ($c.L3KB * 1024.0) -Binary) + ' cache') }
+        $L['cpu'] = @('Processor', $main, ($sub -join ', '))
+    } else { $L['cpu'] = @('Processor', 'Not readable', '') }
+    # NOT $m: PowerShell names ignore case, so $m would overwrite the model $M (Motherboard/Graphics went "Not readable")
+    $mem = $M.Memory
+    if ($mem -and $mem.TotalBytes -gt 0) {
+        $main = (Format-HwBytes $mem.TotalBytes -Binary)
+        if ($mem.Type) { $main += ' ' + $mem.Type; if ($mem.Speed) { $main += '-' + $mem.Speed } }
+        if ($mem.Type -like 'LP*') { $main += ', soldered on the board' }
+        elseif ($mem.Slots -gt 0) { $main += ', ' + $mem.SlotsUsed + ' of ' + $mem.Slots + ' slots used' }
+        $sizes = @($mem.Sticks | Group-Object { Format-HwBytes $_.Bytes -Binary } | ForEach-Object { [string]$_.Count + ' x ' + $_.Name })
+        $sub = $sizes -join ' + '
+        $L['memory'] = @('Memory', $main, $sub)
+    } else { $L['memory'] = @('Memory', 'Not readable', '') }
+    $b = $M.Board
+    $main = (@($b.Maker, $(if ($b.Friendly) { $b.Friendly } else { $b.Model })) | Where-Object { $_ }) -join ' '
+    if (-not $main) { $main = (@($b.BoardMaker, $b.BoardProduct) | Where-Object { $_ }) -join ' ' }
+    if (-not $main) { $main = 'Not readable' }
+    $sub = @(); if ($b.BiosVersion) { $sub += ('BIOS ' + $b.BiosVersion + $(if ($b.BiosDate) { ', ' + $b.BiosDate } else { '' })) }
+    $fw = @(); if ($b.Firmware) { $fw += $b.Firmware }; if ($null -ne $b.SecureBoot) { $fw += $(if ($b.SecureBoot) { 'Secure Boot on' } else { 'Secure Boot off' }) }
+    if ($fw.Count) { $sub += ($fw -join ', ') }
+    $L['board'] = @('Motherboard', $main, ($sub -join ' - '))
+    $g = $M.Graphics
+    $names = @($g.Gpus | Where-Object { $_.Name } | ForEach-Object { $_.Name })
+    $main = $(if ($names.Count) { $names -join ', ' } else { 'Not readable' })
+    $ds = @($g.Displays); $sub = ''
+    if ($ds.Count) { $sub = [string]$ds.Count + ' display' + $(if ($ds.Count -ne 1) { 's' } else { '' }) + ': ' + (($ds | ForEach-Object { [string]$_.W + ' x ' + [string]$_.H }) -join ', ') }
+    $L['gpu'] = @('Graphics', $main, $sub)
+    $sto = @($M.Storage)
+    $inner = @($sto | Where-Object { -not $_.IsStick -and $_.Bus -ne 'USB' })
+    $outer = @($sto | Where-Object { $_.IsStick -or $_.Bus -eq 'USB' })
+    $fmtD = { param($d) $t = $d.Name; if (-not $t) { $t = $d.Kind }; $t += ' ' + (Format-HwBytes $d.Bytes); if ($d.Health) { $t += ' - health ' + (Get-HwHealthWord $d.Health) }; $t }
+    $main = $(if ($inner.Count) { ($inner | ForEach-Object { & $fmtD $_ }) -join '; ' } elseif ($sto.Count) { 'Only USB drives' } else { 'No disks found' })
+    $sub = ($outer | ForEach-Object { $x = $_.Kind + ' ' + (Format-HwBytes $_.Bytes); if ($_.IsStick) { $x += ' (Ianitor)' }; $x }) -join ', '
+    $L['storage'] = @('Storage', $main, $sub)
+    $net = @($M.Network)
+    $main = $(if ($net.Count) { ($net | ForEach-Object { $_.Name }) -join ', ' } else { 'No network adapter found' })
+    $con = @($net | Where-Object { $_.Connected })
+    $sub = $(if ($con.Count) { 'Connected: ' + (($con | ForEach-Object { $_.Kind + $(if ($_.Ip) { ' ' + $_.Ip } else { '' }) }) -join ', ') } else { 'No connection' + $(if (Test-HwInPe) { ' in the PE' } else { '' }) })
+    $L['network'] = @('Network', $main, $sub)
+    return $L
+}
+
+function Get-HwHealthWord([string]$H) {
+    switch ($H) { 'Healthy' { return 'Good' } 'Warning' { return 'Warning' } 'Unhealthy' { return 'Bad' } default { if ($H) { return $H } else { return 'unknown' } } }
+}
+
+function Format-HwReport {
+    # the whole tool as text (Copy as text / Save report): summary + every component + sensors when given
+    param($M, $Snap, [string]$DriverLine)
+    $sb = New-Object System.Text.StringBuilder
+    $A = { param($s) [void]$sb.AppendLine($s) }
+    & $A ('Ianitor - Hardware report')
+    & $A ('Computer: ' + $M.Title)
+    & $A ('Saved: ' + (Get-Date).ToString('yyyy-MM-dd HH:mm', $script:HwIc) + '   (data read ' + $M.ReadAt + ')')
+    if ($M.Sample) { & $A 'SAMPLE VALUES - not readings from this machine.' }
+    if ($DriverLine) { & $A ('Sensors: ' + $DriverLine) }
+    & $A ''
+    & $A 'SUMMARY'
+    $hot = Get-HwHottest $Snap $M.Storage
+    foreach ($e in (Get-HwLines $M).GetEnumerator()) {
+        $t = ''; if ($hot.ContainsKey($e.Key)) { $t = '   [' + (Format-HwTemp $hot[$e.Key]) + ']' }
+        & $A (('  {0,-14} {1}{2}' -f $e.Value[0], $e.Value[1], $t))
+        if ($e.Value[2]) { & $A (('  {0,-14} {1}' -f '', $e.Value[2])) }
+    }
+    & $A ''
+    & $A 'PROCESSOR'
+    foreach ($r in (Get-HwCpuFacts $M.Cpu)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }
+    & $A ''
+    & $A 'MEMORY'
+    foreach ($r in (Get-HwMemoryFacts $M.Memory)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }
+    foreach ($s in $M.Memory.Sticks) { & $A ('  - ' + (Get-HwStickLine $s)) }
+    & $A ''
+    & $A 'MOTHERBOARD'
+    foreach ($r in (Get-HwBoardFacts $M.Board)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }
+    & $A ''
+    & $A 'GRAPHICS'
+    foreach ($g in $M.Graphics.Gpus) { foreach ($r in (Get-HwGpuFacts $g)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) } }
+    foreach ($d in $M.Graphics.Displays) { & $A ('  ' + $d.Name + ': ' + $d.W + ' x ' + $d.H + $(if ($d.Primary) { ' (main)' } else { '' })) }
+    & $A ''
+    & $A 'STORAGE'
+    foreach ($d in $M.Storage) { foreach ($r in (Get-HwDiskFacts $d)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }; & $A '' }
+    & $A 'NETWORK'
+    foreach ($n in $M.Network) { foreach ($r in (Get-HwNicFacts $n)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }; & $A '' }
+    if (@($Snap).Count -and (Get-Command Format-LhmValue -ErrorAction SilentlyContinue)) {
+        & $A 'SENSORS (now / min / max)'
+        foreach ($g in @($Snap)) {
+            & $A ('  ' + $g.Name)
+            foreach ($s in $g.Sensors) {
+                & $A (('     {0,-30} {1,12} {2,12} {3,12}' -f $s.Name, (Format-LhmValue $s.Type $s.Value), (Format-LhmValue $s.Type $s.Min), (Format-LhmValue $s.Type $s.Max)))
+            }
+        }
+        & $A ''
+    }
+    & $A 'Sources: WMI, SMBIOS and the Windows Storage API (no driver). Sensors: LibreHardwareMonitorLib 0.9.6 (MPL-2.0)'
+    & $A 'with the PawnIO driver (GPL-2.0), and the ACPI thermal zones.'
+    return $sb.ToString()
+}
+
+# --- fact rows per component (label, value), shared by the pages and the report ---
+
+function Get-HwCpuFacts($C) {
+    if (-not $C) { return @(, @('Processor', 'Not readable')) }
+    $r = @(, @('Name', $C.Name))
+    if ($C.Maker) { $r += , @('Maker', $C.Maker) }
+    $r += , @('Cores / threads', ([string]$C.Cores + ' / ' + [string]$C.Threads + $(if ($C.Sockets -gt 1) { ' (' + $C.Sockets + ' sockets)' } else { '' })))
+    $clk = @(); if ($C.BaseMhz) { $clk += ((Format-HwMhz $C.BaseMhz) + ' base') }; if ($C.MaxMhz) { $clk += ((Format-HwMhz $C.MaxMhz) + ' max') }
+    if ($clk.Count) { $r += , @('Clock', ($clk -join ', ')) }
+    $ca = @(); if ($C.L2KB) { $ca += ('L2 ' + (Format-HwBytes ($C.L2KB * 1024.0) -Binary)) }; if ($C.L3KB) { $ca += ('L3 ' + (Format-HwBytes ($C.L3KB * 1024.0) -Binary)) }
+    if ($ca.Count) { $r += , @('Cache', ($ca -join ', ')) }
+    if ($C.Socket) { $r += , @('Socket', $C.Socket) }
+    if ($C.Virt -is [string]) { $r += , @('Virtualisation', 'In use (Hyper-V on, or a virtual machine)') }
+    elseif ($null -ne $C.Virt) { $r += , @('Virtualisation', $(if ($C.Virt) { 'On in the firmware' } else { 'Off in the firmware' })) }
+    return $r
+}
+
+function Get-HwMemoryFacts($M) {
+    if (-not $M) { return @(, @('Memory', 'Not readable')) }
+    $r = @(, @('Installed', (Format-HwBytes $M.TotalBytes -Binary)))
+    if ($M.Type) { $r += , @('Type', ($M.Type + $(if ($M.Speed) { ', ' + $M.Speed + ' MT/s' } else { '' }))) }
+    if ($M.Type -like 'LP*') { $r += , @('Slots', 'None: soldered on the board, cannot be upgraded') }
+    elseif ($M.Slots -gt 0) { $r += , @('Slots', ([string]$M.SlotsUsed + ' of ' + [string]$M.Slots + ' used')) }
+    if ($M.MaxBytes -gt 0) { $r += , @('Board maximum', (Format-HwBytes $M.MaxBytes -Binary)) }
+    return $r
+}
+
+function Get-HwStickLine($S) {
+    $t = @(); if ($S.Slot) { $t += $S.Slot }
+    $t += (Format-HwBytes $S.Bytes -Binary)
+    if ($S.Type) { $t += ($S.Type + $(if ($S.Speed) { '-' + $S.Speed } else { '' })) }
+    if ($S.Form) { $t += $S.Form }
+    $mk = (@($S.Maker, $S.Part) | Where-Object { $_ }) -join ' '; if ($mk) { $t += $mk }
+    return ($t -join ', ')
+}
+
+function Get-HwBoardFacts($B) {
+    $r = @()
+    $sys = (@($B.Maker, $B.Model) | Where-Object { $_ }) -join ' '; if ($sys) { $r += , @('System', $sys) }
+    if ($B.Friendly -and $B.Friendly -ne $B.Model) { $r += , @('Model name', $B.Friendly) }
+    $bd = (@($B.BoardMaker, $B.BoardProduct) | Where-Object { $_ }) -join ' '
+    if ($bd) { $r += , @('Board', ($bd + $(if ($B.BoardVersion) { ' (' + $B.BoardVersion + ')' } else { '' }))) }
+    if ($B.Serial) { $r += , @('Serial number', $B.Serial) }
+    $bi = (@($B.BiosMaker, $B.BiosVersion) | Where-Object { $_ }) -join ' '; if ($bi) { $r += , @('BIOS', ($bi + $(if ($B.BiosDate) { ', ' + $B.BiosDate } else { '' }))) }
+    if ($B.Firmware) { $r += , @('Firmware', $B.Firmware) }
+    if ($null -ne $B.SecureBoot) { $r += , @('Secure Boot', $(if ($B.SecureBoot) { 'On' } else { 'Off' })) }
+    if ($B.Tpm) { $r += , @('Security chip', $B.Tpm) }
+    if ($r.Count -eq 0) { $r = @(, @('Board', 'Not readable')) }
+    return $r
+}
+
+function Get-HwGpuFacts($G) {
+    $r = @(, @('Adapter', $(if ($G.Name) { $G.Name } else { 'Unknown' })))
+    if ($G.Maker) { $r += , @('Maker', $G.Maker) }
+    if ($G.VramBytes -gt 0) { $r += , @('Video memory', ((Format-HwBytes $G.VramBytes -Binary) + $(if ($G.VramBytes -ge 4GB - 1MB) { ' or more' } else { '' }))) }
+    if ($G.Mode) { $r += , @('Screen mode', ($G.Mode + $(if ($G.Hz -gt 1) { ', ' + $G.Hz + ' Hz' } else { '' }))) }
+    if ($G.Driver) { $r += , @('Driver', ($G.Driver + $(if ($G.DriverDate) { ', ' + $G.DriverDate } else { '' }))) }
+    return $r
+}
+
+function Get-HwDiskFacts($D) {
+    $r = @(, @(('Disk ' + $D.Number), $(if ($D.Name) { $D.Name } else { $D.Kind })))
+    $r += , @('Type', ($D.Kind + ', ' + (Format-HwBytes $D.Bytes) + $(if ($D.Bus) { ', ' + $D.Bus + ' bus' } else { '' })))
+    $r += , @('Health', (Get-HwHealthWord $D.Health))
+    if ($null -ne $D.Temp) { $r += , @('Temperature', ((Format-HwTemp $D.Temp) + $(if ($D.TempMax) { ' (rated max ' + (Format-HwTemp $D.TempMax) + ')' } else { '' }))) }
+    if ($null -ne $D.Hours -and $D.Hours -gt 0) { $r += , @('Power-on time', ([string]::Format($script:HwIc, '{0:0} h ({1:0.0} years)', $D.Hours, ($D.Hours / 8760.0)))) }
+    if ($null -ne $D.Wear) { $r += , @('Life used', ([string]$D.Wear + ' %')) }
+    if (@($D.Letters).Count) { $r += , @('Drive letters', ($D.Letters -join ' ')) }
+    if ($D.IsStick) { $r += , @('Note', 'This is the Ianitor stick') }
+    return $r
+}
+
+function Get-HwNicFacts($N) {
+    $r = @(, @($N.Kind, $N.Name))
+    if ($N.Mac) { $r += , @('MAC address', $N.Mac) }
+    $st = $(if ($N.Connected) { 'Connected' } else { 'Not connected' })
+    if ($N.Connected -and $N.Speed -gt 0) { $st += ', ' + (Format-HwBps $N.Speed) }
+    $r += , @('State', $st)
+    if ($N.Ip) { $r += , @('IP address', $N.Ip) }
+    return $r
+}
+
+function Format-HwBps([double]$B) {
+    if ($B -ge 1e9) { return [string]::Format($script:HwIc, '{0:0.#} Gbit/s', $B / 1e9) }
+    return [string]::Format($script:HwIc, '{0:0} Mbit/s', $B / 1e6)
+}
+
+# ---------------------------------------------------------------------------
+# Icons: the mockup set. The ones IanitorSensors.ps1 already draws come from New-SnIcon; the three new ones here.
+# ---------------------------------------------------------------------------
+
+function New-HwIcon {
+    param([string]$Kind, [int]$Size = 18, $Color = $IanitorTheme.Amber)
+    if ($Kind -notin @('summary', 'windows', 'network', 'save', 'copy', 'refresh') -and (Get-Command New-SnIcon -ErrorAction SilentlyContinue)) {
+        return (New-SnIcon -Kind $Kind -Size $Size -Color $Color)
+    }
+    $bmp = New-Object System.Drawing.Bitmap($Size, $Size)
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $g.ScaleTransform(($Size / 24.0), ($Size / 24.0))
+    $p = New-Object System.Drawing.Pen($Color, 1.8)
+    $p.StartCap = 'Round'; $p.EndCap = 'Round'; $p.LineJoin = 'Round'
+    $L = { param($a, $b, $c, $d) $g.DrawLine($p, [single]$a, [single]$b, [single]$c, [single]$d) }
+    switch ($Kind) {
+        'summary' { foreach ($x in 3, 14) { foreach ($y in 3, 14) { $g.DrawRectangle($p, $x, $y, 7, 7) } } }
+        'windows' { $g.DrawRectangle($p, 3, 4, 18, 16); & $L 3 8 21 8; & $L 6.5 6 7.5 6; & $L 9.5 6 10.5 6 }
+        'network' {
+            $g.DrawRectangle($p, 9, 2, 6, 5); $g.DrawRectangle($p, 2, 17, 6, 5); $g.DrawRectangle($p, 16, 17, 6, 5)
+            & $L 12 7 12 12; & $L 5 12 19 12; & $L 5 12 5 17; & $L 19 12 19 17
+        }
+        'save' { $g.DrawRectangle($p, 4, 4, 16, 16); $g.DrawRectangle($p, 8, 4, 8, 5); $g.DrawRectangle($p, 7, 13, 10, 7) }
+        'copy' { $g.DrawRectangle($p, 8, 8, 12, 13); & $L 4 16 4 3; & $L 4 3 15 3 }
+        'refresh' { $g.DrawArc($p, 4, 4, 16, 16, 30, 290); & $L 20 6 20.5 11; & $L 20.5 11 15.5 10.5 }
+        default { $g.DrawRectangle($p, 4, 4, 16, 16) }
+    }
+    $p.Dispose(); $g.Dispose()
+    return $bmp
+}
+
+# End of IanitorHardware.ps1 library.
