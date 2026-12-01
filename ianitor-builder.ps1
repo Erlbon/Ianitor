@@ -443,18 +443,55 @@ foreach ($c in @($lnVerdict, $lnRunBtns)) { $c.Visible = $false }
 foreach ($c in @($root, $script:Col, $script:RunCol)) { Set-IbDoubleBuffer $c }
 
 function Update-IbLayout {
-    $root.SuspendLayout()
-    foreach ($l in $script:Lines) { Set-IbLineWidth $l }
-    foreach ($c in $script:Col.Controls) { if ($c.Tag -eq 'rule') { $c.Width = Get-IbWidth } }
-    $intro.MaximumSize = New-Object System.Drawing.Size(((Get-IbWidth) - 40), 0)
-    $script:Raw.Width = Get-IbWidth
-    foreach ($r in $script:RunCol.Controls) { Set-IbRowWidth $r }
-    $root.ResumeLayout()
+    $root.SuspendLayout(); Suspend-IbDraw
+    try {
+        foreach ($l in $script:Lines) { Set-IbLineWidth $l }
+        foreach ($c in $script:Col.Controls) { if ($c.Tag -eq 'rule') { $c.Width = Get-IbWidth } }
+        $intro.MaximumSize = New-Object System.Drawing.Size(((Get-IbWidth) - 40), 0)
+        $script:Raw.Width = Get-IbWidth
+        foreach ($r in $script:RunCol.Controls) { Set-IbRowWidth $r }
+    } finally { Resume-IbDraw; $root.ResumeLayout() }
 }
 
 # ---------------------------------------------------------------- state ----------------------------------------------
 
+# ---- one repaint per refresh (Erlend, 2 Dec 2026: "the builder still shows huge white fields when you refresh
+# something"). A refresh rewrote ~40 lines one by one, and every change re-laid and repainted the page while slow checks
+# (ADK, USB disks, the Windows image) held the window, so half-drawn areas showed white. Now the page stops drawing
+# (WM_SETREDRAW) and laying out for the whole refresh and is repainted once at the end. Nested calls count.
+if (-not ('IbRedraw' -as [type])) {
+    Add-Type -Namespace '' -Name IbRedraw -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern System.IntPtr SendMessage(System.IntPtr h, int m, System.IntPtr w, System.IntPtr l);'
+}
+$script:FreezeDepth = 0
+function Suspend-IbDraw {
+    $script:FreezeDepth++
+    if ($script:FreezeDepth -ne 1) { return }
+    $script:Col.SuspendLayout()
+    if ($root.IsHandleCreated -and -not $RenderPng) { [void][IbRedraw]::SendMessage($root.Handle, 0x000B, [IntPtr]::Zero, [IntPtr]::Zero) }
+}
+function Resume-IbDraw {
+    if ($script:FreezeDepth -le 0) { return }
+    $script:FreezeDepth--
+    if ($script:FreezeDepth -ne 0) { return }
+    $script:Col.ResumeLayout($true)
+    if ($root.IsHandleCreated -and -not $RenderPng) {
+        [void][IbRedraw]::SendMessage($root.Handle, 0x000B, [IntPtr]1, [IntPtr]::Zero)
+        $root.Refresh()   # invalidates the page and every child, and paints once
+    }
+}
+
 function Update-IbFacts {
+    # the PC's facts take a few seconds (ADK, USB disks): the wait cursor, and no drawing until the page is whole again
+    $form.UseWaitCursor = $true; Suspend-IbDraw
+    try { Update-IbFactsNow } finally { Resume-IbDraw; $form.UseWaitCursor = $false }
+}
+
+function Update-IbState {
+    Suspend-IbDraw
+    try { Update-IbStateNow } finally { Resume-IbDraw }
+}
+
+function Update-IbFactsNow {
     $script:F = Get-IbFacts
     # languages: from Microsoft's list when it is in the work folder, else English only until "Get Microsoft's list"
     $script:Catalog = $null
@@ -498,7 +535,7 @@ function Get-IbMissing {
     return $m
 }
 
-function Update-IbState {
+function Update-IbStateNow {
     $f = $script:F; $s = $script:S
     if ($f.Admin) { Set-IbLine $lnAdmin 'shield' 'Running as administrator.' 'good' }
     else { Set-IbLine $lnAdmin 'shield' 'Not running as administrator. Close this window and start the builder with Start-Builder.cmd.' 'bad' }
