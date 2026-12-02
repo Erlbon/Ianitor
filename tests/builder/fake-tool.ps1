@@ -1,6 +1,6 @@
 <#
   fake-tool.ps1 - stands in for every builder job in tests (ianitor-builder.ps1 -TestTool). Nothing is downloaded,
-  installed or built. First argument = the job's name (esd, tools, engine, catalog, pinget, install-<id>).
+  installed or built. First argument = the job's name (esd, tools, engine, catalog, pinget, signatures, install-<id>).
   Set IANITOR_FAKE=fail to make the engine fail at its DISM stage. ASCII only.
 #>
 param([string]$Job)
@@ -32,6 +32,7 @@ switch -Wildcard ($Job) {
     }
     'catalog' { Say "IANITOR-STAGE 1 1 safe Reading Microsoft's list"; Say 'IANITOR-RESULT ok Catalog ready.' }
     'pinget' { Say 'IANITOR-STAGE 1 1 safe Fetching pinget 0.14.1'; Steps 0 100 20; Say 'IANITOR-RESULT ok pinget is ready.' }
+    'signatures' { Say 'IANITOR-STAGE 1 1 safe Fetching the virus signatures (fake)'; Steps 0 100 20; Say 'IANITOR-RESULT ok Virus signatures ready (fake).' }
     'install-*' { for ($p = 0; $p -le 100; $p += 20) { Say ('  Installing ... ' + $p + '%'); Start-Sleep -Milliseconds 40 }; Say 'Successfully installed (fake)' }
     default { Say ('fake-tool: unknown job ' + $Job); exit 2 }
 }

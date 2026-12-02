@@ -30,7 +30,8 @@
     "Options":  {
                     "NoWifi":  false,
                     "Aero":  false,
-                    "CairoShell":  false
+                    "CairoShell":  false,
+                    "DevOverride":  true
                 },
     "Output":  {
                    "Iso":  true,
