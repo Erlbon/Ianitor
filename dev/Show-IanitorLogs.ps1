@@ -88,8 +88,9 @@ if ($hb) {
     if (-not $gaps) { Ok 'heartbeat steady (no gap over 45 s)' }
 }
 
-Head 'Cairo (RodaPE log)'
-$cl = Newest '*.log' 'cairo'
+Head 'Roda (RodaPE log)'
+$cl = Newest '*.log' 'roda'
+if (-not $cl) { $cl = Newest '*.log' 'cairo' }     # sticks from before Roda 439A
 if ($cl) {
     $cx = @(Get-Content $cl.FullName | Where-Object { $_.Trim() })
     $cx | Where-Object { $_ -match 'Keyboard:|Theme|Running as shell' } | ForEach-Object { Info ($_ -replace '^\[[^\]]+\] ', '') }

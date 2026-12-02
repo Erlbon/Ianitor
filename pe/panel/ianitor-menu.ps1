@@ -1776,14 +1776,14 @@ function Start-Cairo {
 function Start-LogCopy {
     # 289: the 30 s copy of the boot logs to <stick>\ianitorpe\logs runs in ONE hidden cmd that the panel does not wait
     # for, so a slow or busy stick no longer stops the window. The next copy starts only when the last one has ended.
-    # The boot logs keep the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt; Cairo's own
-    # logs go to logs\cairo under their own names (the Logs viewer lists them too).
+    # The boot logs keep the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt; Roda's own
+    # logs go to logs\roda under their own names (the Logs viewer lists them too; was logs\cairo before 439A).
     if ($Ui.CopyProc) { try { if (-not $Ui.CopyProc.HasExited) { return } } catch { } }
     if (-not $Ui.LogStick) { $Ui.LogStick = Find-Stick }
     if (-not $Ui.LogStick) { return }
     $to = Join-Path $Ui.LogStick 'ianitorpe\logs'
     $steps = New-Object System.Collections.Generic.List[string]
-    $steps.Add('md "' + $to + '\cairo" 2>nul')
+    $steps.Add('md "' + $to + '\roda" 2>nul')
     foreach ($lf in @($LogFile, (Join-Path $env:SystemDrive 'ianitor-notae.log'), (Join-Path $env:SystemDrive 'ianitor-notae-err.log'),
                       (Join-Path $env:SystemDrive 'ianitor-override.log'), (Join-Path $env:SystemDrive 'ianitor-wifi.log'))) {   # Wi-Fi (1 Dec): + the Wi-Fi boot log
         if (Test-Path -LiteralPath $lf) {
@@ -1791,8 +1791,8 @@ function Start-LogCopy {
             $steps.Add('copy /y "' + $lf + '" "' + (Join-Path $to $nm) + '" >nul 2>&1')
         }
     }
-    $cairoLogs = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\Roda\Logs'
-    if (Test-Path -LiteralPath $cairoLogs) { $steps.Add('copy /y "' + $cairoLogs + '\*" "' + $to + '\cairo\" >nul 2>&1') }
+    $rodaLogs = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\Roda\Logs'
+    if (Test-Path -LiteralPath $rodaLogs) { $steps.Add('copy /y "' + $rodaLogs + '\*" "' + $to + '\roda\" >nul 2>&1') }
     $si = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $Sys 'cmd.exe')
     $si.Arguments = '/c "' + ($steps -join ' & ') + '"'
     $si.UseShellExecute = $false; $si.CreateNoWindow = $true
