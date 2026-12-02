@@ -16,8 +16,11 @@
   -Remove deletes the VM and <Dev.VmRoot> but KEEPS os.vhdx (the throwaway Windows installed on it survives
   rebuilds; Erlend's rule: minimise VM reinstalls, 1 Dec). -RemoveWindows with -Remove deletes os.vhdx too.
   Places: dev\ianitor-dev-settings.json (216A), through IanitorDev.ps1.
+  -BuilderStick (301): boots what a USER gets instead of the W11PPI stick: a 8 GB VHDX written like a USB stick by the
+  ADK's own MakeWinPEMedia /UFD from the engine's media folder (<WorkDir>\adkpe\media, which holds the stick files
+  since 300), or with -FromIso the engine's ISO (<OutputDir>\<IsoName>) as the VM's DVD. Run -Remove first.
 #>
-param([switch]$Remove, [switch]$RemoveWindows, [switch]$NoPause, [switch]$Logs, [switch]$Override)
+param([switch]$Remove, [switch]$RemoveWindows, [switch]$NoPause, [switch]$Logs, [switch]$Override, [switch]$BuilderStick, [switch]$FromIso)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'IanitorDev.ps1')
 $name = $IdVmName
@@ -171,7 +174,26 @@ function Add-StickParts([string]$Data) {
     } catch { Write-Host ('SIGNATURES NOT FETCHED: ' + $_.Exception.Message) -ForegroundColor Yellow }
 }
 
+function Assert-VmRoot {
+    # 297: -Remove deletes this folder, so it must look like the VM folder of the dev settings and nothing bigger:
+    # a full path, not a drive root, at least two levels deep, a leaf name with "vm" in it (the example: <work>\vmtest)
+    $full = $null; try { $full = [IO.Path]::GetFullPath($root) } catch { }
+    $leaf = $(if ($full) { Split-Path -Leaf $full.TrimEnd([char]92) } else { '' })
+    $depth = $(if ($full) { @($full.TrimEnd([char]92).Split([char]92) | Where-Object { $_ }).Count } else { 0 })
+    if (-not $full -or $root -notmatch '^[A-Za-z]:' -or $depth -lt 3 -or $leaf -notmatch '(?i)vm') {
+        throw ("Dev.VmRoot '" + $root + "' does not look like a VM folder (full path, 2+ folders deep, 'vm' in its name): nothing removed")
+    }
+}
+function Assert-VhdDisk($Disk, [string]$Vhd) {
+    # 297: the disk about to be written must really be this VHDX, never a real disk that got the same number
+    $loc = [string]$Disk.Location
+    if ($Disk.BusType -ne 'File Backed Virtual' -or [IO.Path]::GetFullPath($loc) -ne [IO.Path]::GetFullPath($Vhd)) {
+        throw ("disk " + $Disk.Number + " is not " + $Vhd + " (bus " + $Disk.BusType + ", location " + $loc + "): nothing written")
+    }
+}
+
 if ($Remove) {
+    Assert-VmRoot
     if (Get-VM -Name $name -ErrorAction SilentlyContinue) { Stop-VM -Name $name -TurnOff -Force -ErrorAction SilentlyContinue }
     foreach ($v in @(Get-ChildItem $root -Filter *.vhdx -ErrorAction SilentlyContinue)) { Dismount-VHD -Path $v.FullName -ErrorAction SilentlyContinue }
     # the last round's logs are kept before the stick goes (1 Dec 2026: a -Remove took a crash dump with it)
@@ -179,14 +201,87 @@ if ($Remove) {
     catch { Write-Host ('Logs not kept: ' + $_.Exception.Message) -ForegroundColor Yellow }
     if (Get-VM -Name $name -ErrorAction SilentlyContinue) { Remove-VM -Name $name -Force }
     $osDisk = Join-Path $root 'os.vhdx'
+    # 297: errors are shown, and "Removed" is said only when the files are really gone
     if ($RemoveWindows -or -not (Test-Path -LiteralPath $osDisk)) {
-        Remove-Item $root -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "Removed $name and $root"
+        if (Test-Path -LiteralPath $root) { Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction Continue }
+        if (Test-Path -LiteralPath $root) { Write-Host "NOT everything in $root could be removed (see the errors above)" -ForegroundColor Red }
+        else { Write-Host "Removed $name and $root" }
     } else {
         Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.FullName -ne $osDisk } |
-            Remove-Item -Recurse -Force -ErrorAction SilentlyContinue
-        Write-Host "Removed $name and $root, kept $osDisk (the installed Windows; -Remove -RemoveWindows deletes it)"
+            Remove-Item -Recurse -Force -ErrorAction Continue
+        $left = @(Get-ChildItem -LiteralPath $root -Force | Where-Object { $_.FullName -ne $osDisk })
+        if ($left.Count) { Write-Host ("NOT removed: " + (($left | ForEach-Object Name) -join ', ') + " (see the errors above)") -ForegroundColor Red }
+        else { Write-Host "Removed $name and $root, kept $osDisk (the installed Windows; -Remove -RemoveWindows deletes it)" }
     }
+    return
+}
+
+function Start-TestVm($FirstBoot) {
+    # the VM itself (as in step 4 below): generation 2, Secure Boot (Windows template), TPM, 4 GB, the kept os.vhdx
+    $os = Join-Path $root 'os.vhdx'
+    if (Test-Path -LiteralPath $os) { Write-Host "Reusing $os (the Windows installed on it is kept)" }
+    else { New-VHD -Path $os -SizeBytes 80GB -Dynamic | Out-Null }
+    New-VM -Name $name -Generation 2 -MemoryStartupBytes 4GB -VHDPath $os -SwitchName 'Default Switch' -Path $root | Out-Null
+    Set-VMProcessor -VMName $name -Count 2
+    Set-VMMemory -VMName $name -DynamicMemoryEnabled $false -StartupBytes 4GB
+    $dev = & $FirstBoot
+    Set-VMFirmware -VMName $name -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows -FirstBootDevice $dev
+    Set-VMKeyProtector -VMName $name -NewLocalKeyProtector
+    Enable-VMTPM -VMName $name
+    Set-VM -Name $name -CheckpointType Standard -AutomaticCheckpointsEnabled $false
+    Start-VM -Name $name
+    Start-Process vmconnect.exe -ArgumentList 'localhost', $name | Out-Null
+}
+
+if ($BuilderStick) {
+    New-Item -ItemType Directory -Force -Path $root | Out-Null
+    Start-Transcript -Path (Join-Path $root 'run.log') -Append | Out-Null
+    try {
+        if (Get-VM -Name $name -ErrorAction SilentlyContinue) { throw "a VM called $name already exists: run with -Remove first" }
+        $freeGB = (Get-CimInstance Win32_PerfFormattedData_PerfOS_Memory).AvailableMBytes / 1KB
+        if ($freeGB -lt 4.5) { throw ("only {0:n1} GB available; the VM needs 4 GB" -f $freeGB) }
+        if ($FromIso) {
+            $isoName = $(if ($IdSettings.Output -and $IdSettings.Output.IsoName) { [string]$IdSettings.Output.IsoName } else { 'IanitorPE.iso' })
+            $bIso = Join-Path ([string]$IdSettings.OutputDir) $isoName
+            if (-not (Test-Path -LiteralPath $bIso)) { throw "no $bIso : build with the ISO ticked first (Run-Round2.ps1 -Iso, or the builder)" }
+            Write-Host ("Booting the builder's ISO: {0} ({1:n0} MB)" -f $bIso, ((Get-Item $bIso).Length / 1MB))
+            Start-TestVm { Add-VMDvdDrive -VMName $name -Path $bIso -Passthru }
+        } else {
+            $media = Join-Path $IdWork 'adkpe\media'
+            if (-not (Test-Path -LiteralPath (Join-Path $media 'sources\boot.wim'))) { throw "no $media\sources\boot.wim : run a build first (Run-Round2.ps1)" }
+            $bStick = Join-Path $root 'builder-stick.vhdx'
+            if (Test-Path -LiteralPath $bStick) { throw "$bStick exists from an earlier run: run with -Remove first" }
+            New-VHD -Path $bStick -SizeBytes 8GB -Dynamic | Out-Null
+            $disk = Mount-VHD -Path $bStick -Passthru | Get-Disk
+            try {
+                Assert-VhdDisk $disk $bStick
+                # the shape MakeWinPEMedia /UFD expects on a stick: MBR, one active FAT32 partition with a letter
+                Initialize-Disk -Number $disk.Number -PartitionStyle MBR
+                $part = New-Partition -DiskNumber $disk.Number -UseMaximumSize -IsActive -AssignDriveLetter
+                Format-Volume -Partition $part -FileSystem FAT32 -NewFileSystemLabel 'IANITORPE' -Confirm:$false | Out-Null
+                $letter = [string](Get-Partition -DiskNumber $disk.Number -PartitionNumber $part.PartitionNumber).DriveLetter
+                if (-not ($letter -match '^[A-Za-z]$')) { throw 'the VHDX partition got no drive letter' }
+                Assert-VhdDisk (Get-Disk -Number (Get-Partition -DriveLetter $letter).DiskNumber) $bStick
+                # the ADK's own stick writer, as the engine runs it (paths only as variables, 287)
+                $adkRoot = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Assessment and Deployment Kit'
+                try { $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction Stop).KitsRoot10; if ($kits) { $adkRoot = Join-Path $kits 'Assessment and Deployment Kit' } } catch { }
+                $bootex = $(if ($IdSettings.Output -and [string]$IdSettings.Output.BootSigning -eq '2023') { ' /bootex' } else { '' })
+                $cmdFile = Join-Path $root 'makemedia-vm.cmd'
+                [IO.File]::WriteAllText($cmdFile, ('@echo off' + "`r`n" + 'call "%IB_ADK%\Deployment Tools\DandISetEnv.bat" >nul' + "`r`n" + 'MakeWinPEMedia /UFD /F' + $bootex + ' "%IB_PE%" %IB_LETTER%:' + "`r`n"), [Text.Encoding]::ASCII)
+                $env:IB_ADK = $adkRoot; $env:IB_PE = (Split-Path -Parent $media); $env:IB_LETTER = $letter
+                Write-Host ("{0} MakeWinPEMedia /UFD{1} -> {2}: (the VHDX) ..." -f (Get-Date -Format 'HH:mm:ss'), $bootex, $letter)
+                & cmd.exe /c $cmdFile
+                if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia /UFD failed (exit $LASTEXITCODE)" }
+                $ok = Test-Path -LiteralPath ($letter + ':\ianitorpe\stick.id')
+                Write-Host ('Builder stick written; \ianitorpe\stick.id ' + $(if ($ok) { 'is on it' } else { 'is MISSING (a build before 300?)' })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Yellow' })
+            } finally { Dismount-VHD -Path $bStick }
+            Start-TestVm { Add-VMHardDiskDrive -VMName $name -Path $bStick -Passthru }
+        }
+        Write-Host "`nVM $name started from the builder's own output (Secure Boot on). The PE should start straight into Ianitor."
+    } catch {
+        Write-Host ("FAILED: " + $_.Exception.Message) -ForegroundColor Red
+    } finally { Stop-Transcript | Out-Null }
+    if (-not $NoPause) { Write-Host 'Press Enter to close this window.'; [void](Read-Host) }
     return
 }
 
@@ -214,6 +309,7 @@ try {
     $disk = Mount-VHD -Path $stick -Passthru | Get-Disk
     Write-Host "Stick VHDX mounted as disk $($disk.Number)"
     try {
+        Assert-VhdDisk $disk $stick   # 297: New-UsbStick -Yes erases the disk number it is given
         # Ianitor's WinPE goes on as the shared WinPE, with the menu line "Ianitor - rescue and install Windows" (30 Nov)
         & (Join-Path $repo 'Tools\New-UsbStick.ps1') -Disk $disk.Number -Iso $iso -AllowVirtualDisk -Yes -BootSizeGB $bootGB -RescuePe $peWim.FullName
         if ($LASTEXITCODE -ne 0) { throw "New-UsbStick.ps1 failed (exit $LASTEXITCODE)" }
