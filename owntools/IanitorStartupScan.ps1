@@ -409,9 +409,21 @@ function Get-SdComFile($Ctx, [string]$ClassId) {
     $out = ''
     $sw = Get-SdHive $Ctx $Ctx.Software
     if ($sw) {
-        foreach ($base in @('Classes\CLSID\', 'Wow6432Node\Classes\CLSID\')) {
+        # the two CLSID keys hold thousands of classes: list each ONCE per scan into a name -> key index
+        if (-not $Ctx.ContainsKey('ClsidIdx')) {
+            $Ctx.ClsidIdx = @()
+            foreach ($base in @('Classes\CLSID', 'Wow6432Node\Classes\CLSID')) {
+                $idx = @{}
+                $bk = Get-IhKey $sw $base
+                if ($bk) { foreach ($sk in (Get-IhSubkeys $sw $bk)) { $idx[$sk.Name.ToLowerInvariant()] = $sk.Off } }
+                $Ctx.ClsidIdx += , $idx
+            }
+        }
+        foreach ($idx in $Ctx.ClsidIdx) {
+            $ck = $idx[$id.ToLowerInvariant()]
+            if (-not $ck) { continue }
             foreach ($srv in @('InprocServer32', 'LocalServer32')) {
-                $k = Get-IhKey $sw ($base + $id + '\' + $srv)
+                $k = Get-IhKey $sw $srv $ck
                 if (-not $k) { continue }
                 $v = [string](Get-IhValue $sw $k '')
                 if ($v) { $out = (Split-SdCommand $Ctx $v $null).Exe; break }
@@ -1129,7 +1141,7 @@ function Read-SdProxyHosts($Ctx, $List) {
 function Invoke-SdScan($Ctx, [scriptblock]$Progress) {
     # returns the entry list (each with a running Id); notes about the reading are in $Ctx.Notes
     $list = New-Object System.Collections.ArrayList
-    $Ctx.Hives = @{}; $Ctx.Facts = @{}; $Ctx.Notes.Clear(); $Ctx.Com = @{}; $Ctx.Texts = @{}; $Ctx.Remove('InstallDate')
+    $Ctx.Hives = @{}; $Ctx.Facts = @{}; $Ctx.Notes.Clear(); $Ctx.Com = @{}; $Ctx.Texts = @{}; $Ctx.Remove('InstallDate'); $Ctx.Remove('ClsidIdx')
     $Ctx.Users = Get-SdUsers $Ctx
     $sw = Get-SdHive $Ctx $Ctx.Software
     if ($sw) {

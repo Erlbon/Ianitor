@@ -76,18 +76,19 @@ function Get-IhListRefs($H, [uint32]$ListOff, [int]$Depth, $Out) {
 }
 
 function Get-IhSubkeys($H, [uint32]$Key) {
-    # the subkeys of a key: array of @{ Name; Off }
-    $out = @()
+    # the subkeys of a key: array of @{ Name; Off }. A List, not +=: Classes\CLSID has thousands of subkeys and +=
+    # copies the array each time (the Startup doctor hung on it, VM 2 Dec 06:58)
     $f = Get-IhNk $H $Key
-    if ($null -eq $f) { return , $out }
-    if ([BitConverter]::ToUInt32($H.Bytes, $f + 0x14) -eq 0) { return , $out }
+    if ($null -eq $f) { return , @() }
+    if ([BitConverter]::ToUInt32($H.Bytes, $f + 0x14) -eq 0) { return , @() }
     $refs = New-Object 'System.Collections.Generic.List[uint32]'
     Get-IhListRefs $H ([BitConverter]::ToUInt32($H.Bytes, $f + 0x1c)) 0 $refs
+    $out = New-Object 'System.Collections.Generic.List[object]'
     foreach ($r in $refs) {
         $cf = Get-IhNk $H $r
-        if ($null -ne $cf) { $out += @{ Name = (Get-IhNkName $H $cf); Off = $r } }
+        if ($null -ne $cf) { $out.Add(@{ Name = (Get-IhNkName $H $cf); Off = $r }) }
     }
-    return , $out
+    return , $out.ToArray()
 }
 
 function Get-IhKey($H, [string]$Path, [uint32]$From = 0) {
