@@ -378,10 +378,44 @@ function Get-HwSampleSnapshot {
 # Live CPU numbers (no driver): the "Processor Information" performance counters
 # ---------------------------------------------------------------------------
 
+function Open-HwCpuCounters {
+    # the same "Processor Information" counters kept open: a read then takes a few ms, where the WMI class takes
+    # 0.3-4 s per pass (Erlend 2 Dec: the 2 s Summary bars moved only every 3-4 s in the VM). $null = not available.
+    try {
+        $cat = New-Object System.Diagnostics.PerformanceCounterCategory('Processor Information')
+        $names = @($cat.GetInstanceNames())
+        if ($names -notcontains '_Total') { return $null }
+        $mk = { param($n, $i) $c = New-Object System.Diagnostics.PerformanceCounter('Processor Information', $n, $i, $true); [void]$c.NextValue(); $c }
+        $pc = @{ Time = (& $mk '% Processor Time' '_Total'); Per = New-Object System.Collections.Generic.List[object] }
+        try { $pc.Perf = & $mk '% Processor Performance' '_Total' } catch { $pc.Perf = $null }
+        try { $pc.Freq = & $mk 'Processor Frequency' '_Total' } catch { $pc.Freq = $null }
+        try { $pc.Limit = & $mk '% Performance Limit' '_Total' } catch { $pc.Limit = $null }
+        # one per logical CPU ("0,0", "0,1" ...), in number order like Task Manager
+        $cpus = @($names | Where-Object { $_ -notmatch '_Total' } | Sort-Object { $p = $_ -split ','; [int]$p[0] * 10000 + [int]$p[-1] })
+        foreach ($n in $cpus) { $pc.Per.Add([pscustomobject]@{ Name = $n; C = (& $mk '% Processor Time' $n) }) }
+        return $pc
+    } catch { return $null }
+}
+
 function Get-HwCpuPerf {
     # @{ ClockMhz (actual, = rated x % performance); LimitPct (< 100 = the firmware is holding the CPU back);
     #    LoadPct; PerCpu = @( @{ Name; Load } ) } - all $null when the counters are missing (some PE builds)
     $r = [pscustomobject]@{ ClockMhz = $null; LimitPct = $null; LoadPct = $null; PerCpu = @() }
+    $fresh = $false
+    if ($null -eq $script:HwCpuPc) { $script:HwCpuPc = Open-HwCpuCounters; $fresh = $true; if ($null -eq $script:HwCpuPc) { $script:HwCpuPc = $false } }
+    if ($script:HwCpuPc -and -not $fresh) {
+        # rate counters need two reads: the first pass (just opened) still takes the WMI path below
+        try {
+            $pc = $script:HwCpuPc
+            $r.LoadPct = [int][Math]::Round($pc.Time.NextValue())
+            if ($pc.Freq -and $pc.Perf) { $f = [double]$pc.Freq.NextValue(); if ($f -gt 0) { $r.ClockMhz = $f * [double]$pc.Perf.NextValue() / 100.0 } }
+            if ($pc.Limit) { $r.LimitPct = [int][Math]::Round($pc.Limit.NextValue()) }
+            $per = New-Object System.Collections.Generic.List[object]
+            foreach ($p in $pc.Per) { $per.Add([pscustomobject]@{ Name = $p.Name; Load = [int][Math]::Round($p.C.NextValue()) }) }
+            $r.PerCpu = $per.ToArray()
+            return $r
+        } catch { $script:HwCpuPc = $false; $r = [pscustomobject]@{ ClockMhz = $null; LimitPct = $null; LoadPct = $null; PerCpu = @() } }
+    }
     foreach ($c in (Get-HwCim Win32_PerfFormattedData_Counters_ProcessorInformation)) {
         $n = [string]$c.Name
         if ($n -eq '_Total') {
@@ -464,7 +498,19 @@ function Get-HwHottest {
 # ---------------------------------------------------------------------------
 
 function Get-HwMemUse {
-    # @{ Used; Total } in bytes, from Win32_OperatingSystem (KB), or $null
+    # @{ Used; Total } in bytes, or $null. .NET's ComputerInfo answers in well under 1 ms (GlobalMemoryStatusEx);
+    # Win32_OperatingSystem (KB) took ~0.4 s per pass and stays as the fallback
+    try {
+        if ($null -eq $script:HwMemCi) {
+            $script:HwMemCi = $false
+            Add-Type -AssemblyName Microsoft.VisualBasic -ErrorAction Stop
+            $script:HwMemCi = New-Object Microsoft.VisualBasic.Devices.ComputerInfo
+        }
+        if ($script:HwMemCi) {
+            $t = [double]$script:HwMemCi.TotalPhysicalMemory; $a = [double]$script:HwMemCi.AvailablePhysicalMemory
+            if ($t -gt 0) { return @{ Used = ($t - $a); Total = $t } }
+        }
+    } catch { $script:HwMemCi = $false }
     $os = @(Get-HwCim Win32_OperatingSystem)[0]
     if (-not $os) { return $null }
     try {
