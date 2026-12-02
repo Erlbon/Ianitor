@@ -14,7 +14,7 @@
   - 66A: the last 2 MB of a big log at once, with "Load the whole file".
   - 68A: "Save a bundle": the chosen logs copied to one dated folder on the stick, with a summary file on top.
   - Read-only: it never changes a log. The one exception (313): "Clear customer files from this stick" lists and
-    deletes what is in <stick>\ianitorpe\logs and \reports, after DELETE is typed. Local drives only: never a network drive.
+    deletes what is in <stick>\ianitorpe\logs, \reports, \bundles and \copies, after DELETE is typed. Local drives only: never a network drive.
 
   Usage:
     ianitor-logs.ps1                      # the window
@@ -753,7 +753,7 @@ function Get-LgBundleDir {
 
 # ---------------------------------------------------------------- customer files on the stick (313) ------------------
 
-$LgCustomerDirs = @('logs', 'reports')   # under <stick>\ianitorpe\
+$LgCustomerDirs = @('logs', 'reports', 'bundles', 'copies')   # under <stick>\ianitorpe\ (bundles and copies too: Erlend, 2 Dec, 360B)
 
 function Get-LgCustomerFiles {
     # 313: every file under <stick>\ianitorpe\logs and \reports (a junction inside is never followed)
@@ -1292,14 +1292,14 @@ function Show-LgClear {
     $s = Find-LgStick
     if (-not $s) { Set-LgLine 'No IanitorPE stick was found, so there is nothing to clear.' 'warn'; return }
     $files = Get-LgCustomerFiles
-    if ($files.Count -eq 0) { Set-LgLine ('Nothing to clear: ' + $s + '\ianitorpe\logs and \reports are empty.') 'good'; return }
+    if ($files.Count -eq 0) { Set-LgLine ('Nothing to clear: ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies are empty.') 'good'; return }
     $total = [long]0; foreach ($f in $files) { $total += $f.Length }
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = 'Clear customer files'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
     $intro = New-IanitorLabel -Text ('These ' + $files.Count + ' file' + $(if ($files.Count -eq 1) { '' } else { 's' }) + ' (' + (Format-LgSize $total) +
-        ') are on the stick in ' + $s + '\ianitorpe\logs and \reports: logs, reports and saved keys from the PCs it has been used on. ' +
+        ') are on the stick in ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies: logs, reports, log copies and saved keys from the PCs it has been used on. ' +
         'Delete them before the stick goes to the next customer. This cannot be undone.')
     $intro.MaximumSize = New-Object System.Drawing.Size(628, 0); $intro.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($intro)
     $y = 14 + (Get-LgLabelHeight $intro 628) + 10

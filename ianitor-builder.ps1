@@ -436,6 +436,14 @@ function Set-IbPcDefaults {
     if (-not ($script:S.Contains('TimeZone') -and $script:S.TimeZone)) { try { $script:S['TimeZone'] = (Get-TimeZone).Id } catch { $script:S['TimeZone'] = 'W. Europe Standard Time' } }
 }
 Set-IbPcDefaults
+# 372B: this PC's layout is offered by its raw code when it is not one of the panel's list (the panel accepts codes)
+$pcRaw = [string](Get-IbPcKeyboard $script:Keyboards)
+foreach ($raw in @($pcRaw, [string]$script:S.Keyboard)) {
+    if ($raw -match '^[0-9a-fA-F]{4}:[0-9a-fA-F]{8}$' -and -not @($script:Keyboards | Where-Object { $_.Id -eq $raw -or $_.Code -eq $raw }).Count) {
+        $nm = $(if ($raw -eq $pcRaw) { 'This PC' + [char]39 + 's layout (' + $raw.ToLowerInvariant() + ')' } else { 'Layout ' + $raw.ToLowerInvariant() + ' (from the settings)' })
+        $script:Keyboards += @{ Id = $raw.ToLowerInvariant(); Name = $nm; Code = $raw.ToLowerInvariant() }
+    }
+}
 $cbKbd = New-IbCombo 220
 foreach ($k in $script:Keyboards) { [void]$cbKbd.Items.Add([string]$k.Name) }
 $cbKbd.Add_SelectedIndexChanged({ if ($cbKbd.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S['Keyboard'] = [string]$script:Keyboards[$cbKbd.SelectedIndex].Id; Update-IbState } })
