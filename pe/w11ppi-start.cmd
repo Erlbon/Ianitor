@@ -50,7 +50,8 @@ if not defined DIR%PICK% goto ask
 :run
 set IMG=!DIR%PICK%!
 echo W11PPI: starting Windows Setup from %STICK%\win\!IMG!
-%STICK%\win\!IMG!\setup.exe /unattend:%STICK%\win\!IMG!\autounattend.xml
+rem 298: quoted, so a folder name with a space (win\Windows 11 Pro) still starts
+"%STICK%\win\!IMG!\setup.exe" /unattend:"%STICK%\win\!IMG!\autounattend.xml"
 echo.
 echo Windows Setup ended without restarting. Type  wpeutil reboot  to restart.
 goto prompt
