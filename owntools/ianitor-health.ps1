@@ -3,7 +3,7 @@
 
   All logic lives in the library IanitorHealth.ps1 (shared with the "Disks & hardware" shell).
   This file just opens the panel in its own window, or runs the no-UI modes. Live board/CPU
-  sensors and the stress test are a later addition to the panel (driver-gated; Step 0).
+  sensors and the stress test are the Sensors tool (ianitor-sensors.ps1).
 
   Usage:
     ianitor-health.ps1              # the window
