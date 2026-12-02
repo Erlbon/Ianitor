@@ -244,6 +244,8 @@ Add-SdStack $script:SdListText 4 -Full
 $script:SdLv = New-SdList @('Mark', 'Name', 'Where', 'Starts') @(110, 230, 270, 330)
 $script:SdLv.Tag = 3   # the column that takes the spare width
 $script:SdLv.Add_SelectedIndexChanged({
+    # while Show-SdList rebuilds the list (after Turn off / Undo) the page must not jump (VM 2 Dec 10:03)
+    if ($script:SdRebuilding) { return }
     Show-SdDetail
     # the reasons sit below the list: scroll the page just enough to show them and the action buttons
     if ($script:SdLv.SelectedItems.Count) { $root.ScrollControlIntoView($script:SdActRow); Update-SdLayout }
@@ -399,8 +401,9 @@ function Set-SdFilter([string]$F) { $script:SdFilter = $F; Show-SdList }
 function Show-SdList {
     $lv = $script:SdLv
     $keep = $null; $sel = Get-SdSelected -Quiet; if ($sel) { $keep = $sel.Id }
+    $script:SdRebuilding = $true
     $lv.BeginUpdate(); $lv.Items.Clear(); $lv.Groups.Clear()
-    $show = @($script:SdList | Where-Object { $script:SdFilter -eq 'all' -or ($script:SdFilter -eq 'look' -and $_.Mark -ne 'fine') -or ($script:SdFilter -eq 'bad' -and $_.Mark -eq 'bad') })
+    $show =@($script:SdList | Where-Object { $script:SdFilter -eq 'all' -or ($script:SdFilter -eq 'look' -and $_.Mark -ne 'fine') -or ($script:SdFilter -eq 'bad' -and $_.Mark -eq 'bad') })
     $rank = @{ bad = 0; look = 1; fine = 2 }
     foreach ($cat in $SdCats) {
         $es = @($show | Where-Object { $_.Cat -eq $cat })
@@ -423,6 +426,7 @@ function Show-SdList {
     }
     $lv.EndUpdate()
     if ($lv.SelectedItems.Count) { $lv.SelectedItems[0].EnsureVisible() }
+    $script:SdRebuilding = $false   # ListView raises SelectedIndexChanged at once (SendMessage), so it is muted above
     $nAll = @($script:SdList).Count
     $nLook = @($script:SdList | Where-Object { $_.Mark -ne 'fine' }).Count
     $nBad = @($script:SdList | Where-Object { $_.Mark -eq 'bad' }).Count
