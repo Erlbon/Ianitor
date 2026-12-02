@@ -56,9 +56,11 @@ function Get-PxLocalLetters {
 }
 
 function Find-PxStick {
-    foreach ($l in @(Get-PxLocalLetters)) { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
-    return $null
+    # 300: the shared rule (\ianitorpe\stick.id on a builder stick, \w11ppi\stick.id on a W11PPI stick): 'E:' or $null
+    return (Find-IanitorStick)
 }
+
+$PxUnloadText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
 
 function Get-PxLogDir {
     if ($LogDir) { return $LogDir }
@@ -124,19 +126,24 @@ function Read-PxHives([string]$Root) {
     # what the target's own hives say: name/edition/build (SOFTWARE), user profiles by SID (SOFTWARE ProfileList),
     # the current control set and the hibernation switches (SYSTEM). reg.exe, so no handle stays open.
     $ErrorActionPreference = 'Continue'
-    $info = @{ Edition = ''; Build = 0; Display = ''; Profiles = @(); HiveOk = $false; ControlSet = ''
-               HiberbootEnabled = $null; HibernateEnabled = $null; SystemOk = $false }
+    $info = @{ Edition = ''; Build = 0; Display = ''; Profiles = @(); OtherDrive = @(); HiveOk = $false; ControlSet = ''
+               HiberbootEnabled = $null; HibernateEnabled = $null; SystemOk = $false; UnloadFailed = $false }
     $letter = $Root.Substring(0, 2)
-    $sw = 'HKLM\IanitorPX_SW'
-    $null = & reg.exe unload $sw 2>&1
-    $null = & reg.exe load $sw (Join-Path $Root 'Windows\System32\config\SOFTWARE') 2>&1
-    if ($LASTEXITCODE -eq 0) {
+    # 268: Mount-IanitorHive clears a stale mount first; Dismount-IanitorHive retries and says whether it worked
+    $swName = 'IanitorPX_SW'; $sw = 'HKLM\' + $swName
+    $swLoaded = $false
+    try { Mount-IanitorHive -Name $swName -File (Join-Path $Root 'Windows\System32\config\SOFTWARE'); $swLoaded = $true } catch { }
+    if ($swLoaded) {
         try {
             $info.HiveOk = $true
             $v = Read-PxRegValues "$sw\Microsoft\Windows NT\CurrentVersion"
             if ($v['EditionID']) { $info.Edition = $v['EditionID'] }
             if ($v['CurrentBuild']) { try { $info.Build = [int]$v['CurrentBuild'] } catch { } }
             if ($v['DisplayVersion']) { $info.Display = $v['DisplayVersion'] }
+            # 283: the drive letter this Windows itself had (SystemRoot = C:\WINDOWS). Only profiles on THAT drive move
+            # to the letter the PE gave it; a profile on another drive (E:\Users\anna) is named, not guessed at.
+            $oldLetter = 'C:'
+            if ($v['SystemRoot'] -match '^([A-Za-z]:)') { $oldLetter = $matches[1].ToUpperInvariant() }
             $out = & reg.exe query "$sw\Microsoft\Windows NT\CurrentVersion\ProfileList" /s /v ProfileImagePath 2>&1 | Out-String
             $sid = $null
             foreach ($ln in ($out -split "`r?`n")) {
@@ -146,15 +153,19 @@ function Read-PxHives([string]$Root) {
                 if ($m.Success -and $sid) {
                     # real users only: local and Microsoft accounts (S-1-5-21-...) and Entra ID (S-1-12-1-...)
                     if ($sid -match '^S-1-5-21-' -or $sid -match '^S-1-12-1-') {
-                        $p = $m.Groups[1].Value.Trim() -replace '(?i)^%SystemDrive%', $letter
-                        $p = $p -replace '^[A-Za-z]:', $letter   # the drive letter Windows used is not the one the PE gave it
-                        if ($Root.Length -gt 3) { $p = Join-Path $Root ($p.Substring(3)) }   # a test folder target
-                        if (Test-Path -LiteralPath $p) { $info.Profiles += [pscustomobject]@{ Sid = $sid; Path = $p; Name = (Split-Path $p -Leaf) } }
+                        $raw = $m.Groups[1].Value.Trim() -replace '(?i)^%SystemDrive%', $oldLetter
+                        if ($raw -match '^[A-Za-z]:' -and $raw.Substring(0, 2).ToUpperInvariant() -ne $oldLetter) {
+                            $info.OtherDrive += [pscustomobject]@{ Sid = $sid; Path = $raw; Name = (Split-Path $raw -Leaf) }
+                        } else {
+                            $p = $raw -replace '^[A-Za-z]:', $letter   # the drive letter Windows used is not the one the PE gave it
+                            if ($Root.Length -gt 3) { $p = Join-Path $Root ($p.Substring(3)) }   # a test folder target
+                            if (Test-Path -LiteralPath $p) { $info.Profiles += [pscustomobject]@{ Sid = $sid; Path = $p; Name = (Split-Path $p -Leaf) } }
+                        }
                     }
                     $sid = $null
                 }
             }
-        } finally { $null = & reg.exe unload $sw 2>&1 }
+        } finally { if (-not (Dismount-IanitorHive $swName)) { $info.UnloadFailed = $true } }
     }
     if (-not $info.HiveOk) {
         # the hive could not be read (a test folder, or a damaged hive): the folders under Users, marked as not by SID
@@ -165,10 +176,10 @@ function Read-PxHives([string]$Root) {
             $info.Profiles += [pscustomobject]@{ Sid = ('folder:' + $d.Name); Path = $d.FullName; Name = $d.Name }
         }
     }
-    $sy = 'HKLM\IanitorPX_SYS'
-    $null = & reg.exe unload $sy 2>&1
-    $null = & reg.exe load $sy (Join-Path $Root 'Windows\System32\config\SYSTEM') 2>&1
-    if ($LASTEXITCODE -eq 0) {
+    $syName = 'IanitorPX_SYS'; $sy = 'HKLM\' + $syName
+    $syLoaded = $false
+    try { Mount-IanitorHive -Name $syName -File (Join-Path $Root 'Windows\System32\config\SYSTEM'); $syLoaded = $true } catch { }
+    if ($syLoaded) {
         try {
             $sel = Read-PxRegValues "$sy\Select"
             $cur = 1
@@ -179,7 +190,7 @@ function Read-PxHives([string]$Root) {
             if ($pw['HibernateEnabled']) { try { $info.HibernateEnabled = [Convert]::ToInt32(($pw['HibernateEnabled'] -replace '^0x', ''), 16) } catch { } }
             $sm = Read-PxRegValues "$sy\$($info.ControlSet)\Control\Session Manager\Power"
             if ($sm['HiberbootEnabled']) { try { $info.HiberbootEnabled = [Convert]::ToInt32(($sm['HiberbootEnabled'] -replace '^0x', ''), 16) } catch { } }
-        } finally { $null = & reg.exe unload $sy 2>&1 }
+        } finally { if (-not (Dismount-IanitorHive $syName)) { $info.UnloadFailed = $true } }
     }
     if (-not $info.Build) {
         try { $info.Build = [int](Get-Item -LiteralPath (Join-Path $Root 'Windows\System32\ntoskrnl.exe')).VersionInfo.ProductBuildPart } catch { }
@@ -221,6 +232,7 @@ function Find-PxInstalls {
         try { $ok = (Test-Path "$($l):\Windows\System32\config") -and (Test-Path "$($l):\Windows\System32\ntoskrnl.exe") } catch { $ok = $false }
         if (-not $ok) { continue }
         if (Test-Path "$($l):\w11ppi") { continue }
+        if ("$($l):" -eq (Find-PxStick)) { continue }   # the IanitorPE stick itself
         $list += (New-PxTarget "$($l):\" $l)
     }
     return , $list
@@ -297,8 +309,10 @@ $PxJobRemove = {
         Log ($(if ($Dry) { 'DRY RUN, would remove: ' } else { 'Removing: ' }) + $p)
         $ext = '\\?\' + $p
         if ($isDir) {
-            [void](Run 'icacls.exe' @(('"' + $p + '"'), '/setowner', '*S-1-5-32-544', '/T', '/C', '/Q'))
-            [void](Run 'icacls.exe' @(('"' + $p + '"'), '/grant', '*S-1-5-32-544:(OI)(CI)F', '/T', '/C', '/Q'))
+            # 264: /L acts on a junction itself, never on its target: Windows.old holds links such as
+            # "Documents and Settings" -> C:\Users, and without /L the /T walk could change the live user folders
+            [void](Run 'icacls.exe' @(('"' + $p + '"'), '/setowner', '*S-1-5-32-544', '/T', '/C', '/L', '/Q'))
+            [void](Run 'icacls.exe' @(('"' + $p + '"'), '/grant', '*S-1-5-32-544:(OI)(CI)F', '/T', '/C', '/L', '/Q'))
             [void](Run 'attrib.exe' @('-r', '-s', '-h', ('"' + $p + '\*"'), '/S', '/D'))
             [void](Run 'cmd.exe' @('/d', '/c', 'rd', '/s', '/q', ('"' + $ext + '"')))
         } else {
@@ -393,6 +407,24 @@ function Invoke-PxTick {
         & $j.OnDone $r $err
     }
     if (-not $script:PxProc -and -not $script:PxJob) { $script:PxTimer.Stop() }
+}
+
+function Stop-PxProcessTree($Proc) {
+    # 275: the engine runs one child python per user profile; killing only the parent left that child working on the
+    # target. The whole tree is gathered first (WMI; the PE has no taskkill.exe), then killed children first.
+    $ErrorActionPreference = 'Continue'
+    $ids = New-Object System.Collections.Generic.List[int]
+    try { $ids.Add([int]$Proc.Id) } catch { return }
+    try {
+        $all = @(Get-CimInstance Win32_Process -Property ProcessId, ParentProcessId -ErrorAction Stop)
+        for ($i = 0; $i -lt $ids.Count; $i++) {
+            foreach ($p in $all) { if ([int]$p.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$p.ProcessId)) { $ids.Add([int]$p.ProcessId) } }
+        }
+    } catch { }
+    for ($i = $ids.Count - 1; $i -ge 0; $i--) {
+        try { [System.Diagnostics.Process]::GetProcessById($ids[$i]).Kill() } catch { }
+    }
+    Write-PxLog ('Stopped the engine: ' + $ids.Count + ' process(es) (' + ($ids -join ', ') + ')')
 }
 
 function Test-PxBusy { return ($null -ne $script:PxProc -or $null -ne $script:PxJob) }
@@ -564,6 +596,9 @@ $root = $page.Root
 
 $head = New-IanitorHeader -Text 'PEroxide dejunker'
 $head.Location = New-Object System.Drawing.Point(22, 14); $root.Controls.Add($head)
+# 319: what to press first, in one short bold line; the paragraph follows, dim
+$script:PxSteps = New-IanitorLabel -Text '1. Pick the Windows.  2. Press Look for junk.' -Heading
+$script:PxSteps.Location = New-Object System.Drawing.Point(24, 50); $root.Controls.Add($script:PxSteps)
 $script:PxIntro = New-IanitorLabel -Text ('Frees space on an installed Windows that is not running: caches, temporary files, update downloads, ' +
     'Windows.old, the page and hibernation files, crash dumps. Every part shows what it found and its size first; nothing ' +
     'is deleted until you confirm. Cookies, history, passwords and documents are never touched.') -Dim
@@ -581,7 +616,11 @@ $s1 = New-PxSection 'windows' 'Windows to clean'
 $script:PxWhere = New-PxText 'Looking for installed Windows...' -Dim
 $script:PxTargetRow = New-PxRow
 $script:PxUsers = New-PxText '' -Dim
-foreach ($c in @($script:PxWhere, $script:PxTargetRow, $script:PxUsers)) { $s1.Flow.Controls.Add($c) }
+$script:PxOtherUsers = New-PxText '' -Dim     # 283: profiles on another drive, not cleaned
+$script:PxHiveWarn = New-PxText '' -Dim       # 268: a hive that could not be closed
+$script:PxBanner = $null                      # 310: the saved-session banner of the chosen Windows
+foreach ($c in @($script:PxWhere, $script:PxTargetRow, $script:PxUsers, $script:PxOtherUsers, $script:PxHiveWarn)) { $s1.Flow.Controls.Add($c) }
+foreach ($c in @($script:PxOtherUsers, $script:PxHiveWarn)) { $c.Visible = $false }
 
 # 2. caches and temporary files (the engine)
 $s2 = New-PxSection 'broom' 'Caches and temporary files'
@@ -646,9 +685,13 @@ function Update-PxLayout {
     $w = $root.ClientSize.Width
     $cw = [Math]::Max(560, $w - 46)
     $script:PxIntro.MaximumSize = New-Object System.Drawing.Size(($cw - 10), 0)
+    if ($script:PxBanner) { $script:PxBanner.MaximumSize = New-Object System.Drawing.Size(($cw - 80), 0) }
     # Locations count from the visible top: add the scroll offset (as Virus scan and Startup doctor do), or a re-layout
     # while scrolled pushes the list down and leaves a blank gap above it (VM 2 Dec 06:53)
-    $y = 50 + $root.AutoScrollPosition.Y + $script:PxIntro.Height + 10
+    $y = 50 + $root.AutoScrollPosition.Y
+    $script:PxSteps.Location = New-Object System.Drawing.Point(24, $y); $y += $script:PxSteps.Height + 4
+    $script:PxIntro.Location = New-Object System.Drawing.Point(24, $y)
+    $y += $script:PxIntro.Height + 10
     if ($script:PxDry) { $script:PxDry.Location = New-Object System.Drawing.Point(24, $y); $y += $script:PxDry.Height + 8 }
     $script:PxList.Location = New-Object System.Drawing.Point(18, $y)
     foreach ($c in $script:PxCards) { $c.MinimumSize = New-Object System.Drawing.Size($cw, 0); $c.MaximumSize = New-Object System.Drawing.Size($cw, 0) }
@@ -701,13 +744,46 @@ function Set-PxTarget($t) {
     if ($names.Count -eq 0) { Set-PxLabel $script:PxUsers 'No user profiles found: only the Windows-wide items are cleaned.' 'warn' }
     elseif ($t.Hives.HiveOk) { Set-PxLabel $script:PxUsers ('Users (from this Windows'' own list): ' + ($names -join ', ')) 'dim' }
     else { Set-PxLabel $script:PxUsers ('Users (from the Users folder; this Windows'' own list could not be read): ' + ($names -join ', ')) 'warn' }
+    $other = @($t.Hives.OtherDrive)
+    if ($other.Count -gt 0) {
+        Set-PxLabel $script:PxOtherUsers ('Profile on another drive: not cleaned: ' + (@($other | ForEach-Object { $_.Name + ' (' + $_.Path + ')' }) -join ', ')) 'warn'
+    } else { Set-PxLabel $script:PxOtherUsers '' 'dim' }
+    if ($t.Hives.UnloadFailed) { Set-PxLabel $script:PxHiveWarn $PxUnloadText 'bad'; Write-PxLog ('Hive unload failed: ' + $PxUnloadText) }
+    else { Set-PxLabel $script:PxHiveWarn '' 'dim' }
+    Update-PxBanner
     Write-PxLog ('Target: ' + $txt)
     foreach ($p in $t.Hives.Profiles) { Write-PxLog ('  profile ' + $p.Sid + ' = ' + $p.Path) }
+    foreach ($p in $other) { Write-PxLog ('  profile on another drive, not cleaned: ' + $p.Sid + ' = ' + $p.Path) }
     if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine lives on the IanitorPE stick (\ianitorpe\peroxide\engine): put the stick in and open this window again. The other parts work without it.' 'bad' }
     else { Set-PxJunkStatus 'Press "Look for junk" to see what can go and how big it is.' 'dim' }
     Update-PxSwap
     Start-PxMeasure
     Set-PxButtons; Update-PxLayout
+}
+
+function Update-PxBanner {
+    # 310: the red saved-session banner of the chosen Windows, under "Cleaning: ..." (gone once the session is gone)
+    if ($script:PxBanner) { $s1.Flow.Controls.Remove($script:PxBanner); $script:PxBanner.Dispose(); $script:PxBanner = $null }
+    if (-not $script:PxTarget) { return }
+    $b = New-IanitorSavedSessionBanner -Root $script:PxTarget.Root -Width 700
+    if (-not $b) { return }
+    $b.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 4)
+    $script:PxBanner = $b
+    $s1.Flow.Controls.Add($b); $s1.Flow.Controls.SetChildIndex($b, 3)   # 0 heading, 1 "Cleaning: ...", 2 the Windows buttons
+}
+
+function Test-PxSessionOk {
+    # 310: before the first write to this Windows: a saved session (Fast startup / Hibernate) is discarded first, or
+    # nothing is written. The shared Confirm-IanitorSavedSession asks once per Windows per run.
+    $root = $script:PxTarget.Root
+    $s = Get-IanitorSavedSession $root
+    if ($s.State -ne 'session' -and $s.State -ne 'unknown') { return $true }
+    if ($DryRun) { Write-PxLog 'DRY RUN: would ask to discard the saved Windows session first'; return $true }
+    if ($TestConfirm) { Write-PxLog 'Saved session (test, answered go on; hiberfil.sys kept)'; return $true }
+    $ok = Confirm-IanitorSavedSession -Root $root -Owner $form
+    Write-PxLog ('Saved session: ' + $(if ($ok) { 'discarded, going on' } else { 'kept, nothing done' }))
+    Update-PxBanner; Update-PxSwap; Set-PxButtons; Update-PxLayout
+    return $ok
 }
 
 function Set-PxButtons {
@@ -750,13 +826,30 @@ function Get-PxOptText([string]$Id) {
     return $Id
 }
 
+function Get-PxFailedUsers($Res) {
+    # 283: the users whose engine child stopped with an error (older engines: none listed)
+    if (-not $Res -or -not ($Res.PSObject.Properties.Name -contains 'failed_users')) { return @() }
+    return @($Res.failed_users | Where-Object { $_ })
+}
+
+function Get-PxFailedUserText($Res, [string]$Verb) {
+    # "1 user could not be read (anna): see the log." or ''
+    $f = @(Get-PxFailedUsers $Res)
+    if ($f.Count -eq 0) { return '' }
+    $names = @($f | ForEach-Object {
+        $sid = $_.sid; $p = @($script:PxTarget.Hives.Profiles | Where-Object { $_.Sid -eq $sid })[0]
+        $(if ($p) { $p.Name } elseif ($_.path) { Split-Path $_.path -Leaf } else { $sid }) })
+    return ($f.Count.ToString() + $(if ($f.Count -eq 1) { ' user' } else { ' users' }) + ' could not be ' + $Verb + ' (' + ($names -join ', ') + '): see the log.')
+}
+
 function Update-PxTicked {
     $sum = [double]0; $n = 0
     foreach ($cb in $script:PxRowChecks) { if ($cb.Checked) { $sum += [double]$cb.Tag.Bytes; $n++ } }
     if ($script:PxPreview) {
         $tot = [double]$script:PxPreview.total_bytes
+        $fail = Get-PxFailedUserText $script:PxPreview 'read'
         Set-PxJunkStatus ('Found ' + (Format-PxSize $tot) + ' in ' + $script:PxRowChecks.Count + ' items. Ticked: ' + (Format-PxSize $sum) +
-            ' in ' + $n + ' items. Nothing is deleted yet.') 'good'
+            ' in ' + $n + ' items. Nothing is deleted yet.' + $(if ($fail) { ' ' + $fail } else { '' })) $(if ($fail) { 'warn' } else { 'good' })
     }
     Set-PxButtons
 }
@@ -807,8 +900,12 @@ function Start-PxPreview {
         if (-not $res) { Set-PxJunkStatus ('The engine stopped with an error (exit ' + $code + '). See the log and ' + (Get-PxWorkDir) + '\child-*.err.') 'bad'; Write-PxLog ('Preview failed, exit ' + $code); return }
         $script:PxPreview = $res
         Write-PxLog ('Preview: ' + (Format-PxSize ([double]$res.total_bytes)) + ' in ' + $res.seconds + ' s, errors ' + $res.errors)
+        foreach ($f in @(Get-PxFailedUsers $res)) { Write-PxLog ('  user ' + $f.sid + ' (' + $f.path + ') could not be read: exit ' + $f.code + ', see ' + (Join-Path (Get-PxWorkDir) $f.log)) }
         Show-PxItems $res
-        if ($script:PxRowChecks.Count -eq 0) { Set-PxJunkStatus 'Nothing to clean here.' 'good' } else { Update-PxTicked }
+        if ($script:PxRowChecks.Count -eq 0) {
+            $fail = Get-PxFailedUserText $res 'read'
+            if ($fail) { Set-PxJunkStatus ('Nothing to clean found. ' + $fail) 'warn' } else { Set-PxJunkStatus 'Nothing to clean here.' 'good' }
+        } else { Update-PxTicked }
         Update-PxLayout
     }
 }
@@ -820,6 +917,7 @@ function Start-PxClean {
     $where = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
     if (-not (Confirm-PxType 'Clean caches and temporary files' @(('Delete ' + (Format-PxSize $sum) + ' in ' + $ids.Count + ' ticked items on ' + $where + '?'),
         'They cannot be brought back. Programs and Windows make again what they need.') 'Clean')) { return }
+    if (-not (Test-PxSessionOk)) { Set-PxJunkStatus 'Not cleaned: this Windows still has a saved session. Nothing was deleted.' 'warn'; return }
     $script:PxFree0 = Get-PxFree $script:PxTarget.Root
     $mode = $(if ($DryRun) { 'preview' } else { 'clean' })
     Set-PxJunkStatus $(if ($DryRun) { 'DRY RUN: previewing again instead of cleaning...' } else { 'Cleaning...' }) 'dim'
@@ -830,12 +928,20 @@ function Start-PxClean {
         $free1 = Get-PxFree $script:PxTarget.Root
         $txt = $(if ($DryRun) { 'DRY RUN: would free ' } else { 'Cleaned: ' }) + (Format-PxSize ([double]$res.total_bytes))
         if (-not $DryRun -and $script:PxFree0 -ge 0 -and $free1 -ge 0) { $txt += '. Free space now ' + (Format-PxSize $free1) + ' (was ' + (Format-PxSize $script:PxFree0) + ').' }
-        if ([int]$res.errors -gt 0) { $txt += ' ' + $res.errors + ' items could not be deleted (see the log).' }
+        else { $txt += '.' }
+        # 283: worded by cause: items that would not go, and users whose run stopped
+        $failed = @(Get-PxFailedUsers $res)
+        $itemErr = $(if ($res.PSObject.Properties.Name -contains 'item_errors') { [int]$res.item_errors } else { [int]$res.errors - $failed.Count })
+        if ($itemErr -gt 0) { $txt += ' ' + $itemErr + ' items could not be deleted (see the log).' }
+        $fail = Get-PxFailedUserText $res 'cleaned'
+        if ($fail) { $txt += ' ' + $fail }
+        foreach ($f in $failed) { Write-PxLog ('  user ' + $f.sid + ' (' + $f.path + ') could not be cleaned: exit ' + $f.code + ', see ' + (Join-Path (Get-PxWorkDir) $f.log)) }
+        $kind = $(if ($itemErr -gt 0 -or $fail) { 'warn' } else { 'good' })
         Write-PxLog $txt
         Clear-PxItems; $script:PxPreview = $null
-        Set-PxJunkStatus ($txt + ' Press "Look for junk" to look again.') $(if ([int]$res.errors -gt 0) { 'warn' } else { 'good' })
+        Set-PxJunkStatus ($txt + ' Press "Look for junk" to look again.') $kind
         Set-PxTarget $script:PxTarget   # refresh free space and the other sections
-        Set-PxJunkStatus ($txt + ' Press "Look for junk" to look again.') $(if ([int]$res.errors -gt 0) { 'warn' } else { 'good' })
+        Set-PxJunkStatus ($txt + ' Press "Look for junk" to look again.') $kind
     }
 }
 
@@ -892,6 +998,7 @@ function Start-PxRemoveOld {
     if (-not (Confirm-PxType 'Remove Windows.old' @(('Remove ' + $names + ' (' + (Format-PxSize $sum) + ')?'),
         'After this, "Go back to the previous version of Windows" is no longer possible. It cannot be undone.',
         'Ownership is given to the Administrators group first, so this can take several minutes.') 'Remove')) { return }
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxOldText 'Not removed: this Windows still has a saved session. Nothing was deleted.' 'warn'; Update-PxLayout; return }
     Set-PxLabel $script:PxOldText $(if ($DryRun) { 'DRY RUN: logging what would be done...' } else { 'Removing... (several minutes for a large Windows.old)' }) 'dim'
     Start-PxRemove 'Remove Windows.old' @($m.Old | ForEach-Object { $_.Path }) {
         param($left, $err)
@@ -988,16 +1095,17 @@ function Start-PxHibernationOff {
     if (-not (Confirm-PxType 'Turn hibernation off' @(('Turn hibernation and Fast startup off in this Windows, so hiberfil.sys does not come back at the next start?'),
         ('This writes two values in its SYSTEM registry hive (' + $cs + '\Control\Power HibernateEnabled = 0, ' + $cs + '\Control\Session Manager\Power HiberbootEnabled = 0).'),
         ('To turn it back on later, inside Windows as administrator:  powercfg /hibernate on')) 'Turn off')) { return }
-    $key = 'HKLM\IanitorPX_SYS'
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxHiberText 'Not changed: this Windows still has a saved session.' 'warn'; Update-PxLayout; return }
+    $name = 'IanitorPX_SYS'; $key = 'HKLM\' + $name
     $vals = @(@("$key\$cs\Control\Power", 'HibernateEnabled'), @("$key\$cs\Control\Session Manager\Power", 'HiberbootEnabled'))
     if ($DryRun) {
         foreach ($v in $vals) { Write-PxLog ('DRY RUN, would set ' + $v[0] + ' ' + $v[1] + ' = 0') }
         Set-PxLabel $script:PxHiberText 'DRY RUN: nothing written. The log lists the two values.' 'warn'; return
     }
     $ErrorActionPreference = 'Continue'
-    $null = & reg.exe unload $key 2>&1
-    $null = & reg.exe load $key (Join-Path $script:PxTarget.Root 'Windows\System32\config\SYSTEM') 2>&1
-    if ($LASTEXITCODE -ne 0) { Set-PxLabel $script:PxHiberText 'Could not open this Windows'' SYSTEM hive. Nothing changed.' 'bad'; Write-PxLog 'Hibernation off: hive load failed'; return }
+    # 268: the shared mount (a stale one from a killed run is closed first) and an unload whose result is checked
+    try { Mount-IanitorHive -Name $name -File (Join-Path $script:PxTarget.Root 'Windows\System32\config\SYSTEM') }
+    catch { Set-PxLabel $script:PxHiberText ('Could not open this Windows'' SYSTEM hive. Nothing changed. (' + $_.Exception.Message + ')') 'bad'; Write-PxLog ('Hibernation off: ' + $_.Exception.Message); Update-PxLayout; return }
     $ok = $true
     try {
         foreach ($v in $vals) {
@@ -1005,18 +1113,27 @@ function Start-PxHibernationOff {
             Write-PxLog ('Set ' + $v[0] + ' ' + $v[1] + ' = 0: exit ' + $LASTEXITCODE)
             if ($LASTEXITCODE -ne 0) { $ok = $false }
         }
-    } finally { $null = & reg.exe unload $key 2>&1 }
-    $script:PxTarget.Hives.HibernateEnabled = 0; $script:PxTarget.Hives.HiberbootEnabled = 0
+    } finally { $closed = Dismount-IanitorHive $name }
+    if ($ok) { $script:PxTarget.Hives.HibernateEnabled = 0; $script:PxTarget.Hives.HiberbootEnabled = 0 }
     Update-PxSwap
-    if ($ok) { Set-PxLabel $script:PxHiberText ('Turned off. ' + $script:PxHiberText.Text) 'good' }
-    else { Set-PxLabel $script:PxHiberText 'Could not write one of the values. See the log.' 'bad' }
+    $tail = $(if ($closed) { '' } else { ' ' + $PxUnloadText })
+    if (-not $closed) { Write-PxLog ('Hibernation off: ' + $PxUnloadText) }
+    if ($ok -and $closed) { Set-PxLabel $script:PxHiberText ('Turned off. ' + $script:PxHiberText.Text) 'good' }
+    elseif ($ok) { Set-PxLabel $script:PxHiberText ('Turned off, but:' + $tail) 'bad' }
+    else { Set-PxLabel $script:PxHiberText ('Could not write one of the values. See the log.' + $tail) 'bad' }
+    Set-PxButtons; Update-PxLayout
 }
 
 function Open-PxReader {
     $p = Join-Path $PSScriptRoot 'ianitor-minidump.ps1'
     if (-not (Test-Path -LiteralPath $p)) { $p = Join-Path $ThemeDir 'ianitor-minidump.ps1' }
     $dir = Join-Path $script:PxTarget.Root 'Windows\Minidump'
-    if (-not (Test-Path -LiteralPath $dir)) { $dir = Join-Path $script:PxTarget.Root 'Windows' }
+    if (-not (Test-Path -LiteralPath $dir)) {
+        # 262: never <Windows>\Windows: there *.dmp finds MEMORY.DMP (gigabytes), which the reader is not made for
+        Set-PxLabel $script:PxDumpNote 'This Windows has no Minidump folder, so there are no small crash dumps for the Minidump reader. A full memory dump (MEMORY.DMP) needs a debugger on another PC.' 'warn'
+        Write-PxLog ('No Minidump folder at ' + $dir + ': the reader was not opened')
+        Update-PxLayout; return
+    }
     if (Test-Path -LiteralPath $p) {
         Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
         $script:PxReaderOpened = $true; Write-PxLog ('Opened the Minidump reader at ' + $dir)
@@ -1027,8 +1144,10 @@ function Start-PxRemoveDumps {
     $m = $script:PxMeasure
     $sum = [double]0; foreach ($d in @($m.Dumps)) { $sum += $d.Bytes }
     $lines = @(('Delete ' + @($m.Dumps).Count + ' crash dumps (' + (Format-PxSize $sum) + ')?'))
-    if (-not $script:PxReaderOpened) { $lines += 'You have not opened the Minidump reader yet. Once deleted, the reason for the crashes cannot be read any more.' }
+    $hasMini = Test-Path -LiteralPath (Join-Path $script:PxTarget.Root 'Windows\Minidump')
+    if (-not $script:PxReaderOpened -and $hasMini) { $lines += 'You have not opened the Minidump reader yet. Once deleted, the reason for the crashes cannot be read any more.' }
     if (-not (Confirm-PxType 'Delete crash dumps' $lines 'Delete')) { return }
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxDumpText 'Not deleted: this Windows still has a saved session.' 'warn'; Update-PxLayout; return }
     Set-PxLabel $script:PxDumpText $(if ($DryRun) { 'DRY RUN: logging what would be done...' } else { 'Deleting...' }) 'dim'
     Start-PxRemove 'Delete crash dumps' @($m.Dumps | ForEach-Object { $_.Path }) {
         param($left, $err)
@@ -1065,7 +1184,7 @@ $form.Add_FormClosing({
     if ($script:PxJob -and $script:PxJob.Name -ne 'measure') {
         $e.Cancel = $true; Set-PxLabel $script:PxOldText 'A delete is running. Let it finish before closing.' 'bad'; return
     }
-    if ($script:PxProc) { try { $script:PxProc.Kill() } catch { } }
+    if ($script:PxProc) { Stop-PxProcessTree $script:PxProc }
     if ($script:PxJob) { try { $script:PxJob.Ps.Stop() } catch { } }
 })
 $form.Add_Resize({ Update-PxLayout })
