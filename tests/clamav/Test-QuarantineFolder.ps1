@@ -1,8 +1,13 @@
 # Test-QuarantineFolder.ps1 - folder quarantine (a fake browser extension with its own manifest.json), Undo,
-# then quarantine again + delete for good. Fake tree only; ASCII only.
+# then quarantine again + delete for good. On a COPY of fake-target in a temp folder (296). Exit code = failures.
+# Fake tree only; ASCII only.
 $ErrorActionPreference = 'Stop'
 . (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorQuarantine.ps1')
-$root = (Join-Path $PSScriptRoot 'fake-target') + [IO.Path]::DirectorySeparatorChar
+$tmpBase = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-qftest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $tmpBase | Out-Null
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'fake-target') -Destination (Join-Path $tmpBase 'target') -Recurse
+$root = (Join-Path $tmpBase 'target') + [IO.Path]::DirectorySeparatorChar
+Remove-Item -LiteralPath (Join-Path $root 'IanitorQuarantine') -Recurse -Force -ErrorAction SilentlyContinue
 $ext = Join-Path $root 'Users\Oyvind\AppData\Local\Google\Chrome\User Data\Default\Extensions\abcdefghijklmnop'
 New-Item -ItemType Directory -Force (Join-Path $ext '1.0_0\js') | Out-Null
 '{ "name": "Test toolbar", "version": "1.0" }' | Out-File -LiteralPath (Join-Path $ext '1.0_0\manifest.json') -Encoding ascii
@@ -30,5 +35,6 @@ $b2 = New-IqBatch $root
 $m2 = Move-IqToQuarantine -Path $ext -Batch $b2 -Threat 'PUA.Test.Extension' -Tool 'Startup doctor'
 $d = Remove-IqItem (@(Get-IqItems $root))[0]
 Test-It ('delete for good: ' + $d.Error) ($m2.Ok -and $d.Ok -and -not (Test-Path -LiteralPath $b2))
-Remove-Item -LiteralPath (Join-Path $root 'Users\Oyvind\AppData\Local\Google') -Recurse -Force
+Remove-Item -LiteralPath $tmpBase -Recurse -Force -ErrorAction SilentlyContinue
 'FAILURES: ' + $fail
+exit $fail
