@@ -872,7 +872,10 @@ function Invoke-HwGraphPaint($Panel, $G) {
     $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $G.DrawRectangle($pen, 0, 0, ($w - 1), ($h - 1)); $pen.Dispose()
     $pts = @($script:HwStress.Hist)
     if ($pts.Count -lt 2) {
-        $msg = $(if ((Get-HwDriverState).Code -eq 'Ready' -or @($script:HwAcpi).Count) { 'The CPU temperature line draws here while the test runs.' } else { 'No CPU temperature to draw here (no sensor), but the test still loads the CPU.' })
+        # a test ran (or runs) and gave no temperature point: there is no CPU sensor here (Hyper-V, VM 2 Dec 10:18)
+        $ran = [bool]$script:HwStress.Result
+        if (-not $ran -and (Test-IanitorStressing) -and $script:SnStress.Started) { $ran = ((Get-Date) - $script:SnStress.Started).TotalSeconds -gt 4 }
+        $msg = $(if (-not $ran -and ((Get-HwDriverState).Code -eq 'Ready' -or @($script:HwAcpi).Count)) { 'The CPU temperature line draws here while the test runs.' } else { 'No CPU temperature to draw here (no sensor), but the test still loads the CPU.' })
         [System.Windows.Forms.TextRenderer]::DrawText($G, $msg, $script:HwFontSmall, (New-Object System.Drawing.Rectangle(10, 0, ($w - 20), $h)), $IanitorTheme.TextDim, $script:HwFlagsC)
         return
     }
