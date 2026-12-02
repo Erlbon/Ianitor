@@ -24,8 +24,12 @@ param([Parameter(Mandatory)][string]$Settings, [switch]$Plan)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'IanitorBuild.ps1')
 . (Join-Path $PSScriptRoot 'IanitorPe.ps1')
-$S = Read-IbSettings $Settings $PSScriptRoot
+# 272: a missing or mistyped settings file (or one with no WorkDir) stops here; it never becomes C:\IanitorBuild
+try { $S = Read-IbSettings $Settings $PSScriptRoot -MustExist }
+catch { Write-IbResult fail ('Not started: ' + $_.Exception.Message); exit 1 }
 $bs = [string][char]92
+# 273: every part that was left out or failed without stopping the build; the run then ends "warn" and lists them
+$script:Notes = New-Object System.Collections.Generic.List[string]
 
 # ---------------------------------------------------------------- places -------------------------------------------
 
@@ -71,17 +75,27 @@ function Get-IbToolDir([string]$Id) {
     $out = Join-Path $dir 'unpacked'
     if ($Plan) { return $out }
     if (-not (Test-Path -LiteralPath $file)) { throw ($t.name + ' was not fetched (run the Tools step first): ' + $file) }
+    # 274: the folder is trusted only with a stamp of the download it came from (a new version with the same file name,
+    # or an unpack that was stopped half-way, is unpacked again); the unpack goes to unpacked.tmp and is renamed when whole
+    $stampFile = Join-Path $dir 'unpacked-from.txt'
+    $want = ([string]$t.sha256 + '|' + [IO.Path]::GetFileName($file))
+    $have = $(if (Test-Path -LiteralPath $stampFile) { [IO.File]::ReadAllText($stampFile).Trim() } else { '' })
+    if ((Test-Path -LiteralPath $out) -and $have -ne $want) { Remove-Item -LiteralPath $out -Recurse -Force }
     if (-not (Test-Path -LiteralPath $out)) {
-        New-Item -ItemType Directory -Force -Path $out | Out-Null
+        $tmp = Join-Path $dir 'unpacked.tmp'
+        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
+        New-Item -ItemType Directory -Force -Path $tmp | Out-Null
         switch ($t.unpack) {
-            'zip'  { Expand-Archive -LiteralPath $file -DestinationPath $out -Force }
-            'copy' { Copy-Item -LiteralPath $file -Destination $out }
+            'zip'  { Expand-Archive -LiteralPath $file -DestinationPath $tmp -Force }
+            'copy' { Copy-Item -LiteralPath $file -Destination $tmp }
             '7z'   {
                 $zr = Join-Path (Get-IbToolDir '7zr') '7zr.exe'
-                & $zr x -y ('-o' + $out) $file | Out-Null
+                & $zr x -y ('-o' + $tmp) $file | Out-Null
                 if ($LASTEXITCODE -ne 0) { throw ('7zr could not open ' + $file + ' (exit ' + $LASTEXITCODE + ')') }
             }
         }
+        Rename-Item -LiteralPath $tmp -NewName 'unpacked'
+        [IO.File]::WriteAllText($stampFile, $want)
     }
     return $out
 }
@@ -91,6 +105,11 @@ function Get-IbToolDir([string]$Id) {
 function Write-Log([string]$Text) {
     try { if (-not (Test-Path -LiteralPath $logDir)) { New-Item -ItemType Directory -Force -Path $logDir | Out-Null }; [IO.File]::AppendAllText($script:Log, ((Get-Date -Format 'HH:mm:ss') + ' ' + $Text + "`r`n")) } catch { }
     Write-IbOut $Text
+}
+function Add-IbNote([string]$Text) {
+    # a part that is left out or failed without stopping the build (273): logged, and listed again at the end
+    Write-Log ('   ' + $Text)
+    $script:Notes.Add($Text)
 }
 $script:StageN = 0
 $script:StageOf = 16
@@ -136,6 +155,22 @@ function Test-IbScript([string]$Path) {
     }
     return $t
 }
+function Invoke-IbCmd([string]$Name, [string]$Body, [hashtable]$Vars) {
+    # 287: a generated .cmd names its paths only as %IB_...% variables, set here for the child; cmd reads them as Unicode,
+    # so a folder with a Norwegian letter (or a quote) reaches copype and MakeWinPEMedia unchanged. -> exit code
+    $f = Join-Path $work $Name
+    Write-CrlfFile $f ('@echo off' + "`r`n" + 'call "%IB_ADK%\Deployment Tools\DandISetEnv.bat" >nul' + "`r`n" + $Body + "`r`n")
+    foreach ($k in $Vars.Keys) { Write-Log ('   ' + $k + '=' + $Vars[$k]) }
+    if ($Plan) { return 0 }
+    $old = @{}
+    foreach ($k in @($Vars.Keys) + @('IB_ADK')) { $old[$k] = [Environment]::GetEnvironmentVariable($k, 'Process') }
+    try {
+        [Environment]::SetEnvironmentVariable('IB_ADK', $adk.Root, 'Process')
+        foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$Vars[$k], 'Process') }
+        & cmd.exe /c $f | ForEach-Object { Write-Log ('   ' + $_) }
+        return $LASTEXITCODE
+    } finally { foreach ($k in $old.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k], 'Process') } }
+}
 function Copy-IbTree([string]$From, [string]$To, [string[]]$More) {
     if ($Plan) { Write-Log ('   copy ' + $From + ' -> ' + $To); return }
     $a = @($From, $To, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP') + @($More)
@@ -149,48 +184,104 @@ function Invoke-IbReg([string[]]$A) {
     $c = $LASTEXITCODE; $ErrorActionPreference = $eap
     return $c
 }
+function Test-IbHiveLoaded([string]$Name) { return ((Invoke-IbReg @('query', ('HKLM' + $bs + $Name))) -eq 0) }
+function Dismount-IbHive([string]$Name) {
+    # up to 5 tries (Build-TestPe 3f/3g): a hive left loaded makes the commit and the discard fail. -> $true when gone.
+    foreach ($try in 1..5) {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        if (-not (Test-IbHiveLoaded $Name)) { return $true }
+        if ((Invoke-IbReg @('unload', ('HKLM' + $bs + $Name))) -eq 0) { return $true }
+        Start-Sleep -Seconds 2
+    }
+    return (-not (Test-IbHiveLoaded $Name))
+}
+function Get-IbLoadedHives {
+    # our own image hives still loaded (a killed run, a failed step): HKLM\IANITOR_*
+    return @(Get-ChildItem -LiteralPath 'Registry::HKEY_LOCAL_MACHINE' -ErrorAction SilentlyContinue | ForEach-Object { $_.PSChildName } | Where-Object { $_ -like 'IANITOR_*' })
+}
+function Clear-IbHives([string]$Why) {
+    # 268/271: unload every HKLM\IANITOR_* hive that is still there; throws when one stays (DISM cannot commit or discard then)
+    foreach ($h in @(Get-IbLoadedHives)) {
+        if (Dismount-IbHive $h) { Write-Log ('   unloaded HKLM' + $bs + $h + ' (' + $Why + ')') }
+        else { throw ('HKLM' + $bs + $h + ' is still loaded (' + $Why + ') and could not be unloaded. Restart this PC, then build again.') }
+    }
+}
 function Use-IbHive([string]$Name, [string]$File, [scriptblock]$Body) {
     if ($Plan) { Write-Log ('   (would load ' + $File + ' as HKLM' + $bs + $Name + ')'); return }
-    if ((Invoke-IbReg @('load', ('HKLM' + $bs + $Name), $File)) -ne 0) { throw ('reg load of ' + $File + ' failed (run elevated in your own admin shell)') }
+    # 268: a hive of the same name left by a killed run is unloaded first
+    if ((Test-IbHiveLoaded $Name) -and -not (Dismount-IbHive $Name)) { throw ('HKLM' + $bs + $Name + ' is still loaded from an earlier run and could not be unloaded. Restart this PC, then build again.') }
+    $rc = Invoke-IbReg @('load', ('HKLM' + $bs + $Name), $File)
+    if ($rc -ne 0) {
+        # the elevation hint only when it really is elevation (the engine checks for admin at the start)
+        $hint = $(if (-not (Test-IbAdmin)) { ' - run it elevated' } else { ' - the hive file may be in use; close other tools and build again' })
+        throw ('reg load of ' + $File + ' failed (exit ' + $rc + ')' + $hint)
+    }
     try { & $Body }
     finally {
-        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
-        # up to 5 tries (Build-TestPe 3f/3g): a hive left loaded makes the commit fail
-        $unl = $false
-        foreach ($try in 1..5) { if ((Invoke-IbReg @('unload', ('HKLM' + $bs + $Name))) -eq 0) { $unl = $true; break }; Start-Sleep -Seconds 2 }
-        if (-not $unl) { throw ('reg unload of HKLM' + $bs + $Name + ' failed - unload it by hand before the commit') }
+        if (-not (Dismount-IbHive $Name)) { throw ('reg unload of HKLM' + $bs + $Name + ' failed. Restart this PC, then build again.') }
     }
 }
 
 # ---------------------------------------------------------------- the build ---------------------------------------
 
 $noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $cairoShell = [bool]$S.Options.CairoShell
+$devOverride = [bool]$S.Options.DevOverride   # 256: the boot overlay from \ianitorpe\override only in developer builds
+$bootSign = $(if ([string]$S.Output.BootSigning -eq '2023') { '2023' } else { '2011' })   # 314
+$ocNames = @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI',
+             'WinPE-DismCmdlets', 'WinPE-SecureStartup', 'WinPE-EnhancedStorage')
 $mounted = $false; $isoMounted = $null
 try {
     if (-not $Plan -and -not (Test-IbAdmin)) { throw 'not running as administrator (start it from Start-Builder.cmd or an admin shell)' }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
-    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell)
+    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' BootSigning=' + $bootSign)
+    # 252: nothing the build reads or writes may sit on the stick that step 16 erases
+    if ($S.Output.Stick) {
+        $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter))
+        if ($onStick.Count) { throw ('the USB stick would be erased under the build: ' + ($onStick -join '; ') + '. Choose folders on another drive.') }
+    }
     $adk = Find-IbAdk
     if (-not $adk.Found -or -not $adk.PeFound) { throw 'the Windows ADK and its Windows PE add-on are needed' }
     Write-Log ('ADK ' + $adk.Version + ', PE add-on ' + $adk.PeVersion + $(if ($adk.Tested) { ' (tested)' } else { ' (not the tested ' + $IbAdkTested + ')' }))
     $ocs = Join-Path $adk.Root 'Windows Preinstallation Environment\amd64\WinPE_OCs'
-    foreach ($k in $src.Keys) { Write-Log ('   ' + $k + ': ' + $src[$k] + $(if (Test-Path -LiteralPath $src[$k]) { '' } else { '   <- MISSING' })) }
+    foreach ($k in $src.Keys) { if (Test-Path -LiteralPath $src[$k]) { Write-Log ('   ' + $k + ': ' + $src[$k]) } else { Add-IbNote ($k + ' MISSING: ' + $src[$k]) } }
+    if ($Plan) {
+        # 273: what a real build would trip on, found now (the optional components the DISM step adds)
+        foreach ($oc in $ocNames) { if (-not (Test-Path -LiteralPath (Join-Path $ocs ($oc + '.cab')))) { Add-IbNote ('MISSING optional component: ' + $oc + '.cab in ' + $ocs) } }
+    }
 
     Step $true 'Finding the tools and the Windows image'
     $tools = [ordered]@{}
     foreach ($t in $manifest) {
         if ($t.helper) { continue }
         $d = Get-IbToolDir $t.id
-        if ($d) { $tools[$t.id] = $d; Write-Log ('   ' + $t.name + ': ' + $d + $(if ($Plan -and -not (Test-Path -LiteralPath $d)) { '   <- not there yet' } else { '' })) }
+        if ($d) {
+            $tools[$t.id] = $d
+            $there = Test-Path -LiteralPath $d
+            Write-Log ('   ' + $t.name + ': ' + $d + $(if ($Plan -and -not $there) { '   <- not there yet' } else { '' }))
+            # 273: a local folder that is there but lacks the tool's program is found now, not at step 7
+            if ($Plan -and $there -and $t.pe -and $t.pe.exe -and $t.pe.folder -ne 'system32' -and -not (Test-Path -LiteralPath (Join-Path $d $t.pe.exe))) { Add-IbNote ('MISSING ' + $t.pe.exe + ' at the top of ' + $d + ' (' + $t.name + ')') }
+        }
         elseif ($t.required) { throw ($t.name + ' is needed: no download and no local build') }
         else { Write-Log ('   ' + $t.name + ': not in this build') }
     }
     $seven = Join-Path $tools['7zip'] '7z.exe'
-    if (-not $Plan -and -not (Test-Path -LiteralPath $seven)) { throw ('7z.exe not found in ' + $tools['7zip']) }
+    if (-not (Test-Path -LiteralPath $seven)) {
+        if (-not $Plan) { throw ('7z.exe not found in ' + $tools['7zip']) }
+        if (Test-Path -LiteralPath $tools['7zip']) { Add-IbNote ('MISSING 7z.exe in ' + $tools['7zip']) }
+    }
     if ($S.Source.Kind -eq 'download') {
-        if (-not $S.Source.Esd) { throw 'no Windows download chosen (open the builder and pick a language)' }
-        $image = Join-Path $work ('cache\windows\' + $S.Source.Esd.Name)
+        $esd = $S.Source.Esd
+        if (-not $esd) {
+            # 270: the window saves no choice when Microsoft's list was not read yet; the download job then picked the ESD
+            # from the list it fetched, so the engine picks the same one from that list
+            $catXml = Join-Path $work 'cache\catalog\x\products.xml'
+            if (Test-Path -LiteralPath $catXml) { $esd = Select-IbEsd @(Read-IbCatalog $catXml) ([string]$S.Source.Language) }
+        }
+        if ($esd) { $image = Join-Path $work ('cache\windows\' + $esd.Name) }
+        elseif ($Plan) { $image = $null; Write-Log ('   Windows download: chosen from Microsoft' + [char]39 + 's list when the build runs (' + $S.Source.Language + ')') }
+        else { throw ('no Windows download chosen and Microsoft' + [char]39 + 's list is not in the work folder (open the builder and pick a language)') }
+        if ($image -and -not $Plan -and -not (Test-Path -LiteralPath $image)) { throw ('the Windows download is not in the work folder: ' + $image) }
     } else {
         $fs = Find-IbSourceImage $S.Source.Path
         if ($fs.Iso) {
@@ -221,6 +312,9 @@ try {
     }
 
     Step $true 'Clearing the last build'
+    # 268: hives left loaded by a killed run block the discard and the next load
+    if ($Plan) { foreach ($h in @(Get-IbLoadedHives)) { Write-Log ('   would unload HKLM' + $bs + $h + ' (left by an earlier run)') } }
+    else { Clear-IbHives 'left by an earlier run' }
     if (Test-Path -LiteralPath $pe) {
         if (Test-Path -LiteralPath (Join-Path $mount 'Windows')) { Invoke-Dism @('/Unmount-Image', ('/MountDir:' + $mount), '/Discard') }
         Invoke-Dism @('/Cleanup-Mountpoints')
@@ -229,11 +323,9 @@ try {
     }
 
     Step $true 'Copying Windows PE from the ADK (copype)'
-    $cp = Join-Path $work 'copype-run.cmd'
-    Write-CrlfFile $cp ('@echo off' + "`r`n" + 'call "' + $adk.Root + '\Deployment Tools\DandISetEnv.bat" >nul' + "`r`n" + 'copype amd64 "' + $pe + '"' + "`r`n")
+    $rc = Invoke-IbCmd 'copype-run.cmd' 'copype amd64 "%IB_PE%"' @{ IB_PE = $pe }
     if (-not $Plan) {
-        & cmd.exe /c $cp | ForEach-Object { Write-Log ('   ' + $_) }
-        if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $wim)) { throw ('copype failed (exit ' + $LASTEXITCODE + ')') }
+        if ($rc -ne 0 -or -not (Test-Path -LiteralPath $wim)) { throw ('copype failed (exit ' + $rc + ')') }
         Write-Log ('   boot.wim {0:n0} MB' -f ((Get-Item $wim).Length / 1MB))
     }
 
@@ -244,8 +336,7 @@ try {
     $pf = Join-Path $mount 'Program Files'
 
     Step $false 'Adding PowerShell, WMI, .NET and storage parts (DISM)'
-    foreach ($oc in @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI',
-                      'WinPE-DismCmdlets', 'WinPE-SecureStartup', 'WinPE-EnhancedStorage')) {
+    foreach ($oc in $ocNames) {
         Invoke-Dism @(('/Image:' + $mount), '/Add-Package', ('/PackagePath:' + $ocs + $bs + $oc + '.cab'))
         $lang = Join-Path $ocs ('en-us' + $bs + $oc + '_en-us.cab')
         if (Test-Path -LiteralPath $lang) { Invoke-Dism @(('/Image:' + $mount), '/Add-Package', ('/PackagePath:' + $lang)) }
@@ -265,7 +356,7 @@ try {
             Copy-Item -LiteralPath $themeFile -Destination (Join-Path $cairoDir 'Themes\Ianitor.xaml') -Force
         }
         Write-Log ('   shell theme: Themes\Ianitor.xaml from ' + $themeFile + ' (Theme = Ianitor)')
-    } else { Write-Log ('   SHELL THEME MISSING (' + $themeFile + '): RodaPE keeps Cairo''s own look') }
+    } else { Add-IbNote ('SHELL THEME MISSING (' + $themeFile + '): RodaPE keeps Cairo''s own look') }
     if ($classic) {
         # the classic look: leave out the Aero style file (Windows falls back to classic and draws with the system colours)
         $aero = Join-Path $mount 'Windows\resources\Themes\aero'
@@ -349,11 +440,19 @@ try {
         $peList = Join-Path $work 'cache\pe-system32.txt'
         if (-not $Plan) {
             [IO.File]::WriteAllLines($peList, [string[]]$peNames)
-            if (-not (Test-Path -LiteralPath (Join-Path $closure 'wlansvc.dll'))) {
+            # 274: the closure is kept only for the same Windows image and PE (a stamp like the DLL cache's); a new image
+            # gets its own Wi-Fi DLLs
+            $wimg = Get-Item -LiteralPath $image
+            $wStamp = ($wimg.FullName + '|' + $wimg.Length + '|' + $wimg.LastWriteTimeUtc.Ticks + '|' + $index + '|' + $peNames.Count)
+            $wStampFile = Join-Path $closure 'ianitor-stamp.txt'
+            $wFits = (Test-Path -LiteralPath (Join-Path $closure 'wlansvc.dll')) -and (Test-Path -LiteralPath $wStampFile) -and ([IO.File]::ReadAllText($wStampFile) -eq $wStamp)
+            if (-not $wFits) {
+                if (Test-Path -LiteralPath $closure) { Remove-Item -LiteralPath $closure -Recurse -Force }
                 # the Python-free DLL closure; Inject-WlanStack.ps1 then finds it filled and never calls Python
                 $c = Copy-IbDllClosure $seven $image $index $peNames $closure @('wlansvc.dll', 'wlanapi.dll', 'wlanmsm.dll', 'wlansec.dll', 'onex.dll', 'wlancfg.dll', 'wlanhlp.dll', 'wlandlg.dll', 'wcmsvc.dll')
-                Write-Log ('   WLAN DLL closure: ' + $c.Collected.Count + ' DLLs')
-            }
+                [IO.File]::WriteAllText($wStampFile, $wStamp)
+                Write-Log ('   WLAN DLL closure: ' + $c.Collected.Count + ' DLLs (from this Windows image)')
+            } else { Write-Log '   WLAN DLL closure from the last build still fits (same Windows image): reused' }
             $inj = Join-Path $src.Wifi 'Inject-WlanStack.ps1'
             # -CollectTool must name an existing file; the closure is filled above, so it is never run
             & $inj -Mount $mount -Esd $image -Seven $seven -Backend $src.Wifi -PeList $peList -Index ([int]$(if ($index) { $index } else { 1 })) -CollectTool $PSCommandPath 6>&1 | ForEach-Object { Write-Log ('   ' + $_) }
@@ -363,8 +462,10 @@ try {
         Write-CrlfFile (Join-Path $webWifi 'ianitor-wifi.ps1') (Test-IbScript (Join-Path $src.OwnTools 'ianitor-wifi.ps1'))
         Write-CrlfFile (Join-Path $sys32 'ianitor-wifi-up.ps1') (Test-IbScript (Join-Path $src.Wifi 'ianitor-wifi-up.ps1'))
     } catch {
-        Write-Log ('   WI-FI NOT IN THIS BUILD: ' + $_.Exception.Message + ' (the build goes on without Wi-Fi)')
+        Add-IbNote ('WI-FI NOT IN THIS BUILD: ' + $_.Exception.Message + ' (the build goes on without Wi-Fi)')
         $noWifi = $true
+        # 271: a failed Wi-Fi step can leave its hive loaded; the commit would then fail. Unload it, or stop here.
+        if (-not $Plan) { Clear-IbHives 'after the failed Wi-Fi step' }
     } }
 
     Step $false 'Setting the Ianitor colours and the app skins'
@@ -379,7 +480,9 @@ try {
             Window = '23 28 39'; WindowText = '220 220 220'; AppWorkspace = '23 28 39'; Background = '18 23 31'
             Menu = '23 28 39'; MenuText = '220 220 220'; MenuBar = '23 28 39'; MenuHilight = '232 163 61'
             Hilight = '232 163 61'; HilightText = '18 23 31'; HotTrackingColor = '232 163 61'
-            GrayText = '165 172 186'; Scrollbar = '30 37 53'   # Erlend 2 Dec 2026 (A): 130 grey was unreadable on ButtonFace; InfoWindow = '30 37 53'; InfoText = '220 220 220'
+            # GrayText: Erlend 2 Dec 2026 (A), 130 grey was unreadable on ButtonFace. (269: this comment once sat in the middle
+            # of the line below and turned InfoWindow and InfoText into a comment.)
+            GrayText = '165 172 186'; Scrollbar = '30 37 53'; InfoWindow = '30 37 53'; InfoText = '220 220 220'
         }
         Use-IbHive 'IANITOR_DEF' $defHive {
             $bad = 0
@@ -387,6 +490,11 @@ try {
             if ($bad) { throw ($bad + ' colour value(s) failed to write') }
         }
         Write-Log ('   ' + $cols.Count + ' system colours in the DEFAULT hive')
+    }
+    if ($Plan) {
+        # 273: the skin files a real build copies for these tools
+        if ($tools['sumatra'] -and -not (Test-Path -LiteralPath (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'))) { Add-IbNote ('MISSING ' + (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt')) }
+        if ($tools['testdisk'] -and -not (Test-Path -LiteralPath (Join-Path $src.Theming 'qt\ianitor-qt.qss'))) { Add-IbNote ('MISSING ' + (Join-Path $src.Theming 'qt\ianitor-qt.qss')) }
     }
     if ($placed['sumatra']) {
         $sumSet = Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'
@@ -402,7 +510,7 @@ try {
     if ($placed['crystaldiskinfo']) {
         $cdiIni = Join-Path $src.Theming 'crystaldiskinfo\DiskInfo.ini'
         if (Test-Path -LiteralPath $cdiIni) {
-            if (-not $Plan) { try { Copy-Item -LiteralPath $cdiIni -Destination (Join-Path $pf 'CrystalDiskInfo') -Force } catch { Write-Log ('   CrystalDiskInfo settings NOT copied: ' + $_.Exception.Message) } }
+            if (-not $Plan) { try { Copy-Item -LiteralPath $cdiIni -Destination (Join-Path $pf 'CrystalDiskInfo') -Force } catch { Add-IbNote ('CrystalDiskInfo settings NOT COPIED: ' + $_.Exception.Message) } }
             Write-Log '   CrystalDiskInfo: DiskInfo.ini (dark theme, Calibri)'
         }
     }
@@ -441,7 +549,7 @@ try {
             }
         }
         Write-Log '   fonts: calibri.ttf + calibrib.ttf in Windows\Fonts and registered (the shell theme font)'
-    } catch { Write-Log ('   CALIBRI NOT INSTALLED AS A SYSTEM FONT (the shell falls back to Segoe UI / Tahoma): ' + $_.Exception.Message) }
+    } catch { Add-IbNote ('CALIBRI NOT INSTALLED AS A SYSTEM FONT (the shell falls back to Segoe UI / Tahoma): ' + $_.Exception.Message) }
     $banner = Join-Path $src.OwnTools 'ianitor_train_pusher.png'
     if ((Test-Path -LiteralPath $banner) -and -not $Plan) { Copy-Item -LiteralPath $banner -Destination $web -Force }
     $own = @('IanitorTheme.ps1', 'IanitorCommon.ps1', 'ianitor-keyfinder.ps1', 'ianitor-minidump.ps1',
@@ -453,11 +561,13 @@ try {
     [void](Test-IbScript (Join-Path $src.Samreset 'samreset.ps1')); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Samreset 'samreset.ps1') -Destination $web -Force }
     foreach ($f in @('ianitor-footgun.ps1', 'IanitorWipe.ps1', 'IanitorWipeWorker.ps1')) { [void](Test-IbScript (Join-Path $src.Footgun $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Footgun $f) -Destination $web -Force } }
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
-    # a tool's own icon (1 Dec 2026): <script name>.ico beside the script; the panel tile and the Programs entry use it.
-    # NON-FATAL: without it the tool keeps the Ianitor doorway.
-    foreach ($ic in @((Join-Path $src.Footgun 'ianitor-footgun.ico'))) {
-        try { if (Test-Path -LiteralPath $ic) { if (-not $Plan) { Copy-Item -LiteralPath $ic -Destination $web -Force }; Write-Log ('   own icon: ' + (Split-Path $ic -Leaf)) } }
-        catch { Write-Log ('   OWN ICON NOT IN THIS BUILD (' + $ic + '): ' + $_.Exception.Message) }
+    # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
+    # NON-FATAL and quiet when absent (an older checkout has no such file).
+    foreach ($f in @('IanitorStorage.ps1')) {
+        $p = Join-Path $src.OwnTools $f
+        if (-not (Test-Path -LiteralPath $p)) { continue }
+        try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }
+        catch { Add-IbNote ($f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
     }
     # the four new tools (212A, 1 Dec 2026): PEroxide dejunker, Virus scan (ClamAV), the detailed sensors (LibreHW)
     # and the Startup doctor. Never run against a real image yet, so NON-FATAL: a file that is missing or does not parse
@@ -471,7 +581,19 @@ try {
             [void](Test-IbScript $p)
             if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }
             $newIn[$f] = $true
-        } catch { Write-Log ('   ' + $f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
+        } catch { Add-IbNote ($f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
+    }
+    # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
+    # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
+    # tool keeps the Ianitor doorway.
+    # Every owntools\*.ico goes in, also one with no script beside it (ianitor-memtest.ico: the panel's memory test tile).
+    $icoFrom = New-Object System.Collections.Generic.List[string]
+    foreach ($d in @($src.OwnTools, $src.Footgun)) {
+        foreach ($i in @(Get-ChildItem -LiteralPath $d -Filter '*.ico' -File -ErrorAction SilentlyContinue)) { if (-not $icoFrom.Contains($i.FullName)) { $icoFrom.Add($i.FullName) } }
+    }
+    foreach ($ic in $icoFrom) {
+        try { if (-not $Plan) { Copy-Item -LiteralPath $ic -Destination $web -Force }; Write-Log ('   own icon: ' + (Split-Path $ic -Leaf)) }
+        catch { Add-IbNote ('OWN ICON NOT IN THIS BUILD (' + $ic + '): ' + $_.Exception.Message) }
     }
     $newTool = @{
         peroxide = [bool]$newIn['ianitor-peroxide.ps1']
@@ -490,7 +612,10 @@ try {
             $lhmFrom = $tools['lhm']
             $lhmLib = $(if (Test-Path -LiteralPath (Join-Path $lhmFrom 'lib')) { Join-Path $lhmFrom 'lib' } else { $lhmFrom })
             $lhmTo = Join-Path $web 'lhm'
-            if ($Plan) { Write-Log ('   copy ' + $lhmLib + '\*.dll + PawnIO_setup.exe -> ' + $lhmTo) }
+            if ($Plan) {
+                Write-Log ('   copy ' + $lhmLib + '\*.dll + PawnIO_setup.exe -> ' + $lhmTo)
+                if ((Test-Path -LiteralPath $lhmFrom) -and -not (Test-Path -LiteralPath (Join-Path $lhmLib 'LibreHardwareMonitorLib.dll'))) { Add-IbNote ('MISSING LibreHardwareMonitorLib.dll in ' + $lhmLib) }
+            }
             else {
                 $dlls = @(Get-ChildItem -LiteralPath $lhmLib -Filter '*.dll' -File)
                 if (-not (@($dlls | Where-Object { $_.Name -eq 'LibreHardwareMonitorLib.dll' }).Count)) { throw ('LibreHardwareMonitorLib.dll is not in ' + $lhmLib) }
@@ -498,12 +623,12 @@ try {
                 foreach ($d in $dlls) { Copy-Item -LiteralPath $d.FullName -Destination $lhmTo -Force }
                 $pawn = Join-Path $lhmFrom 'PawnIO_setup.exe'
                 if (Test-Path -LiteralPath $pawn) { Copy-Item -LiteralPath $pawn -Destination $lhmTo -Force }
-                else { Write-Log ('   PAWNIO INSTALLER MISSING (' + $pawn + '): the Sensors tab cannot install the sensor driver') }
+                else { Add-IbNote ('PAWNIO INSTALLER MISSING (' + $pawn + '): the Sensors tab cannot install the sensor driver') }
                 Write-Log ('   detailed sensors: ' + $dlls.Count + ' DLLs to X:\Windows\Web\Ianitor\lhm')
             }
             Copy-IbTree (Join-Path $S.RepoRoot 'lhm\licenses') (Join-Path $lhmTo 'licenses') @()
         } else { Write-Log '   detailed sensors (LibreHardwareMonitorLib): not in this build; the Sensors tab keeps its ACPI view' }
-    } catch { Write-Log ('   DETAILED SENSORS NOT IN THIS BUILD: ' + $_.Exception.Message) }
+    } catch { Add-IbNote ('DETAILED SENSORS NOT IN THIS BUILD: ' + $_.Exception.Message) }
     Save-IbText (Join-Path $sys32 'ianitor-build.txt') ('build {0}  {1}  WinPE {2}  (Build-Ianitor){3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), [char]0x00B7, $adk.PeVersion, "`r`n")
     $cairoSettings = [ordered]@{ IsFirstRun = $false; DesktopBackgroundType = 'cairoImageWallpaper'
         CairoBackgroundImagePath = 'X:\Windows\Web\Ianitor\desktop.png'; CairoBackgroundImageStyle = 3
@@ -517,7 +642,35 @@ try {
     # ": " into the section heading (one column each: Rescue, Temp Work, Install) and the group heading. Each tool once,
     # in its first panel group; entries only for tools that are in this build; empty groups are left out.
     $psExe = 'X:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-    function Own([string]$Label, [string]$File) { return , @($Label, $psExe, ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "X:\Windows\Web\Ianitor\' + $File + '"')) }
+    # 290: Cairo has no console, so "powershell -WindowStyle Hidden" drew a console and then hid it (a flash) for every
+    # Programs entry and the doorway. A tiny .vbs run by wscript.exe (in the PE: WinPE-Scripting) starts PowerShell with
+    # window style 0 instead. NON-FATAL: without it the entries keep the plain PowerShell line.
+    $wsExe = 'X:\Windows\System32\wscript.exe'
+    $runVbs = 'X:\Windows\Web\Ianitor\ianitor-run.vbs'
+    $quiet = $false
+    try {
+        if (-not $Plan -and -not (Test-Path -LiteralPath (Join-Path $sys32 'wscript.exe'))) { throw 'wscript.exe is not in the image' }
+        $vbs = @('Rem ianitor-run.vbs - written by Build-Ianitor.ps1 (290): starts a PowerShell script with no console window.',
+                 'Rem Usage: wscript.exe ianitor-run.vbs <script.ps1> [arguments]',
+                 'Option Explicit',
+                 'Dim sh, a, i',
+                 'If WScript.Arguments.Count < 1 Then WScript.Quit 1',
+                 'a = ""',
+                 'For i = 1 To WScript.Arguments.Count - 1',
+                 '    a = a & " " & Chr(34) & WScript.Arguments(i) & Chr(34)',
+                 'Next',
+                 'Set sh = CreateObject("WScript.Shell")',
+                 ('sh.Run "' + $psExe + ' -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Chr(34) & WScript.Arguments(0) & Chr(34) & a, 0, False'))
+        Write-CrlfFile (Join-Path $web 'ianitor-run.vbs') (($vbs -join "`r`n") + "`r`n")
+        $quiet = $true
+        Write-Log '   Programs entries and the doorway start through ianitor-run.vbs (no console flash)'
+    } catch { Add-IbNote ('WINDOWLESS LAUNCHER NOT IN THIS BUILD (the entries flash a console): ' + $_.Exception.Message) }
+    function Get-IbOwnArgs([string]$Script) {
+        # -> @(exe, arguments) for an own script, windowless when the launcher is in the build
+        if ($quiet) { return , @($wsExe, ('//B //NoLogo "' + $runVbs + '" "' + $Script + '"')) }
+        return , @($psExe, ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Script + '"'))
+    }
+    function Own([string]$Label, [string]$File) { $x = Get-IbOwnArgs ('X:\Windows\Web\Ianitor\' + $File); return , @($Label, $x[0], $x[1]) }
     function Prog([string]$Id, [string]$Label, [string]$ExeArgs) {
         if (-not $placed[$Id]) { return $null }
         $t = Get-IbTool $Id
@@ -530,7 +683,7 @@ try {
         'Rescue: Component and OS testing' = @((Own 'Disks' 'ianitor-disks-hardware.ps1'),
                                $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
-                               (Own 'Minidump Reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
+                               (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
                                (Own 'Rescue Record' 'ianitor-keyfinder.ps1'))
@@ -552,6 +705,8 @@ try {
     if (-not $noWifi) { $apps['Temp Work: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
     foreach ($c in @($apps.Keys)) { $apps[$c] = @($apps[$c] | Where-Object { $_ }) }
     foreach ($c in @($apps.Keys)) { if (@($apps[$c]).Count -eq 0) { $apps.Remove($c) } }
+    # 302: the own tools in this build, by their menu names (for whats-on-this-stick.txt)
+    $inMenu = @(foreach ($c in @($apps.Keys)) { foreach ($a in $apps[$c]) { if ([string]$a[1] -match 'wscript\.exe$' -or [string]$a[2] -match 'Web\\Ianitor\\') { $a[0] } } })
     # (-Plan builds the same lists and files, writes the text files to <work>\plan\ and makes no shortcuts)
     $ws = $null; if (-not $Plan) { $ws = New-Object -ComObject WScript.Shell }
     $progDir = Join-Path $web 'Programs'; if ($ws) { New-Item -ItemType Directory -Force -Path $progDir | Out-Null }
@@ -565,7 +720,7 @@ try {
                     if ($ws) {
                         $lnk = $ws.CreateShortcut((Join-Path $progDir ($base + '.lnk')))
                         $lnk.TargetPath = $a[1]; $lnk.Arguments = $a[2]; $lnk.WorkingDirectory = Split-Path $a[1]
-                        if ($a[2] -match 'Web\\Ianitor\\(.+)\.ps1') {
+                        if ($a[2] -match 'Web\\Ianitor\\([^\\"]+)\.ps1') {
                             # the tool's own icon when the build put one beside it (ianitor-footgun.ico), else the doorway
                             $ownIco = $Matches[1] + '.ico'
                             $lnk.IconLocation = $(if (Test-Path -LiteralPath (Join-Path $web $ownIco)) { 'X:\Windows\Web\Ianitor\' + $ownIco + ',0' } else { 'X:\Windows\Web\Ianitor\ianitor.ico,0' })
@@ -610,8 +765,9 @@ try {
             }
         }
         foreach ($to in @((Join-Path $prof 'Desktop\IanitorPE menu.lnk'), (Join-Path $webDesk 'IanitorPE menu.lnk'), (Join-Path $web 'IanitorPE menu.lnk'))) {
-            $lnk = $ws.CreateShortcut($to); $lnk.TargetPath = $psExe
-            $lnk.Arguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File X:\Windows\System32\ianitor-menu.ps1'
+            $mx = Get-IbOwnArgs 'X:\Windows\System32\ianitor-menu.ps1'
+            $lnk = $ws.CreateShortcut($to); $lnk.TargetPath = $mx[0]
+            $lnk.Arguments = $mx[1]
             $lnk.WorkingDirectory = 'X:\Windows\System32'; $lnk.IconLocation = 'X:\Windows\Web\Ianitor\ianitor.ico,0'; $lnk.WindowStyle = 7
             $lnk.Description = 'Show the IanitorPE menu'; $lnk.Save()
         }
@@ -619,13 +775,20 @@ try {
     Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, IanitorPE menu')
 
     Step $false 'Adding the start scripts (winpeshl.ini, scratch space, time zone)'
-    foreach ($f in @('ianitor-menu.ps1', 'ianitor-menu.cmd', 'ianitor-isotest.cmd', 'ianitor-dllprobe.ps1', 'ianitor-dllprobe.txt', 'ianitor-notae.ps1', 'ianitor-override.ps1', 'ianitor-check.ps1')) {
+    # 256: ianitor-override.ps1 replaces PE scripts from any drive's \ianitorpe\override at boot. That is the developer
+    # loop (Run-IanitorVm.ps1 -Override), so it is baked in only when the settings ask for it (Options.DevOverride,
+    # the builder's Developer section); a user's build never runs it.
+    $bootFiles = @('ianitor-menu.ps1', 'ianitor-menu.cmd', 'ianitor-isotest.cmd', 'ianitor-dllprobe.ps1', 'ianitor-dllprobe.txt', 'ianitor-notae.ps1', 'ianitor-check.ps1')
+    if ($devOverride) { $bootFiles += 'ianitor-override.ps1' }
+    foreach ($f in $bootFiles) {
         Write-CrlfFile (Join-Path $sys32 $f) (Test-IbScript (Join-Path $src.Panel $f))
     }
     Write-CrlfFile (Join-Path $sys32 'w11ppi-start.cmd') (Test-IbScript $src.StartCmd)
     $ps = '%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\powershell.exe'
     $wifiStep = $(if ($noWifi) { '' } else { $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-wifi-up.ps1 >nul 2>&1 & ' })
-    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-override.ps1 >nul 2>&1 & ' + $wifiStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
+    $ovStep = $(if ($devOverride) { $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-override.ps1 >nul 2>&1 & ' } else { '' })
+    Write-Log ('   boot overlay (\ianitorpe\override): ' + $(if ($devOverride) { 'ON (developer build)' } else { 'off' }))
+    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor & ' + $ovStep + $wifiStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
     $menuLine = $ps + ', -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { & X:\Windows\System32\ianitor-menu.ps1 -Boot } catch { } ; while ($true) { Start-Process -Wait X:\Windows\System32\cmd.exe ''/c X:\Windows\System32\ianitor-menu.cmd nobg'' }"'
     # Firewall OFF (Erlend, 1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
     # mpssvc Start = 4 in the SYSTEM hive (wpeinit starts it BEFORE it reads the answer file, so the answer file alone did
@@ -637,7 +800,7 @@ try {
             if ((Invoke-IbReg @('add', $fwKey, '/v', 'Start', '/t', 'REG_DWORD', '/d', '4', '/f')) -ne 0) { throw 'reg add mpssvc Start=4 failed' }
         }
         Write-Log '   firewall: mpssvc Start = 4 (disabled; 174B)'
-    } catch { Write-Log ('   FIREWALL SERVICE NOT DISABLED (it stays as it was): ' + $_.Exception.Message) }
+    } catch { Add-IbNote ('FIREWALL SERVICE NOT DISABLED (it stays as it was): ' + $_.Exception.Message) }
     $wpeUnattend = ''
     try {
         $ua = @('<?xml version="1.0" encoding="utf-8"?>',
@@ -652,7 +815,7 @@ try {
         Write-CrlfFile (Join-Path $mount 'Unattend.xml') (($ua -join "`r`n") + "`r`n")
         $wpeUnattend = ' -unattend:X:\Unattend.xml'
         Write-Log '   firewall: X:\Unattend.xml EnableFirewall=false'
-    } catch { Write-Log ('   firewall answer file NOT written (firewall stays on): ' + $_.Exception.Message) }
+    } catch { Add-IbNote ('firewall answer file NOT WRITTEN (firewall stays on): ' + $_.Exception.Message) }
     # boot watch (1 Dec 2026, the blue hang): wpeinit runs under ianitor-bootwatch.ps1 (timestamped lines, wpeinit.log +
     # setupapi logs to <stick>\ianitorpe\logs\boot every 15 s, goes on after 180 s); "|| wpeinit" runs the plain wpeinit
     # if the watch cannot start it. NON-FATAL: any problem here keeps the plain wpeinit line.
@@ -661,60 +824,142 @@ try {
         Write-CrlfFile (Join-Path $sys32 'ianitor-bootwatch.ps1') (Test-IbScript (Join-Path $src.Panel 'ianitor-bootwatch.ps1'))
         $wpeLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor - starting Windows PE & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-bootwatch.ps1 || %SYSTEMROOT%\System32\wpeinit.exe' + $wpeUnattend
         Write-Log '   boot watch: wpeinit runs under ianitor-bootwatch.ps1'
-    } catch { Write-Log ('   boot watch NOT in this build, plain wpeinit: ' + $_.Exception.Message) }
+    } catch { Add-IbNote ('boot watch NOT IN THIS BUILD, plain wpeinit: ' + $_.Exception.Message) }
     Write-CrlfFile (Join-Path $sys32 'winpeshl.ini') ('[LaunchApps]' + "`r`n" + $wpeLine + "`r`n" + $bgLine + "`r`n" + $menuLine + "`r`n")
     Invoke-Dism @(('/Image:' + $mount), '/Set-ScratchSpace:512')
+    # 303: the builder sets the zone (default: the build PC's own); an older settings file keeps W. Europe
     $tz = $(if ($S.Contains('TimeZone') -and $S.TimeZone) { [string]$S.TimeZone } else { 'W. Europe Standard Time' })
     Invoke-Dism @(('/Image:' + $mount), ('/Set-TimeZone:' + $tz))
+    # 308: extra drivers (a tech's folder of storage / RAID / VMD / network drivers) into boot.wim, so a disk that needs its
+    # driver is there before the tools start. NEW, so NON-FATAL: a driver DISM refuses (unsigned, wrong platform) is logged.
+    $xdrv = $(if ($S.Contains('ExtraDrivers') -and $S.ExtraDrivers) { [string]$S.ExtraDrivers } else { '' })
+    if ($xdrv) {
+        try {
+            if (-not (Test-Path -LiteralPath $xdrv)) { throw ('the folder is not there: ' + $xdrv) }
+            $nInf = @(Get-ChildItem -LiteralPath $xdrv -Recurse -Filter '*.inf' -File -ErrorAction SilentlyContinue).Count
+            if (-not $nInf) { throw ('no .inf file in ' + $xdrv) }
+            Write-Log ('   extra drivers: ' + $nInf + ' .inf file(s) from ' + $xdrv)
+            Invoke-Dism @(('/Image:' + $mount), '/Add-Driver', ('/Driver:' + $xdrv), '/Recurse')
+        } catch { Add-IbNote ('EXTRA DRIVERS NOT ADDED: ' + $_.Exception.Message) }
+    }
 
     Step $false 'Saving the image (DISM unmount and commit)'
     Invoke-Dism @('/Unmount-Image', ('/MountDir:' + $mount), '/Commit')
     $mounted = $false
     if (-not $Plan) { Write-Log ('   boot.wim {0:n0} MB' -f ((Get-Item $wim).Length / 1MB)); Write-IbOut ('IANITOR-OUTPUT ' + $wim) }
 
-    # the stick parts (212A): <output>\stick\ianitorpe\... = what goes on the stick's data partition beside the PE. NEW, so
-    # NON-FATAL per part; ClamAV's signatures are never staged (the stick's own freshclam fetches them, 76C).
+    # the stick files (212A, 300): <output>\stick\ = what goes beside the PE, on the stick's data partition and in the ISO:
+    # \ianitorpe\stick.id (the tools find the stick by it), the stick parts (PEroxide engine + source, ClamAV + source +
+    # freshclam.conf), keyboard.txt, the empty driver folders, whats-on-this-stick.txt, and Update-IanitorStick.ps1 at the
+    # root. NEW, so NON-FATAL per part. ClamAV's signatures go on only when the user fetched them on this PC with the
+    # stick's own freshclam ("Get virus signatures now", 316); nothing of ClamAV's database is shipped by us (76C).
     $stage = Join-Path $S.OutputDir 'stick'
+    $stageIan = Join-Path $stage 'ianitorpe'
     $stickParts = @($tools.Keys | Where-Object { (Get-IbTool $_).stick })
-    Step $true $(if ($stickParts.Count) { 'Staging the stick parts (' + ($stickParts -join ', ') + ')' } else { 'Stick parts: none in this build' })
-    if ($stickParts.Count) {
-        try {
-            $stageIan = Join-Path $stage 'ianitorpe'
-            if ((Test-Path -LiteralPath $stageIan) -and -not $Plan) { Remove-Item -LiteralPath $stageIan -Recurse -Force }
-            Write-Log ('   ' + $(if ($Plan) { 'would stage in ' } else { 'staging in ' }) + $stage)
-        } catch { Write-Log ('   OLD STICK PARTS NOT CLEARED: ' + $_.Exception.Message) }
-        foreach ($id in $stickParts) {
-            $t = Get-IbTool $id
-            try {
-                $xd = @('/XD', '.git', '__pycache__'); if ($id -eq 'clamav') { $xd += 'db' }   # never a local signature db
-                Copy-IbTree $tools[$id] (Join-Path $stage $t.stick) $xd
-                Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
-            } catch { Write-Log ('   ' + $t.name + ' NOT ON THE STICK: ' + $_.Exception.Message) }
-        }
-        try {
-            if ($stickParts -contains 'peroxide-engine' -or $stickParts -contains 'peroxide-source') {
-                # our patch set beside BleachBit's source: together they are the Corresponding Source (GPL-3, section 6)
-                Copy-IbTree (Join-Path $S.RepoRoot 'peroxide') (Join-Path $stage 'ianitorpe\peroxide\source\peroxide') @('/XD', '__pycache__')
-            }
-            if ($stickParts -contains 'clamav') {
-                $fc = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
-                if (-not (Test-Path -LiteralPath $fc)) { throw ('missing ' + $fc) }
-                if (-not $Plan) { New-Item -ItemType Directory -Force -Path (Join-Path $stage 'ianitorpe\clamav\conf') | Out-Null; Copy-Item -LiteralPath $fc -Destination (Join-Path $stage 'ianitorpe\clamav\conf') -Force }
-                Write-Log '   freshclam.conf -> <stick>\ianitorpe\clamav\conf (signatures: the stick fetches its own)'
-            }
-        } catch { Write-Log ('   STICK PART NOT STAGED: ' + $_.Exception.Message) }
-        if (-not $Plan) { Write-IbOut ('IANITOR-OUTPUT ' + $stage) }
+    Step $true ('Staging the stick files' + $(if ($stickParts.Count) { ' (' + ($stickParts -join ', ') + ')' } else { '' }))
+    function Save-IbStageText([string]$Rel, [string]$Text) {
+        # ASCII text into the stage; -Plan writes it under <work>\plan\stick\ instead
+        $base = $(if ($Plan) { Join-Path $work 'plan\stick' } else { $stage })
+        $to = Join-Path $base $Rel
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $to) | Out-Null
+        [IO.File]::WriteAllText($to, (($Text -replace "`r`n", "`n") -replace "`n", "`r`n"), [Text.Encoding]::ASCII)
     }
+    try {
+        if ((Test-Path -LiteralPath $stage) -and -not $Plan) { Remove-Item -LiteralPath $stage -Recurse -Force }
+        if (-not $Plan) { New-Item -ItemType Directory -Force -Path $stageIan | Out-Null }
+        Write-Log ('   ' + $(if ($Plan) { 'would stage in ' } else { 'staging in ' }) + $stage)
+    } catch { Add-IbNote ('OLD STICK FILES NOT CLEARED: ' + $_.Exception.Message) }
+    $built = Get-Date -Format 'yyyy-MM-dd HH:mm'
+    try { Save-IbStageText 'ianitorpe\stick.id' ('IanitorPE stick, made by the builder ' + $built + "`r`n"); Write-Log '   stick.id -> <stick>\ianitorpe\stick.id' }
+    catch { Add-IbNote ('STICK.ID NOT WRITTEN (the tools will not find the stick): ' + $_.Exception.Message) }
+    foreach ($id in $stickParts) {
+        $t = Get-IbTool $id
+        try {
+            $xd = @('/XD', '.git', '__pycache__'); if ($id -eq 'clamav') { $xd += 'db' }   # never a local signature db
+            Copy-IbTree $tools[$id] (Join-Path $stage $t.stick) $xd
+            Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
+        } catch { Add-IbNote ($t.name + ' NOT ON THE STICK: ' + $_.Exception.Message) }
+    }
+    $sigDate = $null
+    try {
+        if ($stickParts -contains 'peroxide-engine' -or $stickParts -contains 'peroxide-source') {
+            # our patch set beside BleachBit's source: together they are the Corresponding Source (GPL-3, section 6)
+            Copy-IbTree (Join-Path $S.RepoRoot 'peroxide') (Join-Path $stage 'ianitorpe\peroxide\source\peroxide') @('/XD', '__pycache__')
+        }
+        if ($stickParts -contains 'clamav') {
+            $fc = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
+            if (-not (Test-Path -LiteralPath $fc)) { throw ('missing ' + $fc) }
+            if (-not $Plan) { New-Item -ItemType Directory -Force -Path (Join-Path $stage 'ianitorpe\clamav\conf') | Out-Null; Copy-Item -LiteralPath $fc -Destination (Join-Path $stage 'ianitorpe\clamav\conf') -Force }
+            Write-Log '   freshclam.conf -> <stick>\ianitorpe\clamav\conf'
+            # 316: the signatures the user fetched on this PC (builder: Get virus signatures now)
+            $sigDb = Join-Path $work 'cache\clamav-db'
+            $sigFiles = @(Get-ChildItem -LiteralPath $sigDb -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.cvd', '.cld', '.cud' })
+            if ($sigFiles.Count) {
+                Copy-IbTree $sigDb (Join-Path $stage 'ianitorpe\clamav\db') @()
+                $sigDate = ($sigFiles | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime.ToString('yyyy-MM-dd')
+                Write-Log ('   virus signatures from ' + $sigDate + ' -> <stick>\ianitorpe\clamav\db')
+            } else { Write-Log '   virus signatures: none fetched on this PC (Virus scan fetches them in the PE when it has a network)' }
+            $upd = Join-Path $S.RepoRoot 'Update-IanitorStick.ps1'
+            if (Test-Path -LiteralPath $upd) {
+                [void](Test-IbScript $upd)
+                if (-not $Plan) { Copy-Item -LiteralPath $upd -Destination $stage -Force }
+                Write-Log '   Update-IanitorStick.ps1 -> <stick>\ (virus signatures on any Windows PC)'
+            }
+        }
+    } catch { Add-IbNote ('STICK PART NOT STAGED: ' + $_.Exception.Message) }
+    # 303: the stick's keyboard, in the panel's own format (ianitor-menu.ps1, Save-StickKeyboard)
+    if ($S.Contains('Keyboard') -and $S.Keyboard) {
+        try {
+            Save-IbStageText 'ianitorpe\keyboard.txt' ('# Ianitor keyboard layout: no, us, uk, se, dk, fi, de, fr, or a code like 0414:00000414' + "`r`n" + [string]$S.Keyboard + "`r`n")
+            Write-Log ('   keyboard.txt: ' + $S.Keyboard)
+        } catch { Add-IbNote ('KEYBOARD NOT SET ON THE STICK: ' + $_.Exception.Message) }
+    }
+    # 308: empty driver folders for the tech's own drivers; the PE loads them at boot like the Wi-Fi ones
+    try {
+        Save-IbStageText 'ianitorpe\drivers\storage\readme.txt' ("Put storage drivers here (Intel RST / VMD, RAID, NVMe): one folder per driver with its .inf, .sys and .cat (x64).`r`nIanitorPE loads them when it starts, so a disk that needs its driver shows up in the tools.`r`n")
+        Save-IbStageText 'ianitorpe\drivers\net\readme.txt' ("Put wired network drivers here: one folder per driver with its .inf, .sys and .cat (x64).`r`nIanitorPE loads them when it starts. Wi-Fi drivers go in ..\wifi.`r`n")
+    } catch { Add-IbNote ('DRIVER FOLDERS NOT MADE: ' + $_.Exception.Message) }
+    # 302: what is on this stick and what is not, in plain words (the build log has it too; About can show the file)
+    try {
+        $have = New-Object System.Collections.Generic.List[string]; $not = New-Object System.Collections.Generic.List[string]
+        foreach ($r in @(Get-IbToolPlan $manifest $S)) {
+            if ($tools.Contains($r.Id)) { $have.Add($r.Name) } else { $not.Add($r.Name + ' (' + $(if ($r.In) { 'could not be added' } else { $r.Why }) + ')') }
+        }
+        $w = @(('IanitorPE, built ' + $built + ' by the Ianitor builder (Windows PE ' + $adk.PeVersion + ')'), '',
+               'On this stick:', ('  Tools: ' + ($have -join ', ')), ('  Ianitor tools: ' + ($inMenu -join ', ')),
+               ('  Wi-Fi: ' + $(if ($noWifi) { 'no' } else { 'yes' })),
+               ('  Keyboard: ' + $(if ($S.Keyboard) { $S.Keyboard } else { 'Norwegian (the default)' }) + '; time zone: ' + $tz),
+               ('  Virus signatures: ' + $(if ($sigDate) { 'from ' + $sigDate + ' (Virus scan can update them)' } elseif ($stickParts -contains 'clamav') { 'none yet: Virus scan needs a network to fetch them' } else { 'no Virus scan in this build' })),
+               ('  Secure Boot signing: ' + $bootSign + $(if ($bootSign -eq '2023') { ' (for PCs with the 2023 certificate)' } else { ' (older PCs)' })),
+               ('  Extra drivers in the PE: ' + $(if ($xdrv) { $xdrv } else { 'none' })), '',
+               'Not on this stick:')
+        if ($not.Count) { foreach ($n in $not) { $w += ('  ' + $n) } } else { $w += '  nothing left out' }
+        if ($stickParts -contains 'clamav') { $w += @('', 'Fresh virus signatures on any Windows PC with internet: right-click Update-IanitorStick.ps1 at the stick root, Run with PowerShell.') }
+        $whats = ($w -join "`r`n") + "`r`n"
+        Save-IbStageText 'ianitorpe\whats-on-this-stick.txt' $whats
+        foreach ($l in $w) { Write-Log ('   | ' + $l) }
+    } catch { Add-IbNote ('WHATS-ON-THIS-STICK LIST NOT WRITTEN: ' + $_.Exception.Message) }
+    if (-not $Plan) { Write-IbOut ('IANITOR-OUTPUT ' + $stage) }
+    # 300: the stick files go into the media folder too, so the ISO carries them and /UFD copies them with the PE
+    $stageInMedia = $false
+    if ($S.Output.Iso -or $S.Output.Stick) {
+        try {
+            if (-not $Plan -and -not (Test-Path -LiteralPath $stage)) { throw ('nothing staged in ' + $stage) }
+            Copy-IbTree $stage (Join-Path $pe 'media') @()
+            $stageInMedia = $true
+            Write-Log '   stick files -> the media folder (in the ISO and on a written stick)'
+        } catch { Add-IbNote ('STICK FILES NOT IN THE ISO: ' + $_.Exception.Message) }
+    }
+    # 314: /bootex makes media with the 2023-signed boot manager (ADK 10.1.26100.2454 and later)
+    $bootex = $(if ($bootSign -eq '2023') { ' /bootex' } else { '' })
 
     Step $true $(if ($S.Output.Iso) { 'Making the ISO (MakeWinPEMedia)' } else { 'ISO: not asked for' })
     if ($S.Output.Iso) {
         if (-not $Plan) { New-Item -ItemType Directory -Force -Path $S.OutputDir | Out-Null }
         $iso = Join-Path $S.OutputDir $S.Output.IsoName
-        $mk = Join-Path $work 'makemedia-run.cmd'
-        Write-CrlfFile $mk ('@echo off' + "`r`n" + 'call "' + $adk.Root + '\Deployment Tools\DandISetEnv.bat" >nul' + "`r`n" + 'MakeWinPEMedia /ISO /F "' + $pe + '" "' + $iso + '"' + "`r`n")
+        $rc = Invoke-IbCmd 'makemedia-run.cmd' ('MakeWinPEMedia /ISO /F' + $bootex + ' "%IB_PE%" "%IB_ISO%"') @{ IB_PE = $pe; IB_ISO = $iso }
         if (-not $Plan) {
-            & cmd.exe /c $mk | ForEach-Object { Write-Log ('   ' + $_) }
-            if ($LASTEXITCODE -ne 0 -or -not (Test-Path -LiteralPath $iso)) { throw ('MakeWinPEMedia /ISO failed (exit ' + $LASTEXITCODE + ')') }
+            if ($rc -ne 0 -or -not (Test-Path -LiteralPath $iso)) { throw ('MakeWinPEMedia /ISO failed (exit ' + $rc + ')' + $(if ($bootex) { '; this ADK may not know /bootex (2023 signing)' } else { '' })) }
             Copy-Item -LiteralPath $wim -Destination (Join-Path $S.OutputDir 'boot.wim') -Force
             Write-IbOut ('IANITOR-OUTPUT ' + $iso)
         } else { Write-Log ('   -> ' + $iso) }
@@ -723,36 +968,49 @@ try {
     $stick = $S.Output.Stick
     Step $false $(if ($stick) { 'Writing the USB stick (MakeWinPEMedia, erases it)' } else { 'USB stick: not asked for' })
     if ($stick) {
-        # the disk must still be the one the user confirmed: same number, still USB, same serial
-        $d = Get-Disk -Number $stick.Number -ErrorAction SilentlyContinue
-        if (-not $d -or $d.BusType -ne 'USB' -or ([string]$d.SerialNumber).Trim() -ne [string]$stick.Serial -or $d.IsBoot -or $d.IsSystem) { throw ('disk ' + $stick.Number + ' is no longer the USB stick you confirmed; nothing was written to it') }
-        $mk = Join-Path $work 'makemedia-ufd.cmd'
-        Write-CrlfFile $mk ('@echo off' + "`r`n" + 'call "' + $adk.Root + '\Deployment Tools\DandISetEnv.bat" >nul' + "`r`n" + 'MakeWinPEMedia /UFD /F "' + $pe + '" ' + $stick.Letter + ':' + "`r`n")
+        # 251: right before writing, the disk must still be the one the user confirmed (number, USB, serial, size, name)
+        # and the letter must still be on THAT disk: /UFD erases whatever letter it is given
+        $now = Test-IbStickNow $stick
+        if (-not $now.Ok) {
+            if ($Plan) { Add-IbNote ('USB STICK CHECK: ' + $now.Why + ' (a real build would stop here)') }
+            else { throw ($now.Why + '; nothing was written to it. Look again in the builder and confirm the stick again.') }
+        }
+        $rc = Invoke-IbCmd 'makemedia-ufd.cmd' ('MakeWinPEMedia /UFD /F' + $bootex + ' "%IB_PE%" %IB_LETTER%:') @{ IB_PE = $pe; IB_LETTER = ([string]$stick.Letter).ToUpperInvariant() }
         if (-not $Plan) {
-            & cmd.exe /c $mk | ForEach-Object { Write-Log ('   ' + $_) }
-            if ($LASTEXITCODE -ne 0) { throw ('MakeWinPEMedia /UFD failed (exit ' + $LASTEXITCODE + ')') }
+            if ($rc -ne 0) { throw ('MakeWinPEMedia /UFD failed (exit ' + $rc + ')') }
             Write-IbOut ('IANITOR-OUTPUT ' + $stick.Letter + ':')
         }
-        # the stick parts (212A) beside the PE; NEW, so NON-FATAL (the stick still boots without them)
-        $stageIan = Join-Path $stage 'ianitorpe'
-        if ($stickParts.Count) {
-            try { Copy-IbTree $stageIan ($stick.Letter + ':' + $bs + 'ianitorpe') @(); Write-Log ('   stick parts -> ' + $stick.Letter + ':\ianitorpe') }
-            catch { Write-Log ('   STICK PARTS NOT COPIED to ' + $stick.Letter + ': ' + $_.Exception.Message) }
+        # the stick files beside the PE when they did not go in with the media; NON-FATAL (the stick still boots)
+        if (-not $stageInMedia) {
+            try { Copy-IbTree $stage ($stick.Letter + ':' + $bs) @(); Write-Log ('   stick files -> ' + $stick.Letter + ':\') }
+            catch { Add-IbNote ('STICK FILES NOT COPIED to ' + $stick.Letter + ': ' + $_.Exception.Message) }
         }
     }
 
     Write-Log ('Done' + $(if ($Plan) { ' (plan only)' } else { '' }) + '. Log: ' + $script:Log)
-    Write-IbResult ok $(if ($Plan) { 'Plan checked: every input is in place.' } else { 'Ianitor is built: ' + $wim })
+    if ($script:Notes.Count) {
+        # 273: amber in the builder, with the parts that did not go in
+        Write-Log ('NOTES (' + $script:Notes.Count + '):'); foreach ($n in $script:Notes) { Write-Log ('   - ' + $n) }
+        $first = @($script:Notes | Select-Object -First 3) -join '; '
+        $more = $(if ($script:Notes.Count -gt 3) { ' and ' + ($script:Notes.Count - 3) + ' more (see the log)' } else { '' })
+        Write-IbResult warn ($(if ($Plan) { 'Plan checked what it can see, with notes: ' } else { 'Ianitor is built, but not everything went in: ' }) + $first + $more)
+    } else {
+        Write-IbResult ok $(if ($Plan) { 'Plan checked what it can see; nothing to note.' } else { 'Ianitor is built: ' + $wim })
+    }
     $code = 0
 } catch {
-    Write-Log ('FAILED: ' + $_.Exception.Message)
+    Write-Log ('FAILED: ' + $_.Exception.Message + $(if ($_.InvocationInfo) { ' (Build-Ianitor.ps1 line ' + $_.InvocationInfo.ScriptLineNumber + ')' } else { '' }))
+    $tail = ''
     if ($mounted) {
+        # 271: a hive still loaded makes the discard fail; "discarded" is said only when DISM says so
+        try { Clear-IbHives 'before the discard' } catch { Write-Log ('   ' + $_.Exception.Message) }
         Write-Log 'discarding the open image'
         $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
         & $adk.Dism '/Unmount-Image' ('/MountDir:' + $mount) '/Discard' 2>&1 | ForEach-Object { Write-Log ('   ' + $_) }
-        $ErrorActionPreference = $eap
+        $dc = $LASTEXITCODE; $ErrorActionPreference = $eap
+        $tail = $(if ($dc -eq 0) { ' The image was discarded.' } else { ' The open image could NOT be discarded (DISM exit ' + $dc + '): restart this PC before the next build.' })
     }
-    Write-IbResult fail ($_.Exception.Message + $(if ($mounted) { ' The image was discarded.' } else { '' }))
+    Write-IbResult fail ($_.Exception.Message + $tail)
     $code = 1
 } finally {
     if ($isoMounted) { try { Dismount-DiskImage -ImagePath $isoMounted | Out-Null } catch { } }
