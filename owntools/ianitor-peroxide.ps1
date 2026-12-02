@@ -645,7 +645,9 @@ function Update-PxLayout {
     $w = $root.ClientSize.Width
     $cw = [Math]::Max(560, $w - 46)
     $script:PxIntro.MaximumSize = New-Object System.Drawing.Size(($cw - 10), 0)
-    $y = 50 + $script:PxIntro.Height + 10
+    # Locations count from the visible top: add the scroll offset (as Virus scan and Startup doctor do), or a re-layout
+    # while scrolled pushes the list down and leaves a blank gap above it (VM 2 Dec 06:53)
+    $y = 50 + $root.AutoScrollPosition.Y + $script:PxIntro.Height + 10
     if ($script:PxDry) { $script:PxDry.Location = New-Object System.Drawing.Point(24, $y); $y += $script:PxDry.Height + 8 }
     $script:PxList.Location = New-Object System.Drawing.Point(18, $y)
     foreach ($c in $script:PxCards) { $c.MinimumSize = New-Object System.Drawing.Size($cw, 0); $c.MaximumSize = New-Object System.Drawing.Size($cw, 0) }
