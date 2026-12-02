@@ -460,6 +460,89 @@ function Get-HwHottest {
 }
 
 # ---------------------------------------------------------------------------
+# The Summary's bars (Erlend 2 Dec 2026: 244A on the rows, 245B which, 246A drives, 247A live, 248A colours)
+# ---------------------------------------------------------------------------
+
+function Get-HwMemUse {
+    # @{ Used; Total } in bytes, from Win32_OperatingSystem (KB), or $null
+    $os = @(Get-HwCim Win32_OperatingSystem)[0]
+    if (-not $os) { return $null }
+    try {
+        $t = [double]$os.TotalVisibleMemorySize * 1024; $f = [double]$os.FreePhysicalMemory * 1024
+        if ($t -gt 0) { return @{ Used = ($t - $f); Total = $t } }
+    } catch {}
+    return $null
+}
+
+function Get-HwDriveUse {
+    # 246A: every drive with a letter and at least 1 GB (fixed or removable), the stick named; sorted by letter
+    $stick = Get-HwStickRoot
+    $out = @()
+    foreach ($d in [IO.DriveInfo]::GetDrives()) {
+        try {
+            if (-not $d.IsReady -or [string]$d.DriveType -notin 'Fixed', 'Removable') { continue }
+            if ($d.Name -match '^X:') { continue }   # the PE's own RAM disk
+            $t = [double]$d.TotalSize; if ($t -lt 1GB) { continue }
+            $out += [pscustomobject]@{ Letter = $d.Name.Substring(0, 2); Total = $t; Free = [double]$d.AvailableFreeSpace
+                                       IsStick = ($stick -and $d.Name.Substring(0, 2) -ieq $stick.Substring(0, 2)) }
+        } catch {}
+    }
+    return @($out | Sort-Object Letter)
+}
+
+function Get-HwBatteryPct {
+    # the battery's charge in %, or $null (no battery)
+    $b = @(Get-HwCim Win32_Battery)
+    if (-not $b.Count) { return $null }
+    try { if ($null -ne $b[0].EstimatedChargeRemaining) { return [int]$b[0].EstimatedChargeRemaining } } catch {}
+    return $null
+}
+
+function Get-HwSummaryBars {
+    # @{ key = @( @{ L (label); P (0-100); T (words); Kind ('load' | 'temp' | 'space' | 'mem' | 'charge'); Part } ) }
+    # for the Summary rows: cpu, memory, board (battery), gpu, storage. Only values that were read; never invented.
+    param($Snap, $Perf, $Hot, $Mem, $Drives, $Battery, [int]$MaxDrives = 4)
+    $o = @{}
+    $add = { param($k, $b) if (-not $o.ContainsKey($k)) { $o[$k] = @() }; $o[$k] += , $b }
+    $ic = [Globalization.CultureInfo]::InvariantCulture
+    # CPU: load from the sensor library, else Windows' counters; temperature as the Processor page picks it
+    $ld = Get-HwSnapPick $Snap 'Load' @('^CPU Total$', '^Total$')
+    if ($null -eq $ld -and $Perf -and $null -ne $Perf.LoadPct) { $ld = [double]$Perf.LoadPct }
+    if ($null -ne $ld) { & $add 'cpu' @{ L = 'Load'; P = $ld; T = ([string]::Format($ic, '{0:0} %', $ld)); Kind = 'load' } }
+    $ct = Get-HwSnapPick $Snap 'Temperature' @('^CPU Package$', '^Package$', '^Core Max$', '^Core \(Tctl', '^Tctl', 'Core Average')
+    if ($null -eq $ct -and $Hot -and $Hot.ContainsKey('cpu')) { $ct = $Hot['cpu'] }
+    if ($null -ne $ct) { & $add 'cpu' @{ L = 'Temp'; P = $ct; T = (Format-HwTemp $ct); Kind = 'temp'; Part = 'cpu' } }
+    # memory used / total
+    if ($Mem) {
+        $p = 100.0 * $Mem.Used / $Mem.Total
+        & $add 'memory' @{ L = 'Used'; P = $p; T = ((Format-HwBytes $Mem.Used -Binary) + ' of ' + (Format-HwBytes $Mem.Total -Binary)); Kind = 'mem' }
+    }
+    # battery (on the Motherboard row: it is part of the machine, not of a component page)
+    if ($null -ne $Battery) { & $add 'board' @{ L = 'Battery'; P = $Battery; T = ([string]$Battery + ' %'); Kind = 'charge' } }
+    # GPU: load, temperature, memory used (only where the sensor library reports them: real graphics with its driver)
+    $gl = Get-HwSnapPick $Snap 'Load' @('^GPU Core$', '^D3D 3D$') -Kind 'gpu'
+    if ($null -ne $gl) { & $add 'gpu' @{ L = 'Load'; P = $gl; T = ([string]::Format($ic, '{0:0} %', $gl)); Kind = 'load' } }
+    $gt = Get-HwSnapPick $Snap 'Temperature' @('^GPU Core$', '^GPU Hot Spot$', 'GPU') -Kind 'gpu'
+    if ($null -ne $gt) { & $add 'gpu' @{ L = 'Temp'; P = $gt; T = (Format-HwTemp $gt); Kind = 'temp'; Part = 'gpu' } }
+    $gu = Get-HwSnapPick $Snap 'SmallData' @('^GPU Memory Used$', '^D3D Dedicated Memory Used$') -Kind 'gpu'
+    $gtot = Get-HwSnapPick $Snap 'SmallData' @('^GPU Memory Total$', '^D3D Dedicated Memory Total$') -Kind 'gpu'
+    if ($null -ne $gu -and $gtot) {   # LHM reports these in MB
+        & $add 'gpu' @{ L = 'Memory'; P = (100.0 * $gu / $gtot); T = ((Format-HwBytes ($gu * 1MB) -Binary) + ' of ' + (Format-HwBytes ($gtot * 1MB) -Binary)); Kind = 'mem' }
+    }
+    # drives: used / free, the stick named; then the hottest disk's temperature
+    $n = 0
+    foreach ($d in @($Drives)) {
+        $n++; if ($n -gt $MaxDrives) { break }
+        $p = 100.0 * ($d.Total - $d.Free) / $d.Total
+        $lab = $d.Letter; if ($d.IsStick) { $lab += ' stick' }
+        & $add 'storage' @{ L = $lab; P = $p; T = ((Format-HwBytes $d.Free) + ' free'); Kind = 'space' }
+    }
+    if (@($Drives).Count -gt $MaxDrives) { & $add 'storage' @{ L = ''; P = $null; T = ('and ' + (@($Drives).Count - $MaxDrives) + ' more on Storage'); Kind = 'note' } }
+    if ($Hot -and $Hot.ContainsKey('storage')) { & $add 'storage' @{ L = 'Temp'; P = $Hot['storage']; T = (Format-HwTemp $Hot['storage']); Kind = 'temp'; Part = 'storage' } }
+    return $o
+}
+
+# ---------------------------------------------------------------------------
 # Words for the pages and the report (one place, so the window and the text report say the same)
 # ---------------------------------------------------------------------------
 
@@ -522,7 +605,7 @@ function Get-HwHealthWord([string]$H) {
 
 function Format-HwReport {
     # the whole tool as text (Copy as text / Save report): summary + every component + sensors when given
-    param($M, $Snap, [string]$DriverLine)
+    param($M, $Snap, [string]$DriverLine, $Bars = $null)
     $sb = New-Object System.Text.StringBuilder
     $A = { param($s) [void]$sb.AppendLine($s) }
     & $A ('Ianitor - Hardware report')
@@ -537,6 +620,11 @@ function Format-HwReport {
         $t = ''; if ($hot.ContainsKey($e.Key)) { $t = '   [' + (Format-HwTemp $hot[$e.Key]) + ']' }
         & $A (('  {0,-14} {1}{2}' -f $e.Value[0], $e.Value[1], $t))
         if ($e.Value[2]) { & $A (('  {0,-14} {1}' -f '', $e.Value[2])) }
+        # the Summary's bars as words (the same numbers the window shows)
+        if ($Bars -and $Bars.ContainsKey($e.Key)) {
+            $w = @($Bars[$e.Key] | ForEach-Object { if ($_.L) { $_.L + ' ' + $_.T } else { $_.T } })
+            & $A (('  {0,-14} {1}' -f '', ($w -join ', ')))
+        }
     }
     & $A ''
     & $A 'PROCESSOR'

@@ -189,6 +189,28 @@ function Invoke-HwGridPaint($Grid, $G) {
             if ($cell -is [hashtable]) { $txt = $cell.T; if ($cell.C) { $col = $cell.C }; $sub = $cell.Sub; $bar = $cell.Bar }
             if ($c.Key) { $col = $IanitorTheme.Amber }
             $x0 = $xs[$i][0] + 8; $cw = $xs[$i][1] - 16
+            if ($cell -is [hashtable] -and $cell.Bars) {
+                # 244A: a stack of small bars, each "label  [bar]  words", centred in the row
+                $lines = @($cell.Bars); $lh = 18; $top = $y + [int](($h - $lines.Count * $lh) / 2)
+                foreach ($bl in $lines) {
+                    $lw = 58; $vw = 118; $bx = $x0 + $lw; $bw2 = [Math]::Max(30, $cw - $lw - $vw - 8)
+                    if ($bl.L) { [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.L, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($x0, $top, $lw, $lh)), $IanitorTheme.TextDim, $script:HwFlagsL) }
+                    if ($null -ne $bl.P) {
+                        $by2 = $top + [int](($lh - 9) / 2)
+                        $bg = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateDark); $G.FillRectangle($bg, $bx, $by2, $bw2, 9); $bg.Dispose()
+                        $G.DrawRectangle($pen, $bx, $by2, $bw2, 9)
+                        $fw = [int]([Math]::Max(0, [Math]::Min(100, [double]$bl.P)) / 100.0 * ($bw2 - 2))
+                        if ($fw -gt 0) { $fb = New-Object System.Drawing.SolidBrush($bl.C); $G.FillRectangle($fb, ($bx + 1), ($by2 + 1), $fw, 8); $fb.Dispose() }
+                        [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.T, $script:HwFontSmall, (New-Object System.Drawing.Rectangle(($bx + $bw2 + 8), $top, $vw, $lh)), $IanitorTheme.Text, $script:HwFlagsL)
+                    } else {
+                        [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.T, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($bx, $top, ($cw - $lw), $lh)), $IanitorTheme.TextDim, $script:HwFlagsL)
+                    }
+                    $top += $lh
+                }
+                continue
+            }
+            # a text cell runs on into an empty last column (the Summary rows without bars keep their full width)
+            if ($i -eq $t.Cols.Count - 2 -and ($t.Cols.Count -gt @($r.Cells).Count -or $null -eq $r.Cells[$i + 1])) { $cw += $xs[$i + 1][1] }
             if ($null -ne $bar) {
                 $bw = [Math]::Max(40, $cw); $by = $y + [int](($h - 9) / 2)
                 $bg = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateDark); $G.FillRectangle($bg, $x0, $by, $bw, 9); $bg.Dispose()
@@ -504,7 +526,7 @@ function Build-HwSummary {
     $pg = New-HwPage 'Summary'
     Add-HwHeader $pg 'This computer' ($M.Title + ' - read ' + $M.ReadAt)
     Add-HwItem $pg (New-HwStrip) -Wide -Gap 14
-    $g = New-HwGrid -Cols @(@{ W = 170; Key = $true }, @{ W = 0 }, @{ W = 80; Right = $true; Mono = $true })
+    $g = New-HwGrid -Cols @(@{ W = 150; Key = $true }, @{ W = 0 }, @{ W = 330 })   # 244A: the bars' column
     $pg.Grid = $g
     Add-HwItem $pg $g -Wide -Gap 14
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
@@ -519,15 +541,46 @@ function Build-HwSummary {
 function Update-HwSummaryRows {
     $pg = $script:HwPages['Summary']; if (-not $pg) { return }
     $L = Get-HwLines $script:HwModel
-    $hot = Get-HwHottest $script:HwSnap $script:HwModel.Storage
+    $bars = Update-HwSummaryBars
     $nav = @{ windows = 'Storage'; cpu = 'Processor'; memory = 'Memory'; board = 'Motherboard'; gpu = 'Graphics'; storage = 'Storage'; network = 'Network' }
     $rows = @()
     foreach ($k in $L.Keys) {
-        $v = $L[$k]; $tc = $null
-        if ($hot.ContainsKey($k)) { $tc = @{ T = (Format-HwTemp $hot[$k]); C = (Get-HwTempColor $k $hot[$k]) } }
-        $rows += @{ Cells = @($v[0], @{ T = $v[1]; Sub = $v[2] }, $tc); Icon = $k; H = $(if ($v[2]) { 48 } else { 32 }); Nav = $nav[$k] }
+        $v = $L[$k]; $bc = $null; $h = $(if ($v[2]) { 48 } else { 32 })
+        if ($bars.ContainsKey($k)) {
+            $bl = @($bars[$k] | ForEach-Object { @{ L = $_.L; P = $_.P; T = $_.T; C = (Get-HwBarColor $_) } })
+            $bc = @{ Bars = $bl }; $h = [Math]::Max($h, 10 + 18 * $bl.Count)
+        }
+        $rows += @{ Cells = @($v[0], @{ T = $v[1]; Sub = $v[2] }, $bc); Icon = $k; H = $h; Nav = $nav[$k] }
     }
     if (Set-HwGridRows $pg.Grid $rows) { Update-HwLayout 'Summary' }
+}
+
+function Get-HwBarColor($B) {
+    # 248A: the bar itself takes the warning colour. Temperatures by their part's limits; a drive amber from 85 % full,
+    # red from 95 %; memory amber from 85 % used; loads and the battery stay amber (a busy CPU is not a fault)
+    switch ($B.Kind) {
+        'temp'  { return (Get-HwTempColor $B.Part $B.P) }
+        'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
+        'mem'   { if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
+        default { return $IanitorTheme.Amber }
+    }
+}
+
+$script:HwBars = @{}; $script:HwSlowAt = [datetime]::MinValue; $script:HwDrives = @(); $script:HwBattery = $null
+function Update-HwSummaryBars {
+    # 247A: CPU, memory and GPU every pass (2 s while the Summary shows); drives and the battery every 30 s
+    if ($script:HwSample) {
+        $mem = @{ Used = 11.4GB; Total = 32GB }
+        $drv = @([pscustomobject]@{ Letter = 'C:'; Total = 1e12; Free = 1.1e11; IsStick = $false }, [pscustomobject]@{ Letter = 'E:'; Total = 64e9; Free = 38e9; IsStick = $true })
+        $script:HwBars = Get-HwSummaryBars $script:HwSnap ([pscustomobject]@{ LoadPct = 97 }) (Get-HwHottest $script:HwSnap $script:HwModel.Storage) $mem $drv 76
+        return $script:HwBars
+    }
+    if (((Get-Date) - $script:HwSlowAt).TotalSeconds -ge 30) {
+        $script:HwDrives = @(Get-HwDriveUse); $script:HwBattery = Get-HwBatteryPct; $script:HwSlowAt = Get-Date
+    }
+    $hot = Get-HwHottest $script:HwSnap $script:HwModel.Storage
+    $script:HwBars = Get-HwSummaryBars $script:HwSnap $script:HwPerf $hot (Get-HwMemUse) $script:HwDrives $script:HwBattery
+    return $script:HwBars
 }
 
 function Build-HwProcessor {
@@ -918,7 +971,7 @@ function Update-HwStressFacts {
 
 function Get-HwReportText {
     $o = Get-HwDriverState
-    $txt = Format-HwReport -M $script:HwModel -Snap $script:HwSnap -DriverLine $o.Text
+    $txt = Format-HwReport -M $script:HwModel -Snap $script:HwSnap -DriverLine $o.Text -Bars $script:HwBars
     if ($script:HwStress.Result) { $txt += "`r`n" + $script:HwStress.Result + "`r`n" }
     if (@($script:HwAcpi).Count) {
         $txt += "`r`nThermal zones (ACPI, no driver):`r`n"
@@ -968,7 +1021,7 @@ function Update-HwLive {
     $cur = $script:HwCurrent; $stress = Test-IanitorStressing
     if ($script:LhmComputer) { try { $script:HwSnap = @(Get-LhmSnapshot) } catch { $script:HwSnap = @() } }
     if ($cur -eq 'Sensors' -or $stress) { $script:HwAcpi = @(Get-AcpiTemps) }
-    if ($cur -in @('Processor', 'Sensors') -or $stress) { $script:HwPerf = Get-HwCpuPerf }
+    if ($cur -in @('Summary', 'Processor', 'Sensors') -or $stress) { $script:HwPerf = Get-HwCpuPerf }
 }
 
 function Update-HwVisible {
