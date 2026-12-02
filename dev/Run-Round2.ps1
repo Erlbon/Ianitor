@@ -25,6 +25,8 @@ if ($Legacy) {
     # the round's own copy of the dev settings, with this round's switches; the dev file itself is not changed
     $s = Get-Content -LiteralPath $IdSettingsPath -Raw | ConvertFrom-Json
     $s.Options.NoWifi = [bool]$NoWifi; $s.Options.Aero = [bool]$Aero; $s.Options.CairoShell = [bool]$CairoShell
+    # 256: a VM round is a developer build: the boot overlay is baked in, so Run-IanitorVm.ps1 -Override works
+    $s.Options | Add-Member -NotePropertyName DevOverride -NotePropertyValue $true -Force
     $s.Output.Iso = [bool]$Iso
     $s.PSObject.Properties.Remove('Dev')   # the dev scripts' section is not the engine's
     $round = [string]$IdDev.RoundSettings
