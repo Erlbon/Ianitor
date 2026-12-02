@@ -171,13 +171,85 @@ function Find-LockedVolume {
     $exe = Join-Path $Sys 'manage-bde.exe'
     if (-not (Test-Path $exe)) { return @() }
     try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
+    return @(ConvertFrom-BdeStatus $out)
+}
+
+function ConvertFrom-BdeStatus([string]$Out) {
+    # the letters whose "Lock Status" is Locked, from manage-bde -status output
     $locked = @(); $cur = $null
-    foreach ($line in ($out -split "`r?`n")) {
+    foreach ($line in ($Out -split "`r?`n")) {
         $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
-        if ($m.Success) { $cur = $m.Groups[1].Value; continue }
+        if ($m.Success) { $cur = $m.Groups[1].Value.ToUpper(); continue }
         if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
     }
     return @($locked | Select-Object -Unique)
+}
+
+function Get-RecoveryKeyId([string]$Drive) {
+    # 312: the Key IDs (first 8 characters of each "Numerical Password" protector's ID) of a drive, from
+    # manage-bde -protectors -get. These can be read while the drive is locked.
+    $exe = Join-Path $Sys 'manage-bde.exe'
+    if (-not (Test-Path $exe)) { return @() }
+    try { $out = (& $exe -protectors -get ($Drive.TrimEnd(':') + ':') 2>&1 | Out-String) } catch { return @() }
+    return @(ConvertFrom-BdeProtectors $out)
+}
+
+function ConvertFrom-BdeProtectors([string]$Out) {
+    $ids = @(); $inNum = $false
+    foreach ($line in ($Out -split "`r?`n")) {
+        if ($line -match '^\s*Numerical Password\s*:?\s*$') { $inNum = $true; continue }
+        if ($line -match '^\s*\S.*:\s*$' -and $line -notmatch '^\s*ID\s*:') { $inNum = $false }   # the next protector's heading
+        if ($inNum) {
+            $m = [regex]::Match($line, '^\s*ID\s*:\s*\{?([0-9A-Fa-f]{8})-')
+            if ($m.Success) { $ids += $m.Groups[1].Value.ToUpper(); $inNum = $false }
+        }
+    }
+    return @($ids | Select-Object -Unique)
+}
+
+function ConvertTo-RecoveryKey([string]$Text) {
+    # 312: the key as the tech types it - with or without dashes or spaces - into manage-bde's form (8 groups of six
+    # digits, dashes between); $null when it is not 48 digits
+    $d = ($Text -replace '[^0-9]', '')
+    if ($d.Length -ne 48) { return $null }
+    return ((0..7 | ForEach-Object { $d.Substring($_ * 6, 6) }) -join '-')
+}
+
+function Start-LockCheck {
+    # 312: re-read the locked volumes WITHOUT holding up the window: manage-bde -status runs hidden into a file, and the
+    # panel timer reads the file when it is done (Update-LockCheck). At most one at a time, and not more than every 5 s.
+    if ($ForceBitLocker -or $RenderPng -or $DryRun) { return }
+    if ($Ui.LockProc -and -not $Ui.LockProc.HasExited) { return }
+    if ($Ui.LockAt -and ([DateTime]::Now - $Ui.LockAt).TotalSeconds -lt 5) { return }
+    $exe = Join-Path $Sys 'manage-bde.exe'
+    if (-not (Test-Path $exe)) { return }
+    try {
+        $Ui.LockFile = Join-Path $env:TEMP 'ianitor-bde-status.txt'
+        $si = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $Sys 'cmd.exe')
+        $si.Arguments = '/c ""' + $exe + '" -status > "' + $Ui.LockFile + '" 2>&1"'
+        $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+        $Ui.LockProc = [System.Diagnostics.Process]::Start($si)
+        $Ui.LockAt = [DateTime]::Now
+    } catch { Write-MenuLog ('BitLocker re-check: ' + $_.Exception.Message); $Ui.LockProc = $null }
+}
+
+function Update-LockCheck {
+    # the timer's half of Start-LockCheck: when manage-bde is done, take its answer and redraw if the list changed.
+    # Also starts a re-check when the unlock console has just closed.
+    if ($Ui.UnlockProc) {
+        try { if ($Ui.UnlockProc.HasExited) { $Ui.UnlockProc = $null; $Ui.LockAt = $null; Write-MenuLog 'unlock console closed: BitLocker re-check'; Start-LockCheck } } catch { $Ui.UnlockProc = $null }
+    }
+    if (-not $Ui.LockProc) { return }
+    try { if (-not $Ui.LockProc.HasExited) { return } } catch { }
+    $Ui.LockProc = $null
+    try {
+        $now = @(ConvertFrom-BdeStatus ([IO.File]::ReadAllText($Ui.LockFile)))
+        if ((@($Ui.Locked) -join ',') -ne ($now -join ',')) {
+            Write-MenuLog ('BitLocker locked volumes now: ' + $(if ($now.Count) { $now -join ', ' } else { 'none' }))
+            $Ui.Locked = $now
+            Update-Rows; Update-Layout
+        }
+    } catch { Write-MenuLog ('BitLocker re-check: ' + $_.Exception.Message) }
 }
 
 # ======================================================================================================================
@@ -202,11 +274,30 @@ function Invoke-Unlock {
         $n = 0; if ([int]::TryParse($pick, [ref]$n) -and $n -ge 1 -and $n -le $locked.Count) { $drv = $locked[$n - 1] }
     }
     Write-Host ("  Drive {0}: is locked." -f $drv)
-    Write-Host '  1. Recovery key (48 digits, groups of six)'
+    # 312: which key is wanted (its Key ID, the first 8 characters of the protector's ID) and where to find it. A
+    # customer with a Microsoft account may have several keys online; the right one has this ID.
+    $ids = @(Get-RecoveryKeyId $drv)
+    if ($ids.Count) {
+        foreach ($kid in $ids) { Write-Host ("  Key ID: {0}   (find the key with this ID)" -f $kid) -ForegroundColor Yellow }
+    } else { Write-Host '  Key ID: not readable from this drive.' }
+    Write-Host '  Personal PC:     aka.ms/myrecoverykey'
+    Write-Host '  Work or school:  aka.ms/aadrecoverykey'
+    Write-Host ''
+    Write-Host '  1. Recovery key (48 digits)'
     Write-Host '  2. Password'
     $how = Read-Host '  How to unlock (1 or 2)'
     if ($how -eq '1') {
-        $key = (Read-Host '  Recovery key').Trim()
+        $key = $null
+        while (-not $key) {
+            $raw = Read-Host '  Recovery key (48 digits, dashes optional)'
+            $key = ConvertTo-RecoveryKey $raw
+            if (-not $key) {
+                $nd = ($raw -replace '[^0-9]', '').Length
+                Write-Host ("  That is {0} digits; the key has 48. Type it again (dashes and spaces are fine)." -f $nd) -ForegroundColor Yellow
+                if (-not $raw.Trim()) { break }
+            }
+        }
+        if (-not $key) { Write-Host '  No key typed. Nothing was changed.'; Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return }
         $r = & $exe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
     } else {
         # -Password with no value makes manage-bde prompt for it itself (not echoed), so the panel never holds it
@@ -532,7 +623,7 @@ function Start-Thing([string]$What, [string]$File, [string[]]$ArgList = @(), [st
         $si.UseShellExecute = $false
         if ($ArgList.Count) { $si.Arguments = ($ArgList | ForEach-Object { if ($_ -match '\s' -and $_ -notmatch '^"') { '"' + $_ + '"' } else { $_ } }) -join ' ' }
         if ($WorkDir -and (Test-Path $WorkDir)) { $si.WorkingDirectory = $WorkDir }
-        [void][System.Diagnostics.Process]::Start($si)
+        $Ui.LastProc = [System.Diagnostics.Process]::Start($si)
         Write-MenuLog "started $What"
         return $true
     } catch {
@@ -699,9 +790,15 @@ function Invoke-Act([hashtable]$Entry) {
         'bitlocker' {
             # the unlock front end runs in its own console (it reads a recovery key or password with Read-Host); the
             # menu hides and the doorway brings it back, like the other programs
-            $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'), '-Unlock')
+            # 279: through cmd's start, so it gets its OWN visible console (started directly it would inherit this hidden
+            # panel's console and its Read-Host would wait where nobody sees it). start /wait keeps cmd alive until the
+            # console closes, so the panel knows when to re-check the locked volumes (312).
+            $a = @('/c', 'start', '"Ianitor - Unlock BitLocker"', '/wait', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'), '-Unlock')
             if ($ForceBitLocker) { $a += '-ForceBitLocker' }
-            if (Start-Thing 'Unlock BitLocker' $ps $a $home_) { if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Unlock BitLocker' } else { Hide-Panel } }
+            if (Start-Thing 'Unlock BitLocker' (Join-Path $Sys 'cmd.exe') $a $home_) {
+                $Ui.UnlockProc = $Ui.LastProc
+                if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Unlock BitLocker' } else { Hide-Panel }
+            }
         }
         'isotest' { if (Start-Thing 'ISO route test' (Join-Path $Sys 'cmd.exe') @('/c', (Join-Path $Sys 'ianitor-isotest.cmd'))) { Hide-Panel } }
         'checks' {
@@ -733,11 +830,12 @@ function Invoke-Act([hashtable]$Entry) {
         'rescan' { Open-Install; $Ui.Sel = $Ui.Installers.Count + 1 }   # stays on "Look again"
         'run' {
             $i = $Entry.Item
-            $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'))
+            # 279: its own visible console through cmd's start (it ends with Read-Host), like the console tools
+            $a = @('/c', 'start', '"Ianitor - Install Windows"', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'))
             if ($i.Kind -eq 'folder') { $a += '-InstallFolder', ('"' + $i.Path + '"') } else { $a += '-InstallIso', ('"' + $i.Path + '"') }
             if ($Stick) { $a += '-Stick', ('"' + $Stick + '"') }
             if ($DryRun) { $a += '-DryRun' }
-            if (Start-Thing "installer $($i.Name)" $ps $a) { $Ui.Screen = 'main'; $Ui.Sel = 0; Hide-Panel }
+            if (Start-Thing "installer $($i.Name)" (Join-Path $Sys 'cmd.exe') $a) { $Ui.Screen = 'main'; $Ui.Sel = 0; Hide-Panel }
         }
     }
     Update-Rows
@@ -748,6 +846,7 @@ function Undo-Screen {
     $to = 'main'
     if ($Ui.Screen -eq 'install' -and $Ui.InstallFrom -eq 'tools') { $to = 'tools' }
     $Ui.Screen = $to; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null
+    if ($to -eq 'main') { Start-LockCheck }     # 312: the strip is shown again
 }
 
 function Invoke-ToolsKey([string]$Key) {
@@ -1301,8 +1400,9 @@ function Hide-Panel {
 function Show-Panel {
     if (-not $Ui.Form) { return }
     $Ui.Screen = 'main'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null; $Ui.Message = ''
+    Start-LockCheck        # 312: a drive unlocked (or plugged in) meanwhile; the timer redraws when the answer is in
     Update-Rows; Update-Layout
-    $Ui.Form.Show(); $Ui.Form.WindowState = 'Normal'; $Ui.Form.Activate(); $Ui.Form.BringToFront()
+    $Ui.Form.Show();$Ui.Form.WindowState = 'Normal'; $Ui.Form.Activate(); $Ui.Form.BringToFront()
 }
 
 # ---- one panel only: a second start just brings the first one back ---------------------------------------------------
@@ -1487,12 +1587,17 @@ function Start-Cairo {
     # after the panel's log stops, only the panel stood still; if both stop, the whole PE (or its disk) did.
     try {
         $hbStick = Find-Stick
-        if ($hbStick) {
+        # 293: ONE heartbeat per session. Restart Cairo calls this again; a second endless writer would keep the stick
+        # busy (and "safe removal" would fail), so a running heartbeat is kept.
+        $hbUp = $false
+        if ($Ui.HbProc) { try { $hbUp = -not $Ui.HbProc.HasExited } catch { } }
+        if ($hbUp) { Write-MenuLog ('heartbeat: already running (pid ' + $Ui.HbProc.Id + ')') }
+        elseif ($hbStick) {
             $hbDir = Join-Path $hbStick 'ianitorpe\logs'
             New-Item -ItemType Directory -Force -Path $hbDir | Out-Null
             $hbFile = Join-Path $hbDir ('ianitor-heartbeat-' + $LogStamp + '.txt')
             $hbCmd = '/v:on /c "for /l %i in (0,0,1) do @(echo !date! !time!>>' + $hbFile + ' & ping -n 31 127.0.0.1 >nul)"'
-            Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList $hbCmd -WindowStyle Hidden
+            $Ui.HbProc = Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList $hbCmd -WindowStyle Hidden -PassThru
             Write-MenuLog "heartbeat: $hbFile"
         } else { Write-MenuLog 'heartbeat: no stick found' }
     } catch { Write-MenuLog ('heartbeat: ' + $_.Exception.Message) }
@@ -1545,6 +1650,32 @@ function Start-Cairo {
     # reserve the bar heights so maximised windows stop at them (tune if the gap is wrong: Cairo menu bar ~24, dock ~44
     # at 1024x768 / 100% DPI). Set after Cairo's bars exist, so it overrides whatever Cairo set.
     if ($InPE) { Set-WorkArea 24 44 }
+}
+
+function Start-LogCopy {
+    # 289: the 30 s copy of the boot logs to <stick>\ianitorpe\logs runs in ONE hidden cmd that the panel does not wait
+    # for, so a slow or busy stick no longer stops the window. The next copy starts only when the last one has ended.
+    # The boot logs keep the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt; Cairo's own
+    # logs go to logs\cairo under their own names (the Logs viewer lists them too).
+    if ($Ui.CopyProc) { try { if (-not $Ui.CopyProc.HasExited) { return } } catch { } }
+    if (-not $Ui.LogStick) { $Ui.LogStick = Find-Stick }
+    if (-not $Ui.LogStick) { return }
+    $to = Join-Path $Ui.LogStick 'ianitorpe\logs'
+    $steps = New-Object System.Collections.Generic.List[string]
+    $steps.Add('md "' + $to + '\cairo" 2>nul')
+    foreach ($lf in @($LogFile, (Join-Path $env:SystemDrive 'ianitor-notae.log'), (Join-Path $env:SystemDrive 'ianitor-notae-err.log'),
+                      (Join-Path $env:SystemDrive 'ianitor-override.log'), (Join-Path $env:SystemDrive 'ianitor-wifi.log'))) {   # Wi-Fi (1 Dec): + the Wi-Fi boot log
+        if (Test-Path -LiteralPath $lf) {
+            $nm = [IO.Path]::GetFileNameWithoutExtension($lf) + '-' + $LogStamp + '.txt'
+            $steps.Add('copy /y "' + $lf + '" "' + (Join-Path $to $nm) + '" >nul 2>&1')
+        }
+    }
+    $cairoLogs = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\Cairo Desktop\Logs'
+    if (Test-Path -LiteralPath $cairoLogs) { $steps.Add('copy /y "' + $cairoLogs + '\*" "' + $to + '\cairo\" >nul 2>&1') }
+    $si = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $Sys 'cmd.exe')
+    $si.Arguments = '/c "' + ($steps -join ' & ') + '"'
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $Ui.CopyProc = [System.Diagnostics.Process]::Start($si)
 }
 
 function Start-Fallback {
@@ -1661,30 +1792,10 @@ function Show-Menu {
             } catch { Write-MenuLog ('memory: ' + $_.Exception.Message) }
             # the logs to the stick (<stick>\ianitorpe\logs), so they outlive a frozen or restarted PE; X: is in memory.
             # The VM went black twice about 20 minutes after boot, CPU 0, memory fine (28 Nov): these show what ran last.
-            if ($InPE) {
-                try {
-                    if (-not $Ui.LogStick) { $Ui.LogStick = Find-Stick }
-                    if ($Ui.LogStick) {
-                        $to = Join-Path $Ui.LogStick 'ianitorpe\logs'
-                        New-Item -ItemType Directory -Force -Path $to | Out-Null
-                        # the boot logs under the one naming (67A): X:\ianitor-menu.log -> ianitor-menu-<session start>.txt
-                        foreach ($lf in @($LogFile, (Join-Path $env:SystemDrive 'ianitor-notae.log'), (Join-Path $env:SystemDrive 'ianitor-notae-err.log'),
-                                          (Join-Path $env:SystemDrive 'ianitor-override.log'), (Join-Path $env:SystemDrive 'ianitor-wifi.log'))) {   # Wi-Fi (1 Dec): + the Wi-Fi boot log
-                            if (Test-Path $lf) {
-                                $nm = [IO.Path]::GetFileNameWithoutExtension($lf) + '-' + $LogStamp + '.txt'
-                                Copy-Item $lf (Join-Path $to $nm) -Force -ErrorAction SilentlyContinue
-                            }
-                        }
-                        # Cairo's own logs: in their own folder, under their own names (the Logs viewer lists them too)
-                        $cairoLogs = Join-Path $env:SystemRoot 'System32\config\systemprofile\AppData\Local\Cairo Desktop\Logs'
-                        if (Test-Path $cairoLogs) {
-                            $cto = Join-Path $to 'cairo'; New-Item -ItemType Directory -Force -Path $cto | Out-Null
-                            Copy-Item (Join-Path $cairoLogs '*') $cto -Force -ErrorAction SilentlyContinue
-                        }
-                    }
-                } catch { }
-            }
+            if ($InPE) { try { Start-LogCopy } catch { Write-MenuLog ('log copy: ' + $_.Exception.Message) } }
         }
+        # 312: the BitLocker re-check's answer (and a re-check after the unlock console closed)
+        Update-LockCheck
         if ($showEvent.WaitOne(0)) { Write-MenuLog 'show (doorway)'; Show-Panel }
     })
     $timer.Start()
