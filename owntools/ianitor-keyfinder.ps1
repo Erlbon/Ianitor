@@ -272,23 +272,42 @@ function Get-RescueData {
     $fw = Get-FirmwareKey
     if ($fw) { $fwNote = 'from the MSDM table' } else { $fwNote = 'none embedded in firmware' }
     $keys += [pscustomobject]@{ Source = 'Firmware (UEFI / OEM)'; Key = $fw; Note = $fwNote }
-    $live = Get-LiveWindowsKey
-    $prodLive = $null
-    try { $prodLive = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
-    $keys += [pscustomobject]@{ Source = 'This Windows (live)'; Key = $live; Note = $prodLive }
+    # In the PE the running Windows is the PE itself (VM 2 Dec 13:35: "This Windows (live)" showed "Windows (TM) 10
+    # Preinstallation Environment" and its 1 program). So in the PE, with no -Hive, read the installed Windows: the first
+    # drive (C: first) with \Windows\System32\config\SOFTWARE; the others are named in the note.
+    $inPe = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+    $hivePath = $Hive; $offName = 'Offline install'; $others = @()
+    if (-not $hivePath -and $inPe) {
+        $found = @()
+        foreach ($d in @([System.IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.DriveType -eq 'Fixed' } | Sort-Object Name)) {
+            $l = $d.Name.Substring(0, 1).ToUpperInvariant()
+            if ($l -eq 'X') { continue }
+            $sw = $d.Name + 'Windows\System32\config\SOFTWARE'
+            if (Test-Path -LiteralPath $sw) { $found += , @($l, $sw) }
+        }
+        if ($found.Count) { $hivePath = $found[0][1]; $offName = 'Windows on ' + $found[0][0] + ':'; $others = @($found | Select-Object -Skip 1 | ForEach-Object { $_[0] + ':' }) }
+        else { $keys += [pscustomobject]@{ Source = 'Installed Windows'; Key = $null; Note = 'no installed Windows found on this PC''s disks' } }
+    }
+    if (-not $inPe) {
+        $live = Get-LiveWindowsKey
+        $prodLive = $null
+        try { $prodLive = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
+        $keys += [pscustomobject]@{ Source = 'This Windows (live)'; Key = $live; Note = $prodLive }
+    }
     $programs = @()
     $hiveWarn = $null
-    if ($Hive) {
-        $off = Read-OfflineHive -HivePath $Hive
+    if ($hivePath) {
+        $off = Read-OfflineHive -HivePath $hivePath
         if ($off.UnloadFailed) { $hiveWarn = $KfUnloadText }
+        $more = $(if ($others.Count) { ' (also Windows on ' + ($others -join ', ') + ': not read)' } else { '' })
         if ($off.Error) {
-            $keys += [pscustomobject]@{ Source = 'Offline install'; Key = $null; Note = $off.Error }
+            $keys += [pscustomobject]@{ Source = $offName; Key = $null; Note = ($off.Error + $more) }
         } else {
-            $keys += [pscustomobject]@{ Source = 'Offline install'; Key = $off.Key; Note = $off.Product }
+            $keys += [pscustomobject]@{ Source = $offName; Key = $off.Key; Note = ([string]$off.Product + $more) }
             foreach ($o in @($off.Office)) { if ($o) { $keys += $o } }
             $programs = $off.Programs
         }
-    } else {
+    } elseif (-not $inPe) {
         foreach ($o in (Get-OfficeKeys -Root 'HKLM:\SOFTWARE')) { $keys += $o }
         foreach ($o in (Get-OfficeOspp)) { $keys += $o }
         $programs = Get-InstalledPrograms -Root 'HKLM:\SOFTWARE'
