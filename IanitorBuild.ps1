@@ -271,7 +271,8 @@ function Get-IbKeyboards([string]$MenuPath) {
 }
 
 function Get-IbPcKeyboard($Keyboards) {
-    # 303: this PC's own keyboard as an id from the list ('us' when it is not one of them)
+    # 303: this PC's own keyboard as an id from the list; when it is not one of them, this PC's raw layout code
+    # (the panel accepts a code like 0413:00020409; Erlend, 2 Dec, 372B); 'us' only when nothing can be read
     $codes = @()
     try { foreach ($l in @(Get-WinUserLanguageList)) { foreach ($tip in @($l.InputMethodTips)) { if ($tip) { $codes += ([string]$tip).ToLowerInvariant() } } } } catch { }
     try {
@@ -280,6 +281,7 @@ function Get-IbPcKeyboard($Keyboards) {
         $codes = @(('{0:x4}:{0:x8}' -f $kl)) + $codes
     } catch { }
     foreach ($c in $codes) { $hit = @($Keyboards | Where-Object { $_.Code -eq $c })[0]; if ($hit) { return $hit.Id } }
+    foreach ($c in $codes) { if ($c -match '^[0-9a-f]{4}:[0-9a-f]{8}$') { return $c } }
     return 'us'
 }
 
