@@ -267,6 +267,8 @@ def run(args):
     seen = set()
     blocked = {}
     errors = 0
+    item_errors = 0
+    failed_users = []   # 283: a user whose child crashed is named, not silently left out of the total
     t0 = time.time()
     py = sys.executable
     for n, spec in enumerate(profiles):
@@ -290,8 +292,10 @@ def run(args):
         if r.returncode != 0 or not info:
             emit({'ev': 'error', 'sid': sid, 'code': r.returncode, 'text': r.stderr[-800:]})
             errors += 1
+            failed_users.append({'sid': sid, 'path': ppath, 'code': r.returncode, 'log': 'child-%d.err' % n})
             continue
         errors += info.get('errors', 0)
+        item_errors += info.get('errors', 0)
         for b in info.get('blocked', []):
             blocked.setdefault(b[0], set()).add(b[1])
         if os.path.exists(tsv):
@@ -315,7 +319,7 @@ def run(args):
                         m['sample'].append(path)
         emit({'ev': 'profile_done', 'n': n + 1, 'sid': sid})
     result = {'target': target, 'mode': args['mode'], 'seconds': round(time.time() - t0, 1), 'errors': errors,
-              'options': merged, 'blocked': {k: sorted(v) for k, v in blocked.items()},
+              'item_errors': item_errors, 'failed_users': failed_users, 'options': merged, 'blocked': {k: sorted(v) for k, v in blocked.items()},
               'total_bytes': sum(m['bytes'] for m in merged.values())}
     with open(args['out'], 'w', encoding='utf-8') as f:
         json.dump(result, f, indent=1)
