@@ -815,7 +815,7 @@ try {
         $netStep = $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-netlog.ps1 >nul 2>&1 & '
         Write-Log '   network log: ianitor-netlog.ps1 after the Wi-Fi start (stick \ianitorpe\logs\network-*.txt)'
     } catch { Write-Log ('   network log NOT in this build: ' + $_.Exception.Message) }
-    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor & ' + $ovStep + $wifiStep + $netStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
+    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title IanitorPE & ' + $ovStep + $wifiStep + $netStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
     $menuLine = $ps + ', -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { & X:\Windows\System32\ianitor-menu.ps1 -Boot } catch { } ; while ($true) { Start-Process -Wait X:\Windows\System32\cmd.exe ''/c X:\Windows\System32\ianitor-menu.cmd nobg'' }"'
     # Firewall OFF (Erlend, 1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
     # mpssvc Start = 4 in the SYSTEM hive (wpeinit starts it BEFORE it reads the answer file, so the answer file alone did
@@ -849,7 +849,7 @@ try {
     $wpeLine = '%SYSTEMROOT%\System32\wpeinit.exe' + $wpeUnattend
     try {
         Write-CrlfFile (Join-Path $sys32 'ianitor-bootwatch.ps1') (Test-IbScript (Join-Path $src.Panel 'ianitor-bootwatch.ps1'))
-        $wpeLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor - starting Windows PE & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-bootwatch.ps1 || %SYSTEMROOT%\System32\wpeinit.exe' + $wpeUnattend
+        $wpeLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Windows PE - Launching IanitorPE & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-bootwatch.ps1 || %SYSTEMROOT%\System32\wpeinit.exe' + $wpeUnattend
         Write-Log '   boot watch: wpeinit runs under ianitor-bootwatch.ps1'
     } catch { Add-IbNote ('boot watch NOT IN THIS BUILD, plain wpeinit: ' + $_.Exception.Message) }
     Write-CrlfFile (Join-Path $sys32 'winpeshl.ini') ('[LaunchApps]' + "`r`n" + $wpeLine + "`r`n" + $bgLine + "`r`n" + $menuLine + "`r`n")

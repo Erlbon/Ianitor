@@ -69,10 +69,10 @@ function Write-SplashHeader {
     # so no codepage/UTF-8 concern - renders in any console incl. WinPE. Amber as before. VM check: confirm it does not wrap
     # on the real PE console; if it does, widen the winpeshl console (mode con cols=100) before notae runs.
     try { Clear-Host } catch { }
-    # make room for the 81-wide banner (best effort; harmless if it throws)
+    # make room for the 106-wide banner (IANITOR + PE, Erlend 2 Dec 2026; best effort, harmless if it throws)
     try {
-        if ([Console]::WindowWidth -lt 83) {
-            $want = 100
+        if ([Console]::WindowWidth -lt 108) {
+            $want = 110
             if ([Console]::BufferWidth -lt $want) { [Console]::BufferWidth = $want }
             $maxw = [Console]::LargestWindowWidth
             [Console]::WindowWidth = [Math]::Min($want, $maxw)
@@ -88,10 +88,21 @@ function Write-SplashHeader {
         '  888     d8888888888  888   Y8888    888        888      Y88b. .d88P  888  T88b'
         '8888888  d88P     888  888    Y888  8888888      888       "Y88888P"   888   T88b'
     )
+    # "PE" in the same Colossal letters after IANITOR (Erlend 2 Dec 2026: the boot says IanitorPE)
+    $Pe = @(
+        '8888888b.   8888888888'
+        '888   Y88b  888'
+        '888    888  888'
+        '888   d88P  8888888'
+        '8888888P"   888'
+        '888         888'
+        '888         888'
+        '888         8888888888'
+    )
     Write-HostSafe ''
-    foreach ($line in $Banner) { Write-HostSafe $line 'DarkYellow' }
+    for ($i = 0; $i -lt $Banner.Count; $i++) { Write-HostSafe ($Banner[$i].PadRight(84) + $Pe[$i]) 'DarkYellow' }
     Write-HostSafe ''
-    Write-HostSafe '    Loading IANITOR   -   Rescue PE, runs in memory' 'Gray'
+    Write-HostSafe '    Loading IanitorPE   -   rescue system, runs in memory' 'Gray'
     Write-HostSafe ('    ' + $buildLine) 'DarkGray'
     Write-HostSafe ''
     try { $script:BarRow = [Console]::CursorTop } catch { $script:BarRow = -1 }

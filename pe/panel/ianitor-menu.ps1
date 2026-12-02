@@ -1804,7 +1804,7 @@ function Start-Fallback {
     Write-MenuLog 'fallback: ianitor-menu.cmd'
     $cmdMenu = Join-Path $Sys 'ianitor-menu.cmd'
     if (Test-Path $cmdMenu) { Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList '/c', $cmdMenu, 'nobg' -Wait }
-    else { Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList '/k', 'title Ianitor (menu missing)' -Wait }
+    else { Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList '/k', 'title IanitorPE (menu missing)' -Wait }
 }
 
 function Show-Menu {
