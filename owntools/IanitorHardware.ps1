@@ -124,7 +124,7 @@ function Test-HwInPe { return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\Cu
 function Get-HwRunning {
     if (Test-HwInPe) {
         $a = 'x64'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $a = 'ARM64' }
-        return 'Ianitor (WinPE ' + $a + ')'
+        return 'IanitorPE (WinPE ' + $a + ')'
     }
     $os = Get-HwCim Win32_OperatingSystem | Select-Object -First 1
     if ($os) { return ([string]$os.Caption + ' (build ' + [string]$os.BuildNumber + ')').Trim() }
@@ -338,7 +338,7 @@ function Get-HwSampleModel {
         [pscustomobject]@{ Slot = 'DIMM B'; Bank = 'Channel B'; Bytes = 16GB; Type = 'DDR5'; Speed = 5600; Form = 'SO-DIMM'; Maker = 'Samsung'; Part = 'M425R2GA3BB0 (sample)' })
     return [pscustomobject]@{
         Sample = $true; ReadAt = '09:41'; Title = 'LENOVO ThinkPad (sample)'
-        Windows = @([pscustomobject]@{ Drive = 'C:'; Name = 'Windows 11 Pro 24H2 (build 26100)' }); Running = 'Ianitor (WinPE x64)'
+        Windows = @([pscustomobject]@{ Drive = 'C:'; Name = 'Windows 11 Pro 24H2 (build 26100)' }); Running = 'IanitorPE (WinPE x64)'
         Cpu = [pscustomobject]@{ Name = 'Intel Core i7 (sample)'; Maker = 'GenuineIntel'; Sockets = 1; Cores = 8; Threads = 16; BaseMhz = 2600; MaxMhz = 4700
                                  L2KB = 10240; L3KB = 24576; Socket = 'BGA (soldered)'; Virt = $true }
         Memory = [pscustomobject]@{ TotalBytes = 32GB; Sticks = $st; SlotsUsed = 2; Slots = 2; MaxBytes = 64GB; Type = 'DDR5'; Speed = 5600 }
