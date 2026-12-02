@@ -178,13 +178,14 @@ function Confirm-Type([string]$prompt, [string]$want, [string]$warning) {
 function Invoke-AuAction([string]$action, $acct) {
     $verb = switch ($action) { 'blank' { 'blank the password of' } 'unlock' { 'unlock' } 'enable' { 'enable' } }
     if ($action -eq 'blank' -and $acct.MsLinked) { Set-AuStatus $AuMsText 'bad'; return }   # 311: never for a Microsoft account
-    # 310: a saved session (Fast startup / Hibernate) is discarded first, or nothing is written
-    if (-not (Confirm-IanitorSavedSession -Root $script:AuRoot -Owner $form)) {
-        Set-AuStatus 'Cancelled: this Windows still has a saved session. Nothing was changed.' 'dim'; return
-    }
     $w = $(if ($action -eq 'blank') { $AuBlankWarn } else { '' })
     if (-not (Confirm-Type ("To $verb account '" + $acct.Name + "', type its name to confirm:") $acct.Name $w)) {
         Set-AuStatus 'Cancelled (name did not match).' 'dim'; return
+    }
+    # 310: then, before the write, a saved session (Fast startup / Hibernate) is discarded, or nothing is written.
+    # Asked after the typed confirm, so the session is never thrown away for a change that is then cancelled.
+    if (-not (Confirm-IanitorSavedSession -Root $script:AuRoot -Owner $form)) {
+        Set-AuStatus 'Cancelled: this Windows still has a saved session. Nothing was changed.' 'dim'; Update-AuBanner; return
     }
     try {
         Open-Hive $script:AuSam
