@@ -316,15 +316,17 @@ $TEXT = New-Brush 236 235 230; $AMBER = New-Brush 232 163 61; $GREY = New-Brush 
 
 # the text block starts inside the 4:3 middle; on a narrow screen that middle is the whole width
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
-$y = [single]($Height * 0.17)
+# 0.105 (was 0.17; Erlend 2 Dec 2026): the build line ends level with the foot of the doorway frame (VM 1024x768:
+# one IP, two disks)
+$y = [single]($Height * 0.105)
 $fName = New-Font $family 78
-foreach ($ch in 'IANITORPE'.ToCharArray()) {   # the boot image's name (Erlend, 2 Dec 2026: IanitorPE)
+foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as written (Erlend, 2 Dec 2026: IanitorPE, not IANITOR)
     $g.DrawString([string]$ch, $fName, $TEXT, $x, $y)
     $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + 16 * $s
 }
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
 $y += [single](100 * $s)
-$g.DrawString("Rescue PE  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
+$g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
 foreach ($line in @('X: is gone at restart.', 'Save your work to the stick or a network drive.')) {
     $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
 }
