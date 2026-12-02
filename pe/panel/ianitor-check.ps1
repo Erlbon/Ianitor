@@ -13,8 +13,22 @@ $out = New-Object System.Collections.Generic.List[string]
 function Add-Line([string]$t) { $out.Add($t); Write-Host $t }
 function Add-Head([string]$t) { Add-Line ''; Add-Line ('== ' + $t) }
 
-$stick = $null
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { $stick = "$($l):"; break } }
+function Find-CheckStick {
+    # 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+    # network drive; C: last
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) { if ([System.IO.File]::Exists($d.Name + $m)) { return $l + ':' } }
+        } catch { }
+    }
+    return $null
+}
+$stick = Find-CheckStick
 
 Add-Line ('ianitor-check  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
 $bt = Join-Path $sys 'ianitor-build.txt'
@@ -26,7 +40,7 @@ foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWXYZ') {
     $r = "$($l):\"
     if (-not (Test-Path $r)) { continue }
     $marks = @()
-    foreach ($p in @('w11ppi\stick.id', 'w11ppi\boot.wim', 'EFI\Microsoft\Boot\BCD', 'EFI\Microsoft\Boot\memtest.efi', 'EFI\Microsoft\Boot\en-US\memtest.efi.mui', 'Windows\System32\ntoskrnl.exe')) {
+    foreach ($p in @('ianitorpe\stick.id', 'w11ppi\stick.id', 'w11ppi\boot.wim', 'sources\boot.wim','EFI\Microsoft\Boot\BCD', 'EFI\Microsoft\Boot\memtest.efi', 'EFI\Microsoft\Boot\en-US\memtest.efi.mui', 'Windows\System32\ntoskrnl.exe')) {
         if (Test-Path (Join-Path $r $p)) { $marks += $p }
     }
     $fs = ''; try { $v = Get-Volume -DriveLetter $l -ErrorAction Stop; $fs = '{0} {1} {2:N1} GB' -f $v.FileSystemLabel, $v.FileSystem, ($v.Size / 1GB) } catch { }
@@ -35,7 +49,10 @@ foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWXYZ') {
 
 Add-Head 'stick boot menu (read only)'
 $bootPart = $null
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if ((Test-Path "$($l):\EFI\Microsoft\Boot\BCD") -and (Test-Path "$($l):\w11ppi\boot.wim")) { $bootPart = "$($l):"; break } }
+# the panel's rule (Find-StickBootPart): the stick's own drive when it holds the boot menu (a builder stick,
+# \sources\boot.wim), else a W11PPI boot partition (\w11ppi\boot.wim); never C: or X:
+if ($stick -and (Test-Path "$stick\EFI\Microsoft\Boot\BCD") -and ((Test-Path "$stick\sources\boot.wim") -or (Test-Path "$stick\w11ppi\boot.wim"))) { $bootPart = $stick }
+if (-not $bootPart) { foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZ') { if ((Test-Path "$($l):\EFI\Microsoft\Boot\BCD") -and (Test-Path "$($l):\w11ppi\boot.wim")) { $bootPart = "$($l):"; break } } }
 if ($bootPart) {
     $bcd = Join-Path $sys 'bcdedit.exe'
     $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{memdiag}' 2>&1 | Out-String
@@ -44,7 +61,7 @@ if ($bootPart) {
     $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{bootmgr}' 2>&1 | Out-String
     Add-Line ("{bootmgr} (exit $LASTEXITCODE):")
     foreach ($ln in ($r.Trim() -split "`r?`n")) { Add-Line ('  ' + $ln) }
-} else { Add-Line 'the stick boot partition has NO drive letter (no drive with \EFI\Microsoft\Boot\BCD + \w11ppi\boot.wim)' }
+} else { Add-Line 'the stick boot partition has NO drive letter (no stick drive with \EFI\Microsoft\Boot\BCD + \sources\boot.wim, no drive with \EFI\Microsoft\Boot\BCD + \w11ppi\boot.wim)' }
 
 Add-Head 'keyboard'
 $kbds = @(Get-ChildItem $sys -Filter 'kbd*.dll' -ErrorAction SilentlyContinue)
