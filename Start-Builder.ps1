@@ -18,7 +18,10 @@ function Format-SbArg([string]$A) {
 }
 
 $builder = Join-Path $PSScriptRoot 'ianitor-builder.ps1'
-$list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Format-SbArg $builder))
+# -WindowStyle Hidden on BOTH (2 Dec 2026): Start-Process -WindowStyle Hidden alone made Windows keep the builder's
+# first window (the form) hidden too - the window never showed. PowerShell's own -WindowStyle Hidden hides the console
+# first, which uses up that "first window" rule, so the form shows (same pair as the PE tools' viewers).
+$list = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', (Format-SbArg $builder))
 foreach ($r in @($Rest)) { if ($null -ne $r -and $r -ne '') { $list += (Format-SbArg $r) } }
 try {
     # Start-Process -WindowStyle Hidden: the window's own PowerShell never shows a console (powershell -WindowStyle
