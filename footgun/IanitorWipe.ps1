@@ -46,10 +46,41 @@ function Test-FgIsPe {
     return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')
 }
 
+function Get-FgStickLetters {
+    # 300/253: EVERY drive that is an IanitorPE stick - Find-IanitorStick's rule (IanitorCommon.ps1: \ianitorpe\stick.id
+    # from the builder, or \w11ppi\stick.id; never X:), but all of them, not only the first: the wipe tool refuses every
+    # stick that is plugged in. The worker does not load IanitorCommon, so the same rule is also kept here.
+    $out = New-Object System.Collections.Generic.List[string]
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
+        try { $s = Find-IanitorStick -Fresh; if ($s) { $out.Add(([string]$s).Substring(0, 1).ToUpper()) } } catch { }
+    }
+    foreach ($ch in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') {
+        $one = [string]$ch
+        if ($out.Contains($one)) { continue }
+        foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) {
+            $hit = $false; try { $hit = [System.IO.File]::Exists($one + ':\' + $m) } catch { }
+            if ($hit) { $out.Add($one); break }
+        }
+    }
+    return $out.ToArray()
+}
+
 function Get-FgLogDir {
-    # the IanitorPE stick's \ianitorpe\logs (found by w11ppi\stick.id), else X:\ (the Disks tool's rule)
-    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitorpe\logs" } }
+    # the IanitorPE stick's \ianitorpe\logs (Find-IanitorStick), else X:\ (RAM: gone at restart; the card says so, 281)
+    $s = $null
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) { try { $s = Find-IanitorStick } catch { } }
+    if (-not $s) { $ls = @(Get-FgStickLetters); if ($ls.Count) { $s = $ls[0] + ':' } }
+    if ($s) { return ($s + '\ianitorpe\logs') }
     return 'X:\'
+}
+
+function Get-FgLayoutKey {
+    # 254: the partition layout as one string (style, then number@offset+size per partition), so the worker can tell
+    # whether the disk it is about to write is the one that was confirmed. Drive letters are left out: they go when the
+    # disk is taken offline.
+    param($Disk)
+    $bits = @(foreach ($p in @($Disk.Partitions)) { if ($p) { ([string]$p.Number + '@' + [string]$p.Offset + '+' + [string]$p.Size) } })
+    return ([string]$Disk.Style + '|' + ($bits -join ';'))
 }
 
 function Get-FgPeSourceLetter {
@@ -510,13 +541,26 @@ function Get-FgDisks {
     # -NoHive skips reading computer names (both for tests).
     param([switch]$NoProbe, [switch]$NoHive)
     $isPe = Test-FgIsPe
-    $stickLetters = @(); foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { $stickLetters += [string]$l } }
+    $stickLetters = @(Get-FgStickLetters)
     $peSource = Get-FgPeSourceLetter
+    # 253: the stick's (and the PE source's) disk NUMBER, found a second way: from the drive letter, not from the
+    # disk's own partition list. A disk is refused when either way says it is the stick.
+    $stickDisks = @{}; $srcDisks = @{}
+    foreach ($sl in $stickLetters) { try { foreach ($p in @(Get-Partition -DriveLetter $sl -ErrorAction Stop)) { $stickDisks[[int]$p.DiskNumber] = $sl } } catch { } }
+    if ($peSource) { try { foreach ($p in @(Get-Partition -DriveLetter $peSource -ErrorAction Stop)) { $srcDisks[[int]$p.DiskNumber] = $peSource } } catch { } }
+    if (-not $script:FgNameCache) { $script:FgNameCache = @{} }
     $phys = @{}; try { foreach ($p in @(Get-PhysicalDisk -ErrorAction Stop)) { $phys[[string]$p.DeviceId] = $p } } catch { }
     $out = @()
     $all = @(); try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { }
     foreach ($d in $all) {
-        $parts = @(); try { $parts = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset) } catch { }
+        # 253: a disk whose partitions cannot be read is refused - without its letters nobody can tell it is not the
+        # stick. A blank disk (RAW, or no partitions) answers "none found", which is not a failure.
+        $parts = @(); $partsFailed = ''
+        try { $parts = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset) }
+        catch {
+            $blank = ([string]$d.PartitionStyle -eq 'RAW' -or ($null -ne $d.NumberOfPartitions -and [int]$d.NumberOfPartitions -eq 0))
+            if (-not $blank) { $partsFailed = $_.Exception.Message; if (-not $partsFailed) { $partsFailed = 'unknown error' } }
+        }
         $pOut = @(); $letters = @(); $windows = @()
         # never load the hive of the running system (it is in use, and it is refused anyway)
         $skipHive = ($NoHive -or $d.IsBoot -or $d.IsSystem)
@@ -524,17 +568,26 @@ function Get-FgDisks {
             $letter = ''; if ($p.DriveLetter -and [int][char]$p.DriveLetter -ne 0) { $letter = [string]$p.DriveLetter; $letters += $letter }
             $fs = ''; $label = ''
             try { $v = $p | Get-Volume -ErrorAction Stop; if ($v) { $fs = [string]@($v)[0].FileSystem; $label = [string]@($v)[0].FileSystemLabel } } catch { }
-            $pOut += [pscustomobject]@{ Number = [int]$p.PartitionNumber; Letter = $letter; Size = [uint64]$p.Size; Type = [string]$p.Type; FileSystem = $fs; Label = $label }
+            $pOut += [pscustomobject]@{ Number = [int]$p.PartitionNumber; Letter = $letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = $fs; Label = $label }
             if ($letter -and $letter -ne 'X' -and (Test-FgWindowsOn $letter)) {
-                $cn = ''; if (-not $skipHive) { $cn = Read-FgComputerName $letter }
+                # 289: the computer name is read once per disk and partition (a reg load per Windows on every refresh
+                # froze the window and a running wipe's progress)
+                $cn = ''
+                if (-not $skipHive) {
+                    $ck = [string]$d.UniqueId + '|' + [string]$d.Size + '|' + [string]$p.Offset + '|' + $letter
+                    if ($script:FgNameCache.ContainsKey($ck)) { $cn = $script:FgNameCache[$ck] } else { $cn = Read-FgComputerName $letter; $script:FgNameCache[$ck] = $cn }
+                }
                 $windows += [pscustomobject]@{ Letter = $letter; ComputerName = $cn }
             }
         }
         $media = ''; $pd = $phys[[string]$d.Number]; if ($pd) { $media = [string]$pd.MediaType }
         if ($d.BusType -eq 'NVMe' -and ($media -eq '' -or $media -eq 'Unspecified')) { $media = 'SSD' }
         $refuse = @()
-        foreach ($l in $letters) { if ($stickLetters -contains $l) { $refuse += 'This is the IanitorPE stick. It cannot be wiped from here.'; break } }
-        if ($peSource -and ($letters -contains $peSource) -and -not ($refuse.Count)) { $refuse += 'Ianitor was started from this disk. It cannot be wiped from here.' }
+        $isStick = $stickDisks.ContainsKey([int]$d.Number)
+        foreach ($l in $letters) { if ($stickLetters -contains $l) { $isStick = $true } }
+        if ($isStick) { $refuse += 'This is the IanitorPE stick. It cannot be wiped from here.' }
+        if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Footgun cannot tell whether this is the IanitorPE stick. Press "Look for disks again".') }
+        if ($peSource -and (($letters -contains $peSource) -or $srcDisks.ContainsKey([int]$d.Number)) -and -not $isStick) { $refuse += 'Ianitor was started from this disk. It cannot be wiped from here.' }
         if ($letters -contains 'X') { $refuse += 'This holds the running Ianitor (X:).' }
         if ($d.IsBoot -or $d.IsSystem) { $refuse += 'This is the disk the running system started from.' }
         if (-not $isPe -and [string]$d.BusType -ne 'File Backed Virtual') { $refuse += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be wiped.' }
@@ -547,7 +600,9 @@ function Get-FgDisks {
             IsOffline = ($d.OperationalStatus -match 'Offline'); IsReadOnly = [bool]$d.IsReadOnly
             Partitions = $pOut; Windows = $windows; Refuse = $refuse; Path = ('\\.\PhysicalDrive' + $d.Number)
             Ata = $null; Nvme = $null; ProbeNote = ''; FakeMethods = $null; FakeBlocked = @{}; Fake = $false
+            PartsFailed = [bool]$partsFailed; Layout = ''; IdWeak = (-not $sn -and -not ([string]$d.UniqueId).Trim())
         }
+        $disk.Layout = Get-FgLayoutKey $disk
         if (-not $NoProbe -and $refuse.Count -eq 0) {
             $pr = Get-FgProbe $disk; $disk.Ata = $pr.Ata; $disk.Nvme = $pr.Nvme; $disk.ProbeNote = $pr.ProbeNote
         }
@@ -560,10 +615,14 @@ function Get-FgFakeDisks {
     # test disks from a JSON file: each entry is a disk card, and its target is a FILE (never a real disk)
     param([string]$Path)
     $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $jsonDir = Split-Path -Parent ([System.IO.Path]::GetFullPath($Path))
     $out = @()
     foreach ($f in @($raw)) {
         $blocked = @{}; if ($f.Blocked) { foreach ($p in $f.Blocked.PSObject.Properties) { $blocked[$p.Name] = [string]$p.Value } }
-        $parts = @(); foreach ($p in @($f.Partitions)) { if ($p) { $parts += [pscustomobject]@{ Number = [int]$p.Number; Letter = [string]$p.Letter; Size = [uint64]$p.Size; Type = [string]$p.Type; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label } } }
+        $parts = @(); foreach ($p in @($f.Partitions)) { if ($p) { $parts += [pscustomobject]@{ Number = [int]$p.Number; Letter = [string]$p.Letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label } } }
+        # a relative test target is beside the JSON file (tests\footgun\out\...), so the tests need no fixed path
+        $target = [string]$f.Target
+        if ($target -and -not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $jsonDir $target }
         $win = @(); foreach ($w in @($f.Windows)) { if ($w) { $win += [pscustomobject]@{ Letter = [string]$w.Letter; ComputerName = [string]$w.ComputerName } } }
         $ata = $null
         if ($f.Hpa) { $ata = @{ Ok = $true; HpaSupported = $true; UserSectors = [uint64]$f.Hpa.User; NativeSectors = [uint64]$f.Hpa.Native; DcoSupported = $false; DcoSectors = [uint64]0; SecurityFrozen = [bool]$f.Frozen } }
@@ -572,10 +631,11 @@ function Get-FgFakeDisks {
             Number = [int]$f.Number; Model = [string]$f.Model; Serial = [string]$f.Serial; Size = [uint64]$f.Size
             Bus = [string]$f.Bus; Media = [string]$f.Media; Style = [string]$f.Style; SectorSize = 512
             UniqueId = ('FAKE-' + $f.Number); Location = 'test'; IsOffline = $false; IsReadOnly = $false
-            Partitions = $parts; Windows = $win; Refuse = @($f.Refuse | Where-Object { $_ }); Path = [string]$f.Target
+            Partitions = $parts; Windows = $win; Refuse = @($f.Refuse | Where-Object { $_ }); Path = $target
             Ata = $ata; Nvme = $null; ProbeNote = ''; FakeMethods = @($f.Methods | Where-Object { $_ }); FakeBlocked = $blocked; Fake = $true
-            FakeRefuse = [bool]$f.FakeRefuse
+            FakeRefuse = [bool]$f.FakeRefuse; PartsFailed = $false; Layout = ''; IdWeak = (-not ([string]$f.Serial).Trim())
         }
+        $out[-1].Layout = Get-FgLayoutKey $out[-1]
     }
     return $out
 }
