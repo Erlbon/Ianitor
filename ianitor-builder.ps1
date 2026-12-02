@@ -49,6 +49,12 @@ trap {
     break
 }
 
+# 250: the test switches never reach a real stick. -TestConfirm answers the "Erase the USB stick?" check itself and
+# -AutoBuild ticks the stick, so both need -TestTool (every job then runs through a fake script, never the engine).
+if (($AutoBuild -or $TestConfirm) -and -not $TestTool) { throw '-AutoBuild and -TestConfirm are test switches: they need -TestTool <fake engine>, so no real stick is ever erased unasked.' }
+# 272: a test run never overwrites the real settings file (C:\IanitorBuild\ianitor-build-settings.json)
+if (($TestTool -or $AutoBuild) -and -not $SettingsPath) { throw '-TestTool and -AutoBuild need -SettingsPath <a scratch settings file>, so the real settings are never overwritten.' }
+
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 if (-not $ThemeDir) {
     $cands = @($PSScriptRoot, (Join-Path $RepoRoot 'owntools'))
@@ -113,6 +119,8 @@ function New-IbIcon {
         'code' { $g.DrawLines($pen, [System.Drawing.PointF[]]@((Pt 5 3.5), (Pt 1.5 8), (Pt 5 12.5))); $g.DrawLines($pen, [System.Drawing.PointF[]]@((Pt 11 3.5), (Pt 14.5 8), (Pt 11 12.5))); $g.DrawLine($pen, (P 9.5), (P 2.5), (P 6.5), (P 13.5)) }
         'switch' { $g.DrawRectangle($pen, (P 1.5), (P 5), (P 13), (P 6)); $g.FillEllipse($br, (P 9), (P 6), (P 4), (P 4)) }
         'save' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)); $g.DrawRectangle($pen, (P 5), (P 2), (P 6), (P 4)); $g.DrawRectangle($pen, (P 4.5), (P 9), (P 7), (P 5)) }
+        'keyboard' { $g.DrawRectangle($pen, (P 1), (P 4), (P 14), (P 8.5)); foreach ($q in @(3.5, 6.5, 9.5, 12.5)) { $g.FillRectangle($br, (P ($q - 0.8)), (P 6), (P 1.6), (P 1.6)) }; $g.DrawLine($pen, (P 4.5), (P 10), (P 11.5), (P 10)) }
+        'bug' { $g.DrawEllipse($pen, (P 4.5), (P 4), (P 7), (P 10)); $g.DrawLine($pen, (P 8), (P 4), (P 8), (P 14)); foreach ($y in 6.5, 9.5, 12) { $g.DrawLine($pen, (P 1.5), (P $y), (P 4.5), (P $y)); $g.DrawLine($pen, (P 11.5), (P $y), (P 14.5), (P $y)) }; $g.DrawLine($pen, (P 6), (P 4.5), (P 4.5), (P 1.5)); $g.DrawLine($pen, (P 10), (P 4.5), (P 11.5), (P 1.5)) }
     }
     $pen.Dispose(); $br.Dispose(); $g.Dispose()
     $script:IconCache[$key] = $bmp
@@ -403,13 +411,55 @@ $lnStick = Add-IbLine (New-IbLine 'usb' $cbStick @($cbUsb, $btnUsb))
 $lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Writing the stick ERASES everything on it. You type its letter to confirm before anything is written.' 'warn') @() 26)
 $cbStick.Add_CheckedChanged({ Update-IbState })
 
+function New-IbCombo([int]$Width) {
+    $c = New-Object System.Windows.Forms.ComboBox; $c.DropDownStyle = 'DropDownList'; $c.Width = $Width
+    $c.BackColor = $IanitorTheme.SlateRise; $c.ForeColor = $IanitorTheme.Text; $c.FlatStyle = 'Flat'
+    $c.Margin = New-Object System.Windows.Forms.Padding(2, 3, 6, 2); Set-IbComboTheme $c
+    return $c
+}
+# 303: keyboard and time zone on the stick, both from this PC unless changed (decision C of 30 Nov was right for one
+# Norwegian stick; the builder makes sticks for other people). The layouts are the panel's own list.
+$panelDir = $(if ($script:S.Contains('Sources') -and $script:S.Sources -and $script:S.Sources['Panel']) { [string]$script:S.Sources['Panel'] } else { Join-Path $RepoRoot 'pe\panel' })
+$script:Keyboards = @(Get-IbKeyboards (Join-Path $panelDir 'ianitor-menu.ps1'))
+function Set-IbPcDefaults {
+    # an empty keyboard or time zone (a first run, an older settings file) takes this PC's own
+    if (-not ($script:S.Contains('Keyboard') -and $script:S.Keyboard)) { $script:S['Keyboard'] = Get-IbPcKeyboard $script:Keyboards }
+    if (-not ($script:S.Contains('TimeZone') -and $script:S.TimeZone)) { try { $script:S['TimeZone'] = (Get-TimeZone).Id } catch { $script:S['TimeZone'] = 'W. Europe Standard Time' } }
+}
+Set-IbPcDefaults
+$cbKbd = New-IbCombo 220
+foreach ($k in $script:Keyboards) { [void]$cbKbd.Items.Add([string]$k.Name) }
+$cbKbd.Add_SelectedIndexChanged({ if ($cbKbd.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S['Keyboard'] = [string]$script:Keyboards[$cbKbd.SelectedIndex].Id; Update-IbState } })
+$lnKbd = Add-IbLine (New-IbLine 'keyboard' (New-IbLabel 'Keyboard on the stick:' '') @($cbKbd))
+$script:Zones = @([TimeZoneInfo]::GetSystemTimeZones())
+$cbTz = New-IbCombo 420
+foreach ($z in $script:Zones) { [void]$cbTz.Items.Add([string]$z.DisplayName) }
+$cbTz.Add_SelectedIndexChanged({ if ($cbTz.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S['TimeZone'] = [string]$script:Zones[$cbTz.SelectedIndex].Id; Update-IbState } })
+$lnTz = Add-IbLine (New-IbLine 'clock' (New-IbLabel 'Time zone:' '') @($cbTz))
+# 314: Secure Boot signing of the boot manager
+$cbSign = New-IbCombo 300
+foreach ($t in @('2011 (older PCs)', '2023 (updated PCs)')) { [void]$cbSign.Items.Add($t) }
+$cbSign.Add_SelectedIndexChanged({ if ($cbSign.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S.Output['BootSigning'] = $(if ($cbSign.SelectedIndex -eq 1) { '2023' } else { '2011' }); Update-IbState } })
+$lnSign = Add-IbLine (New-IbLine 'shield' (New-IbLabel 'Secure Boot signing:' '') @($cbSign))
+[void](Add-IbLine (New-IbLine $null (New-IbLabel ('A PC with Microsoft' + [char]39 + 's 2023 Secure Boot update may refuse a 2011 stick; a PC without the 2023 certificate refuses a 2023 stick. ' +
+    'If a PC will not start the stick, make one with the other signing.') 'dim') @() 26))
+# 308: extra drivers (storage, network) into the PE itself
+$btnDrv = New-IbButton 'Choose folder...' 'folder' { Select-IbDriverFolder }
+$btnDrvNone = New-IbButton 'None' 'stop' { $script:S['ExtraDrivers'] = ''; Update-IbState }
+$lnDrv = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnDrv, $btnDrvNone))
+# 316: virus signatures fetched on this PC by the stick's own freshclam, so Virus scan works without a network
+$btnSig = New-IbButton 'Get virus signatures now' 'download' { Start-IbSignatures }
+$lnSig = Add-IbLine (New-IbLine 'bug' (New-IbLabel '' '') @($btnSig))
+
 # --- Developer (dogfood: the Ianitor test builds go through this same window and engine)
 Add-IbSection 'code' 'Developer'
 [void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('For building and testing Ianitor itself. The test builds use this same window and engine with ' +
     'their own settings file, so every test round also tests what users get.') 'dim') @()))
 $script:OptBoxes = @{}
 foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
-                 @('CairoShell', 'RodaPE as the PE shell, an experiment (-CairoShell)'))) {
+                 @('CairoShell', 'RodaPE as the PE shell, an experiment (-CairoShell)'),
+                 # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build
+                 @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'))) {
     $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false; $cb.Text = $o[1]; $cb.Tag = $o[0]
     $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
     $cb.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
@@ -436,6 +486,8 @@ $lnSettings = Add-IbLine (New-IbLine 'save' (New-IbLabel '' 'dim') @($btnLoad, $
 
 # --- Build
 Add-IbSection 'build' 'Build'
+# 302: what the stick will have and not have, and why, in one plain line above Build
+$lnContents = Add-IbLine (New-IbLine 'info' (New-IbLabel '' '') @())
 $btnBuild = New-IbButton 'Build Ianitor' 'build' { Start-IbBuild } -Primary
 $lnReady = New-IbLabel '' 'dim'
 [void](Add-IbLine (New-IbLine $null $null @($btnBuild, $lnReady)))
@@ -547,6 +599,14 @@ function Get-IbMissing {
     }
     if ($null -ne $script:F.Free -and $script:F.Free -lt $IbMinFree) { $m += ('free space (' + (Format-IbSize $IbMinFree) + ')') }
     if ($cbStick.Checked -and $cbUsb.SelectedIndex -lt 0) { $m += 'a USB stick' }
+    if ($cbStick.Checked -and $cbUsb.SelectedIndex -ge 0) {
+        $u = $script:UsbDisks[$cbUsb.SelectedIndex]
+        # 251: MakeWinPEMedia erases the letter it is given, so a stick without one is never offered for writing
+        if (-not $u.Letter) { $m += ('a drive letter for disk ' + $u.Number + ' (give the stick one in Disk Management, then Look again)') }
+        # 252: nothing the build reads or writes may sit on the stick it erases
+        foreach ($p in @(Get-IbStickProblems $script:S ([string]$u.Letter))) { $m += ('another place: ' + $p) }
+    }
+    if ($script:S.Contains('ExtraDrivers') -and $script:S.ExtraDrivers -and -not (Test-Path -LiteralPath ([string]$script:S.ExtraDrivers))) { $m += ('the extra drivers folder (gone: ' + $script:S.ExtraDrivers + ')') }
     foreach ($t in $script:Manifest) {
         $lp = Get-IbToolPath $t.Id
         if ($lp -and -not (Test-Path -LiteralPath $lp)) { $m += ('the local build folder of ' + $t.Name + ' (gone: ' + $lp + ')') }
@@ -621,12 +681,42 @@ function Update-IbStateNow {
         if ($lp) { $tb.Note.Text = ($tb.Tool.licence + ' - your local build: ' + $lp); $tb.Note.ForeColor = $IanitorTheme.Good }
         else { $tb.Note.Text = $tb.BaseNote; $tb.Note.ForeColor = $(if ($tb.Tool.url -and $tb.Tool.sha256) { $IanitorTheme.TextDim } else { $IanitorTheme.Warn }) }
     }
+    # 303 / 314: keyboard, time zone, signing
+    $script:Filling = $true
+    $ki = -1; for ($i = 0; $i -lt $script:Keyboards.Count; $i++) { if ($script:Keyboards[$i].Id -eq [string]$s.Keyboard) { $ki = $i } }
+    if ($ki -ge 0 -and $cbKbd.SelectedIndex -ne $ki) { $cbKbd.SelectedIndex = $ki }
+    $zi = -1; for ($i = 0; $i -lt $script:Zones.Count; $i++) { if ($script:Zones[$i].Id -eq [string]$s.TimeZone) { $zi = $i } }
+    if ($zi -ge 0 -and $cbTz.SelectedIndex -ne $zi) { $cbTz.SelectedIndex = $zi }
+    $si = $(if ([string]$s.Output.BootSigning -eq '2023') { 1 } else { 0 })
+    if ($cbSign.SelectedIndex -ne $si) { $cbSign.SelectedIndex = $si }
+    $script:Filling = $false
+    # 308: extra drivers
+    $xd = $(if ($s.Contains('ExtraDrivers')) { [string]$s.ExtraDrivers } else { '' })
+    if ($xd) { Set-IbLine $lnDrv 'folder' ('Extra drivers (optional): ' + $xd + '  (added to the PE; a driver it refuses is listed in the log)') $(if (Test-Path -LiteralPath $xd) { 'good' } else { 'bad' }) }
+    else { Set-IbLine $lnDrv 'folder' 'Extra drivers (optional): none. Storage or network drivers a PC needs before the tools can see its disk.' '' }
+    $btnDrvNone.Visible = [bool]$xd
+    # 316: virus signatures
+    $plan = @(Get-IbToolPlan $script:Manifest $s)
+    $clam = @($plan | Where-Object { $_.Id -eq 'clamav' })[0]
+    $sig = Get-IbSignatureState $s.WorkDir
+    if (-not ($clam -and $clam.In)) { Set-IbLine $lnSig 'bug' 'Virus signatures: Virus scan (ClamAV) is not in this build.' 'dim'; $btnSig.Enabled = $false }
+    else {
+        if ($sig.Count) { Set-IbLine $lnSig 'bug' ('Virus signatures from ' + $sig.Date.ToString('d MMM yyyy') + ' (' + (Format-IbSize $sig.Bytes) + ') go onto the stick, so Virus scan works without a network.') 'good' }
+        else { Set-IbLine $lnSig 'bug' 'Virus signatures: none on this PC yet. Without them Virus scan needs a network in the PE.' 'warn' }
+        $btnSig.Enabled = $true
+    }
+    # 302: what the stick will have
+    $ct = Format-IbToolPlan $plan
+    if ($s.Options.NoWifi) { $ct += ' Wi-Fi is left out (Developer).' }
+    if (-not $sig.Count -and $clam -and $clam.In) { $ct += ' No virus signatures yet.' }
+    Set-IbLine $lnContents 'info' $ct ''
     # ready?
     $miss = @(Get-IbMissing)
     $running = [bool]$script:Running
     $btnBuild.Enabled = (-not $miss.Count) -and -not $running
-    foreach ($b in @($btnAdk, $btnLook, $btnLangs, $btnOwn, $btnWork, $btnOut, $btnUsb)) { if ($running) { $b.Enabled = $false } }
-    if (-not $running) { $btnLook.Enabled = $true; $btnWork.Enabled = $true; $btnOut.Enabled = $true; $btnAdk.Enabled = $true }
+    foreach ($b in @($btnAdk, $btnLook, $btnLangs, $btnOwn, $btnWork, $btnOut, $btnUsb, $btnSig, $btnDrv, $btnDrvNone)) { if ($running) { $b.Enabled = $false } }
+    if (-not $running) { $btnLook.Enabled = $true; $btnWork.Enabled = $true; $btnOut.Enabled = $true; $btnAdk.Enabled = $true; $btnDrv.Enabled = $true; $btnDrvNone.Enabled = $true }
+    foreach ($c in @($cbKbd, $cbTz, $cbSign)) { $c.Enabled = -not $running }
     if ($running) { $lnReady.Text = 'Building...'; $lnReady.ForeColor = $IanitorTheme.TextDim }
     elseif ($miss.Count) { $lnReady.Text = ('Still needed: ' + ($miss -join ', ') + '.'); $lnReady.ForeColor = $IanitorTheme.Warn }
     else { $lnReady.Text = 'Ready.'; $lnReady.ForeColor = $IanitorTheme.Good }
@@ -663,7 +753,7 @@ function Open-IbSettingsFile {
     $d = New-Object System.Windows.Forms.OpenFileDialog
     $d.Title = 'Load a builder settings file'; $d.Filter = 'Builder settings (*.json)|*.json|All files (*.*)|*.*'
     if ($d.ShowDialog($form) -eq 'OK') {
-        try { $script:S = Read-IbSettings $d.FileName $RepoRoot; $script:SettingsFile = $d.FileName; Update-IbFacts }
+        try { $script:S = Read-IbSettings $d.FileName $RepoRoot; $script:SettingsFile = $d.FileName; Set-IbPcDefaults; Update-IbFacts }
         catch { Set-IbVerdict ('Could not read ' + $d.FileName + ': ' + $_.Exception.Message) 'bad' }
     }
     $d.Dispose()
@@ -687,6 +777,15 @@ function Select-IbFolder([string]$Which) {
         $script:S[$Which] = $d.SelectedPath
         if ($Which -eq 'WorkDir') { $script:F.Free = Get-IbFreeBytes $d.SelectedPath }
     }
+    $d.Dispose(); Update-IbState
+}
+
+function Select-IbDriverFolder {
+    # 308: a folder of drivers (.inf + .sys + .cat); DISM adds every one it finds below it to the PE
+    $d = New-Object System.Windows.Forms.FolderBrowserDialog
+    $d.Description = 'Extra drivers: a folder with storage or network drivers (.inf, .sys, .cat; x64). Subfolders are searched too.'
+    if ($script:S.Contains('ExtraDrivers') -and $script:S.ExtraDrivers) { $d.SelectedPath = [string]$script:S.ExtraDrivers }
+    if ($d.ShowDialog($form) -eq 'OK') { $script:S['ExtraDrivers'] = $d.SelectedPath }
     $d.Dispose(); Update-IbState
 }
 
@@ -803,6 +902,16 @@ function Get-IbPsJob([string]$Name, [string]$Title, [string]$Script, [string[]]$
 }
 
 function Start-IbJobs([object[]]$Jobs, [string]$What) {
+    # 298: an error in a button handler would die unseen (the window runs hidden from a console); show it in the verdict
+    try { Start-IbJobsNow $Jobs $What }
+    catch {
+        $script:Running = $false
+        Set-IbVerdict ($What + ' could not start: ' + $_.Exception.Message) 'bad'
+        try { Update-IbState } catch { }
+    }
+}
+
+function Start-IbJobsNow([object[]]$Jobs, [string]$What) {
     if ($script:Running) { return }
     $dir = Join-Path $script:S.WorkDir 'logs'
     try { New-Item -ItemType Directory -Force -Path $dir | Out-Null } catch { }
@@ -944,10 +1053,21 @@ function Complete-IbJob {
     Stop-IbRun $why
 }
 
+function Stop-IbProcTree($Proc) {
+    # 275: the job's whole process tree (oscdimg, DISM, 7-Zip, robocopy under the engine's PowerShell), not only the top
+    if (-not $Proc) { return }
+    $id = $null; try { if (-not $Proc.HasExited) { $id = $Proc.Id } } catch { }
+    if ($null -eq $id) { return }
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    try { & (Join-Path $env:SystemRoot 'System32\taskkill.exe') /T /F /PID $id 2>$null | Out-Null } catch { }
+    $ErrorActionPreference = $eap
+    try { if (-not $Proc.HasExited) { $Proc.Kill() } } catch { }
+}
+
 function Stop-IbJob {
     if (-not $script:Proc -or -not $script:SafeNow) { return }
     $script:Stopped = $true
-    try { $script:Proc.Kill() } catch { }
+    Stop-IbProcTree $script:Proc
 }
 
 function Stop-IbRun([string]$Why) {
@@ -989,6 +1109,15 @@ function Start-IbCatalog {
     Start-IbJobs @((Get-IbPsJob 'catalog' ("Microsoft's list of Windows downloads") $script:IbLib @('-Do', 'Catalog', '-Settings', ('"' + $p + '"')) $true)) ("Getting Microsoft's list")
 }
 
+function Start-IbSignatures {
+    # 316: the stick's own freshclam on this PC; the next build puts the signatures on the stick
+    try {
+        $p = Save-IbRunSettings
+        $script:AfterRun = { Update-IbState }
+        Start-IbJobs @((Get-IbPsJob 'signatures' 'Virus signatures (ClamAV freshclam on this PC)' $script:IbLib @('-Do', 'FetchSignatures', '-Settings', ('"' + $p + '"')) $true)) 'Getting the virus signatures'
+    } catch { Set-IbVerdict ('Could not start: ' + $_.Exception.Message) 'bad' }
+}
+
 function Start-IbInstallAdk {
     $p = Save-IbRunSettings
     $jobs = @()
@@ -1004,6 +1133,12 @@ function Start-IbInstallAdk {
 }
 
 function Start-IbBuild {
+    # 298: any error here is shown in the verdict, never lost in the hidden window
+    try { Start-IbBuildNow }
+    catch { Set-IbVerdict ('The build could not start: ' + $_.Exception.Message) 'bad' }
+}
+
+function Start-IbBuildNow {
     if (@(Get-IbMissing).Count) { Update-IbState; return }
     $s = $script:S
     $s.Output.Stick = $null
@@ -1042,7 +1177,7 @@ $form.Add_FormClosing({
             Set-IbVerdict 'A step that changes the image or the stick is running. Let it finish before closing.' 'bad'
             return
         }
-        try { $script:Proc.Kill() } catch { }
+        Stop-IbProcTree $script:Proc
     }
 })
 $form.Add_Resize({ Update-IbLayout })
