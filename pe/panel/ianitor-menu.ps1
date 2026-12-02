@@ -480,7 +480,7 @@ $Tools = @{
     # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
     # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu.
-    'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true
+    'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true; Icon = 'ianitor-memtest'
                       Desc = 'Restart and test the RAM for faults' }
 }
 # Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
@@ -1145,7 +1145,10 @@ function Get-ToolIcon($t) {
     # an own tool with an icon of its own (1 Dec 2026, Footgun): <script name>.ico beside its script
     $ownIco = $null
     # (looked up in $Dir, where ianitor.ico is too: X:\Windows\Web\Ianitor in the PE, a test folder in a render)
-    if ($t.Own -and $t.Check) { try { $c = Join-Path $Dir ([IO.Path]::GetFileNameWithoutExtension([string]$t.Check) + '.ico'); if (Test-Path -LiteralPath $c) { $ownIco = $c } } catch { } }
+    # (305: art\Make-ToolIcons.ps1 makes one per own tool; a tool with no script of its own, the memory test, names its
+    # icon with Icon = '<base name>')
+    $icoBase = if ($t.Icon) { [string]$t.Icon } elseif ($t.Check) { [IO.Path]::GetFileNameWithoutExtension([string]$t.Check) } else { $null }
+    if ($t.Own -and $icoBase) { try { $c = Join-Path $Dir ($icoBase + '.ico'); if (Test-Path -LiteralPath $c) { $ownIco = $c } } catch { } }
     $key = if ($ownIco) { $ownIco } elseif ($t.Own) { '*own' } else { [string]$t.Path }
     if ($Ui.Icons.ContainsKey($key)) { return $Ui.Icons[$key] }
     $bmp = $null
