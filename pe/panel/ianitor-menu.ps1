@@ -818,7 +818,7 @@ function Invoke-Act([hashtable]$Entry) {
             Write-MenuLog 'Restart Roda: killing any running Roda, then Start-Cairo'
             Get-Process -Name Roda -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
             Start-Sleep -Milliseconds 700
-            try { Start-Cairo } catch { Write-MenuLog ('Restart Cairo: ' + $_.Exception.Message) }
+            try { Start-Cairo } catch { Write-MenuLog ('Restart shell: ' +$_.Exception.Message) }
         }
         'ask-restart' { $Ui.Confirm = @{ Text = 'Restart now? Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'restart' }; $Ui.Sel = $Ui.Rows.Count }
         'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Everything on X: is lost.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
@@ -1749,7 +1749,7 @@ function Start-Cairo {
         $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'roda-crash-%p.dmp'
         $env:DOTNET_CreateDumpDiagnostics = '1'
     }
-    Write-MenuLog 'starting Cairo'
+    Write-MenuLog 'starting Roda'
     $script:CairoExitLogged = $false
     try {
         if ($cargs) { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }
@@ -1893,7 +1893,7 @@ function Show-Menu {
                 if ($script:CairoProc.HasExited) {
                     $script:CairoExitLogged = $true
                     $code = $script:CairoProc.ExitCode
-                    Write-MenuLog ('Cairo ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
+                    Write-MenuLog ('Roda ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
                     if ($script:CairoDumpDir) {
                         $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
                         Write-MenuLog ('Cairo crash dumps on the stick: ' + $dumps.Count)
