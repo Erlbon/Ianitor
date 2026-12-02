@@ -5,7 +5,7 @@
     {
       "id": "rodape", "name": "RodaPE desktop (our Cairo fork)", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "Cairo", "exe": "CairoDesktop.exe" },
+      "pe": { "folder": "Roda", "exe": "Roda.exe" },
       "page": "RodaPE's own repo (not published yet)",
       "note": "162B: a zipped self-contained x64 build per RodaPE release. Pin it here when the first release exists."
     },

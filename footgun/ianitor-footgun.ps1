@@ -35,9 +35,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
-# the shared theme sits beside this script in the PE; on the build laptop it is in ..\ianitor-owntools
+# the shared theme sits beside this script in the PE; in the repo it is in ..\owntools (older layout: ..\ianitor-owntools)
 $script:FgShared = $PSScriptRoot
-if (-not (Test-Path (Join-Path $script:FgShared 'IanitorTheme.ps1'))) { $script:FgShared = Join-Path (Split-Path -Parent $PSScriptRoot) 'ianitor-owntools' }
+foreach ($cand in @('owntools', 'ianitor-owntools')) {
+    if (Test-Path (Join-Path $script:FgShared 'IanitorTheme.ps1')) { break }
+    $script:FgShared = Join-Path (Split-Path -Parent $PSScriptRoot) $cand
+}
 . (Join-Path $script:FgShared 'IanitorTheme.ps1')
 . (Join-Path $script:FgShared 'IanitorCommon.ps1')
 . "$PSScriptRoot\IanitorWipe.ps1"
@@ -237,6 +240,14 @@ function Get-FgCertDir {
     return $d
 }
 
+function Test-FgCertKept {
+    # 281: is the certificate kept after a restart? Not when it goes to X: (RAM). Test disks: kept when a stick is in.
+    param([string]$Path)
+    if ($script:FgFake) { return [bool](@(Get-FgStickLetters).Count) }
+    return -not ([string]$Path -like 'X:*')
+}
+$script:FgNoStickText = 'No stick found: the certificate is written to X:, which is lost when the PC restarts. Copy the certificate off before restarting.'
+
 function New-FgState($Disk) {
     $m = $null; if (@($Disk.Refuse).Count -eq 0) { $m = Get-FgMethods $Disk }
     $code = Get-FgConfirmCode $Disk.Serial
@@ -252,7 +263,9 @@ function Update-FgDisks {
     # reread every disk; a disk with a wipe in progress keeps its state (its card is not rebuilt from scratch)
     $busy = @{}
     foreach ($k in @($script:FgCards.Keys)) { $st = $script:FgCards[$k]; if ($st.Mode -in @('countdown', 'running')) { $busy[$k] = $st } }
-    $disks = Get-FgAllDisks
+    # 289 (first step): reading the disks takes a moment; show the wait cursor (computer names are cached in IanitorWipe)
+    $oldCur = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+    try { $disks = Get-FgAllDisks } finally { [System.Windows.Forms.Cursor]::Current = $oldCur }
     $new = @{}
     foreach ($d in $disks) {
         $key = [string]$d.Number
@@ -421,6 +434,8 @@ function Start-FgConfirm([int]$Num) {
 function Add-FgConfirmRows($St, [int]$W) {
     $d = $St.Disk
     Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ('Wipe ' + (Get-FgDiskLine $d) + '?  Everything on it is lost for good. Method: ' + (Get-FgMethodName $St.Method) + '.') -Color $IanitorTheme.Bad -Bold -Width $W)
+    if ($d.IdWeak) { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This disk reports no serial number. Footgun knows it by its model, size and partitions. Do not plug disks in or out until the wipe has started.' -Color $IanitorTheme.Warn -Width $W) }
+    if (-not (Test-FgCertKept (Get-FgCertDir))) { Add-FgToCard $St (New-FgRow -Icon 'log' -Text $script:FgNoStickText -Color $IanitorTheme.Warn -Width $W) }
     $how = 'To go ahead, type the last 6 characters of its serial (also on the drive''s label):'
     if (-not $St.CodeFromSerial) { $how = 'This disk has no usable serial. To go ahead, type this code:' }
     Add-FgToCard $St (New-FgRow -Icon 'serial' -Text ($how + '   ' + $St.Code) -Color $IanitorTheme.Gold -Width $W)
@@ -489,6 +504,7 @@ function Start-FgWorker($St) {
     $job = [ordered]@{ Id = $id; DiskNumber = $d.Number; Path = $d.Path; Fake = [bool]$d.Fake; FakeRefuse = $false; FakeLie = $false
         Size = [uint64]$d.Size; SectorSize = $d.SectorSize; Method = $St.Method; FullCheck = [bool]$St.FullCheck
         UniqueId = $d.UniqueId; Serial = $d.Serial; Model = $d.Model; Bus = $d.Bus; Media = $d.Media
+        Layout = [string]$d.Layout; IdWeak = [bool]$d.IdWeak
         PartitionsText = $ptext; WindowsText = $wins; HiddenText = $htext; Code = $St.Code; CodeFromSerial = [bool]$St.CodeFromSerial
         AtaPassword = $pw; EraseMinutes = $em; Flbas = $flbas; StatusPath = $St.StatusPath; StopPath = $St.StopPath; CertPath = $St.CertPath }
     if ($d.Fake -and $d.PSObject.Properties['FakeRefuse']) { $job.FakeRefuse = [bool]$d.FakeRefuse }
@@ -559,7 +575,10 @@ function Add-FgFinishedRows($St, [int]$W) {
     $icon = 'bad'; $col = $IanitorTheme.Bad
     if ($state -eq 'done') { $icon = 'ok'; $col = $IanitorTheme.Good } elseif ($state -eq 'stopped') { $icon = 'warn'; $col = $IanitorTheme.Warn }
     Add-FgToCard $St (New-FgRow -Icon $icon -Text ($res + ':  ' + $msg) -Color $col -Bold -Width $W)
-    if ($St.CertPath) { Add-FgToCard $St (New-FgRow -Icon 'log' -Text ('Certificate: ' + $St.CertPath) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W) }
+    if ($St.CertPath) {
+        Add-FgToCard $St (New-FgRow -Icon 'log' -Text ('Certificate: ' + $St.CertPath) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
+        if (-not (Test-FgCertKept $St.CertPath)) { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text $script:FgNoStickText -Color $IanitorTheme.Warn -Width $W) }
+    }
     if ($St.Note) { Add-FgToCard $St (New-FgRow -Icon 'info' -Text $St.Note -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W) }
     $br = New-FgButtonRow
     $c = New-FgButton -Text 'Open the certificate' -Icon 'log'; $c.Tag = $St.Disk.Number
@@ -689,7 +708,7 @@ function Update-FgLayout {
     # one page: header, intro, buttons, status, the disk cards; widths follow the window
     if (-not $script:FgRoot) { return }
     $W = $script:FgRoot.ClientSize.Width - 40; if ($W -lt 400) { $W = 400 }
-    $y = 14
+    $y = 14 + $script:FgRoot.AutoScrollPosition.Y   # 291: Locations are on screen, so a scrolled page must not jump to the top
     $script:FgHead.Location = New-Object System.Drawing.Point(18, $y); $y += $script:FgHead.Height + 6
     $script:FgIntro.MaximumSize = New-Object System.Drawing.Size($W, 0); $script:FgIntro.Location = New-Object System.Drawing.Point(20, $y); $y += $script:FgIntro.PreferredSize.Height + 8
     $script:FgTopBtns.Location = New-Object System.Drawing.Point(18, $y); $y += $script:FgTopBtns.PreferredSize.Height + 4

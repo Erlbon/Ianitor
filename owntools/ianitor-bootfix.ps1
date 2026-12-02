@@ -25,18 +25,20 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# the shared helpers first: the stick rule (300) and the saved-session check (310) are needed before the window
+. "$PSScriptRoot\IanitorTheme.ps1"
+. "$PSScriptRoot\IanitorCommon.ps1"
 $EspGuid = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 $Sys = Join-Path $env:SystemRoot 'System32'
 # one naming for Ianitor's own logs (67A, Erlend 30 Nov): <stick>\ianitorpe\logs\ianitor-bootfix-<time>.txt, straight on
 # the stick when it is there; X: otherwise, copied to the stick when it turns up (Save-LogToStick)
-$LogName = 'ianitor-bootfix-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
+$LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$LogName = 'ianitor-bootfix-' + $LogStamp + '.txt'
 $LogFile = Join-Path $env:SystemDrive $LogName
 if (-not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')) { $LogFile = Join-Path $env:TEMP $LogName }
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
-    if (Test-Path "$($l):\w11ppi\stick.id") {
-        try { New-Item -ItemType Directory -Force -Path "$($l):\ianitorpe\logs" | Out-Null; $LogFile = "$($l):\ianitorpe\logs\$LogName" } catch { }
-        break
-    }
+$st0 = Find-IanitorStick
+if ($st0) {
+    try { New-Item -ItemType Directory -Force -Path "$st0\ianitorpe\logs" | Out-Null; $LogFile = "$st0\ianitorpe\logs\$LogName" } catch { }
 }
 
 function Write-FixLog([string]$Text) {
@@ -58,8 +60,8 @@ function Get-FirmwareMode {
 }
 
 function Find-StickRoot {
-    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
-    return $null
+    # 300: the shared rule (\ianitorpe\stick.id or \w11ppi\stick.id)
+    return (Find-IanitorStick)
 }
 
 function Get-LockedDrives {
@@ -85,7 +87,7 @@ function Get-WindowsInstalls {
         # tests on a normal PC; in the PE nothing has it open)
         if (-not ((Test-Path "$root\Windows\System32\config" -ErrorAction SilentlyContinue) -and
                   (Test-Path "$root\Windows\System32\ntoskrnl.exe" -ErrorAction SilentlyContinue))) { continue }
-        if (Test-Path "$root\w11ppi") { continue }
+        if ((Test-Path "$root\w11ppi") -or (Test-Path "$root\ianitorpe\stick.id")) { continue }
         $ver = ''; $name = 'Windows'
         try {
             $vi = (Get-Item "$root\Windows\System32\ntoskrnl.exe").VersionInfo
@@ -123,11 +125,37 @@ function Format-EspText($i) {
 function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
     Write-FixLog ('> ' + $Exe + ' ' + ($ArgList -join ' '))
     if ($DryRun) { Write-FixLog '  (dry run: not started)'; return 0 }
-    $out = & $Exe @ArgList 2>&1 | Out-String
-    $code = $LASTEXITCODE
-    foreach ($ln in ($out.Trim() -split "`r?`n")) { if ($ln.Trim()) { Write-FixLog ('  ' + $ln.Trim()) } }
+    # 282: under 'Stop' the first stderr line of a native program throws in PowerShell 5.1, and the rest of its words
+    # and its exit code are lost - exactly what is needed when a repair fails
+    $ErrorActionPreference = 'Continue'
+    $code = -1
+    try {
+        $lines = @(& $Exe @ArgList 2>&1 | ForEach-Object { [string]$_ })
+        $code = $LASTEXITCODE
+        foreach ($ln in $lines) { if ($ln.Trim()) { Write-FixLog ('  ' + $ln.Trim()) } }
+    } catch { Write-FixLog ('  could not run it: ' + $_.Exception.Message) }
     Write-FixLog ('  exit ' + $code)
     return $code
+}
+
+function Save-OldBcd($i, [string]$EspLetter) {
+    # 282: keep a copy of the old boot store (dual-boot entries, the default) before bcdboot rewrites it:
+    # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or beside the log when there is no stick
+    $src = $EspLetter + ':\EFI\Microsoft\Boot\BCD'
+    if (-not (Test-Path -LiteralPath $src)) { Write-FixLog ('no old boot store at ' + $src + ' (that may be why Windows does not start)'); return }
+    $dir = Split-Path -Parent $LogFile
+    $st = Find-StickRoot
+    if ($st) { $dir = Join-Path $st 'ianitorpe\logs' }
+    $dest = Join-Path $dir ('bcd-before-' + $LogStamp + '-' + $i.Letter.TrimEnd(':') + '.bak')
+    if ($DryRun) { Write-FixLog ('(dry run) would copy the old boot store ' + $src + ' to ' + $dest); return }
+    try {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        Copy-Item -LiteralPath $src -Destination $dest -Force -ErrorAction Stop
+        Write-FixLog ('old boot store kept: ' + $dest + ' (to go back: copy it over \EFI\Microsoft\Boot\BCD on the EFI partition)')
+    } catch {
+        # the copy is a safety net, not the repair: go on, but say so
+        Write-FixLog ('could not keep a copy of the old boot store: ' + $_.Exception.Message)
+    }
 }
 
 function Invoke-Rebuild($i) {
@@ -146,6 +174,7 @@ function Invoke-Rebuild($i) {
             }
         }
         if (-not $letter) { Write-FixLog 'could not give the EFI partition a drive letter: nothing done'; return $false }
+        Save-OldBcd $i $letter
         $code = Invoke-Logged (Join-Path $Sys 'bcdboot.exe') @(($i.Letter + '\Windows'), '/s', ($letter + ':'), '/f', 'UEFI')
         if ($code -eq 0) { Write-FixLog ('boot files rebuilt for ' + $i.Letter + '. Restart without the stick to try it.') }
         else { Write-FixLog 'bcdboot reported an error (see above).' }
@@ -192,9 +221,7 @@ if ($Probe) {
     return
 }
 
-# --- UI ---
-. "$PSScriptRoot\IanitorTheme.ps1"
-. "$PSScriptRoot\IanitorCommon.ps1"
+# --- UI ---   (IanitorTheme.ps1 and IanitorCommon.ps1 are loaded at the top)
 
 Write-FixLog ("==== boot repair: firmware $Firmware, $($Installs.Count) Windows install(s)" + $(if ($DryRun) { ', DRY RUN' } else { '' }))
 
@@ -240,9 +267,18 @@ if ($Installs.Count -eq 0) {
         $espL = New-IanitorLabel -Text (Format-EspText $i) -Dim
         $espL.Location = New-Object System.Drawing.Point(14, 52)
         $card.Controls.Add($espL)
+        # 310: the red saved-session banner for this Windows, above its buttons
+        $by0 = 76
+        $ban = $null
+        try { $ban = New-IanitorSavedSessionBanner -Root $i.Letter -Width 600 } catch { }
+        if ($ban) {
+            $ban.Location = New-Object System.Drawing.Point(14, $by0); $card.Controls.Add($ban)
+            $by0 += $ban.GetPreferredSize((New-Object System.Drawing.Size(600, 0))).Height + 6
+            $card.Height = $by0 + 36
+        }
 
         $rb = New-IanitorButton -Text 'Rebuild boot files' -Width 160 -Height 28
-        $rb.Location = New-Object System.Drawing.Point(14, 76)
+        $rb.Location = New-Object System.Drawing.Point(14, $by0)
         $rb.Tag = $i
         $rb.Enabled = ($Firmware -eq 'UEFI' -and $null -ne $i.Esp)
         $rb.Add_Click({
@@ -252,12 +288,14 @@ if ($Installs.Count -eq 0) {
                    "($(Format-EspText $it))`r`n`r`n" +
                    "Windows' own tool writes fresh boot files and a boot menu entry for this Windows. Other entries in the boot menu stay."
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
-            if ($r -eq 'Yes') { [void](Invoke-Rebuild $it); Save-LogToStick } else { Write-FixLog 'rebuild: cancelled' }
+            if ($r -ne 'Yes') { Write-FixLog 'rebuild: cancelled'; return }
+            if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'rebuild: cancelled (saved Windows session kept)'; return }
+            [void](Invoke-Rebuild $it); Save-LogToStick
         })
         $card.Controls.Add($rb)
 
         $cb = New-IanitorButton -Text 'Check disk' -Width 120 -Height 28
-        $cb.Location = New-Object System.Drawing.Point(184, 76)
+        $cb.Location = New-Object System.Drawing.Point(184, $by0)
         $cb.Tag = $i
         $cb.Add_Click({
             $it = $this.Tag
@@ -265,7 +303,10 @@ if ($Installs.Count -eq 0) {
                    "Runs: chkdsk $($it.Letter) /f /x in its own window.`r`n`r`n" +
                    'It can take a long time on a big or damaged disk. Leave the window open until it says it is done.'
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
-            if ($r -eq 'Yes') { Invoke-CheckDisk $it; Save-LogToStick } else { Write-FixLog 'check disk: cancelled' }
+            if ($r -ne 'Yes') { Write-FixLog 'check disk: cancelled'; return }
+            # chkdsk /f writes to the Windows drive itself
+            if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'check disk: cancelled (saved Windows session kept)'; return }
+            Invoke-CheckDisk $it; Save-LogToStick
         })
         $card.Controls.Add($cb)
         $panel.Controls.Add($card)

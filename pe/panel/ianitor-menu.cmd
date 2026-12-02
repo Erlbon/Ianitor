@@ -11,7 +11,7 @@ cls
 echo.
 echo   Ianitor test PE
 echo.
-echo     1   Cairo desktop
+echo     1   Roda desktop
 echo     2   Install Windows from an ISO FILE on the stick  (ISO route test)
 echo     3   W11PPI install from the stick folders  (w11ppi-start)
 echo     4   command prompt
@@ -28,8 +28,8 @@ if "%C%"=="5" powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\Sys
 if "%C%"=="9" wpeutil reboot
 goto menu
 :cairo
-echo Starting Cairo ...
-start "" "X:\Program Files\Cairo\CairoDesktop.exe"
-echo Cairo started (this menu stays open behind it).
+echo Starting Roda ...
+start "" "X:\Program Files\Roda\Roda.exe"
+echo Roda started (this menu stays open behind it).
 timeout /t 3 >nul
 goto menu

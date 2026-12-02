@@ -111,18 +111,37 @@ function Format-SensorReport {
 
 $script:SnStress = $null   # @{ Workers; Sync; Started; Count } when running
 
+# 292: the stress test stops by itself after 10 minutes, and at once when the CPU reaches 100 C (a rescue tool for weak
+# PCs: a dead fan must not cook the CPU while nobody watches). The workers also stop on their own a little after the
+# time limit, even if the window hangs.
+$script:SnStressMaxSec = 600
+$script:SnStressMaxC = 100
+
+function Get-IanitorStressLimit {
+    # '' while the test may go on; else why it must stop now (plain words). $TempC: the hottest CPU reading, or $null.
+    param($TempC = $null)
+    if (-not $script:SnStress) { return '' }
+    if ($null -ne $TempC -and [double]$TempC -ge $script:SnStressMaxC) {
+        return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, 'The stress test stopped by itself: the CPU reached {0:0} C (the limit is {1} C). Let it cool down, and check the cooler and the fan.', [double]$TempC, $script:SnStressMaxC))
+    }
+    if (((Get-Date) - $script:SnStress.Started).TotalSeconds -ge $script:SnStressMaxSec) {
+        return ('The stress test stopped by itself after ' + [int]($script:SnStressMaxSec / 60) + ' minutes (the time limit). Start it again for another run.')
+    }
+    return ''
+}
+
 function Start-IanitorStress {
     param([int]$Threads = 0)
     if ($script:SnStress) { return }
     $n = $Threads
     if ($n -le 0) { $n = [Environment]::ProcessorCount }
-    $sync = [hashtable]::Synchronized(@{ Stop = $false })
+    $sync = [hashtable]::Synchronized(@{ Stop = $false; Until = [DateTime]::UtcNow.AddSeconds($script:SnStressMaxSec + 30).Ticks })
     $workers = @()
     for ($i = 0; $i -lt $n; $i++) {
         $rs = [runspacefactory]::CreateRunspace(); $rs.Open()
         $rs.SessionStateProxy.SetVariable('sync', $sync)
         $ps = [powershell]::Create(); $ps.Runspace = $rs
-        [void]$ps.AddScript('$x = 0.0; while (-not $sync.Stop) { for ($j = 0; $j -lt 200000; $j++) { $x += [math]::Sqrt($j + 1) } }')
+        [void]$ps.AddScript('$x = 0.0; while (-not $sync.Stop -and [DateTime]::UtcNow.Ticks -lt $sync.Until) { for ($j = 0; $j -lt 200000; $j++) { $x += [math]::Sqrt($j + 1) } }')
         $handle = $ps.BeginInvoke()
         $workers += [pscustomobject]@{ PS = $ps; RS = $rs; Handle = $handle }
     }
@@ -265,7 +284,7 @@ function New-SensorsPanel {
 
     # --- sensors: one block per component ---
     $sensHead = New-Object System.Windows.Forms.FlowLayoutPanel
-    $sensHead.AutoSize = $true; $sensHead.WrapContents = $false; $sensHead.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
+    $sensHead.AutoSize = $true; $sensHead.AutoSizeMode = 'GrowAndShrink'; $sensHead.WrapContents = $false; $sensHead.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
     $sensHead.Controls.Add((New-SnIconBox -Kind 'temp'))
     $sensHead.Controls.Add((New-IanitorLabel -Text 'Sensors' -Heading))
     [void]$page.Controls.Add($sensHead)
@@ -279,16 +298,17 @@ function New-SensorsPanel {
 
     # --- stress ---
     $stressHead = New-Object System.Windows.Forms.FlowLayoutPanel
-    $stressHead.AutoSize = $true; $stressHead.WrapContents = $false; $stressHead.Margin = New-Object System.Windows.Forms.Padding(0, 6, 0, 4)
+    $stressHead.AutoSize = $true; $stressHead.AutoSizeMode = 'GrowAndShrink'; $stressHead.WrapContents = $false; $stressHead.Margin = New-Object System.Windows.Forms.Padding(0, 6, 0, 4)
     $stressHead.Controls.Add((New-SnIconBox -Kind 'flame'))
     $stressHead.Controls.Add((New-IanitorLabel -Text ('CPU stress test   (' + [Environment]::ProcessorCount + ' logical cores)') -Heading))
     [void]$page.Controls.Add($stressHead)
 
-    $stressInfo = New-IanitorLabel -Text 'Loads every core to make temperatures rise so you can watch them and spot throttling or a failing cooler. Stop any time.' -Dim
+    $stressInfo = New-IanitorLabel -Text 'Loads every core to make temperatures rise so you can watch them and spot throttling or a failing cooler. Stop any time; it stops by itself after 10 minutes, or when the CPU reaches 100 C.' -Dim
     $stressInfo.Margin = New-Object System.Windows.Forms.Padding(2, 0, 0, 8); [void]$page.Controls.Add($stressInfo); [void]$script:SnWrap.Add($stressInfo)
 
     $btnRow = New-Object System.Windows.Forms.FlowLayoutPanel
-    $btnRow.AutoSize = $true; $btnRow.WrapContents = $false; $btnRow.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
+    # 291: AutoSizeMode GrowAndShrink on the three AutoSize rows (GrowOnly kept 200x100 and covered what was below)
+    $btnRow.AutoSize = $true; $btnRow.AutoSizeMode = 'GrowAndShrink'; $btnRow.WrapContents = $false; $btnRow.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
     $startBtn = New-IanitorButton -Text 'Start stress' -Width 130 -Height 30
     $stopBtn = New-IanitorButton -Text 'Stop' -Width 100 -Height 30
     $stopBtn.Enabled = $false; $stopBtn.ForeColor = $IanitorTheme.TextDim
@@ -456,7 +476,10 @@ function New-SensorsPanel {
     $timer.Interval = 300                                    # the first tick comes quickly; then every 2 s
     $script:SnTimer = $timer
     $timer.Add_Tick({
-        if (-not $script:SnRoot.Visible) { return }          # another tab is showing: no sensor work
+        if (-not $script:SnRoot.Visible) {                   # another tab is showing: no sensor work, but the time limit holds (292)
+            if (Test-IanitorStressing) { $why = Get-IanitorStressLimit; if ($why) { & $script:SnStopStress $why } }
+            return
+        }
         if ($script:SnTimer.Interval -ne 2000) { $script:SnTimer.Interval = 2000 }
         if (Get-Command Initialize-IanitorLhm -ErrorAction SilentlyContinue) {
             if ($script:LhmState -eq 'Unknown') {
@@ -474,9 +497,27 @@ function New-SensorsPanel {
             if ($null -ne $script:SnNowTemp) { $mx = '   now ' + $script:SnNowTemp + ' C' }
             if ($null -ne $script:SnMaxTemp) { $mx += '   peak ' + $script:SnMaxTemp + ' C' }
             $script:SnStressStat.ForeColor = $IanitorTheme.Warn
-            $script:SnStressStat.Text = ('Stressing ' + $script:SnStress.Count + ' cores - ' + $el + ' s elapsed' + $mx)
+            $script:SnStressStat.Text = ('Stressing ' + $script:SnStress.Count + ' cores - ' + $el + ' s elapsed (stops by itself at 10 min or 100 C)' + $mx)
+            $why = Get-IanitorStressLimit $script:SnNowTemp      # 292
+            if ($why) { & $script:SnStopStress $why }
         }
     })
+
+    # one way to stop, for the button and for the limits (292). $Why: '' when the user pressed Stop.
+    $script:SnOwner = $Owner
+    $script:SnOwnerTitle = $(if ($Owner) { [string]$Owner.Text } else { '' })
+    $script:SnStopStress = {
+        param([string]$Why)
+        Stop-IanitorStress
+        $script:SnStartBtn.Enabled = $true; $script:SnStartBtn.ForeColor = $IanitorTheme.Text
+        $script:SnStopBtn.Enabled = $false; $script:SnStopBtn.ForeColor = $IanitorTheme.TextDim
+        if ($script:SnOwner) { $script:SnOwner.Text = $script:SnOwnerTitle }
+        $pk = ''; if ($null -ne $script:SnMaxTemp) { $pk = '   peak was ' + $script:SnMaxTemp + ' C' }
+        if ($Why) {
+            $script:SnStressStat.ForeColor = $IanitorTheme.Bad; $script:SnStressStat.Text = $Why + $pk
+            [void][System.Windows.Forms.MessageBox]::Show($Why, 'Ianitor - stress test')
+        } else { $script:SnStressStat.ForeColor = $IanitorTheme.TextDim; $script:SnStressStat.Text = 'Stopped.' + $pk }
+    }
 
     $installBtn.Add_Click({
         $script:SnInstallBtn.Visible = $false
@@ -490,15 +531,10 @@ function New-SensorsPanel {
         $script:SnStartBtn.Enabled = $false; $script:SnStartBtn.ForeColor = $IanitorTheme.TextDim
         $script:SnStopBtn.Enabled = $true; $script:SnStopBtn.ForeColor = $IanitorTheme.Text
         $script:SnStressStat.ForeColor = $IanitorTheme.Warn; $script:SnStressStat.Text = 'Starting...'
+        if ($script:SnOwner) { $script:SnOwner.Text = $script:SnOwnerTitle + ' - STRESS TEST RUNNING' }   # 292: seen from the taskbar too
     })
 
-    $stopBtn.Add_Click({
-        Stop-IanitorStress
-        $script:SnStartBtn.Enabled = $true; $script:SnStartBtn.ForeColor = $IanitorTheme.Text
-        $script:SnStopBtn.Enabled = $false; $script:SnStopBtn.ForeColor = $IanitorTheme.TextDim
-        $pk = ''; if ($null -ne $script:SnMaxTemp) { $pk = '   peak was ' + $script:SnMaxTemp + ' C' }
-        $script:SnStressStat.ForeColor = $IanitorTheme.TextDim; $script:SnStressStat.Text = 'Stopped.' + $pk
-    })
+    $stopBtn.Add_Click({ & $script:SnStopStress '' })
 
     $copyBtn.Add_Click({
         if (Set-IanitorClipboard -Text (Format-SensorReport -Temps (Get-SensorTemps))) { $script:SnStressStat.Text = 'Sensor report copied.' }

@@ -19,6 +19,9 @@
 # PURE LIBRARY - dot-source this (defines the functions, runs no UI). The standalone
 # window / -Probe / -Save / -RenderPng launcher is ianitor-diskman.ps1.
 
+# 307: the "disk controller needs a driver" check and Load driver (a pure library too; it ships beside this file)
+if (-not (Get-Command Get-IanitorStorageProblem -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorStorage.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorStorage.ps1') }
+
 # ---------------------------------------------------------------------------
 # Data layer
 # ---------------------------------------------------------------------------
@@ -66,6 +69,7 @@ function Get-DiskModel {
             BusType = [string]$d.BusType; IsBoot = [bool]$d.IsBoot; IsSystem = [bool]$d.IsSystem
             IsReadOnly = [bool]$d.IsReadOnly; IsOffline = ($d.OperationalStatus -match 'Offline')
             LargestFree = $largestFree; Partitions = $pOut
+            UniqueId = [string]$d.UniqueId; Serial = ([string]$d.SerialNumber).Trim()   # 255: to see that the disk is still the same
         }
     }
     return $out
@@ -105,10 +109,60 @@ function Format-DiskReport {
     return $sb.ToString()
 }
 
+function Test-DmStillSame {
+    # 255: the buttons keep the disk and partition from when they were clicked. Read them again right before a change:
+    # a USB disk unplugged and another plugged in gets the same number. '' = still the same, else the reason to stop.
+    param($Disk, $Part = $null)
+    $stop = 'Disk ' + $Disk.Number + ' changed since this window read it (was a disk plugged in or out?). Nothing was done. Press Refresh.'
+    try { $d = Get-Disk -Number $Disk.Number -ErrorAction Stop } catch { return $stop }
+    if ([string]$d.UniqueId -ne [string]$Disk.UniqueId -or [uint64]$d.Size -ne [uint64]$Disk.Size -or ([string]$d.FriendlyName -ne [string]$Disk.Name)) { return $stop }
+    if ($null -ne $Disk.Serial -and ([string]$d.SerialNumber).Trim() -ne [string]$Disk.Serial) { return $stop }
+    if ($Part) {
+        try { $p = Get-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -ErrorAction Stop } catch { return $stop }
+        if ([uint64]$p.Offset -ne [uint64]$Part.Offset -or [uint64]$p.Size -ne [uint64]$Part.Size) { return $stop }
+    }
+    return ''
+}
+
 function Invoke-DiskAction {
-    param([scriptblock]$Action, [string]$OkMsg)
+    # -Disk (and -Part): checked again just before the action runs (255)
+    param([scriptblock]$Action, [string]$OkMsg, $Disk = $null, $Part = $null)
+    if ($Disk) { $why = Test-DmStillSame -Disk $Disk -Part $Part; if ($why) { return @{ Ok = $false; Msg = $why } } }
     try { & $Action; return @{ Ok = $true; Msg = $OkMsg } }
     catch { return @{ Ok = $false; Msg = ('Failed: ' + $_.Exception.Message) } }
+}
+
+function Get-DmDiskLine($Disk) {
+    # model, size and connection, for every confirm (255)
+    $n = $Disk.Name; if (-not $n) { $n = '(no name)' }
+    $s = 'Disk ' + $Disk.Number + ':  ' + $n + ',  ' + (Format-DmSize $Disk.Size)
+    if ($Disk.BusType) { $s += ',  ' + $Disk.BusType }
+    return $s
+}
+
+function Get-DmPartLine($Part) {
+    $s = 'Partition ' + $Part.Number + ':  '
+    if ($Part.Letter) { $s += $Part.Letter + ':  ' }
+    if ($Part.Label) { $s += '"' + $Part.Label + '"  ' } else { $s += '(no label)  ' }
+    $fs = $Part.FileSystem; if (-not $fs) { $fs = $Part.Type }
+    $s += (Format-DmSize $Part.Size); if ($fs) { $s += '  ' + $fs }
+    return $s
+}
+
+function Get-DmStickLetter {
+    # 300: the IanitorPE stick's letter ('E'), or '' (Find-IanitorStick in IanitorCommon.ps1)
+    if (-not (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue)) { return '' }
+    try { $s = Find-IanitorStick; if ($s) { return ([string]$s).Substring(0, 1).ToUpper() } } catch { }
+    return ''
+}
+
+function Get-DmStickWarning($Disk, $Part = $null) {
+    # 255: a warning line when the change hits the IanitorPE stick itself, else ''
+    $sl = Get-DmStickLetter
+    if (-not $sl) { return '' }
+    if ($Part -and $Part.Letter -eq $sl) { return ('WARNING: this is the IanitorPE stick''s own drive (' + $sl + ':). Changing it removes the rescue tools, the logs and the certificates on it.') }
+    foreach ($p in @($Disk.Partitions)) { if ($p.Letter -eq $sl) { return ('WARNING: this disk is the IanitorPE stick (its drive ' + $sl + ':). Changing it can stop the stick from starting.') } }
+    return ''
 }
 
 # ---------------------------------------------------------------------------
@@ -240,8 +294,9 @@ function New-DmDiskMap {
         $disk = $script:DmDisks | Where-Object { $_.Number -eq $dn } | Select-Object -First 1
         if ($null -eq $disk -or $disk.Size -le 0) { return }
         $g = $e.Graphics; $g.SmoothingMode = 'AntiAlias'
-        $W = $s.Width; $H = $s.Height; $trackTop = 2; $trackH = 18; $spineY = $trackTop + $trackH + 12; $labelY = $spineY + 3
-        $scale = $W / [double]$disk.Size; $rects = @{}
+        $panelW = $s.Width;   # 263: not $W - PowerShell names ignore case, and $w is each segment's width
+        $H = $s.Height; $trackTop = 2; $trackH = 18; $spineY = $trackTop + $trackH + 12; $labelY = $spineY + 3
+        $scale = $panelW / [double]$disk.Size; $rects = @{}
         # build the segments along the disk: real partitions, plus the free gaps between/after them (so a RAW disk shows
         # one dashed "unallocated" segment). Each partition becomes a labelled block; free space is a dashed hollow block.
         $segs = @(); $cursor = [uint64]0
@@ -261,11 +316,11 @@ function New-DmDiskMap {
         }
         if ($segs.Count -eq 0) { $segs += [pscustomobject]@{ Free = $true; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = 'unallocated' } }
         # the disk spine
-        $spine = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $g.DrawLine($spine, 0, $spineY, ($W - 1), $spineY); $spine.Dispose()
+        $spine = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $g.DrawLine($spine, 0, $spineY, ($panelW - 1), $spineY); $spine.Dispose()
         $font = New-Object System.Drawing.Font('Calibri', 8); $lastRight = -1
         foreach ($seg in $segs) {
             $x = [int]([Math]::Floor($seg.Offset * $scale))
-            $w = [int]([Math]::Max(3, [Math]::Floor($seg.Size * $scale))); if ($x + $w -gt $W) { $w = $W - $x }
+            $w = [int]([Math]::Max(3, [Math]::Floor($seg.Size * $scale))); if ($x + $w -gt $panelW) { $w = $panelW - $x }
             $isSel = ($null -ne $seg.Num -and $script:DmSelDisk -eq $dn -and $script:DmSelPart -eq $seg.Num)
             if (-not $seg.Free) {
                 $rects[[string]$seg.Num] = New-Object System.Drawing.Rectangle($x, 0, $w, $H)   # whole column is clickable
@@ -282,7 +337,7 @@ function New-DmDiskMap {
             $leadCol = $IanitorTheme.Line; if ($isSel) { $leadCol = $IanitorTheme.Amber }
             $lead = New-Object System.Drawing.Pen($leadCol, 1); $g.DrawLine($lead, $midX, ($trackTop + $trackH), $midX, $spineY); $lead.Dispose()
             $sz = $g.MeasureString($seg.Label, $font); $lx = $midX - [int]($sz.Width / 2)
-            if ($lx -lt 0) { $lx = 0 }; if ($lx + $sz.Width -gt $W) { $lx = [int]($W - $sz.Width) }
+            if ($lx -lt 0) { $lx = 0 }; if ($lx + $sz.Width -gt $panelW) { $lx = [int]($panelW - $sz.Width) }
             if ($lx -gt $lastRight -or $isSel) {
                 $brushCol = $IanitorTheme.TextDim; if ($isSel) { $brushCol = $IanitorTheme.Amber }
                 $lb = New-Object System.Drawing.SolidBrush($brushCol); $g.DrawString($seg.Label, $font, $lb, $lx, $labelY); $lb.Dispose()
@@ -292,7 +347,7 @@ function New-DmDiskMap {
         $font.Dispose()
         # whole-disk selection light: amber frame round the track (covers a RAW disk's single unallocated block too)
         if ($script:DmSelDisk -eq $dn -and $null -eq $script:DmSelPart) {
-            $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, 2); $g.DrawRectangle($pen, 1, $trackTop, ($W - 3), $trackH); $pen.Dispose()
+            $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, 2); $g.DrawRectangle($pen, 1, $trackTop, ($panelW - 3), $trackH); $pen.Dispose()
         }
         $s | Add-Member -NotePropertyName PartRects -NotePropertyValue $rects -Force
     })
@@ -464,27 +519,29 @@ function Add-DmDiskActions {
     if ($Disk.IsOffline) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Bring online' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsOffline $false } ('Disk ' + $Disk.Number + ' brought online.')
+            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsOffline $false } ('Disk ' + $Disk.Number + ' brought online.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     } else {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Take offline' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            if (-not (Show-DmConfirm -Title 'Take disk offline' -Lines @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ') will go offline.'), 'Its volumes disappear until it is brought back online.'))) { return }
-            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsOffline $true } ('Disk ' + $Disk.Number + ' taken offline.')
+            $lines = @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ') will go offline.'), 'Its volumes disappear until it is brought back online.')
+            $sw = Get-DmStickWarning $Disk; if ($sw) { $lines += $sw }
+            if (-not (Show-DmConfirm -Title 'Take disk offline' -Lines $lines)) { return }
+            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsOffline $true } ('Disk ' + $Disk.Number + ' taken offline.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     }
     if ($Disk.IsReadOnly) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Clear read-only' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsReadOnly $false } ('Disk ' + $Disk.Number + ' is now writable.')
+            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsReadOnly $false } ('Disk ' + $Disk.Number + ' is now writable.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     } else {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Set read-only' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsReadOnly $true } ('Disk ' + $Disk.Number + ' set read-only.')
+            $r = Invoke-DiskAction { Set-Disk -Number $Disk.Number -IsReadOnly $true } ('Disk ' + $Disk.Number + ' set read-only.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     }
@@ -493,32 +550,35 @@ function Add-DmDiskActions {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise GPT' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
             if (-not (Show-DmConfirm -Title 'Initialise disk (GPT)' -Lines @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as GPT.'), 'Only do this to a blank or wiped disk. Type the disk number to confirm.') -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
-            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle GPT } ('Disk ' + $Disk.Number + ' initialised as GPT.')
+            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle GPT } ('Disk ' + $Disk.Number + ' initialised as GPT.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise MBR' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
             if (-not (Show-DmConfirm -Title 'Initialise disk (MBR)' -Lines @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as MBR.'), 'Only do this to a blank or wiped disk. Type the disk number to confirm.') -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
-            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle MBR } ('Disk ' + $Disk.Number + ' initialised as MBR.')
+            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle MBR } ('Disk ' + $Disk.Number + ' initialised as MBR.') -Disk $Disk
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     }
     $canNew = (-not $raw -and $Disk.LargestFree -gt 10MB)
     $script:DmActions.Controls.Add((New-DmActionButton -Text 'New partition' -Disabled:(-not $canNew) -OnClick ({
         if (-not (Confirm-DmAdmin)) { return }
-        $lines = @(('A new partition will fill the largest free space on disk ' + $Disk.Number + ' (' + (Format-DmSize $Disk.LargestFree) + ').'), 'It will be formatted NTFS and given the next free drive letter.', 'Type the disk number to confirm.')
+        $lines = @(('A new partition will fill the largest free space on disk ' + $Disk.Number + ' (' + (Format-DmSize $Disk.LargestFree) + ').'), (Get-DmDiskLine $Disk), 'It will be formatted NTFS and given the next free drive letter.')
+        $sw = Get-DmStickWarning $Disk; if ($sw) { $lines += $sw }
+        $lines += 'Type the disk number to confirm.'
         if (-not (Show-DmConfirm -Title 'New partition' -Lines $lines -TypeToConfirm ([string]$Disk.Number) -OkText 'Create')) { return }
         $r = Invoke-DiskAction {
             $np = New-Partition -DiskNumber $Disk.Number -UseMaximumSize -AssignDriveLetter
             Format-Volume -Partition $np -FileSystem NTFS -Confirm:$false | Out-Null
-        } ('New partition created on disk ' + $Disk.Number + '.')
+        } ('New partition created on disk ' + $Disk.Number + '.') -Disk $Disk
         if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
 }
 
 function Get-DmLogDir {
-    # the IanitorPE stick's \ianitorpe\logs (found by w11ppi\stick.id), else X:\ - a place that exists in a bare PE
-    foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):\ianitorpe\logs" } }
+    # the IanitorPE stick's \ianitorpe\logs (Find-IanitorStick, 300), else X:\ - a place that exists in a bare PE
+    $sl = Get-DmStickLetter
+    if ($sl) { return ($sl + ':\ianitorpe\logs') }
     return 'X:\'
 }
 
@@ -687,6 +747,7 @@ function Add-DmPartitionActions {
             if (-not (Confirm-DmAdmin)) { return }
             $lines = @(('chkdsk will REPAIR ' + $Part.Letter + ': (chkdsk /f /x).'), 'The volume is taken offline while it runs; programs using it lose access.', 'Repairs can move damaged files into FOUND.000. Copy anything precious off first if the disk is failing.', ('Type "' + $Part.Letter + '" to confirm.'))
             if (-not (Show-DmConfirm -Title 'Repair file system' -Lines $lines -TypeToConfirm $Part.Letter -OkText 'Repair')) { return }
+            $why = Test-DmStillSame -Disk $Disk -Part $Part; if ($why) { Set-DmStatus $why -Bad; return }   # 255
             [void](Start-DmChkdsk -Letter $Part.Letter -Repair)
         }.GetNewClosure())))
     }
@@ -697,13 +758,13 @@ function Add-DmPartitionActions {
             if (-not $v) { return }
             $nl = ($v.Trim().TrimEnd(':')).ToUpper()
             if ($nl.Length -ne 1 -or $nl -notmatch '^[D-Z]$') { Set-DmStatus 'Give a single letter D-Z.' -Bad; return }
-            $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -NewDriveLetter $nl } ('Letter changed to ' + $nl + ':')
+            $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -NewDriveLetter $nl } ('Letter changed to ' + $nl + ':') -Disk $Disk -Part $Part
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Remove letter' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
             if (-not (Show-DmConfirm -Title 'Remove drive letter' -Lines @(('Partition ' + $Part.Number + ' (' + $Part.Letter + ':) will lose its drive letter.'), 'The data stays; the volume just stops showing a letter.'))) { return }
-            $r = Invoke-DiskAction { Remove-PartitionAccessPath -DiskNumber $Disk.Number -PartitionNumber $Part.Number -AccessPath ($Part.Letter + ':\') } 'Drive letter removed.'
+            $r = Invoke-DiskAction { Remove-PartitionAccessPath -DiskNumber $Disk.Number -PartitionNumber $Part.Number -AccessPath ($Part.Letter + ':\') } 'Drive letter removed.' -Disk $Disk -Part $Part
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     } else {
@@ -712,11 +773,11 @@ function Add-DmPartitionActions {
             $v = Show-DmInput -Title 'Assign drive letter' -Prompt ('Letter for partition ' + $Part.Number + ' (one letter, D-Z), or blank for next free:')
             $r = $null
             if (-not $v -or -not $v.Trim()) {
-                $r = Invoke-DiskAction { Add-PartitionAccessPath -DiskNumber $Disk.Number -PartitionNumber $Part.Number -AssignDriveLetter } 'Next free drive letter assigned.'
+                $r = Invoke-DiskAction { Add-PartitionAccessPath -DiskNumber $Disk.Number -PartitionNumber $Part.Number -AssignDriveLetter } 'Next free drive letter assigned.' -Disk $Disk -Part $Part
             } else {
                 $nl = ($v.Trim().TrimEnd(':')).ToUpper()
                 if ($nl.Length -ne 1 -or $nl -notmatch '^[D-Z]$') { Set-DmStatus 'Give a single letter D-Z (or blank).' -Bad; return }
-                $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -NewDriveLetter $nl } ('Letter ' + $nl + ': assigned.')
+                $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -NewDriveLetter $nl } ('Letter ' + $nl + ': assigned.') -Disk $Disk -Part $Part
             }
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
@@ -730,12 +791,14 @@ function Add-DmPartitionActions {
         $labIn = Show-DmInput -Title 'Format partition' -Prompt 'Volume label (optional):' -Default $Part.Label
         $what = 'partition ' + $Part.Number; if ($Part.Letter) { $what = $Part.Letter + ':' }
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
-        $lines = @(('Format ' + $what + ' on disk ' + $Disk.Number + ' as ' + $fs + '.'), 'ALL DATA on this partition will be erased.', ('Type "' + $confTarget + '" to confirm.'))
+        $lines = @(('Format ' + $what + ' on disk ' + $Disk.Number + ' as ' + $fs + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'ALL DATA on this partition will be erased.')
+        $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
+        $lines += ('Type "' + $confTarget + '" to confirm.')
         if (-not (Show-DmConfirm -Title 'Format partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Format')) { return }
         $r = Invoke-DiskAction {
             $fsName = $fs; if ($fs -eq 'EXFAT') { $fsName = 'exFAT' }
             Format-Volume -Partition (Get-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number) -FileSystem $fsName -NewFileSystemLabel ([string]$labIn) -Confirm:$false | Out-Null
-        } ('Formatted ' + $what + ' as ' + $fs + '.')
+        } ('Formatted ' + $what + ' as ' + $fs + '.') -Disk $Disk -Part $Part
         if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
     $script:DmActions.Controls.Add((New-DmActionButton -Text 'Resize...' -OnClick ({
@@ -765,16 +828,18 @@ function Add-DmPartitionActions {
             return
         }
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
-        $lines = @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be resized to about ' + ('{0:N0} GB' -f $gb) + '.'), 'Shrinking cannot go below the data already stored. Back up first.', ('Type "' + $confTarget + '" to confirm.'))
+        $lines = @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be resized to about ' + ('{0:N0} GB' -f $gb) + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'Shrinking cannot go below the data already stored. Back up first.')
+        $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
+        $lines += ('Type "' + $confTarget + '" to confirm.')
         if (-not (Show-DmConfirm -Title 'Resize partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Resize')) { return }
-        $r = Invoke-DiskAction { Resize-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Size $bytes } ('Partition ' + $Part.Number + ' resized.')
+        $r = Invoke-DiskAction { Resize-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Size $bytes } ('Partition ' + $Part.Number + ' resized.') -Disk $Disk -Part $Part
         if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
     if ($Disk.Style -eq 'MBR' -and -not $Part.IsActive) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Set active' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
             if (-not (Show-DmConfirm -Title 'Set partition active' -Lines @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be marked active.'), 'On an MBR boot disk the BIOS boots the active partition.'))) { return }
-            $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -IsActive $true } ('Partition ' + $Part.Number + ' set active.')
+            $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -IsActive $true } ('Partition ' + $Part.Number + ' set active.') -Disk $Disk -Part $Part
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     }
@@ -783,14 +848,69 @@ function Add-DmPartitionActions {
         $what = 'partition ' + $Part.Number; if ($Part.Letter) { $what = $Part.Letter + ': (partition ' + $Part.Number + ')' }
         $lab = ''; if ($Part.Label) { $lab = ' "' + $Part.Label + '"' }
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
-        $lines = @(('Delete ' + $what + $lab + ' on disk ' + $Disk.Number + ' (' + (Format-DmSize $Part.Size) + ').'), 'The partition and ALL its data are removed; the space becomes unallocated.')
+        $lines = @(('Delete ' + $what + $lab + ' on disk ' + $Disk.Number + ' (' + (Format-DmSize $Part.Size) + ').'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'The partition and ALL its data are removed; the space becomes unallocated.')
         $sysType = ($Part.Type -match 'System|Reserved|Recovery')
         if ($Disk.IsBoot -or $Disk.IsSystem -or $Part.IsActive -or $sysType) { $lines += 'WARNING: this is a system / boot / recovery partition - deleting it can stop the machine booting.' }
+        $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
         $lines += ('Type "' + $confTarget + '" to confirm.')
         if (-not (Show-DmConfirm -Title 'Delete partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Delete')) { return }
-        $r = Invoke-DiskAction { Remove-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Confirm:$false } ('Partition ' + $Part.Number + ' deleted.')
+        $r = Invoke-DiskAction { Remove-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Confirm:$false } ('Partition ' + $Part.Number + ' deleted.') -Disk $Disk -Part $Part
         if ($r.Ok) { $script:DmSelPart = $null; Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
+}
+
+# ---------------------------------------------------------------------------
+# 307: a disk controller with no driver (Intel VMD / RST): banner, Load driver..., look again
+# ---------------------------------------------------------------------------
+
+function Get-DmStorageProblem {
+    # $script:DmStorageFake: a test hook (ianitor-diskman.ps1 -TestStorageProblem draws the banner)
+    if ($script:DmStorageFake) { return $script:DmStorageFake }
+    if (-not (Get-Command Get-IanitorStorageProblem -ErrorAction SilentlyContinue)) { return $null }
+    try { return (Get-IanitorStorageProblem) } catch { return $null }
+}
+
+function Update-DmStorageBanner {
+    $b = $script:DmBanner; if (-not $b) { return }
+    $p = Get-DmStorageProblem
+    if (-not $p) { $b.Visible = $false; $script:DmBanOn = $false; return }
+    $script:DmBanText.Text = '! ' + $p.Text
+    $devs = @($p.Devices)
+    $script:DmBanDev.Text = 'Controller without a driver: ' + ($devs -join ', ') + '. Put the driver (from the PC maker''s or Intel''s site, unpacked) on a USB stick, then press Load driver.'
+    $b.Visible = $true; $script:DmBanOn = $true
+    Update-DmBannerLayout
+}
+
+function Update-DmBannerLayout {
+    $b = $script:DmBanner; if (-not $b -or -not $script:DmBanOn) { return }   # not .Visible: it is false until the window shows
+    $w = [Math]::Max(260, $b.ClientSize.Width - 36)
+    $script:DmBanText.MaximumSize = New-Object System.Drawing.Size($w, 0)
+    $y = 8 + (Get-DmH $script:DmBanText $w) + 4
+    $script:DmBanDev.MaximumSize = New-Object System.Drawing.Size($w, 0)
+    $script:DmBanDev.Location = New-Object System.Drawing.Point(16, $y); $y += (Get-DmH $script:DmBanDev $w) + 6
+    $script:DmBanLoad.Location = New-Object System.Drawing.Point(14, $y)
+    $script:DmBanAgain.Location = New-Object System.Drawing.Point(($script:DmBanLoad.Right + 8), $y); $y += 38
+    if ($b.Height -ne $y) { $b.Height = $y }
+}
+
+function Update-DmRescan {
+    # the Storage API looks again (a driver just loaded can bring disks), then the list and the banner
+    try { Update-HostStorageCache -ErrorAction SilentlyContinue } catch { }
+    Update-DmModel
+    Update-DmStorageBanner
+}
+
+function Invoke-DmLoadDriver {
+    if (-not (Get-Command Invoke-IanitorLoadDriver -ErrorAction SilentlyContinue)) { Set-DmStatus 'The driver loader (IanitorStorage.ps1) is not on this stick.' -Bad; return }
+    if (-not (Confirm-DmAdmin)) { return }
+    $r = Invoke-IanitorLoadDriver -Owner $script:DmOwner
+    $msg = [string]$r.Text; if ($r.Log) { $msg += '  Log: ' + $r.Log }
+    if ($r.Ok) {
+        Update-DmRescan
+        if ($script:DmBanOn) { $msg += '  The controller still reports no driver: try another driver (Intel RST VMD for this PC''s generation).' }
+        else { $msg += '  The disk controller has a driver now.' }
+        Set-DmStatus $msg -Good
+    } else { Set-DmStatus $msg -Bad }
 }
 
 # ---------------------------------------------------------------------------
@@ -904,9 +1024,7 @@ function New-DiskPanel {
         # A bare WinPE has no Documents/shell folders, so a SaveFileDialog that defaults there failed with "could not save
         # here" (Erlend, 30 Nov). Default to a place that exists and is writable: the IanitorPE stick (w11ppi\stick.id), else
         # X:. If the PE common dialog cannot open at all, save straight to that default path and say where. Save always works.
-        $dir = $null
-        foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') { if (Test-Path "$($l):\w11ppi\stick.id") { $dir = "$($l):\ianitorpe\logs"; break } }
-        if (-not $dir) { $dir = 'X:\' }
+        $dir = Get-DmLogDir   # 300: the stick by Find-IanitorStick, else X:
         try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
         $default = Join-Path $dir ('ianitor-disks-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
         $report = Format-DiskReport -Disks $script:DmDisks
@@ -929,6 +1047,23 @@ function New-DiskPanel {
     $top.Controls.Add($btnBar)
     $root.Controls.Add($top)
 
+    # --- 307: the banner when a disk controller has no driver (Intel VMD / RST); docked under the top bar ---
+    $ban = New-Object System.Windows.Forms.Panel
+    $ban.Dock = 'Top'; $ban.Height = 90; $ban.BackColor = $IanitorTheme.SlateRise; $ban.Visible = $false
+    $ban.Padding = New-Object System.Windows.Forms.Padding(0, 0, 0, 0)
+    $ban.Add_Paint({ param($s, $e) $br = New-Object System.Drawing.SolidBrush($IanitorTheme.Bad); $e.Graphics.FillRectangle($br, 0, 0, 4, $s.Height); $br.Dispose() })
+    $script:DmBanText = New-IanitorLabel -Text ''; $script:DmBanText.Font = $IanitorTheme.UiFontBold; $script:DmBanText.ForeColor = $IanitorTheme.Bad
+    $script:DmBanText.BackColor = $IanitorTheme.SlateRise; $script:DmBanText.Location = New-Object System.Drawing.Point(16, 8); $ban.Controls.Add($script:DmBanText)
+    $script:DmBanDev = New-IanitorLabel -Text '' -Dim; $script:DmBanDev.BackColor = $IanitorTheme.SlateRise; $ban.Controls.Add($script:DmBanDev)
+    $script:DmBanLoad = New-IanitorButton -Text 'Load driver...' -Width 140 -Height 30
+    $script:DmBanLoad.FlatAppearance.BorderColor = $IanitorTheme.Amber
+    $script:DmBanLoad.Add_Click({ Invoke-DmLoadDriver }); $ban.Controls.Add($script:DmBanLoad)
+    $script:DmBanAgain = New-IanitorButton -Text 'Look again' -Width 120 -Height 30
+    $script:DmBanAgain.Add_Click({ Update-DmRescan; Set-DmStatus 'Disks and controllers read again.' }); $ban.Controls.Add($script:DmBanAgain)
+    $script:DmBanner = $ban
+    $ban.Add_Resize({ Update-DmBannerLayout })
+    $root.Controls.Add($ban); $ban.BringToFront()   # docked under the top bar (the list is brought to the front last)
+
     # --- the list fills the middle ---
     $script:DmList = New-Object System.Windows.Forms.FlowLayoutPanel
     $script:DmList.Dock = 'Fill'; $script:DmList.FlowDirection = 'TopDown'; $script:DmList.WrapContents = $false
@@ -938,6 +1073,7 @@ function New-DiskPanel {
     $script:DmList.BringToFront()
 
     Build-DmList; Update-DmSelection
+    Update-DmStorageBanner
     if (-not $script:DmIsAdmin) { Set-DmStatus 'Not elevated - read-only. Changes need an admin / SYSTEM session (SYSTEM in the PE).' }
     return $root
 }

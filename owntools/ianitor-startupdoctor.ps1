@@ -50,8 +50,8 @@ function Get-SdLetters {
 }
 
 function Find-SdStick {
-    foreach ($l in @(Get-SdLetters)) { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
-    return $null
+    # 300: the shared rule (builder sticks hold \ianitorpe\stick.id, W11PPI sticks \w11ppi\stick.id)
+    return (Find-IanitorStick)
 }
 
 function Get-SdLockedDrives {
@@ -208,6 +208,10 @@ function Add-SdStack($Ctl, [int]$Gap = 8, [switch]$Full) {
 }
 
 Add-SdStack (New-IanitorHeader -Text 'Startup doctor') 4
+# 319: what to press, first
+$steps = New-IanitorLabel -Text '1. Pick the Windows.  2. Look at the marked rows.'
+$steps.Font = $IanitorTheme.UiFontBold
+Add-SdStack $steps 4 -Full
 Add-SdStack (New-IanitorLabel -Text ('What starts by itself on an installed Windows: programs, services, scheduled tasks, sign-in ' +
     'settings and browser add-ons. Each entry gets a mark with the reasons in plain words. A mark is a hint, not a verdict: ' +
     '"Look at this" means check it, not that it is bad. Nothing is deleted. Turn off can always be undone.') -Dim) 14 -Full
@@ -218,6 +222,10 @@ $script:SdWhere = New-IanitorLabel -Text 'Looking for installed Windows...' -Dim
 Add-SdStack $script:SdWhere 4 -Full
 $script:SdTargetRow = New-SdRow
 Add-SdStack $script:SdTargetRow 12 -Full
+# 310: a red line when the chosen Windows holds a saved session (Fast startup or Hibernate); filled by Set-SdTarget
+$script:SdBanner = New-IanitorLabel -Text ''
+$script:SdBanner.ForeColor = $IanitorTheme.Bad; $script:SdBanner.Font = $IanitorTheme.UiFontBold; $script:SdBanner.Visible = $false
+Add-SdStack $script:SdBanner 12 -Full
 
 # 2. reading
 Add-SdStack (New-SdTitle 'search' 'Read the startup list') 2 -Full
@@ -313,6 +321,7 @@ $form.Add_Resize({ Update-SdLayout })
 # ---------------------------------------------------------------- targets and reading --------------------------------
 
 function Show-SdTargets {
+    if ($script:SdBusy) { return }   # 276: never switch Windows during a scan or a change
     $script:SdTargets = Find-SdTargets
     $script:SdTargetRow.Controls.Clear()
     $locked = @(); if (-not $Target) { $locked = @(Get-SdLockedDrives) }
@@ -335,11 +344,28 @@ function Show-SdTargets {
 }
 
 function Set-SdTarget($t) {
+    if ($script:SdBusy) { return }   # 276
     $script:SdTarget = $t
     foreach ($b in $script:SdTargetRow.Controls) { if ($b.Tag) { Set-SdPicked $b ($b.Tag -eq $t.Root) } }
     $script:SdCtx = New-SdContext $t.Root $TestRegRoot
     $script:SdLog = $null
+    # 310: the saved-session banner for this Windows (Fast startup or Hibernate)
+    $script:SdBanner.Visible = $false; $script:SdBanner.Text = ''
+    $bn = $null; try { $bn = New-IanitorSavedSessionBanner -Root $t.Root -Width 900 } catch { }
+    if ($bn) { $script:SdBanner.Text = $bn.Text; $script:SdBanner.Visible = $true; $bn.Dispose() }
+    Update-SdLayout
     Start-SdScan
+}
+
+function Confirm-SdSession([switch]$Quiet) {
+    # 310/265: before the first Turn off or Undo write to this Windows; $true to go on
+    $ok = $false
+    try { $ok = Confirm-IanitorSavedSession -Root $script:SdTarget.Root -Owner $form -Quiet:$Quiet } catch { $ok = $false }
+    if ($ok -and $script:SdBanner.Visible) {
+        $bn = $null; try { $bn = New-IanitorSavedSessionBanner -Root $script:SdTarget.Root -Width 900 } catch { }
+        if (-not $bn) { $script:SdBanner.Visible = $false; Update-SdLayout } else { $bn.Dispose() }
+    }
+    return $ok
 }
 
 function Set-SdButtons {
@@ -349,6 +375,9 @@ function Set-SdButtons {
     $e = Get-SdSelected -Quiet
     $btnOff.Enabled = $e -and -not $e.Done -and $e.Action.Kind -ne 'none' -and -not $script:SdBusy
     $btnShow.Enabled = [bool]$e; $btnCopy.Enabled = [bool]$e
+    $btnUndo.Enabled = -not $script:SdBusy
+    # 276: the Windows buttons and Look again wait while a scan or a change runs
+    foreach ($b in $script:SdTargetRow.Controls) { $b.Enabled = -not $script:SdBusy }
 }
 
 function Start-SdScan {
@@ -357,7 +386,8 @@ function Start-SdScan {
     $script:SdStage.Text = 'Reading ' + $script:SdTarget.Short + '...'; $script:SdStage.ForeColor = $IanitorTheme.WhiteWarm
     $form.Cursor = 'WaitCursor'; $form.Refresh()
     $t0 = Get-Date
-    $prog = { param($msg) $script:SdStage.Text = $msg; $script:SdStage.Refresh(); [System.Windows.Forms.Application]::DoEvents() }
+    # $msg $null: no new text, only let the window breathe (289)
+    $prog = { param($msg) if ($null -ne $msg) { $script:SdStage.Text = $msg; $script:SdStage.Refresh() }; [System.Windows.Forms.Application]::DoEvents() }
     try { $script:SdList = Invoke-SdScan $script:SdCtx $prog }
     catch { $script:SdList = @(); Set-SdStatus ('Could not read this Windows: ' + $_.Exception.Message) 'bad' }
     $form.Cursor = 'Default'
@@ -474,17 +504,21 @@ function Invoke-SdTurnOffUi([switch]$NoAsk) {
     if ($e.Mark -eq 'fine') { $lines += 'Careful: this entry Looks fine. Turning off Windows'' own entries or a needed program can stop things working.' }
     if ($e.Action.Boot) { $lines += 'Careful: this is a driver that starts with Windows. If Windows needs it, it will not start; then run the Startup doctor again from the stick and click Undo.' }
     if ($e.Action.Kind -in 'regvalue', 'setvalues', 'service', 'task') { $lines += 'The registry file is copied to IanitorQuarantine\StartupDoctor\hive-backups on that disk before the first change.' }
+    if ($script:SdBusy) { return }
     if (-not $NoAsk -and -not (Show-SdConfirm 'Turn off' $lines 'Turn off')) { Set-SdStatus 'Cancelled: nothing was changed.' ''; return }
+    if (-not (Confirm-SdSession -Quiet:$NoAsk)) { Set-SdStatus 'Cancelled: nothing was changed. This Windows still holds a saved session.' 'warn'; return }
     $script:SdBusy = $true; Set-SdButtons; $form.Cursor = 'WaitCursor'
-    $r = Invoke-SdTurnOff $script:SdCtx $e
-    $form.Cursor = 'Default'; $script:SdBusy = $false
+    $r = $null
+    try { $r = Invoke-SdTurnOff $script:SdCtx $e }
+    finally { $form.Cursor = 'Default'; $script:SdBusy = $false }
     if ($r.Ok) {
         $e.Done = $r.Text
         Add-SdLog ('Turned off: ' + $e.Cat + ' | ' + $e.Where + ' | ' + $e.Name + ' -> ' + $r.Text)
-        Set-SdStatus ('Turned off "' + $e.Name + '": ' + $r.Text + '. Undo is below.') 'good'
+        if ($r.Warn) { Add-SdLog ('WARNING: ' + $r.Warn); Set-SdStatus ('Turned off "' + $e.Name + '": ' + $r.Text + '. BUT: ' + $r.Warn) 'bad' }
+        else { Set-SdStatus ('Turned off "' + $e.Name + '": ' + $r.Text + '. Undo is below.') 'good' }
     } else {
         Add-SdLog ('Turn off FAILED: ' + $e.Cat + ' | ' + $e.Name + ': ' + $r.Error)
-        Set-SdStatus ('Not turned off: ' + $r.Error) 'bad'
+        Set-SdStatus (('Not turned off: ' + $r.Error) + $(if ($r.Warn) { ' ' + $r.Warn } else { '' })) 'bad'
     }
     Show-SdList; Show-SdUndoList
 }
@@ -508,24 +542,33 @@ function Show-SdUndoList {
 
 function Invoke-SdUndoUi {
     if (-not $script:SdU.SelectedItems.Count) { Set-SdStatus 'Click a row in the Turned off list first.' 'warn'; return }
+    if ($script:SdBusy) { return }   # 289: one change at a time
     $u = $script:SdU.SelectedItems[0].Tag
-    $r = Invoke-SdUndo $script:SdCtx $u
+    if (-not (Confirm-SdSession)) { Set-SdStatus 'Cancelled: nothing was changed. This Windows still holds a saved session.' 'warn'; return }
+    $script:SdBusy = $true; Set-SdButtons; $form.Cursor = 'WaitCursor'
+    $r = $null
+    try { $r = Invoke-SdUndo $script:SdCtx $u }
+    finally { $form.Cursor = 'Default'; $script:SdBusy = $false }
     if ($r.Ok) {
         Add-SdLog ('Undo: ' + $u.Title + ' (' + $u.Where + ')')
         foreach ($e in $script:SdList) { if (($e.Cat + ': ' + $e.Name) -eq $u.Title -and $e.Where -eq $u.Where) { $e.Done = '' } }
-        Set-SdStatus ('Put back: ' + $u.Title + '.') 'good'
+        if ($r.Warn) { Add-SdLog ('WARNING: ' + $r.Warn); Set-SdStatus ('Put back: ' + $u.Title + '. BUT: ' + $r.Warn) 'bad' }
+        else { Set-SdStatus ('Put back: ' + $u.Title + '.') 'good' }
     } else {
         Add-SdLog ('Undo FAILED: ' + $u.Title + ': ' + $r.Error)
-        Set-SdStatus ('Not put back: ' + $r.Error) 'bad'
+        Set-SdStatus (('Not put back: ' + $r.Error) + $(if ($r.Warn) { ' ' + $r.Warn } else { '' })) 'bad'
     }
-    Show-SdList; Show-SdUndoList
+    Show-SdList; Show-SdUndoList; Set-SdButtons
 }
 
 function Show-SdInFolder {
     $e = Get-SdSelected; if (-not $e) { return }
-    $p = $(if ($e.File) { $e.File } else { $e.Command })
-    $dir = $p; if (-not (Test-Path -LiteralPath $p -PathType Container)) { $dir = Split-Path -Parent $p }
-    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { Set-SdStatus ('The folder is not there: ' + $dir) 'warn'; return }
+    $p = [string]$(if ($e.File) { $e.File } else { $e.Command })
+    if (-not $p.Trim()) { Set-SdStatus 'Nothing to show: this entry has no file or folder.' 'warn'; return }   # 295
+    $dir = $p
+    try { if (-not (Test-Path -LiteralPath $p -PathType Container)) { $dir = Split-Path -Parent $p } } catch { $dir = '' }
+    $there = $false; if ($dir) { try { $there = Test-Path -LiteralPath $dir } catch { } }
+    if (-not $there) { Set-SdStatus ('The folder is not there: ' + $(if ($dir) { $dir } else { $p })) 'warn'; return }
     $dossier = 'X:\Program Files\Dossier\dossier.exe'
     try {
         if (Test-Path $dossier) { Start-Process -FilePath $dossier -ArgumentList ('"' + $dir + '"') | Out-Null; return }

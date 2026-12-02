@@ -13,7 +13,8 @@
     right. (A Timeline tab comes later.)
   - 66A: the last 2 MB of a big log at once, with "Load the whole file".
   - 68A: "Save a bundle": the chosen logs copied to one dated folder on the stick, with a summary file on top.
-  - Read-only: it never changes or deletes a log. Local drives only: never a network drive.
+  - Read-only: it never changes a log. The one exception (313): "Clear customer files from this stick" lists and
+    deletes what is in <stick>\ianitorpe\logs, \reports, \bundles and \copies, after DELETE is typed. Local drives only: never a network drive.
 
   Usage:
     ianitor-logs.ps1                      # the window
@@ -22,13 +23,14 @@
     ianitor-logs.ps1 -RenderPng <f>       # draw the window to a PNG and exit (test)
     Test only: -TestStick <dir> / -TestPe <dir> / -TestWindows <dir> stand in for the stick, X: and an installed Windows
     (no real drive is looked at when any is given); -TestBundle <dir> saves the default bundle there; -TestMode <mode>
-    and -TestNext pick the event-log mode and press Next error before rendering.
+    and -TestNext pick the event-log mode and press Next error before rendering; -TestClear (with -TestStick only)
+    clears the fake stick's customer files without asking.
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1. ASCII only.
 #>
 [CmdletBinding()]
 param([string]$Open, [switch]$Probe, [string]$RenderPng, [string]$TestStick, [string]$TestPe, [string]$TestWindows,
-      [string]$TestBundle, [string]$TestMode, [switch]$TestNext, [int]$TestWidth)
+      [string]$TestBundle, [string]$TestMode, [switch]$TestNext, [int]$TestWidth, [switch]$TestClear)
 
 $ErrorActionPreference = 'Stop'
 if (-not $Probe) {
@@ -514,7 +516,11 @@ function Get-LgLetters {
 function Find-LgStick {
     if ($TestStick) { return $TestStick.TrimEnd('\') }
     if ($LgTest) { return $null }
-    foreach ($l in @(Get-LgLetters)) { if ($l -ne 'X' -and (Test-Path "$($l):\w11ppi\stick.id")) { return "$($l):" } }
+    # 300: the shared rule (IanitorCommon, cached 15 s); -Probe does not load IanitorCommon, so it asks the same way
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) { return (Find-IanitorStick) }
+    foreach ($l in @(Get-LgLetters)) {
+        if ($l -ne 'X' -and ((Test-Path "$($l):\ianitorpe\stick.id") -or (Test-Path "$($l):\w11ppi\stick.id"))) { return "$($l):" }
+    }
     return $null
 }
 
@@ -591,7 +597,7 @@ function Find-LgAll {
             } else { Add-LgTo $sg (New-LgItem $f.FullName 'text') $true }
         }
     } else {
-        $sg.About = 'No IanitorPE stick was found (a drive with \w11ppi\stick.id). Until it is plugged in, Ianitor keeps its logs on X:, which is lost at restart.'
+        $sg.About = 'No IanitorPE stick was found (a drive with \ianitorpe\stick.id or \w11ppi\stick.id). Until it is plugged in, Ianitor keeps its logs on X:, which is lost at restart.'
     }
     [void]$groups.Add($sg)
     $pe = Get-LgPeRoot
@@ -608,9 +614,9 @@ function Find-LgAll {
             $p = Join-Path $pe $rel
             if (Test-Path -LiteralPath $p) { Add-LgTo $pg (New-LgItem $p 'text') $false }
         }
-        $cairo = Join-Path $pe 'Windows\System32\config\systemprofile\AppData\Local\Cairo Desktop\Logs'
-        foreach ($f in @(Get-ChildItem -LiteralPath $cairo -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-            Add-LgTo $pg (New-LgItem $f.FullName 'text' ('Cairo desktop ' + $f.BaseName) "The Cairo desktop's own log." 'Cairo desktop') $false
+        $rodaLogs = Join-Path $pe 'Windows\System32\config\systemprofile\AppData\Local\Roda\Logs'     # Roda 439A
+        foreach ($f in @(Get-ChildItem -LiteralPath $rodaLogs -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
+            Add-LgTo $pg (New-LgItem $f.FullName 'text' ('Roda desktop ' + $f.BaseName) "The Roda desktop's own log." 'Roda desktop') $false
         }
         [void]$groups.Add($pg)
     }
@@ -641,7 +647,12 @@ function Find-LgAll {
         if ($other.Items.Count) { $other.Name = 'Other event logs (' + $other.Items.Count + ')'; Add-LgTo $wg $other $false }
         [void]$groups.Add($wg)
     }
-    foreach ($g in $groups) { foreach ($it in $g.Items) { Measure-LgItem $it } }
+    foreach ($g in $groups) {
+        foreach ($it in $g.Items) {
+            Measure-LgItem $it
+            if (-not $Probe) { [System.Windows.Forms.Application]::DoEvents() }   # 289: the window paints while logs are counted
+        }
+    }
     # 68A + Erlend 1 Dec ("a"): an X: log the menu has already copied to the stick (same name, same size) is left
     # unticked for the bundle, so it is not bundled twice. It stays in the list; a live X: log that has grown since
     # the copy differs in size and stays ticked.
@@ -740,6 +751,60 @@ function Get-LgBundleDir {
     return (Join-Path $pe ('ianitor-bundle-' + $stamp))
 }
 
+# ---------------------------------------------------------------- customer files on the stick (313) ------------------
+
+$LgCustomerDirs = @('logs', 'reports', 'bundles', 'copies')   # under <stick>\ianitorpe\ (bundles and copies too: Erlend, 2 Dec, 360B)
+
+function Get-LgCustomerFiles {
+    # 313: every file under <stick>\ianitorpe\logs and \reports (a junction inside is never followed)
+    $out = New-Object System.Collections.ArrayList
+    $s = Find-LgStick
+    if (-not $s) { return , $out }
+    foreach ($sub in $LgCustomerDirs) {
+        $top = Join-Path $s ('ianitorpe\' + $sub)
+        if (-not (Test-Path -LiteralPath $top -PathType Container)) { continue }
+        $dirs = New-Object System.Collections.Stack; $dirs.Push($top)
+        while ($dirs.Count) {
+            $d = New-Object System.IO.DirectoryInfo ($dirs.Pop())
+            try {
+                foreach ($f in $d.GetFiles()) { [void]$out.Add($f) }
+                foreach ($c in $d.GetDirectories()) { if (-not ($c.Attributes -band [IO.FileAttributes]::ReparsePoint)) { $dirs.Push($c.FullName) } }
+            } catch { }
+        }
+    }
+    return , $out
+}
+
+function Remove-LgCustomerFiles($Files) {
+    # deletes the listed files, then the empty folders under logs and reports (never those two folders themselves).
+    # Returns @{ Deleted; Failed (list of "path: why") }
+    $r = @{ Deleted = 0; Failed = (New-Object System.Collections.ArrayList) }
+    foreach ($f in $Files) {
+        try {
+            $f.Refresh()
+            if ($f.Attributes -band [IO.FileAttributes]::ReadOnly) { $f.Attributes = [IO.FileAttributes]::Normal }
+            $f.Delete(); $r.Deleted++
+        } catch { [void]$r.Failed.Add($f.FullName + ': ' + $_.Exception.Message) }
+    }
+    $s = Find-LgStick
+    if ($s) {
+        foreach ($sub in $LgCustomerDirs) {
+            $top = Join-Path $s ('ianitorpe\' + $sub)
+            if (-not (Test-Path -LiteralPath $top -PathType Container)) { continue }
+            $all = New-Object System.Collections.ArrayList
+            $dirs = New-Object System.Collections.Stack; $dirs.Push($top)
+            while ($dirs.Count) {
+                $d = New-Object System.IO.DirectoryInfo ($dirs.Pop())
+                try { foreach ($c in $d.GetDirectories()) { if (-not ($c.Attributes -band [IO.FileAttributes]::ReparsePoint)) { [void]$all.Add($c); $dirs.Push($c.FullName) } } } catch { }
+            }
+            foreach ($d in @($all | Sort-Object { $_.FullName.Length } -Descending)) {
+                try { if (-not @($d.GetFileSystemInfos()).Count) { $d.Delete() } } catch { }
+            }
+        }
+    }
+    return $r
+}
+
 # ---------------------------------------------------------------- probe (the Checks tile) -----------------------------
 
 if ($Probe) {
@@ -807,7 +872,21 @@ $top.Controls.Add($topRow)
 $btnBundle = New-LgButton 'Save a bundle...' 150 { Show-LgBundle } -Primary
 $btnAgain = New-LgButton 'Look again' 110 { Update-LgList }
 $btnOpen = New-LgButton 'Open a file...' 130 { Open-LgFile }
-foreach ($b in @($btnBundle, $btnAgain, $btnOpen)) { $topRow.Controls.Add($b) }
+
+function New-LgTrashIcon {
+    # a small bin for the Clear button (an icon on everything)
+    $bmp = New-Object System.Drawing.Bitmap(16, 16)
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'
+    $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, 1.6)
+    $g.DrawLine($pen, 2, 4, 14, 4); $g.DrawLine($pen, 6, 4, 6, 1.5); $g.DrawLine($pen, 6, 1.5, 10, 1.5); $g.DrawLine($pen, 10, 1.5, 10, 4)
+    $g.DrawRectangle($pen, 4, 5, 8, 9); $g.DrawLine($pen, 6.8, 7, 6.8, 12); $g.DrawLine($pen, 9.2, 7, 9.2, 12)
+    $pen.Dispose(); $g.Dispose()
+    return $bmp
+}
+# 313: customer files (logs, reports, keys) pile up on the tech's stick; this clears them after a typed confirm
+$btnClear = New-LgButton 'Clear customer files from this stick...' 290 { Show-LgClear }
+$btnClear.Image = New-LgTrashIcon; $btnClear.ImageAlign = 'MiddleLeft'; $btnClear.TextImageRelation = 'ImageBeforeText'
+foreach ($b in @($btnBundle, $btnAgain, $btnOpen, $btnClear)) { $topRow.Controls.Add($b) }
 
 $foot = New-IanitorCredit -Text ''
 $foot.Location = New-Object System.Drawing.Point(22, 8); $bottom.Controls.Add($foot)
@@ -1208,6 +1287,59 @@ function Show-LgBundle {
     finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
+function Show-LgClear {
+    # 313: list what is in <stick>\ianitorpe\logs and \reports, delete it after "DELETE" is typed
+    $s = Find-LgStick
+    if (-not $s) { Set-LgLine 'No IanitorPE stick was found, so there is nothing to clear.' 'warn'; return }
+    $files = Get-LgCustomerFiles
+    if ($files.Count -eq 0) { Set-LgLine ('Nothing to clear: ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies are empty.') 'good'; return }
+    $total = [long]0; foreach ($f in $files) { $total += $f.Length }
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'Clear customer files'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
+    $intro = New-IanitorLabel -Text ('These ' + $files.Count + ' file' + $(if ($files.Count -eq 1) { '' } else { 's' }) + ' (' + (Format-LgSize $total) +
+        ') are on the stick in ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies: logs, reports, log copies and saved keys from the PCs it has been used on. ' +
+        'Delete them before the stick goes to the next customer. This cannot be undone.')
+    $intro.MaximumSize = New-Object System.Drawing.Size(628, 0); $intro.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($intro)
+    $y = 14 + (Get-LgLabelHeight $intro 628) + 10
+    $list = New-Object System.Windows.Forms.ListBox
+    $list.IntegralHeight = $false; $list.BorderStyle = 'FixedSingle'; $list.HorizontalScrollbar = $true
+    $list.BackColor = $IanitorTheme.SlateDark; $list.ForeColor = $IanitorTheme.Text
+    $list.Location = New-Object System.Drawing.Point(16, $y); $list.Size = New-Object System.Drawing.Size(628, 260)
+    $base = (Join-Path $s 'ianitorpe').Length + 1
+    foreach ($f in @($files | Sort-Object FullName)) { [void]$list.Items.Add(($f.FullName.Substring($base) + $Dot + (Format-LgSize $f.Length) + $Dot + (Format-LgWhen $f.LastWriteTime))) }
+    $dlg.Controls.Add($list); $y += 268
+    $lab = New-IanitorLabel -Text 'Type DELETE to confirm.'; $lab.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($lab); $y += 24
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.BackColor = $IanitorTheme.SlateRise; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'
+    $tb.Location = New-Object System.Drawing.Point(16, $y); $tb.Size = New-Object System.Drawing.Size(240, 24); $dlg.Controls.Add($tb); $y += 40
+    $ok = New-IanitorButton -Text 'Delete these files' -Width 160 -Height 30; $ok.Location = New-Object System.Drawing.Point(484, $y)
+    $ok.FlatAppearance.BorderColor = $IanitorTheme.Bad; $ok.ForeColor = $IanitorTheme.Bad
+    $ok.Image = New-LgTrashIcon; $ok.ImageAlign = 'MiddleLeft'; $ok.TextImageRelation = 'ImageBeforeText'
+    $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(384, $y)
+    $ok.DialogResult = 'OK'; $cancel.DialogResult = 'Cancel'
+    $dlg.Controls.Add($ok); $dlg.Controls.Add($cancel); $dlg.AcceptButton = $cancel; $dlg.CancelButton = $cancel
+    $dlg.ClientSize = New-Object System.Drawing.Size(660, ($y + 46))
+    $r = $dlg.ShowDialog($form)
+    $typed = $tb.Text.Trim(); $dlg.Dispose()
+    if ($r -ne 'OK') { Set-LgLine 'Cancelled: nothing was deleted.' ''; return }
+    if ($typed.ToUpperInvariant() -ne 'DELETE') { Set-LgLine 'Nothing was deleted: DELETE was not typed.' 'warn'; return }
+    Invoke-LgClear $files
+}
+
+function Invoke-LgClear($Files) {
+    $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    try { $res = Remove-LgCustomerFiles $Files } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+    $script:LgCur = $null
+    Update-LgList
+    if ($res.Failed.Count) {
+        Set-LgLine ('Deleted ' + $res.Deleted + ' file' + $(if ($res.Deleted -eq 1) { '' } else { 's' }) + '. Not deleted (in use?): ' + (($res.Failed | Select-Object -First 3) -join '; ') +
+                    $(if ($res.Failed.Count -gt 3) { ' and ' + ($res.Failed.Count - 3) + ' more' } else { '' })) 'warn'
+    } else { Set-LgLine ('Deleted ' + $res.Deleted + ' customer file' + $(if ($res.Deleted -eq 1) { '' } else { 's' }) + ' from the stick.') 'good' }
+    [Console]::WriteLine('clear: deleted ' + $res.Deleted + ', failed ' + $res.Failed.Count)
+}
+
 function Save-LgCopy {
     $it = $script:LgCur
     if (-not $it -or ($it.Kind -ne 'text' -and $it.Kind -ne 'evtx')) { return }
@@ -1298,7 +1430,9 @@ function Build-LgTree {
     $tree.EndUpdate()
     $s = Find-LgStick
     $where = 'no IanitorPE stick found'; if ($s) { $where = "$s\ianitorpe\logs" }
-    $foot.Text = 'Read-only: nothing here changes or deletes a log. Ianitor''s own logs: ' + $where + '. Hover over an error code in the text to read what it means.'
+    $foot.Text = ('Nothing here changes a log; only "Clear customer files" deletes, after you type DELETE. Ianitor''s own logs: ' + $where +
+                  '. Hover over an error code in the text to read what it means.')
+    $btnClear.Enabled = [bool]$s
 }
 
 function Find-LgItemByPath([string]$Path) {
@@ -1368,6 +1502,7 @@ $form.Add_Shown({
         Set-LgLine ('Bundle saved: ' + $n + ' file(s) in ' + $TestBundle + ', with 00-summary.txt on top.') 'good'
     }
     if ($TestNext) { Move-LgError 1 }
+    if ($TestClear -and $TestStick) { Invoke-LgClear (Get-LgCustomerFiles) }   # test only: no confirm, fake stick only
     if ($RenderPng) { Save-LgPng $RenderPng; $form.Close() }
 })
 

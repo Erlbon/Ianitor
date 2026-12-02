@@ -7,7 +7,7 @@
 $ErrorActionPreference = 'Stop'
 $d = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools'   # the repo's owntools
 . "$d\IanitorHive.ps1"; . "$PSScriptRoot\New-TestHive.ps1"
-$work = Join-Path $d 'work'; New-Item -ItemType Directory -Force -Path $work | Out-Null
+$work = Join-Path ([IO.Path]::GetTempPath()) ('IanitorSdHive-' + [guid]::NewGuid().ToString('N').Substring(0, 8)); New-Item -ItemType Directory -Force -Path $work | Out-Null
 $fail = 0
 function Check([bool]$Ok, [string]$What) { if ($Ok) { '  ok   ' + $What } else { '  FAIL ' + $What; $script:fail++ } }
 
@@ -47,5 +47,5 @@ $keys = 0; $vals = 0; $st = New-Object System.Collections.Stack; $st.Push($h.Roo
 while ($st.Count) { $x = $st.Pop(); $keys++; $vals += (Get-IhValues $h $x).Count; foreach ($s in (Get-IhSubkeys $h $x)) { $st.Push($s.Off) } }
 Check ($keys -gt 100 -and $vals -gt 100) ('walked ' + $keys + ' keys and ' + $vals + ' values')
 Check ([bool](Get-IhKey $h 'Software\Microsoft\Windows\CurrentVersion\Run')) 'found Software\...\Run'
-Remove-Item -LiteralPath $cp, $p -Force
+Remove-Item -LiteralPath $work -Recurse -Force
 if ($fail) { "FAILED: $fail"; exit 1 } else { 'ALL PASSED' }

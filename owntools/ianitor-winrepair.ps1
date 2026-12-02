@@ -22,8 +22,9 @@
     Test only: -TestTool <fake.ps1> runs every step through that script instead of the real exe (first argument = the
     exe's name); -AutoRun check|repair starts a run when the window opens; -TestConfirm answers confirms itself;
     -LogDir <dir> overrides the log folder.
-    -Target <letter> (D, D: or D:\) starts with the Windows on that drive chosen, when it is found (Virus scan's and
-    PEroxide dejunker's "Windows repair" buttons pass it; 212A, 1 Dec 2026). Otherwise the first one found, as before.
+    -Target <letter> (D, D: or D:\) starts with the Windows on that drive chosen (Virus scan's "Repair with Windows
+    repair" button passes it; 212A, 1 Dec 2026). When that drive holds no Windows, nothing is chosen and the tool says
+    so (284). Without -Target: the first one found.
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1. ASCII only.
 #>
@@ -51,9 +52,11 @@ function Get-WrLocalLetters {
 }
 
 function Find-WrStick {
-    foreach ($l in @(Get-WrLocalLetters)) { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
-    return $null
+    # 300: the shared rule (\ianitorpe\stick.id or \w11ppi\stick.id)
+    return (Find-IanitorStick)
 }
+
+$script:WrHiveStuck = $false   # 268: a hive this tool loaded could not be unloaded
 
 function Get-WrLabelHeight($Label, [int]$Width) {
     return $Label.GetPreferredSize((New-Object System.Drawing.Size($Width, 0))).Height
@@ -116,9 +119,9 @@ function Read-WrVersion([string]$Root) {
     $hive = Join-Path $Root 'Windows\System32\config\SOFTWARE'
     $loaded = $false
     try {
-        $null = & reg.exe load $key $hive 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            $loaded = $true
+        # 268: the shared mount (a stale HKLM\IanitorWR from a killed run is unloaded first; throws on failure)
+        try { Mount-IanitorHive -Name 'IanitorWR' -File $hive; $loaded = $true } catch { $loaded = $false }
+        if ($loaded) {
             $out = & reg.exe query "$key\Microsoft\Windows NT\CurrentVersion" 2>&1 | Out-String
             foreach ($ln in ($out -split "`r?`n")) {
                 $m = [regex]::Match($ln, '^\s+(\S+)\s+REG_\w+\s+(.*)$')
@@ -132,7 +135,13 @@ function Read-WrVersion([string]$Root) {
                 }
             }
         }
-    } catch { } finally { if ($loaded) { $null = & reg.exe unload $key 2>&1 } }
+    } catch { } finally {
+        if ($loaded -and -not (Dismount-IanitorHive 'IanitorWR')) {
+            # 268: never quiet about a hive left open on the patient's disk
+            $script:WrHiveStuck = $true
+            try { Write-WrLog ('HKLM\IanitorWR (' + $hive + ') could not be unloaded') } catch { }
+        }
+    }
     if (-not $info.Build) {
         try {
             $vi = (Get-Item (Join-Path $Root 'Windows\System32\ntoskrnl.exe')).VersionInfo
@@ -150,7 +159,7 @@ function Find-WrInstalls {
         $ok = $false
         try { $ok = (Test-Path "$($l):\Windows\System32\config") -and (Test-Path "$($l):\Windows\System32\ntoskrnl.exe") } catch { $ok = $false }
         if (-not $ok) { continue }
-        if (Test-Path "$($l):\w11ppi") { continue }
+        if ((Test-Path "$($l):\w11ppi") -or (Test-Path "$($l):\ianitorpe\stick.id")) { continue }
         $v = Read-WrVersion $root
         $name = 'Windows'
         if ($v.Build -ge 22000) { $name = 'Windows 11' } elseif ($v.Build -ge 10240) { $name = 'Windows 10' }
@@ -191,7 +200,12 @@ function Read-WrSource([string]$Path) {
     # every image in one install.wim/.esd: index, edition, build, patch level
     $out = @()
     $kind = 'wim'; if ($Path -match '\.esd$') { $kind = 'esd' }
-    foreach ($img in @(Get-WindowsImage -ImagePath $Path -ErrorAction Stop)) {
+    $all = @(Get-WindowsImage -ImagePath $Path -ErrorAction Stop)
+    $k = 0
+    foreach ($img in $all) {
+        $k++
+        # 289: one Get-WindowsImage per index of an .esd can take long; let the window paint between them
+        if ($script:WrStatus) { try { Set-WrStatus ('Reading the repair source ' + $Path + ': image ' + $k + ' of ' + $all.Count + ' ...') ''; [System.Windows.Forms.Application]::DoEvents() } catch { } }
         try {
             $d = Get-WindowsImage -ImagePath $Path -Index $img.ImageIndex -ErrorAction Stop
             $ver = [version]$d.Version
@@ -269,6 +283,9 @@ $closeBtn.Add_Click({ $form.Close() }); $top.Controls.Add($closeBtn)
 
 $script:WrWhere = New-IanitorLabel -Text 'Looking for installed Windows...' -Dim
 $top.Controls.Add($script:WrWhere)
+# 310: the red saved-session banner for the chosen Windows (a hidden placeholder until one is needed)
+$script:WrSession = New-IanitorLabel -Text ''; $script:WrSession.Visible = $false
+$top.Controls.Add($script:WrSession)
 
 $script:WrTargetRow = New-Object System.Windows.Forms.FlowLayoutPanel
 $script:WrTargetRow.WrapContents = $true; $script:WrTargetRow.BackColor = $IanitorTheme.Slate
@@ -342,6 +359,10 @@ function Update-WrLayout {
     $y = 48
     $script:WrWhere.MaximumSize = New-Object System.Drawing.Size(($w - 44), 0)
     $script:WrWhere.Location = New-Object System.Drawing.Point(22, $y); $y += (Get-WrLabelHeight $script:WrWhere ($w - 44)) + 6
+    if ($script:WrSession.Visible) {
+        $script:WrSession.MaximumSize = New-Object System.Drawing.Size(($w - 44), 0)
+        $script:WrSession.Location = New-Object System.Drawing.Point(22, $y); $y += (Get-WrLabelHeight $script:WrSession ($w - 44)) + 6
+    }
     foreach ($row in @($script:WrTargetRow)) {
         if ($row.Controls.Count -gt 0) {
             $row.Visible = $true; $row.Width = $w - 36
@@ -448,8 +469,19 @@ function Show-WrInfo([string]$Title, [string[]]$Lines) {
 
 # ---------------------------------------------------------------- targets and sources ---------------------------------
 
+function Set-WrSessionBanner {
+    # 310: swap the banner for the chosen Windows' own, or a hidden placeholder
+    $new = $null
+    if ($script:WrTarget) { try { $new = New-IanitorSavedSessionBanner -Root $script:WrTarget.Root -Width 780 } catch { } }
+    if (-not $new) { $new = New-IanitorLabel -Text ''; $new.Visible = $false }
+    $old = $script:WrSession
+    $top.Controls.Remove($old); $old.Dispose()
+    $top.Controls.Add($new); $script:WrSession = $new
+}
+
 function Set-WrTarget($t) {
     $script:WrTarget = $t
+    Set-WrSessionBanner
     $script:WrWhere.Text = 'Repairing: ' + (Format-WrTarget $t)
     $script:WrWhere.ForeColor = $IanitorTheme.Text
     foreach ($c in $script:WrTargetRow.Controls) {
@@ -556,9 +588,17 @@ function Select-WrOtherSource {
 
 function Find-WrTargetsUi {
     $script:WrTargetRow.Controls.Clear()
+    $script:WrHiveStuck = $false
     $script:WrTargets = Find-WrInstalls
     $locked = @(Get-WrLockedDrives)
-    if (@($script:WrTargets).Count -gt 1) {
+    # 284: a -Target from another tool that is not found chooses NOTHING (never quietly another Windows)
+    $want = ''; $hit = @()
+    if ($Target) {
+        $want = ([string]$Target).Trim().TrimEnd('\').TrimEnd(':').ToUpperInvariant()
+        $hit = @($script:WrTargets | Where-Object { ([string]$_.Letter).ToUpperInvariant() -eq $want })
+    }
+    $missing = $Target -and -not $hit.Count -and @($script:WrTargets).Count -gt 0
+    if (@($script:WrTargets).Count -gt 1 -or $missing) {
         foreach ($t in $script:WrTargets) {
             $b = New-WrButton ('Windows on ' + $t.Letter + ':') 150 { param($s, $e) Set-WrTarget (@($script:WrTargets | Where-Object { $_.Letter -eq $s.Tag })[0]) }
             $b.Tag = $t.Letter; $script:WrTargetRow.Controls.Add($b)
@@ -567,7 +607,7 @@ function Find-WrTargetsUi {
     $again = New-WrButton 'Look again' 110 { Find-WrTargetsUi }; $again.Tag = 0
     $script:WrTargetRow.Controls.Add($again)
     if (@($script:WrTargets).Count -eq 0) {
-        $script:WrTarget = $null
+        $script:WrTarget = $null; Set-WrSessionBanner
         $msg = 'No installed Windows found on the attached disks (looking for <drive>:\Windows\System32\config).'
         if ($locked.Count) { $msg += ' BitLocker-locked: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + ' - unlock it first (Rescue tab, Unlock BitLocker), then Look again.' }
         $script:WrWhere.Text = $msg; $script:WrWhere.ForeColor = $IanitorTheme.Warn
@@ -576,16 +616,23 @@ function Find-WrTargetsUi {
         Update-WrLayout
         return
     }
-    $first = $script:WrTargets[0]
-    if ($Target) {
-        # -Target from another tool (Virus scan, PEroxide dejunker): that Windows, when it is one of those found
-        $want = ([string]$Target).Trim().TrimEnd('\').TrimEnd(':')
-        $hit = @($script:WrTargets | Where-Object { [string]$_.Letter -eq $want })
-        if ($hit.Count) { $first = $hit[0] }
+    if ($missing) {
+        $script:WrTarget = $null; Set-WrSessionBanner
+        $script:WrWhere.Text = ('The Windows on ' + $want + ': was not found (the tool that opened this asked for it). Found: ' +
+            ((@($script:WrTargets) | ForEach-Object { $_.Letter + ':' }) -join ', ') + '. Pick the one to repair, or Look again.')
+        $script:WrWhere.ForeColor = $IanitorTheme.Warn
+        $script:WrSrcLabel.Text = ''
+    } else {
+        $first = $script:WrTargets[0]
+        if ($hit.Count) { $first = $hit[0] }   # -Target from another tool (Virus scan): that Windows
+        Set-WrTarget $first
     }
-    Set-WrTarget $first
-    if ($locked.Count) { Set-WrStatus ('Also on this PC, BitLocker-locked: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first to repair a Windows there.') 'warn' }
+    $notes = @()
+    if ($locked.Count) { $notes += ('Also on this PC, BitLocker-locked: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first to repair a Windows there.') }
+    if ($script:WrHiveStuck) { $notes += 'The registry of this Windows could not be closed. Restart the PE before removing the disk.' }
+    if ($notes.Count) { Set-WrStatus ($notes -join '  ') $(if ($script:WrHiveStuck) { 'bad' } else { 'warn' }) }
     Set-WrButtons
+    Update-WrLayout
 }
 
 # ---------------------------------------------------------------- steps -----------------------------------------------
@@ -799,6 +846,11 @@ function Confirm-WrWrite([string]$Kind) {
                     'Shut Windows down fully first (no Fast startup or hibernation). If the disk is failing, copy precious files off before repairing.') }
     }
     $ok = Confirm-WrType 'Confirm the repair' $lines $L 'Repair'
+    # 310: a saved session (Fast startup, Hibernate) is discarded or the write is not made; tests with -TestTool never
+    # write to a real Windows, so they skip it
+    if ($ok -and -not $TestTool) {
+        if (-not (Confirm-IanitorSavedSession -Root $t.Root -Owner $form)) { Write-WrLog 'Not confirmed: the saved Windows session was kept.'; return $false }
+    }
     if ($ok) { $script:WrConfirmed = $true; Write-WrLog ('Confirmed by typing ' + $L + '.') }
     return $ok
 }
@@ -935,15 +987,37 @@ function Stop-WrStep {
     $step = $null; if ($script:WrIdx -ge 0 -and $script:WrIdx -lt $script:WrPlan.Count) { $step = $script:WrPlan[$script:WrIdx] }
     if (-not $script:WrProc -or -not $step -or $step.Write) { return }
     $script:WrStopped = $true
-    try { $script:WrProc.Kill() } catch { }
+    Stop-WrTree $script:WrProc
+}
+
+function Stop-WrTree($Proc) {
+    # 275: end a step with everything it started (DISM runs DismHost.exe), .Kill() when taskkill is missing
+    if (-not $Proc) { return }
+    try { if ($Proc.HasExited) { return } } catch { return }
+    $tk = Join-Path $Sys 'taskkill.exe'
+    if (Test-Path -LiteralPath $tk) {
+        try {
+            $kp = New-Object System.Diagnostics.ProcessStartInfo
+            $kp.FileName = $tk; $kp.Arguments = ('/T /F /PID ' + [string]$Proc.Id)
+            $kp.UseShellExecute = $false; $kp.CreateNoWindow = $true
+            $k = [System.Diagnostics.Process]::Start($kp); [void]$k.WaitForExit(5000); $k.Dispose()
+        } catch { }
+    }
+    try { if (-not $Proc.HasExited) { $Proc.Kill() } } catch { }
+}
+
+function Remove-WrScratch {
+    # 275: <target>\Ianitor-scratch (or the stick's) goes, also when the window is closed during a step
+    if ($script:WrScratch -and $script:WrScratch -notmatch '^X:' -and (Test-Path -LiteralPath $script:WrScratch)) {
+        try { Remove-Item -LiteralPath $script:WrScratch -Recurse -Force -ErrorAction Stop; $script:WrScratch = $null }
+        catch { Write-WrLog ('Scratch not removed: ' + $script:WrScratch) }
+    }
 }
 
 function Stop-WrRun([string]$Why) {
     $script:WrRunning = $false
     $btnStop.Enabled = $false
-    if ($script:WrScratch -and $script:WrScratch -notmatch '^X:') {
-        try { Remove-Item -LiteralPath $script:WrScratch -Recurse -Force -ErrorAction Stop } catch { Write-WrLog ('Scratch not removed: ' + $script:WrScratch) }
-    }
+    Remove-WrScratch
     $kinds = @($script:WrPlan | ForEach-Object { $_.Row.Controls['res'].ForeColor })
     if ($Why) { Set-WrStatus ($Why + '  Log: ' + $script:WrRunLog) 'warn' }
     elseif ($kinds -contains $IanitorTheme.Bad) { Set-WrStatus ('Finished, with a problem (see the red line). Log: ' + $script:WrRunLog) 'bad' }
@@ -986,10 +1060,13 @@ $form.Add_FormClosing({
             Set-WrStatus 'A step that changes Windows is running. Let it finish before closing; stopping it halfway can leave Windows damaged.' 'bad'
             return
         }
-        try { $script:WrProc.Kill() } catch { }
+        $script:WrTimer.Stop()
+        Stop-WrTree $script:WrProc
+        try { [void]$script:WrProc.WaitForExit(5000) } catch { }   # its files in the scratch folder are let go
     }
 })
 $form.Add_FormClosed({
+    Remove-WrScratch
     if ($script:WrMountedIso) { try { Dismount-DiskImage -ImagePath $script:WrMountedIso | Out-Null } catch { } }
 })
 $form.Add_Resize({ Update-WrLayout })

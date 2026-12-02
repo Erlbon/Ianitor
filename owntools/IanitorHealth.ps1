@@ -1,7 +1,6 @@
 <#
-  IanitorHealth.ps1 - Ianitor drive-health (SMART) panel, decision 33C (SMART side; the
-  driver-gated sensors/stress side is a later addition once Step 0 proves a ring-0 sensor
-  driver loads under Secure Boot).
+  IanitorHealth.ps1 - Ianitor drive-health (SMART) panel, decision 33C (SMART side; the live
+  sensors and the stress test are the Sensors tool, ianitor-sensors.ps1).
 
   Dual role:
     - DOT-SOURCED as a library: defines Get-HealthModel / Format-HealthReport / New-HealthPanel.
@@ -45,7 +44,8 @@ function Get-HealthModel {
     $out = @()
     $disks = @()
     try { $disks = @(Get-PhysicalDisk -ErrorAction Stop) } catch { return @() }
-    foreach ($d in ($disks | Sort-Object DeviceId)) {
+    # 295: by disk NUMBER (as text, disk 10 came before disk 2)
+    foreach ($d in ($disks | Sort-Object { $n = 0; if ([int]::TryParse([string]$_.DeviceId, [ref]$n)) { $n } else { [int]::MaxValue } })) {
         $temp = $null; $tempMax = $null; $hours = $null; $wear = $null
         $readUnc = $null; $writeUnc = $null; $countersOk = $false
         try {
@@ -101,7 +101,6 @@ function Format-HealthReport {
         [void]$sb.AppendLine('')
     }
     [void]$sb.AppendLine('SMART via the Windows Storage API (Get-PhysicalDisk + Get-StorageReliabilityCounter). Read-only.')
-    [void]$sb.AppendLine('Live board/CPU sensors and the stress test are a later addition (need a ring-0 driver; pending the Secure Boot driver test).')
     return $sb.ToString()
 }
 
@@ -120,21 +119,17 @@ function New-HealthPanel {
 
     # Layout by docking (the 28 Nov absolute-Y + Bottom-anchor footer landed below the visible window; see IanitorDisks).
     $bottom = New-Object System.Windows.Forms.Panel
-    $bottom.Dock = 'Bottom'; $bottom.Height = 118; $bottom.BackColor = $IanitorTheme.Slate
+    $bottom.Dock = 'Bottom'; $bottom.Height = 76; $bottom.BackColor = $IanitorTheme.Slate
 
     $status = New-IanitorLabel -Text '' -Dim
     $status.MaximumSize = New-Object System.Drawing.Size(700, 0)
     $status.Location = New-Object System.Drawing.Point(22, 6)
     $bottom.Controls.Add($status)
 
-    $sensorNote = New-IanitorLabel -Text 'Live CPU / board temperatures and the stress test are a later addition - they need a ring-0 sensor driver, pending the Secure Boot driver test (Step 0).' -Dim
-    $sensorNote.MaximumSize = New-Object System.Drawing.Size(710, 0)
-    $sensorNote.Location = New-Object System.Drawing.Point(22, 30)
-    $bottom.Controls.Add($sensorNote)
-
-    $credit = New-IanitorCredit -Text 'SMART engine: the Windows Storage API (Get-PhysicalDisk + Get-StorageReliabilityCounter). Sensors (later): LibreHardwareMonitorLib (MPL-2.0).'
+    # 295: the "a later addition" note is gone: the live sensors and the stress test are the Sensors tool now
+    $credit = New-IanitorCredit -Text 'SMART engine: the Windows Storage API (Get-PhysicalDisk + Get-StorageReliabilityCounter).'
     $credit.MaximumSize = New-Object System.Drawing.Size(710, 0)
-    $credit.Location = New-Object System.Drawing.Point(22, 82)
+    $credit.Location = New-Object System.Drawing.Point(22, 34)
     $bottom.Controls.Add($credit)
     $root.Controls.Add($bottom)
 
@@ -163,10 +158,11 @@ function New-HealthPanel {
 
     $colourFor = {
         param($h)
+        # 263: anchored - "Unhealthy" contains "healthy", and painted a failing disk green
         switch -Regex ($h) {
-            'Healthy'   { $IanitorTheme.Good; break }
-            'Warning'   { $IanitorTheme.Warn; break }
-            'Unhealthy' { $IanitorTheme.Bad;  break }
+            '^Healthy$'   { $IanitorTheme.Good; break }
+            '^Warning$'   { $IanitorTheme.Warn; break }
+            '^Unhealthy$' { $IanitorTheme.Bad;  break }
             default     { $IanitorTheme.TextDim }
         }
     }
