@@ -8,7 +8,8 @@
     - starts wpeinit hidden and waits for it, printing a timestamped line every 15 s with the running processes;
     - copies its own log, wpeinit.log and the setupapi logs to <stick>\ianitorpe\logs\boot\ every 15 s while it waits
       and once at the end, so a hang leaves evidence on the stick;
-    - after 180 s goes on WITHOUT wpeinit (which keeps running), so the splash and the panel still come up.
+    - after 180 s goes on WITHOUT wpeinit (which keeps running), so the splash and the panel still come up;
+    - then loads the stick's extra drivers with drvload (308): <stick>\ianitorpe\drivers\storage and \drivers\net.
   Exit 0 = wpeinit finished or timed out; exit 1 = wpeinit could not be started (winpeshl's line then runs plain
   wpeinit as the fallback). Log: X:\ianitor-boot.log. ASCII only.
 #>
@@ -25,10 +26,17 @@ function Write-Bw([string]$m) {
 }
 
 function Find-BwStick {
-    foreach ($n in 67..90) {
-        $dl = [char]$n
-        if ($dl -eq 'X') { continue }
-        try { if (Test-Path -LiteralPath "${dl}:\w11ppi\stick.id") { return "${dl}:" } } catch { }
+    # 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+    # network drive; C: last. Not cached: it runs once every 15 s, and the stick may only appear during wpeinit.
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) { if ([System.IO.File]::Exists($d.Name + $m)) { return $l + ':' } }
+        } catch { }
     }
     return $null
 }
@@ -43,6 +51,30 @@ function Save-BwToStick {
         if (Test-Path -LiteralPath $f) { try { Copy-Item -LiteralPath $f -Destination $to -Force -ErrorAction Stop } catch { } }
     }
     return $to
+}
+
+function Install-BwDrivers {
+    # 308: extra drivers the tech put on the stick, loaded with drvload once wpeinit is done (or timed out), BEFORE the
+    # desktop and the tools look for disks: <stick>\ianitorpe\drivers\storage (Intel RST / VMD, RAID, NVMe) and
+    # \drivers\net (wired network cards). Every .inf below each folder, one drvload each, 60 s at most per INF.
+    # Non-fatal: a failing INF is logged and the next one is tried. (Wi-Fi drivers stay with ianitor-wifi-up.ps1.)
+    $s = Find-BwStick
+    if (-not $s) { Write-Bw 'drivers: no stick found; no extra drivers loaded'; return }
+    $drv = Join-Path $env:SystemRoot 'System32\drvload.exe'
+    if (-not (Test-Path -LiteralPath $drv)) { Write-Bw 'drivers: drvload.exe is not in this PE; skipped'; return }
+    foreach ($kind in @('storage', 'net')) {
+        $dir = Join-Path $s ('ianitorpe\drivers\' + $kind)
+        if (-not (Test-Path -LiteralPath $dir)) { Write-Bw ("drivers: no {0} folder ({1})" -f $kind, $dir); continue }
+        $infs = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue)
+        Write-Bw ("drivers: {0} INF file(s) in {1}" -f $infs.Count, $dir)
+        foreach ($inf in $infs) {
+            try {
+                $p = Start-Process -FilePath $drv -ArgumentList ('"' + $inf.FullName + '"') -PassThru -WindowStyle Hidden -ErrorAction Stop
+                if (-not $p.WaitForExit(60000)) { Write-Bw ("   {0}: drvload still running after 60 s; going on" -f $inf.FullName); continue }
+                Write-Bw ("   {0}: drvload exit {1}{2}" -f $inf.FullName, $p.ExitCode, $(if ($p.ExitCode -eq 0) { ' (loaded)' } else { ' (not loaded)' }))
+            } catch { Write-Bw ("   {0}: drvload failed: {1}" -f $inf.FullName, $_.Exception.Message) }
+        }
+    }
 }
 
 function Get-BwProcs {
@@ -73,10 +105,12 @@ while (-not $p.WaitForExit(5000)) {
     if ($sec -ge $TimeoutSec) {
         Write-Bw ('wpeinit did not finish in {0} s - going on without waiting for it (it keeps running).' -f $TimeoutSec)
         Write-Bw ('   running: ' + (Get-BwProcs))
+        try { Install-BwDrivers } catch { Write-Bw ('drivers: ' + $_.Exception.Message) }
         [void](Save-BwToStick)
         exit 0
     }
 }
 Write-Bw ('wpeinit finished in {0:n0} s, exit code {1}' -f ((Get-Date) - $start).TotalSeconds, $p.ExitCode)
+try { Install-BwDrivers } catch { Write-Bw ('drivers: ' + $_.Exception.Message) }
 Write-Bw ('Logs: ' + (Save-BwToStick))
 exit 0

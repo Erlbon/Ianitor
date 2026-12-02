@@ -8,7 +8,9 @@
 
   In the PE it runs with no parameters (from ianitor-menu.cmd, before Cairo starts). Every fact is read on its own and
   shows "unknown" if it can't be read, so one failure never stops the picture. It only reads: the installed Windows'
-  hives are loaded under HKLM\Ianitor* just long enough to read three values, then unloaded.
+  hive files are read with the read-only reader IanitorHive.ps1 (265; nothing is mounted). Only when a build lacks
+  that reader are they loaded under HKLM\Ianitor* just long enough to read three values, then unloaded (the old way).
+  When ianitor-override.ps1 copied dev files from the stick at this boot, an amber "Override" line says so (256).
 
   Test on a normal PC:  -Width 1920 -Height 1080 -Background <png> -Out <png> -FontDir <folder with calibri.ttf> -BuildFile <txt>
 #>
@@ -19,6 +21,7 @@ param(
     [string]$Out = '',
     [string]$FontDir = '',
     [string]$BuildFile = 'X:\Windows\System32\ianitor-build.txt',
+    [string]$OverrideFile = 'X:\ianitor-override.txt',      # written by ianitor-override.ps1 when it copied files (256)
     [int]$WaitForIpSeconds = 20,
     [switch]$SetWallpaper
 )
@@ -139,7 +142,16 @@ if ($ts) { $tail = Get-Safe { (& $ts ip -4 2>$null | Select-Object -First 1).Tri
 
 Show-Splash 3 6 'Scanning disks and BitLocker ...'
 $stick = 'not found'
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { $stick = "$($l):"; break } }
+# 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+# network drive; C: last
+$drives = @(); try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+foreach ($d in (@($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' }))) {
+    try {
+        $l = $d.Name.Substring(0, 1).ToUpper()
+        if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+        if ([System.IO.File]::Exists($d.Name + 'ianitorpe\stick.id') -or [System.IO.File]::Exists($d.Name + 'w11ppi\stick.id')) { $stick = $l + ':'; break }
+    } catch { }
+}
 
 # BitLocker per volume (WinPE-SecureStartup provides the class); keyed by drive letter
 $bl = @{}
@@ -166,6 +178,44 @@ if (-not $disks.Count) { $disks = @('none found') }
 Show-Splash 4 6 'Looking for installed Windows ...'
 # installed Windows: read each volume's offline SOFTWARE (edition, version) and SYSTEM (computer name) hives, read-only
 $windows = @(); $pcName = $null; $n = 0
+# 265: read the hive FILES with Ianitor's read-only reader (IanitorHive.ps1, beside the own tools), so nothing is mounted
+# and no hive log is replayed into a Windows that may be hibernated (Fast startup). reg load is the fallback only when
+# the reader is missing from this build.
+$hiveReader = Join-Path $Dir 'IanitorHive.ps1'
+$useReader = $false
+if (Test-Path -LiteralPath $hiveReader) {
+    try { . $hiveReader; $useReader = [bool](Get-Command Open-IhHive -ErrorAction SilentlyContinue) } catch { Write-NotaeLog ('IanitorHive.ps1 did not load: ' + $_.Exception.Message) }
+}
+Write-NotaeLog $(if ($useReader) { "installed Windows: read with $hiveReader (read-only)" } else { 'installed Windows: no hive reader; reg load (old way)' })
+function Read-NotaeWindows([string]$Letter) {
+    # @{ Desc; PcName } of the Windows on $Letter, read with the read-only reader; values that cannot be read stay $null
+    $r = @{ Desc = $null; PcName = $null }
+    try {
+        $h = Open-IhHive "$Letter\Windows\System32\config\SOFTWARE"
+        $k = Get-IhKey $h 'Microsoft\Windows NT\CurrentVersion'
+        if ($null -ne $k) {
+            $name = [string](Get-IhValue $h $k 'ProductName')
+            $buildNo = 0; [void][int]::TryParse([string](Get-IhValue $h $k 'CurrentBuild'), [ref]$buildNo)
+            if ($buildNo -ge 22000) { $name = $name -replace 'Windows 10', 'Windows 11' }   # Windows 11 still says 10 here
+            if ($name) { $r.Desc = ("{0} {1} on {2}" -f $name, [string](Get-IhValue $h $k 'DisplayVersion'), $Letter).Trim() }
+        }
+        $h = $null
+    } catch { Write-NotaeLog ("SOFTWARE on {0}: {1}" -f $Letter, $_.Exception.Message) }
+    $sy = "$Letter\Windows\System32\config\SYSTEM"
+    if (Test-Path -LiteralPath $sy) {
+        try {
+            $h = Open-IhHive $sy
+            $setNo = 1      # (not $cs: that name holds Win32_ComputerSystem at script level)
+            $sel = Get-IhKey $h 'Select'
+            if ($null -ne $sel) { $c = Get-IhValue $h $sel 'Current'; if ($c) { $setNo = [int]$c } }
+            $k = Get-IhKey $h ('ControlSet{0:000}\Control\ComputerName\ComputerName' -f $setNo)
+            if ($null -ne $k) { $r.PcName = [string](Get-IhValue $h $k 'ComputerName') }
+            $h = $null
+        } catch { Write-NotaeLog ("SYSTEM on {0}: {1}" -f $Letter, $_.Exception.Message) }
+    }
+    [gc]::Collect()     # a SOFTWARE hive is read whole into memory; give it back before the next Windows
+    return $r
+}
 foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' } @())) {
     $letter = $d.DeviceID.ToUpper()
     if ($letter -eq 'X:') { continue }
@@ -173,6 +223,13 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     if (-not (Test-Path $sw -ErrorAction SilentlyContinue)) { continue }
     $n++; $key = "Ianitor$n"
     $desc = "Windows on $letter"
+    if ($useReader) {
+        $rw = Read-NotaeWindows $letter
+        if ($rw.Desc) { $desc = $rw.Desc }
+        if (-not $pcName -and $rw.PcName) { $pcName = $rw.PcName }
+        $windows += $desc
+        continue
+    }
     & reg.exe load "HKLM\$($key)S" $sw 2>$null | Out-Null
     if ($LASTEXITCODE -eq 0) {
         $p = Get-Safe { Get-ItemProperty "HKLM:\$($key)S\Microsoft\Windows NT\CurrentVersion" } $null
@@ -207,6 +264,11 @@ if (-not $firmware) { $firmware = 'unknown' }
 $build = $buildLine     # read once for the splash header, reused here for the desktop's build line
 
 $facts = [Collections.Generic.List[object]]::new()
+# 256: dev files from the stick replaced baked scripts at this boot; first, in amber, so it is never missed
+if ($OverrideFile -and (Test-Path -LiteralPath $OverrideFile)) {
+    $ov = @(Get-Safe { Get-Content -LiteralPath $OverrideFile } @())
+    if ($ov.Count) { $facts.Add(@('Override', ("{1} dev file(s) from {0}" -f $ov[0], ($ov.Count - 1)), 'amber')) }
+}
 $facts.Add(@('PC', $pcName))
 $facts.Add(@('Model', "$maker $model  $([char]0x00B7)  serial $serial"))
 $ips = @($ip)
@@ -273,10 +335,11 @@ $stop = $Height * 0.78                                    # keep clear of the bu
 $right = [single]($Width * 0.548 - $x - 150 * $s)         # the values end before the door's frame
 foreach ($f in $facts) {
     if ($y -gt $stop - 30 * $s) { $g.DrawString('...', $fMono, $DIM, $x, $y); break }
-    $g.DrawString($f[0], $fMono, $DIM, $x, $y)
+    $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
+    $g.DrawString($f[0], $fMono, $(if ($hot) { $AMBER } else { $DIM }), $x, $y)
     $rect = New-Object System.Drawing.RectangleF ([single]($x + 150 * $s)), $y, $right, ([single](30 * $s))
     $fmt = New-Object System.Drawing.StringFormat; $fmt.Trimming = 'EllipsisCharacter'; $fmt.FormatFlags = 'NoWrap'
-    $g.DrawString($f[1], $fMono, $GREY, $rect, $fmt)
+    $g.DrawString($f[1], $fMono, $(if ($hot) { $AMBER } else { $GREY }), $rect, $fmt)
     $y += [single](30 * $s)
 }
 # the build line right under the facts: the menu strip sits above Cairo's dock, from about 0.82 of the height
