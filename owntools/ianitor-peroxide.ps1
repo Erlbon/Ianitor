@@ -1018,7 +1018,7 @@ function Open-PxReader {
     $dir = Join-Path $script:PxTarget.Root 'Windows\Minidump'
     if (-not (Test-Path -LiteralPath $dir)) { $dir = Join-Path $script:PxTarget.Root 'Windows' }
     if (Test-Path -LiteralPath $p) {
-        Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
+        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
         $script:PxReaderOpened = $true; Write-PxLog ('Opened the Minidump reader at ' + $dir)
     } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
 }
@@ -1045,7 +1045,7 @@ function Open-PxLog {
         $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
         try {
             if (Test-Path -LiteralPath $viewer) {
-                Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:PxLog + '"')) | Out-Null
+                Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:PxLog + '"')) | Out-Null
             } else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $script:PxLog + '"')) | Out-Null }
         } catch { }
     }

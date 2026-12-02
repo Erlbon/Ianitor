@@ -992,7 +992,7 @@ function Open-VsRepair {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'))
     # the main thread adds -Target <letter> to Windows repair (wiring note); pass it only when the tool knows it
     try { if ((Get-Content -LiteralPath $p -TotalCount 40 | Out-String) -match 'param\([^)]*\$Target') { $a += @('-Target', $script:VsTarget.Letter) } } catch { }
-    Start-Process -FilePath 'powershell.exe' -ArgumentList $a | Out-Null
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList $a | Out-Null
     Set-VsStatus ('Windows repair opened. Run "Check and repair Windows" on ' + $script:VsTarget.Short + ', then scan again here.') ''
 }
 
@@ -1017,7 +1017,7 @@ function Open-VsLog {
     $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
     try {
         if (Test-Path $viewer) {
-            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:VsLog + '"')) | Out-Null
+            Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:VsLog + '"')) | Out-Null
         } else { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:VsLog + '"') | Out-Null }
     } catch { Set-VsStatus ('Could not open the log: ' + $_.Exception.Message) 'warn' }
 }

@@ -1238,7 +1238,7 @@ function Open-LgMinidump {
     $it = $script:LgCur
     $p = Join-Path $PSScriptRoot 'ianitor-minidump.ps1'
     if (-not (Test-Path $p)) { Set-LgLine 'The Minidump Reader is not beside this tool. Open it from the IanitorPE menu.' 'warn'; return }
-    Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $it.Path + '"')) | Out-Null
+    Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $it.Path + '"')) | Out-Null
     Set-LgLine 'The Minidump Reader is opening.' 'good'
 }
 

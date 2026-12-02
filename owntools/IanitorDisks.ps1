@@ -669,7 +669,7 @@ function Open-DmLog {
     $viewer = Join-Path $script:DmHere 'ianitor-logs.ps1'
     try {
         if (Test-Path $viewer) {
-            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null
+            Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null
         } else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }
     } catch { Set-DmStatus ('Could not open the log: ' + $_.Exception.Message) -Bad }
 }
