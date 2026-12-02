@@ -135,11 +135,12 @@ function Set-HwGridRows($Grid, $Rows) {
 }
 
 function Get-HwGridRowAt($Grid, [int]$Y) {
-    $t = $Grid.Tag; $y = 0; if ($t.Head) { $y = 26 }
+    # 263: $rowTop, not $y - PowerShell names ignore case, so "$y = 0" wiped the click position and the first row always won
+    $t = $Grid.Tag; $rowTop = 0; if ($t.Head) { $rowTop = 26 }
     foreach ($r in $t.Rows) {
         $h = $(if ($r.H) { [int]$r.H } else { $t.RowH })
-        if ($Y -ge $y -and $Y -lt $y + $h) { return $r }
-        $y += $h
+        if ($Y -ge $rowTop -and $Y -lt $rowTop + $h) { return $r }
+        $rowTop += $h
     }
     return $null
 }
@@ -619,7 +620,8 @@ function Update-HwCpuLive {
     $dim = $IanitorTheme.TextDim; $none = $(if ($script:HwSample -or (Get-HwDriverState).Code -eq 'Ready') { '-' } else { 'needs the sensor driver' })
     $rows = @(
         @{ Cells = @('Package', $(if ($null -ne $pk) { @{ T = (Format-HwTemp $pk); C = (Get-HwTempColor 'cpu' $pk) } } else { @{ T = $none; C = $dim } })); Icon = 'temp' },
-        @{ Cells = @('Package power', $(if ($null -ne $pw) { [string]::Format($script:HwIc, '{0:0.0} W', $pw) } else { @{ T = $none; C = $dim } })) },
+        # 295: 0 W (Hyper-V, or a sensor that reads nothing) is no reading
+        @{ Cells = @('Package power', $(if ($null -ne $pw -and [double]$pw -gt 0) { [string]::Format($script:HwIc, '{0:0.0} W', $pw) } elseif ($null -ne $pw) { @{ T = '-'; C = $dim } } else { @{ T = $none; C = $dim } })) },
         @{ Cells = @('Core voltage', $(if ($null -ne $vc) { [string]::Format($script:HwIc, '{0:0.00} V', $vc) } else { @{ T = $none; C = $dim } })) },
         @{ Cells = @('Clock now', $(if ($null -ne $ck) { Format-HwMhz $ck } else { @{ T = '-'; C = $dim } })) },
         @{ Cells = @('Throttling', (Get-HwThrottleCell)) })
@@ -848,7 +850,7 @@ function New-HwStressCard {
     $bStop = New-HwButton 'Stop' '' -Width 80; $bStop.Add_Click({ Stop-HwStress })
     $bSave = New-HwButton 'Save result' 'save' -Width 124; $bSave.Add_Click({ Save-HwReport 'Sensors' })
     foreach ($b in @($bStart, $bStop, $bSave)) { $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 8, 6); $bf.Controls.Add($b) }
-    $info = New-IanitorLabel -Text 'Stop any time. Closing the window stops it too.' -Dim; $info.Font = $script:HwFontSmall
+    $info = New-IanitorLabel -Text 'Stop any time. It stops by itself after 10 minutes, or when the CPU reaches 100 C. Closing the window stops it too.' -Dim; $info.Font = $script:HwFontSmall
     $p.Controls.AddRange(@($head, $stat, $graph, $facts, $bf, $info))
     $p.Tag = @{ Kind = 'card'; Head = $head; Stat = $stat; Graph = $graph; Facts = $facts; Buttons = $bf; Info = $info; Start = $bStart; Stop = $bStop; Save = $bSave }
     Set-HwButtonOn $bStop $false
@@ -907,9 +909,30 @@ function Start-HwStress {
     Set-HwButtonOn $t.Start $false; Set-HwButtonOn $t.Stop $true -Amber
     $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = 'Starting ...'
     $script:HwTimer.Interval = 1000
+    Update-HwStressBadge
+}
+
+function Update-HwStressBadge {
+    # 292: a running stress test shows on every page: the Sensors entry in the side bar and the window title say so
+    $on = (Test-IanitorStressing)
+    $b = $script:HwNavButtons['Sensors']
+    if ($b) {
+        if ($on) { $b.Text = '  Stress test running'; $b.ForeColor = $IanitorTheme.Warn; $b.Image = Get-HwIconImg 'flame' 18 $IanitorTheme.Warn }
+        else {
+            $b.Text = '  ' + $script:HwNavText['Sensors']
+            $sel = ($script:HwCurrent -eq 'Sensors')
+            $b.ForeColor = $(if ($sel) { $IanitorTheme.Text } else { $IanitorTheme.TextDim })
+            $b.Image = Get-HwIconImg $script:HwNavIcon['Sensors'] 18 $(if ($sel) { $IanitorTheme.Amber } else { $IanitorTheme.TextDim })
+        }
+    }
+    if ($script:HwForm -and $script:HwCurrent) {
+        $script:HwForm.Text = 'Ianitor - Hardware - ' + $script:HwNavText[$script:HwCurrent] + $(if ($on) { '  (STRESS TEST RUNNING)' } else { '' })
+    }
 }
 
 function Stop-HwStress {
+    # $Why: '' when the user pressed Stop; else why the test stopped by itself (292: time or temperature limit)
+    param([string]$Why = '')
     if (-not (Test-IanitorStressing)) { return }
     $el = [int]((Get-Date) - $script:SnStress.Started).TotalSeconds
     $n = $script:SnStress.Count
@@ -920,8 +943,11 @@ function Stop-HwStress {
     $t = $script:HwPages['Sensors'].Card.Tag
     Set-HwButtonOn $t.Start $true -Amber; Set-HwButtonOn $t.Stop $false
     $t.Stat.ForeColor = $IanitorTheme.TextDim; $t.Stat.Text = 'Stopped after ' + (Format-HwSpan $el) + '.' + $(if ($null -ne $st.Peak) { ' Peak was ' + (Format-HwTemp $st.Peak) + '.' } else { '' })
+    if ($Why) { $st.Result += ' ' + $Why; $t.Stat.ForeColor = $IanitorTheme.Bad; $t.Stat.Text = $Why + ' ' + $t.Stat.Text }
     Update-HwStressFacts
     $script:HwTimer.Interval = 2000
+    Update-HwStressBadge
+    if ($Why) { Show-HwPage 'Sensors'; [void][System.Windows.Forms.MessageBox]::Show($script:HwForm, $Why, 'Ianitor - stress test') }
 }
 
 function Format-HwSpan([int]$S) { if ($S -ge 60) { return ([string][int][Math]::Floor($S / 60) + ' min ' + ($S % 60) + ' s') }; return ([string]$S + ' s') }
@@ -951,9 +977,11 @@ function Update-HwStressTick {
     }
     $el = [int]((Get-Date) - $script:SnStress.Started).TotalSeconds
     $t = $script:HwPages['Sensors'].Card.Tag
-    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = 'Stressing ' + $script:SnStress.Count + ' threads - ' + (Format-HwSpan $el)
+    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = 'Stressing ' + $script:SnStress.Count + ' threads - ' + (Format-HwSpan $el) + ' (stops by itself at 10 min or 100 C)'
     $t.Graph.Invalidate()
     Update-HwStressFacts
+    $why = Get-IanitorStressLimit $pk      # 292: 10 minutes, or 100 C
+    if ($why) { Stop-HwStress -Why $why }
 }
 
 function Update-HwStressFacts {
@@ -1023,7 +1051,8 @@ function Update-HwLive {
     # one sensor pass: the snapshot (when the library is open), the thermal zones, the performance counters
     if ($script:HwSample) { return }
     $cur = $script:HwCurrent; $stress = Test-IanitorStressing
-    if ($script:LhmComputer) { try { $script:HwSnap = @(Get-LhmSnapshot) } catch { $script:HwSnap = @() } }
+    # 289 (first step): the Network page shows no sensor, so it takes no snapshot (the slowest part of a pass)
+    if ($script:LhmComputer -and ($cur -ne 'Network' -or $stress)) { try { $script:HwSnap = @(Get-LhmSnapshot) } catch { $script:HwSnap = @() } }
     if ($cur -eq 'Sensors' -or $stress) { $script:HwAcpi = @(Get-AcpiTemps) }
     if ($cur -in @('Summary', 'Processor', 'Sensors') -or $stress) { $script:HwPerf = Get-HwCpuPerf }
 }
@@ -1090,6 +1119,7 @@ function Show-HwPage([string]$Name) {
         $b.Invalidate()
     }
     $script:HwForm.Text = 'Ianitor - Hardware - ' + $script:HwNavText[$Name]
+    Update-HwStressBadge
     Update-HwVisible
     Update-HwStrips
     Update-HwLayout $Name
@@ -1156,6 +1186,8 @@ $script:HwTimer.Add_Tick({
             }
         }
     }
+    # 289 (first step): no sensor pass while the window is minimised, unless the stress test runs (its limits need it)
+    if ($script:HwForm.WindowState -eq [System.Windows.Forms.FormWindowState]::Minimized -and -not (Test-IanitorStressing)) { return }
     Update-HwLive
     if (Test-IanitorStressing) { Update-HwStressTick }
     Update-HwVisible

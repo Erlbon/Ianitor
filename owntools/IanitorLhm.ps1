@@ -7,7 +7,7 @@
 #
 # Where the files are looked for (first hit wins; never a fixed drive letter):
 #   1. <this folder>\lhm\                 (in boot.wim: X:\Windows\Web\Ianitor\lhm\)
-#   2. <stick data partition>\ianitorpe\lhm\  (the partition that holds w11ppi\stick.id)
+#   2. <stick data partition>\ianitorpe\lhm\  (Find-IanitorStick: \ianitorpe\stick.id or \w11ppi\stick.id)
 # Each holds LibreHardwareMonitorLib.dll + its dependency DLLs, and PawnIO_setup.exe.
 #
 # Order matters: the lib reads PawnIO's registry key ONCE, when its PawnIo class first loads. So PawnIO is installed
@@ -28,11 +28,19 @@ function Find-IanitorLhm {
     # sets $script:LhmDir / $script:LhmSetup; returns $true when the lib is found
     $cands = @()
     if ($PSScriptRoot) { $cands += (Join-Path $PSScriptRoot 'lhm') }
-    try {
-        foreach ($r in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root })) {
-            if ($r -and (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { $cands += (Join-Path $r 'ianitorpe\lhm') }
-        }
-    } catch {}
+    # 300: the stick by the shared rule (Find-IanitorStick in IanitorCommon.ps1, which every tool loads); the same two
+    # marker files are looked for here when this library is used without it
+    $stick = $null
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) { try { $stick = Find-IanitorStick } catch { } }
+    else {
+        try {
+            foreach ($r in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root })) {
+                if (-not $r -or $r -like 'X:*') { continue }
+                if ((Test-Path -LiteralPath (Join-Path $r 'ianitorpe\stick.id')) -or (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { $stick = $r.Substring(0, 2); break }
+            }
+        } catch {}
+    }
+    if ($stick) { $cands += (Join-Path ($stick + '\') 'ianitorpe\lhm') }
     foreach ($c in $cands) {
         if (Test-Path -LiteralPath (Join-Path $c 'LibreHardwareMonitorLib.dll')) {
             $script:LhmDir = $c
@@ -59,9 +67,32 @@ function Test-PawnIoRunning {
     } catch { return $false }
 }
 
+# 286: the PawnIO installer's signing certificate (namazso.eu, issued by GLOBALTRUST 2015 CODESIGNING 1, valid to
+# 5 Aug 2027), read from PawnIO_setup.exe 2.2.0 on 2 Dec 2026. Used ONLY when Windows cannot build the certificate
+# chain (a PE has no way to fetch that root): the file's own signature must still be intact.
+$script:LhmPawnIoThumbprints = @('F380DCC9F706E2756A5047B832FFE719E1BC35F5')
+
+function Test-IanitorPawnIoSignature {
+    # 286: '' when PawnIO_setup.exe is validly signed, else the reason in plain words. It runs elevated and installs a
+    # kernel driver, so a file that is not signed, or was changed after signing, is never run.
+    param([string]$Path)
+    if (-not (Get-Command Get-AuthenticodeSignature -ErrorAction SilentlyContinue)) { return 'The signature of PawnIO_setup.exe cannot be checked on this system, so it was not run.' }
+    try { $sig = Get-AuthenticodeSignature -LiteralPath $Path -ErrorAction Stop } catch { return ('The signature of PawnIO_setup.exe could not be read (' + $_.Exception.Message + '), so it was not run.') }
+    $st = [string]$sig.Status
+    if ($st -eq 'Valid') { return '' }
+    if ($st -eq 'NotSigned') { return 'PawnIO_setup.exe on this stick is not signed, so it was not run. Copy a fresh one from pawnio.eu to the stick.' }
+    if ($st -eq 'HashMismatch') { return 'PawnIO_setup.exe on this stick was changed after it was signed, so it was not run. Copy a fresh one from pawnio.eu to the stick.' }
+    # signed and intact, but the chain to a trusted root could not be built (the PE has no internet to fetch the root):
+    # accepted only for the known PawnIO certificate
+    if (($st -eq 'NotTrusted' -or $st -eq 'UnknownError') -and $sig.SignerCertificate -and ($script:LhmPawnIoThumbprints -contains [string]$sig.SignerCertificate.Thumbprint)) { return '' }
+    return ('PawnIO_setup.exe is not validly signed (' + $st + ': ' + [string]$sig.StatusMessage + '), so it was not run.')
+}
+
 function Start-IanitorPawnIoInstall {
     # starts PawnIO_setup.exe -install -silent WITHOUT waiting (the UI timer calls Update-IanitorLhmInstall).
     if (-not $script:LhmSetup) { $script:LhmState = 'InstallFailed'; $script:LhmDetail = 'PawnIO_setup.exe was not found beside the library.'; return }
+    $why = Test-IanitorPawnIoSignature $script:LhmSetup
+    if ($why) { $script:LhmState = 'InstallFailed'; $script:LhmDetail = $why; return }
     try {
         $script:LhmProc = Start-Process -FilePath $script:LhmSetup -ArgumentList '-install -silent' -PassThru -WindowStyle Hidden -ErrorAction Stop
         $script:LhmState = 'Installing'; $script:LhmDetail = ''
