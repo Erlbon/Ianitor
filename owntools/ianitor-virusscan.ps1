@@ -340,19 +340,24 @@ Add-VsStack $script:VsTargetRow 12 -Full
 
 # 2. what to scan
 Add-VsStack (New-VsTitle 'search' 'What to scan') 2 -Full
+# Erlend 2 Dec 2026 (A): the three buttons START the scan; there is no separate Start button. The unwanted-programs
+# tick sits above them, so it is set before the click. Untouched, it follows 77B (on for Quick, off for Full and a
+# folder); once he ticks or unticks it, his choice wins.
+$script:VsPua = New-Object System.Windows.Forms.CheckBox
+$script:VsPua.Text = 'Also look for unwanted programs (adware, toolbars): more false alarms. Left alone, on for Quick scan only.'
+$script:VsPua.AutoSize = $true; $script:VsPua.ForeColor = $IanitorTheme.Text; $script:VsPua.BackColor = $IanitorTheme.Slate
+$script:VsPua.FlatStyle = 'Flat'; $script:VsPua.Font = $IanitorTheme.UiFont; $script:VsPua.Checked = $true
+$script:VsPuaTouched = $false
+$script:VsPua.Add_Click({ $script:VsPuaTouched = $true })
+Add-VsStack $script:VsPua 6
 $script:VsKindRow = New-VsRow
-$btnQuick = New-VsButton 'Quick scan' { Set-VsKind 'quick' }
-$btnFull = New-VsButton 'Full scan (whole disk)' { Set-VsKind 'full' }
-$btnFolder = New-VsButton 'A folder I pick...' { Select-VsFolder }
+$btnQuick = New-VsButton 'Quick scan' { Start-VsKindScan 'quick' } -Primary
+$btnFull = New-VsButton 'Full scan (whole disk)' { Start-VsKindScan 'full' } -Primary
+$btnFolder = New-VsButton 'Scan a folder...' { Select-VsFolder } -Primary
 foreach ($b in @($btnQuick, $btnFull, $btnFolder)) { $script:VsKindRow.Controls.Add($b) }
 Add-VsStack $script:VsKindRow 2 -Full
 $script:VsKindText = New-IanitorLabel -Text '' -Dim
-Add-VsStack $script:VsKindText 4 -Full
-$script:VsPua = New-Object System.Windows.Forms.CheckBox
-$script:VsPua.Text = 'Also look for unwanted programs (adware, toolbars, hacking tools). ClamAV warns these give more false alarms.'
-$script:VsPua.AutoSize = $true; $script:VsPua.ForeColor = $IanitorTheme.Text; $script:VsPua.BackColor = $IanitorTheme.Slate
-$script:VsPua.FlatStyle = 'Flat'; $script:VsPua.Font = $IanitorTheme.UiFont
-Add-VsStack $script:VsPua 12
+Add-VsStack $script:VsKindText 12 -Full
 $script:VsFolder = $null
 
 # 3. signatures
@@ -368,12 +373,11 @@ $script:VsSigRow.Controls.Add($script:VsSigNote)
 Add-VsStack $script:VsSigRow 12 -Full
 
 # 4. scan
-Add-VsStack (New-VsTitle 'scan' 'Scan') 2 -Full
+Add-VsStack (New-VsTitle 'scan' 'Progress') 2 -Full
 $script:VsRunRow = New-VsRow
-$btnScan = New-VsButton 'Start scan' { Start-VsScan } -Primary
 $btnStop = New-VsButton 'Stop' { Stop-VsScan }; $btnStop.Enabled = $false
 $btnLog = New-VsButton 'Open the log' { Open-VsLog }; $btnLog.Enabled = $false
-foreach ($b in @($btnScan, $btnStop, $btnLog)) { $script:VsRunRow.Controls.Add($b) }
+foreach ($b in @($btnStop, $btnLog)) { $script:VsRunRow.Controls.Add($b) }
 Add-VsStack $script:VsRunRow 4 -Full
 $script:VsStage = New-IanitorLabel -Text 'Not started.' -Heading
 Add-VsStack $script:VsStage 4 -Full
@@ -475,15 +479,27 @@ function Show-VsTargets {
 function Set-VsTarget($t) {
     $script:VsTarget = $t
     foreach ($b in $script:VsTargetRow.Controls) { if ($b.Tag) { Set-VsPicked $b ($b.Tag -eq $t.Root) } }
-    Set-VsKind $script:VsKind
+    Show-VsKindOverview
     Show-VsQuarantine
     Set-VsButtons
 }
 
+function Show-VsKindOverview {
+    # before a scan: what each of the three buttons does (each one starts at once)
+    $n = 0; if ($script:VsTarget) { $n = @(Get-VsQuickFolders $script:VsTarget.Root).Count }
+    $script:VsKindText.Text = ('Each button starts at once. Quick: where adware and malware usually sit (' + $n + ' folders), usually ' +
+        'minutes to an hour. Full: the whole Windows disk, many hours. Scan a folder: you pick it first. Stop is under Progress.')
+    Update-VsLayout
+}
+
+function Start-VsKindScan([string]$Kind) {
+    Set-VsKind $Kind
+    Start-VsScan
+}
+
 function Set-VsKind([string]$Kind) {
     $script:VsKind = $Kind
-    Set-VsPicked $btnQuick ($Kind -eq 'quick'); Set-VsPicked $btnFull ($Kind -eq 'full'); Set-VsPicked $btnFolder ($Kind -eq 'folder')
-    $script:VsPua.Checked = ($Kind -eq 'quick')   # 77B: on for Quick, off for Full (and for a folder)
+    if (-not $script:VsPuaTouched) { $script:VsPua.Checked = ($Kind -eq 'quick') }   # 77B: on for Quick, off for Full (and a folder)
     $t = $script:VsTarget
     switch ($Kind) {
         'quick' {
@@ -513,7 +529,7 @@ function Select-VsFolder {
     } catch {
         Set-VsStatus ('The folder picker did not open here (' + $_.Exception.Message + ').') 'warn'
     }
-    if ($picked) { $script:VsFolder = $picked; Set-VsKind 'folder' }
+    if ($picked) { $script:VsFolder = $picked; Start-VsKindScan 'folder' }
 }
 
 function Show-VsSigs {
@@ -547,9 +563,8 @@ function Show-VsSigs {
 
 function Set-VsButtons {
     $busy = [bool]$script:VsProc -or [bool]$script:VsFresh
-    $btnScan.Enabled = (-not $busy) -and [bool]$script:VsTarget -and -not ($script:VsKind -eq 'folder' -and -not $script:VsFolder)
     $btnStop.Enabled = [bool]$script:VsProc
-    foreach ($b in @($btnQuick, $btnFull, $btnFolder)) { $b.Enabled = -not $busy }
+    foreach ($b in @($btnQuick, $btnFull, $btnFolder)) { $b.Enabled = (-not $busy) -and [bool]$script:VsTarget }
     foreach ($b in $script:VsTargetRow.Controls) { $b.Enabled = -not $busy }
     foreach ($b in @($btnQuar, $btnUndo, $btnDel)) { $b.Enabled = -not $busy }
     $script:VsPua.Enabled = -not $busy
@@ -1072,7 +1087,7 @@ $form.Add_Shown({
     Show-VsSigs | Out-Null
     Set-VsButtons
     Update-VsLayout
-    if ($AutoScan) { Set-VsKind $AutoScan; Start-VsScan }
+    if ($AutoScan) { Start-VsKindScan $AutoScan }
     if ($TestUpdate) { Start-VsUpdate; if ($script:VsFresh) { return } }
     if ($RenderPng -and -not $script:VsProc) { [Console]::WriteLine('render: ' + $script:VsStatus.Text + ' | ' + $script:VsSigText.Text); Save-VsPng }
 })
