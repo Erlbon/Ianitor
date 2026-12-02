@@ -139,7 +139,16 @@ if ($ts) { $tail = Get-Safe { (& $ts ip -4 2>$null | Select-Object -First 1).Tri
 
 Show-Splash 3 6 'Scanning disks and BitLocker ...'
 $stick = 'not found'
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { $stick = "$($l):"; break } }
+# 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+# network drive; C: last
+$drives = @(); try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+foreach ($d in (@($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' }))) {
+    try {
+        $l = $d.Name.Substring(0, 1).ToUpper()
+        if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+        if ([System.IO.File]::Exists($d.Name + 'ianitorpe\stick.id') -or [System.IO.File]::Exists($d.Name + 'w11ppi\stick.id')) { $stick = $l + ':'; break }
+    } catch { }
+}
 
 # BitLocker per volume (WinPE-SecureStartup provides the class); keyed by drive letter
 $bl = @{}

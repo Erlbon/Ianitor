@@ -5,7 +5,16 @@
 # Log: <stick>\ianitor-test\dllprobe.txt (also shown at the end).
 $ErrorActionPreference = 'Continue'
 $stick = $null
-foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { $stick = "$($l):"; break } }
+# 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+# network drive; C: last
+$drives = @(); try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+foreach ($d in (@($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' }))) {
+    try {
+        $l = $d.Name.Substring(0, 1).ToUpper()
+        if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+        if ([System.IO.File]::Exists($d.Name + 'ianitorpe\stick.id') -or [System.IO.File]::Exists($d.Name + 'w11ppi\stick.id')) { $stick = $l + ':'; break }
+    } catch { }
+}
 $logDir = if ($stick) { "$stick\ianitor-test" } else { 'X:\' }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'dllprobe.txt'

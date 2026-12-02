@@ -59,8 +59,50 @@ function Write-MenuLog([string]$t) {
 }
 
 function Find-Stick {
+    # 300: the stick's data drive ('E:'), or $null. The same rule as Find-IanitorStick in IanitorCommon.ps1 (the panel
+    # does not load IanitorCommon): \ianitorpe\stick.id (builder sticks) or \w11ppi\stick.id (W11PPI sticks); X: and
+    # network drives are never it; C: is tried last, so a patient's disk is not taken first. Kept for 15 s (289: a
+    # click must not probe 23 letters); -Fresh asks again.
+    param([switch]$Fresh)
     if ($Stick) { return $Stick.TrimEnd('\') }
-    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($l):\w11ppi\stick.id") { return "$($l):" } }
+    $now = [DateTime]::UtcNow
+    if (-not $Fresh -and $script:StickAt -and (($now - $script:StickAt).TotalSeconds -lt 15)) { return $script:StickFound }
+    $found = $null
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X') { continue }
+            if ($d.DriveType -eq [System.IO.DriveType]::Network -or $d.DriveType -eq [System.IO.DriveType]::NoRootDirectory) { continue }
+            if (-not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) {
+                if ([System.IO.File]::Exists($d.Name + $m)) { $found = $l + ':'; break }
+            }
+            if ($found) { break }
+        } catch { }
+    }
+    $script:StickFound = $found; $script:StickAt = $now
+    return $found
+}
+
+function Find-StickBootPart {
+    # the stick's boot partition (the drive whose \EFI\Microsoft\Boot\BCD is the stick's boot menu), or $null.
+    # A builder stick is one partition (MakeWinPEMedia /UFD): the stick's own drive, with \sources\boot.wim (300).
+    # A W11PPI stick has a second, FAT boot partition with \w11ppi\boot.wim. A BCD anywhere else (a patient's ESP with
+    # a letter, an unpacked installer) is never taken (285). X:, C: and network drives are never it.
+    $st = Find-Stick
+    if ($st -and (Test-Path -LiteralPath "$st\EFI\Microsoft\Boot\BCD") -and
+        ((Test-Path -LiteralPath "$st\sources\boot.wim") -or (Test-Path -LiteralPath "$st\w11ppi\boot.wim"))) { return $st }
+    foreach ($d in @(try { [System.IO.DriveInfo]::GetDrives() } catch { })) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $l -eq 'C') { continue }
+            if ($d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            if ([System.IO.File]::Exists($d.Name + 'EFI\Microsoft\Boot\BCD') -and [System.IO.File]::Exists($d.Name + 'w11ppi\boot.wim')) { return $l + ':' }
+        } catch { }
+    }
     return $null
 }
 
@@ -98,8 +140,11 @@ function Find-GrubEntry {
     if ($ForceLinux) { return [pscustomobject]@{ Store = $null; Guid = '{00000000-0000-0000-0000-000000000000}'; Desc = 'test' } }
     $bcdedit = Join-Path $Sys 'bcdedit.exe'
     if (-not (Test-Path $bcdedit)) { return $null }
+    # 285: only the system store and the STICK's boot partition; a patient's ESP with a letter (dual boot) is never
+    # searched, or "Yes, restart" would write /bootsequence into the patient's BCD
     $stores = @($null)
-    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { $p = "$($l):\EFI\Microsoft\Boot\BCD"; if (Test-Path $p) { $stores += $p } }
+    $bp = Find-StickBootPart
+    if ($bp) { $stores += "$bp\EFI\Microsoft\Boot\BCD" }
     foreach ($s in $stores) {
         try {
             $a = @(); if ($s) { $a += '/store', $s }
@@ -214,11 +259,16 @@ function Invoke-Install {
             Say 'second try: diskpart attach vdisk ...'
             $dp = Join-Path $env:SystemDrive 'ianitor-attach.txt'
             [IO.File]::WriteAllText($dp, "select vdisk file=`"$InstallIso`"`r`nattach vdisk readonly`r`n", [Text.Encoding]::ASCII)
+            # 285: only a drive letter that is NEW after the attach is the ISO; another mounted ISO or a patient's
+            # unpacked installer (setup.exe + sources\install.*) on a drive that was there before is never taken
+            $before = @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })
             & diskpart.exe /s $dp | Out-Host
-            Start-Sleep -Seconds 3
-            foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
-                if ("$($l):" -eq $st) { continue }
-                if ((Test-Path "$($l):\setup.exe") -and ((Test-Path "$($l):\sources\install.wim") -or (Test-Path "$($l):\sources\install.esd"))) { $letter = $l; break }
+            for ($w = 0; $w -lt 10 -and -not $letter; $w++) {
+                Start-Sleep -Seconds 1
+                foreach ($l in @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })) {
+                    if ($l -in $before -or $l -eq 'X' -or "$($l):" -eq $st) { continue }
+                    if ((Test-Path "$($l):\setup.exe") -and ((Test-Path "$($l):\sources\install.wim") -or (Test-Path "$($l):\sources\install.esd"))) { $letter = $l; break }
+                }
             }
         }
         if ($letter) {
@@ -510,11 +560,11 @@ function Invoke-Power([string]$What) {
             # the well-known {memdiag}; made here if the stick's menu lacks it. device boot = the partition the boot
             # manager started from, so no drive letter is written into the entry.
             $bcd = Join-Path $Sys 'bcdedit.exe'
-            $store = $null; $part = $null
-            foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
-                if ((Test-Path "$($l):\EFI\Microsoft\Boot\BCD") -and (Test-Path "$($l):\w11ppi\boot.wim")) { $part = "$($l):"; $store = "$part\EFI\Microsoft\Boot\BCD"; break }
-            }
-            if (-not $store) { $Ui.Message = 'Memory test: the stick''s boot partition was not found (no drive with \w11ppi\boot.wim).'; Write-MenuLog $Ui.Message; return }
+            $store = $null
+            # 300: a builder stick (MakeWinPEMedia: \sources\boot.wim) or a W11PPI stick (\w11ppi\boot.wim)
+            $part = Find-StickBootPart
+            if ($part) { $store = "$part\EFI\Microsoft\Boot\BCD" }
+            if (-not $store) { $Ui.Message = 'Memory test: the stick''s boot menu was not found.'; Write-MenuLog ($Ui.Message + ' (no stick drive with \EFI\Microsoft\Boot\BCD and \sources\boot.wim or \w11ppi\boot.wim)'); return }
             if (-not (Test-Path "$part\EFI\Microsoft\Boot\memtest.efi")) { $Ui.Message = "Memory test: $part\EFI\Microsoft\Boot\memtest.efi is missing on the stick."; Write-MenuLog $Ui.Message; return }
             $log = @()
             $null = & $bcd /store $store /enum '{memdiag}' 2>&1
@@ -601,7 +651,7 @@ function Update-Rows {
 
 function Open-Install {
     $Ui.InstallFrom = $Ui.Screen      # Back / Esc returns to where it was opened from (the strip or the launcher)
-    $Ui.Stick = Find-Stick
+    $Ui.Stick = Find-Stick -Fresh      # "Look again" must really look again (a stick plugged in just now)
     $Ui.Installers = @(Get-Installers $Ui.Stick)
     $Ui.Screen = 'install'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null
     Write-MenuLog ("install screen: stick {0}, {1} installer(s)" -f $Ui.Stick, $Ui.Installers.Count)

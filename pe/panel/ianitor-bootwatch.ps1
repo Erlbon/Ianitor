@@ -25,10 +25,17 @@ function Write-Bw([string]$m) {
 }
 
 function Find-BwStick {
-    foreach ($n in 67..90) {
-        $dl = [char]$n
-        if ($dl -eq 'X') { continue }
-        try { if (Test-Path -LiteralPath "${dl}:\w11ppi\stick.id") { return "${dl}:" } } catch { }
+    # 300: the panel's rule (Find-Stick in ianitor-menu.ps1): \ianitorpe\stick.id or \w11ppi\stick.id; never X: or a
+    # network drive; C: last. Not cached: it runs once every 15 s, and the stick may only appear during wpeinit.
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) { if ([System.IO.File]::Exists($d.Name + $m)) { return $l + ':' } }
+        } catch { }
     }
     return $null
 }

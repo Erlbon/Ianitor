@@ -53,10 +53,29 @@ function Run-Native([string]$Exe, [string[]]$ArgList) {
 }
 WLog "ianitor-wifi-up start (worker; build $((Get-Content (Join-Path $Sys 'ianitor-build.txt') -ErrorAction SilentlyContinue) -join ' '))"
 
-# --- the stick: the drive with \w11ppi\stick.id (as the panel finds it); else one with \ianitorpe\drivers -------------
-$stick = $null
-foreach ($d in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($d):\w11ppi\stick.id") { $stick = "$($d):"; break } }
-if (-not $stick) { foreach ($d in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') { if (Test-Path "$($d):\ianitorpe\drivers") { $stick = "$($d):"; break } } }
+# --- the stick: the panel's rule (Find-Stick in ianitor-menu.ps1, 300): \ianitorpe\stick.id or \w11ppi\stick.id; never
+# X: or a network drive; C: last. Else a drive (not C:) with \ianitorpe\drivers, as before ---------------------------
+function Find-WifiStick {
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) { if ([System.IO.File]::Exists($d.Name + $m)) { return $l + ':' } }
+        } catch { }
+    }
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X' -or $l -eq 'C' -or $d.DriveType -eq [System.IO.DriveType]::Network -or -not $d.IsReady) { continue }
+            if ([System.IO.Directory]::Exists($d.Name + 'ianitorpe\drivers')) { return $l + ':' }
+        } catch { }
+    }
+    return $null
+}
+$stick = Find-WifiStick
 WLog ("stick: " + $(if ($stick) { $stick } else { 'not found' }))
 
 # --- 1. catalogs into the catalog database --------------------------------------------------------------------------
