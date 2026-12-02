@@ -397,6 +397,15 @@ try {
         }
     }
     if ($placed['testdisk'] -and -not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Theming 'qt\ianitor-qt.qss') -Destination (Join-Path $pf 'TestDisk') -Force }
+    # 40A: CrystalDiskInfo's own settings, captured in the VM 2 Dec 2026 (Theme Dark, Calibri; portable: beside the exe).
+    # NON-FATAL: a build without the file or without CrystalDiskInfo goes on.
+    if ($placed['crystaldiskinfo']) {
+        $cdiIni = Join-Path $src.Theming 'crystaldiskinfo\DiskInfo.ini'
+        if (Test-Path -LiteralPath $cdiIni) {
+            if (-not $Plan) { try { Copy-Item -LiteralPath $cdiIni -Destination (Join-Path $pf 'CrystalDiskInfo') -Force } catch { Write-Log ('   CrystalDiskInfo settings NOT copied: ' + $_.Exception.Message) } }
+            Write-Log '   CrystalDiskInfo: DiskInfo.ini (dark theme, Calibri)'
+        }
+    }
 
     Step $false 'Adding the desktop, the own tools and the menus'
     $prof = Join-Path $sys32 'config\systemprofile'
