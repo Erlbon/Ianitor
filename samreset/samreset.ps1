@@ -211,15 +211,33 @@ function Open-Hive([string]$path) {
     if ($bytes[0] -ne 0x72 -or $bytes[1] -ne 0x65 -or $bytes[2] -ne 0x67 -or $bytes[3] -ne 0x66) {
         throw "not a registry hive (no 'regf' magic)"
     }
+    # 265: the two sequence numbers in the header (0x04, 0x08) differ when Windows did not close the hive cleanly:
+    # its newest changes still wait in SAM.LOG1 / SAM.LOG2. Patching the file then edits old data, and Windows may
+    # replay the logs over it. Refuse; nothing is written.
+    [uint32]$seq1 = [BitConverter]::ToUInt32($bytes, 0x04)
+    [uint32]$seq2 = [BitConverter]::ToUInt32($bytes, 0x08)
+    if ($seq1 -ne $seq2) {
+        throw ("This SAM was not closed cleanly by Windows (its newest changes still wait in SAM.LOG1 and SAM.LOG2). " +
+               "Changing it now could be undone or damage it. Start this Windows once and shut it down fully, or repair it, then try again. Nothing was changed.")
+    }
     $script:H = @{ Bytes = $bytes; Len = $bytes.Length; Root = [BitConverter]::ToUInt32($bytes, 0x24) }
     if ($null -eq (Get-NkFoff $script:H.Root)) { throw "root key node not found/invalid" }
 }
 
 function Save-Hive([string]$path) {
+    # Backs up the hive on disk, then writes the patched bytes. Returns the backup's path.
+    # 261: the FIRST backup (SAM.samreset.bak, the untouched original) is never overwritten; every later change gets
+    # its own time-stamped copy (SAM.samreset-20261202-143005.bak), so Blank then Enable on the same Windows works.
     $bak = "$path.samreset.bak"
-    if (Test-Path -LiteralPath $bak) { throw "backup '$bak' already exists; move it aside first" }
-    Copy-Item -LiteralPath $path -Destination $bak      # backup the original on disk
+    if (Test-Path -LiteralPath $bak) {
+        $stamp = (Get-Date).ToString('yyyyMMdd-HHmmss')
+        $bak = "$path.samreset-$stamp.bak"
+        $n = 2
+        while (Test-Path -LiteralPath $bak) { $bak = "$path.samreset-$stamp-$n.bak"; $n++ }
+    }
+    Copy-Item -LiteralPath $path -Destination $bak      # backup the file as it is on disk now
     [System.IO.File]::WriteAllBytes($path, $script:H.Bytes)
+    return $bak
 }
 
 # ---- SAM logic -------------------------------------------------------------
@@ -313,7 +331,7 @@ function Invoke-Main {
         Write-Host "       .\samreset.ps1 -HivePath <SAM> -Rid <hex> -Blank|-Unlock|-Enable [-Yes]"
         return 2
     }
-    Open-Hive $HivePath
+    try { Open-Hive $HivePath } catch { Write-Host ("  " + $_.Exception.Message); return 1 }
     $users = Open-Users
     if ($users -eq 0) { Write-Error "not a SAM hive (no SAM\Domains\Account\Users)"; return 1 }
 
@@ -371,8 +389,8 @@ function Invoke-Main {
             'enable' { Clear-AcbBit $acct $script:ACB_DISABLED }
         }
     }
-    Save-Hive $HivePath
-    Write-Host "done. Backup written to $HivePath.samreset.bak"
+    $bak = Save-Hive $HivePath
+    Write-Host "done. Backup written to $bak"
     return 0
 }
 
