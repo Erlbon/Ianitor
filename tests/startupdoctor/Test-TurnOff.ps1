@@ -6,9 +6,10 @@
 #>
 $ErrorActionPreference = 'Stop'
 $d = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools'   # the repo's owntools
-& "$PSScriptRoot\Build-FakeTree.ps1" | Out-Null
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('IanitorSdTest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))   # never inside the repo
+& "$PSScriptRoot\Build-FakeTree.ps1" -Root $Work | Out-Null
 . "$d\IanitorHive.ps1"; . "$d\IanitorQuarantine.ps1"; . "$d\IanitorStartupScan.ps1"
-$T = Join-Path $PSScriptRoot 'fake'
+$T = Join-Path $Work 'fake'
 $RegBase = 'Software\IanitorStartupDoctorTest'
 $ctx = New-SdContext $T $RegBase
 $list = Invoke-SdScan $ctx $null
@@ -92,6 +93,6 @@ Check (@($ctx2.Notes | Where-Object { $_ -match 'not closed cleanly' }).Count -e
 $r = Invoke-SdTurnOff $ctx2 @($list2 | Where-Object { $_.Name -eq 'sethc.exe' })[0]
 Check (-not $r.Ok -and $r.Error -match 'not closed cleanly') ('Turn off refused on a dirty hive: ' + $r.Error)
 # tidy up: the fake tree (it holds a copy of this PC's Default-profile hive) and the HKCU test key
-Remove-Item -LiteralPath $T, (Join-Path $PSScriptRoot 'bin') -Recurse -Force
+Remove-Item -LiteralPath $Work -Recurse -Force
 [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase, $false)
 if ($fail) { "FAILED: $fail"; exit 1 } else { 'ALL PASSED' }
