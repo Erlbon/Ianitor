@@ -307,11 +307,35 @@ function Get-HwNetwork {
         elseif ($name -match 'Ethernet|GbE|Gigabit|LAN|Realtek PCIe|Hyper-V Network') { $kind = 'Ethernet' }
         if ($kind -eq 'Bluetooth') { continue }
         if ($name -match 'Virtual|Tunnel|TAP-|VPN|Tailscale|WireGuard|WAN Miniport|Loopback|Kernel Debug') { continue }   # not hardware
-        $ip = $null; $c = $cfg[[int]$n.Index]
-        if ($c -and $c.IPAddress) { $ip = @($c.IPAddress | Where-Object { $_ -match '^\d+\.\d+\.\d+\.\d+$' }) -join ', ' }
+        $ip = $null; $ip6 = $null; $gw = $null; $dns = $null; $dhcp = $null; $dhcpSrv = $null; $lease = $null
+        $c = $cfg[[int]$n.Index]
+        if ($c -and $c.IPAddress) {
+            # IPv4 with its prefix length (/24), IPv6 with its own; IPSubnet runs in step with IPAddress
+            $v4 = New-Object System.Collections.Generic.List[string]; $v6 = New-Object System.Collections.Generic.List[string]
+            $addrs = @($c.IPAddress); $subs = @($c.IPSubnet)
+            for ($i = 0; $i -lt $addrs.Count; $i++) {
+                $a = [string]$addrs[$i]; $s = $(if ($i -lt $subs.Count) { [string]$subs[$i] } else { '' })
+                if ($a -match '^\d+\.\d+\.\d+\.\d+$') {
+                    $bits = 0; foreach ($o in ($s -split '\.')) { $v = 0; if ([int]::TryParse($o, [ref]$v)) { while ($v -gt 0) { $bits += ($v -band 1); $v = $v -shr 1 } } }
+                    $v4.Add($a + $(if ($bits) { '/' + $bits } else { '' }))
+                } elseif ($a -match ':') {
+                    $v6.Add($a + $(if ($s -match '^\d+$') { '/' + $s } else { '' }) + $(if ($a -match '^fe80:') { ' (link-local)' } else { '' }))
+                }
+            }
+            if ($v4.Count) { $ip = $v4 -join ', ' }
+            if ($v6.Count) { $ip6 = $v6 -join ', ' }
+        }
+        if ($c) {
+            if ($c.DefaultIPGateway) { $gw = @($c.DefaultIPGateway) -join ', ' }
+            if ($c.DNSServerSearchOrder) { $dns = @($c.DNSServerSearchOrder) -join ', ' }
+            if ($null -ne $c.DHCPEnabled) { $dhcp = [bool]$c.DHCPEnabled }
+            if ($c.DHCPServer -and [string]$c.DHCPServer -ne '255.255.255.255') { $dhcpSrv = [string]$c.DHCPServer }
+            if ($c.DHCPLeaseExpires -is [datetime]) { $lease = $c.DHCPLeaseExpires }
+        }
         $out += [pscustomobject]@{
             Name = $name; Kind = $kind; Mac = [string]$n.MACAddress
             Connected = ([int]$n.NetConnectionStatus -eq 2); Speed = [double]$n.Speed; Ip = $ip
+            Ip6 = $ip6; Gateway = $gw; Dns = $dns; Dhcp = $dhcp; DhcpServer = $dhcpSrv; LeaseEnds = $lease
         }
     }
     return $out
@@ -797,7 +821,17 @@ function Get-HwNicFacts($N) {
     $st = $(if ($N.Connected) { 'Connected' } else { 'Not connected' })
     if ($N.Connected -and $N.Speed -gt 0) { $st += ', ' + (Format-HwBps $N.Speed) }
     $r += , @('State', $st)
-    if ($N.Ip) { $r += , @('IP address', $N.Ip) }
+    if ($N.Ip) { $r += , @('IPv4 address', $N.Ip) }
+    if ($N.Ip6) { $r += , @('IPv6 address', $N.Ip6) }
+    if ($N.Gateway) { $r += , @('Gateway', $N.Gateway) }
+    if ($N.Dns) { $r += , @('DNS servers', $N.Dns) }
+    if ($N.Connected -and $null -ne $N.Dhcp) {
+        if ($N.Dhcp) {
+            $d = 'On' + $(if ($N.DhcpServer) { ', server ' + $N.DhcpServer } else { ', no server answered yet' })
+            if ($N.LeaseEnds) { $d += ', lease until ' + $N.LeaseEnds.ToString('d MMM HH:mm', $script:HwIc) }
+            $r += , @('DHCP', $d)
+        } else { $r += , @('DHCP', 'Off (fixed address)') }
+    }
     return $r
 }
 
