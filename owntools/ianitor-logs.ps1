@@ -471,7 +471,7 @@ $LgKnown = @(
     @('^setupapi\.dev\.log$', 'Driver installs', 'Every driver install on this Windows; "!!!" marks a failure.', 'Windows Plug and Play'),
     @('^setupapi\.offline\.log$', 'Drivers added offline', 'Drivers added to this Windows from outside (by DISM or the installer).', 'Windows Plug and Play'),
     @('^wpeinit\.log$', 'PE start-up (wpeinit)', 'The PE starting up: drivers, network and the start script.', 'wpeinit'),
-    @('cairo', 'Cairo desktop', "The Cairo desktop's own log.", 'Cairo desktop')
+    @('roda|cairo', 'Roda desktop', "The Roda desktop's own log.", 'Roda desktop')
 )
 
 function Get-LgInfo([string]$FileName) {
@@ -591,9 +591,10 @@ function Find-LgAll {
         $old = Join-Path $stick 'ianitorpe\install-log.txt'
         if (Test-Path -LiteralPath $old) { $files += Get-Item -LiteralPath $old }
         foreach ($f in @($files | Sort-Object LastWriteTime -Descending)) {
-            # the Cairo logs are copied into logs\cairo\ under their own date names (VM 1 Dec: showed as a bare "11-30-2026.log")
-            if ($f.Directory.Name -ieq 'cairo') {
-                Add-LgTo $sg (New-LgItem $f.FullName 'text' ('Cairo desktop ' + $f.BaseName) "The Cairo desktop's own log, copied to the stick." 'Cairo desktop') $true
+            # the Roda logs are copied into logs\roda\ (logs\cairo\ on sticks from before 439A) under their own date names
+            # (VM 1 Dec: showed as a bare "11-30-2026.log")
+            if ($f.Directory.Name -in @('roda', 'cairo')) {
+                Add-LgTo $sg (New-LgItem $f.FullName 'text' ('Roda desktop ' + $f.BaseName) "The Roda desktop's own log, copied to the stick." 'Roda desktop') $true
             } else { Add-LgTo $sg (New-LgItem $f.FullName 'text') $true }
         }
     } else {
