@@ -1,0 +1,80 @@
+<#
+  test-samreset.ps1 - unit tests for samreset.ps1 on a made-up hive in a temp folder (no real SAM, no VM).
+
+  Checks: a clean hive opens and lists; a hive whose sequence numbers differ is refused with nothing written (265);
+  Blank then Enable on the same hive both work, the first backup stays the untouched original and the second gets a
+  time stamp (261).
+
+  Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\samreset\test-samreset.ps1
+  Exit code 0 = all passed.
+#>
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ('samreset-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $work | Out-Null
+$fails = 0
+function Test-That([string]$what, [bool]$ok) {
+    if ($ok) { Write-Host ('PASS  ' + $what) } else { Write-Host ('FAIL  ' + $what); $script:fails++ }
+}
+try {
+    . (Join-Path $repo 'samreset\samreset.ps1') -DefineOnly
+    $ErrorActionPreference = 'Stop'
+    $sam = Join-Path $work 'SAM'
+    & (Join-Path $PSScriptRoot 'make-test-hive.ps1') -Out $sam | Out-Null
+    $orig = [System.IO.File]::ReadAllBytes($sam)
+
+    # clean hive
+    Open-Hive $sam
+    $accts = @(Get-Accounts (Open-Users))
+    Test-That 'clean hive lists two accounts' ($accts.Count -eq 2)
+    $adm = $accts | Where-Object { $_.Rid -eq 0x1F4 }
+    $live = $accts | Where-Object { $_.Rid -eq 0x3E9 }
+    Test-That 'Administrator is disabled and locked' ($adm.Disabled -and $adm.Locked)
+    Test-That 'liveuser is a Microsoft account' ($live.MsLinked -and $live.MsName -eq 'user@example.com')
+
+    # 265: sequence numbers differ -> refused, file untouched
+    $dirty = Join-Path $work 'SAM-dirty'
+    $d = [byte[]]$orig.Clone()
+    [Array]::Copy([BitConverter]::GetBytes([uint32]2), 0, $d, 0x08, 4)
+    [System.IO.File]::WriteAllBytes($dirty, $d)
+    $msg = ''
+    try { Open-Hive $dirty } catch { $msg = $_.Exception.Message }
+    Test-That 'dirty hive is refused' ($msg -like '*not closed cleanly*')
+    Test-That 'refusal says nothing was changed' ($msg -like '*Nothing was changed*')
+    $cli = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'samreset\samreset.ps1') -HivePath $dirty -Rid 1f4 -Enable -Yes 2>&1 | Out-String
+    Test-That 'command line refuses the dirty hive (exit 1)' ($LASTEXITCODE -eq 1)
+    Test-That 'command line shows the plain words' ($cli -like '*not closed cleanly*')
+    $after = [System.IO.File]::ReadAllBytes($dirty)
+    Test-That 'dirty hive left byte-for-byte as it was' ([Convert]::ToBase64String($after) -eq [Convert]::ToBase64String($d))
+    Test-That 'no backup written for the dirty hive' (-not (Test-Path -LiteralPath ($dirty + '.samreset.bak')))
+
+    # 261: Blank, then Enable on the same hive
+    Open-Hive $sam
+    $a = @(Get-Accounts (Open-Users)) | Where-Object { $_.Rid -eq 0x3E9 }
+    Set-BlankPassword $a
+    $bak1 = Save-Hive $sam
+    Test-That 'first backup is SAM.samreset.bak' ($bak1 -eq ($sam + '.samreset.bak'))
+    Open-Hive $sam
+    $a = @(Get-Accounts (Open-Users)) | Where-Object { $_.Rid -eq 0x1F4 }
+    Clear-AcbBit $a $script:ACB_DISABLED
+    $bak2 = $null; $err = ''
+    try { $bak2 = Save-Hive $sam } catch { $err = $_.Exception.Message }
+    Test-That 'second change is saved (no "move it aside")' (-not $err)
+    Test-That 'second backup has a time stamp' ($bak2 -match '\.samreset-\d{8}-\d{6}(-\d+)?\.bak$')
+    $b1 = [System.IO.File]::ReadAllBytes($bak1)
+    Test-That 'first backup is still the untouched original' ([Convert]::ToBase64String($b1) -eq [Convert]::ToBase64String($orig))
+    Open-Hive $sam
+    $accts = @(Get-Accounts (Open-Users))
+    $adm = $accts | Where-Object { $_.Rid -eq 0x1F4 }
+    $live = $accts | Where-Object { $_.Rid -eq 0x3E9 }
+    Test-That 'liveuser now blank' ($live.Blank)
+    Test-That 'Administrator now enabled, still locked' ((-not $adm.Disabled) -and $adm.Locked)
+    # a third save in the same second gets its own name
+    $bak3 = Save-Hive $sam
+    Test-That 'third backup does not overwrite the second' ($bak3 -ne $bak2 -and (Test-Path -LiteralPath $bak2))
+} finally {
+    Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($fails) { Write-Host "$fails test(s) FAILED"; exit 1 }
+Write-Host 'all samreset tests passed'
+exit 0
