@@ -376,12 +376,15 @@ function New-SensorsPanel {
             $rows = @($g.Sensors).Count
             $t = New-Object System.Windows.Forms.TableLayoutPanel
             $t.ColumnCount = 5; $t.RowCount = $rows + 1
-            # narrow page (under 660 px): the Kind column goes and the numbers get less room, so the names stay readable
-            $kindW = 110; $valW = 118
-            if ($script:SnPageW -lt 660) { $kindW = 0; $valW = 92 }
+            # narrow page (under 660 px): the Kind and Min columns go (Now and Max stay) and the numbers get less room,
+            # so the names stay readable (Erlend 249A, 2 Dec 2026)
+            $kindW = 110; $valW = 118; $minW = 118
+            if ($script:SnPageW -lt 660) { $kindW = 0; $valW = 92; $minW = 0 }
             [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))
             [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $kindW)))
-            foreach ($i in 1..3) { [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $valW))) }
+            [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $valW)))
+            [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $minW)))
+            [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Absolute', $valW)))
             for ($r = 0; $r -le $rows; $r++) { [void]$t.RowStyles.Add((New-Object System.Windows.Forms.RowStyle('Absolute', 25))) }
             $t.Width = $script:SnPageW; $t.Height = ($rows + 1) * 25 + 8
             $t.BackColor = $IanitorTheme.SlateRise; $t.Padding = New-Object System.Windows.Forms.Padding(12, 2, 12, 4)
