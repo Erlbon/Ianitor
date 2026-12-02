@@ -358,6 +358,7 @@ function Get-HwModel {
         Windows = @(Get-HwWindowsFound); Running = (Get-HwRunning)
         Cpu = (Get-HwCpu); Memory = (Get-HwMemory); Board = $b; Graphics = (Get-HwGraphics)
         Storage = @(Get-HwStorage); Network = @(Get-HwNetwork)
+        SecureBootCheck = (Get-HwSecureBoot $b)
     }
 }
 
@@ -384,6 +385,7 @@ function Get-HwSampleModel {
         Network = @(
             [pscustomobject]@{ Name = 'Intel Wi-Fi 7 (sample)'; Kind = 'Wi-Fi'; Mac = '00:11:22:33:44:55'; Connected = $false; Speed = 0; Ip = $null },
             [pscustomobject]@{ Name = 'Intel Ethernet (sample)'; Kind = 'Ethernet'; Mac = '00:11:22:33:44:66'; Connected = $false; Speed = 0; Ip = $null })
+        SecureBootCheck = (Get-HwSampleSecureBoot)
     }
 }
 
@@ -663,8 +665,13 @@ function Get-HwLines {
     $main = (@($b.Maker, $(if ($b.Friendly) { $b.Friendly } else { $b.Model })) | Where-Object { $_ }) -join ' '
     if (-not $main) { $main = (@($b.BoardMaker, $b.BoardProduct) | Where-Object { $_ }) -join ' ' }
     if (-not $main) { $main = 'Not readable' }
-    $sub = @(); if ($b.BiosVersion) { $sub += ('BIOS ' + $b.BiosVersion + $(if ($b.BiosDate) { ', ' + $b.BiosDate } else { '' })) }
-    $fw = @(); if ($b.Firmware) { $fw += $b.Firmware }; if ($null -ne $b.SecureBoot) { $fw += $(if ($b.SecureBoot) { 'Secure Boot on' } else { 'Secure Boot off' }) }
+    # 730A: the Secure Boot verdict in a few words. As in the accepted mockup the BIOS date then leaves this line (it
+    # stays on the Motherboard page and in the report), or the line is cut at 1024 px.
+    $sbw = Get-HwSbShort $M.SecureBootCheck
+    $sub = @(); if ($b.BiosVersion) { $sub += ('BIOS ' + $b.BiosVersion + $(if ($b.BiosDate -and -not $sbw) { ', ' + $b.BiosDate } else { '' })) }
+    $fw = @(); if ($b.Firmware) { $fw += $b.Firmware }
+    if ($sbw) { $fw += ('Secure Boot: ' + $sbw) }
+    elseif ($null -ne $b.SecureBoot) { $fw += $(if ($b.SecureBoot) { 'Secure Boot on' } else { 'Secure Boot off' }) }
     if ($fw.Count) { $sub += ($fw -join ', ') }
     $L['board'] = @('Motherboard', $main, ($sub -join ' - '))
     $g = $M.Graphics
@@ -726,6 +733,11 @@ function Format-HwReport {
     & $A 'MOTHERBOARD'
     foreach ($r in (Get-HwBoardFacts $M.Board)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }
     & $A ''
+    if ($M.SecureBootCheck) {
+        & $A 'SECURE BOOT (firmware lists, read only)'
+        foreach ($l in (Format-HwSbReport $M.SecureBootCheck)) { & $A $l }
+        & $A ''
+    }
     & $A 'GRAPHICS'
     foreach ($g in $M.Graphics.Gpus) { foreach ($r in (Get-HwGpuFacts $g)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) } }
     foreach ($d in $M.Graphics.Displays) { & $A ('  ' + $d.Name + ': ' + $d.W + ' x ' + $d.H + $(if ($d.Primary) { ' (main)' } else { '' })) }
@@ -847,12 +859,231 @@ function Format-HwBps([double]$B) {
 }
 
 # ---------------------------------------------------------------------------
+# Secure Boot certificate check (730-737A, 2 Dec 2026): which sticks this PC starts, from PK / KEK / db / dbx.
+# READ ONLY, through IanitorUefiVars.ps1. Certificates are known by SHA-1 thumbprint first; a name match only counts
+# when no thumbprint matched, and the entry then says "(by name)".
+# Thumbprints checked 2 Dec 2026 against Windows' own payloads in C:\Windows\System32\SecureBootUpdates (DBUpdate1P2023,
+# DBUpdate3P2023, DBUpdateOROM2023, DBXUpdate2024 = the PCA 2011 revocation, KEKUpdateCombined): pca2011, win2023,
+# uefi2023, orom2023, kek2023. NOT yet checked against a real db: uefi2011 and kek2011 (the name match covers them).
+# ---------------------------------------------------------------------------
+
+$script:HwSbKnown = @(
+    @{ Key = 'pca2011';  Name = 'Windows Production PCA 2011';   Cn = 'Microsoft Windows Production PCA 2011'; Thumb = '580A6F4CC4E4B669B9EBDC1B2B3E087B80D0678D'; Use = 'Windows sticks signed 2011' },
+    @{ Key = 'win2023';  Name = 'Windows UEFI CA 2023';          Cn = 'Windows UEFI CA 2023';                  Thumb = '45A0FA32604773C82433C3B7D59E7466B3AC0C67'; Use = 'Windows sticks signed 2023' },
+    @{ Key = 'uefi2011'; Name = 'Microsoft UEFI CA 2011';        Cn = 'Microsoft Corporation UEFI CA 2011';    Thumb = '46DEF63B5CE61CF8BA0DE2E6639C1019D0ED14F3'; Use = 'Linux (shim), other makers'' tools' },
+    @{ Key = 'uefi2023'; Name = 'Microsoft UEFI CA 2023';        Cn = 'Microsoft UEFI CA 2023';                Thumb = 'B5EEB4A6706048073F0ED296E7F580A790B59EAA'; Use = 'Linux (newer shim), other makers'' tools' },
+    @{ Key = 'orom2023'; Name = 'Option ROM UEFI CA 2023';       Cn = 'Microsoft Option ROM UEFI CA 2023';     Thumb = '3FB39E2B8BD183BF9E4594E72183CA60AFCD4277'; Use = 'graphics / network card firmware' },
+    @{ Key = 'kek2011';  Name = 'Microsoft KEK CA 2011';         Cn = 'Microsoft Corporation KEK CA 2011';     Thumb = '31590BFD89C9D74ED087DFAC66334B3931254B30'; Use = 'lets Windows Update change db / dbx' },
+    @{ Key = 'kek2023';  Name = 'Microsoft KEK 2K CA 2023';      Cn = 'Microsoft Corporation KEK 2K CA 2023';  Thumb = '459AB6FB5E284D272D5E3E6ABC8ED663829D632B'; Use = 'lets Windows Update change db / dbx after 2026' })
+
+function Get-HwSbCn($Cert) {
+    if (-not $Cert) { return $null }
+    try { $n = $Cert.GetNameInfo([System.Security.Cryptography.X509Certificates.X509NameType]::SimpleName, $false); if ($n) { return $n } } catch {}
+    return [string]$Cert.Subject
+}
+
+function ConvertTo-HwSbCerts {
+    # signature list entries -> @{ Key; Name; Cn; Thumb; Until; ByName } per X509 entry (known ones named, others by CN)
+    param($Entries, $Known = $script:HwSbKnown)
+    $out = @()
+    foreach ($e in @($Entries | Where-Object { $_.Type -eq 'X509' })) {
+        $c = $e.Cert; $th = $null; $cn = $null; $until = $null
+        if ($c) { $th = $c.Thumbprint.ToUpperInvariant(); $cn = Get-HwSbCn $c; $until = $c.NotAfter.ToString('d MMM yyyy', $script:HwIc) }
+        $k = $Known | Where-Object { $_.Thumb -eq $th } | Select-Object -First 1
+        $byName = $false
+        if (-not $k -and $cn) { $k = $Known | Where-Object { $_.Cn -eq $cn } | Select-Object -First 1; if ($k) { $byName = $true } }
+        $name = $(if ($k) { $k.Name } elseif ($cn) { $cn } else { 'Unreadable certificate' })
+        $out += [pscustomobject]@{ Key = $(if ($k) { $k.Key } else { $null }); Name = $name; Cn = $cn; Thumb = $th; Until = $until; ByName = $byName }
+    }
+    return , $out
+}
+
+function ConvertTo-HwSecureBoot {
+    # the check from raw variable bytes (the PE reader, or a test's synthetic blobs)
+    # $Vars: @{ PK; KEK; db; dbx; SecureBoot; SetupMode; AuditMode; DeployedMode } = byte[] or $null
+    param([hashtable]$Vars, $Known = $script:HwSbKnown, $RegistryOn = $null)
+    # $null -ne: a one-byte array holding 0 is FALSE in PowerShell, so "if ($b)" lost every "off" (test 6)
+    $byte = { param($n) $b = $Vars[$n]; if ($null -ne $b -and $b.Length -ge 1) { [int]$b[0] } else { $null } }
+    $pk = ConvertTo-HwSbCerts (ConvertFrom-UvSignatureList $Vars['PK']) $Known
+    $kek = ConvertTo-HwSbCerts (ConvertFrom-UvSignatureList $Vars['KEK']) $Known
+    $db = ConvertTo-HwSbCerts (ConvertFrom-UvSignatureList $Vars['db']) $Known
+    $dbxE = ConvertFrom-UvSignatureList $Vars['dbx']
+    $dbxC = ConvertTo-HwSbCerts $dbxE $Known
+    # SVN entries (version floors for Windows boot programs) are SHA256-typed entries with Microsoft's SVN owner GUID;
+    # seen in Windows' own C:\Windows\System32\SecureBootUpdates\DBXUpdateSVN.bin (2 Dec 2026): byte 0 = 1, 16 bytes
+    # application GUID, UInt16 minor, UInt16 major. They are not blocked files, so they are counted apart.
+    $svnOwner = '9d132b6c-59d5-4388-ab1c-185cfcb2eb92'
+    $svn = @()
+    foreach ($x in @($dbxE | Where-Object { $_.Type -eq 'SHA256' -and $_.Owner -eq $svnOwner })) {
+        $hb = New-Object byte[] 32
+        for ($i = 0; $i -lt 32; $i++) { $hb[$i] = [Convert]::ToByte($x.Hash.Substring($i * 2, 2), 16) }
+        $ag = New-Object byte[] 16; [Array]::Copy($hb, 1, $ag, 0, 16)
+        $svn += [pscustomobject]@{ App = [string](New-Object guid (, $ag)); Version = ([string][BitConverter]::ToUInt16($hb, 19) + '.' + [string][BitConverter]::ToUInt16($hb, 17)) }
+    }
+    $dbxHashes = @($dbxE | Where-Object { $_.Type -eq 'SHA256' -and $_.Owner -ne $svnOwner }).Count
+    $on = & $byte 'SecureBoot'; if ($null -eq $on -and $null -ne $RegistryOn) { $on = [int][bool]$RegistryOn }
+    $setup = & $byte 'SetupMode'; $audit = & $byte 'AuditMode'; $deployed = & $byte 'DeployedMode'
+    $has = { param($list, $key) [bool](@($list | Where-Object { $_.Key -eq $key }).Count) }
+    $revoked = & $has $dbxC 'pca2011'
+    $s = [ordered]@{
+        Read = $true; Why = $null; On = $(if ($null -ne $on) { [bool]$on } else { $null })
+        SetupMode = ($setup -eq 1); AuditMode = ($audit -eq 1); DeployedMode = ($deployed -eq 1)
+        Pk = $pk; Kek = $kek; Db = $db; DbxCerts = $dbxC; DbxHashes = $dbxHashes; Svn = $svn
+        Pca2011Revoked = $revoked
+        Db2011 = (& $has $db 'pca2011'); Db2023 = (& $has $db 'win2023')
+        Uefi2011 = ((& $has $db 'uefi2011') -and -not (& $has $dbxC 'uefi2011')); Uefi2023 = (& $has $db 'uefi2023')
+        Win2011 = $null; Win2023 = $null; Linux = $null
+    }
+    $open = ($s.On -eq $false) -or $s.SetupMode
+    if ($open) { $s.Win2011 = $true; $s.Win2023 = $true; $s.Linux = $true }
+    else {
+        $s.Win2011 = ($s.Db2011 -and -not $revoked); $s.Win2023 = $s.Db2023; $s.Linux = ($s.Uefi2011 -or $s.Uefi2023)
+    }
+    return [pscustomobject]$s
+}
+
+function Get-HwSecureBoot {
+    # reads the PC's Secure Boot variables (read only) and returns the check; .Read = $false with .Why when it cannot
+    param($Board = $null)
+    $regOn = $(if ($Board) { $Board.SecureBoot } else { $null })
+    $fail = { param($why) [pscustomobject]@{ Read = $false; Why = $why; On = $regOn } }
+    if (-not (Get-Command Read-UvVariable -ErrorAction SilentlyContinue)) { return (& $fail 'The reader (IanitorUefiVars.ps1) is not on this stick.') }
+    if ($Board -and $Board.Firmware -eq 'BIOS') { return (& $fail 'This PC started in BIOS mode: Secure Boot does not apply, and the lists cannot be read.') }
+    $vars = @{}
+    try {
+        foreach ($n in @('PK', 'KEK', 'SecureBoot', 'SetupMode', 'AuditMode', 'DeployedMode')) { $r = Read-UvVariable $n $script:UvGlobalGuid; $vars[$n] = $r.Bytes; $vars[$n + '.err'] = $r.Error }
+        foreach ($n in @('db', 'dbx')) { $r = Read-UvVariable $n $script:UvImageGuid; $vars[$n] = $r.Bytes; $vars[$n + '.err'] = $r.Error }
+    } catch { return (& $fail ('The firmware lists could not be read: ' + $_.Exception.Message)) }
+    $e = $vars['db.err']
+    if ($e -eq 1314) { return (& $fail 'Not readable here: needs the PE (SYSTEM) or a window run as administrator.') }
+    if ($e -eq 1) { return (& $fail 'This PC started in BIOS mode: Secure Boot does not apply, and the lists cannot be read.') }
+    if (-not $vars['db'] -and -not $vars['PK']) { return (& $fail ('The firmware gave no Secure Boot lists (error ' + $e + ').')) }
+    return (ConvertTo-HwSecureBoot -Vars $vars -RegistryOn $regOn)
+}
+
+function Get-HwSbMode($S) {
+    # @( text, warn ) for the State row (734A: always shown, amber when not normal)
+    if (-not $S.Read) {
+        # only the registry's on/off is known: never claim a mode the lists did not show
+        if ($S.On -eq $true) { return @('On (the mode is in the firmware lists, not readable here)', $false) }
+        if ($S.On -eq $false) { return @('Off: every stick starts', $false) }
+        return @('Not known', $false)
+    }
+    if ($S.SetupMode) { return @('Setup Mode: no platform key, so anything starts and anyone can enrol keys', $true) }
+    if ($S.On -eq $false) { return @('Off: every stick starts', $false) }
+    if ($S.AuditMode) { return @('Audit Mode: checks are logged, not enforced', $true) }
+    if ($S.DeployedMode) { return @('On, Deployed mode (keys set and locked, normal)', $false) }
+    if ($S.On) { return @('On, User mode (keys set, normal)', $false) }
+    return @('Not known', $false)
+}
+
+function Get-HwSbVerdict($S) {
+    # the three "Sticks this PC starts" rows + the builder line: @( @(label, text, $true|$false|$null) )
+    $yn = { param($v, $why) if ($null -eq $v) { 'Not known' } elseif ($v) { 'Yes' + $(if ($why) { ' - ' + $why } else { '' }) } else { 'No' + $(if ($why) { ' - ' + $why } else { '' }) } }
+    $open = $S.Read -and (($S.On -eq $false) -or $S.SetupMode)
+    $openWhy = $(if ($S.SetupMode) { 'Setup Mode' } else { 'Secure Boot is off' })
+    $r = @()
+    if (-not $S.Read) {
+        if ($S.On -eq $false) {
+            $r += , @('Windows, signing 2011', 'Yes - Secure Boot is off', $true)
+            $r += , @('Windows, signing 2023', 'Yes - Secure Boot is off', $true)
+            $r += , @('Linux (shim)', 'Yes - Secure Boot is off', $true)
+            $r += , @('Ianitor builder', 'Secure Boot is off: either signing starts.', $true)
+        } else {
+            foreach ($l in @('Windows, signing 2011', 'Windows, signing 2023', 'Linux (shim)')) { $r += , @($l, 'Not known', $null) }
+        }
+        return , $r
+    }
+    if ($open) {
+        $r += , @('Windows, signing 2011', ('Yes - ' + $openWhy), $true)
+        $r += , @('Windows, signing 2023', ('Yes - ' + $openWhy), $true)
+        $r += , @('Linux (shim)', ('Yes - ' + $openWhy), $true)
+        $r += , @('Ianitor builder', ($openWhy + ': either signing starts.'), $true)
+        return , $r
+    }
+    $w11 = $(if ($S.Pca2011Revoked) { 'revoked in dbx (KB5025885)' } elseif (-not $S.Db2011) { 'Windows Production PCA 2011 is not in db' } else { '' })
+    $w23 = $(if (-not $S.Db2023) { 'Windows UEFI CA 2023 is not in db' } else { '' })
+    $r += , @('Windows, signing 2011', (& $yn $S.Win2011 $w11), $S.Win2011)
+    $r += , @('Windows, signing 2023', (& $yn $S.Win2023 $w23), $S.Win2023)
+    $lw = $(if ($S.Uefi2011 -and $S.Uefi2023) { 'Microsoft UEFI CA 2011 and 2023 are allowed' }
+            elseif ($S.Uefi2011) { 'Microsoft UEFI CA 2011 is allowed' }
+            elseif ($S.Uefi2023) { 'only Microsoft UEFI CA 2023: an older shim (2011) will not start' }
+            else { 'turn on "Allow Microsoft 3rd party UEFI CA" in the firmware setup, or turn Secure Boot off' })
+    $r += , @('Linux (shim)', (& $yn $S.Linux $lw), $S.Linux)
+    $b = $(if ($S.Win2011 -and $S.Win2023) { 'Either signing starts here. 2011 (the default) also starts older PCs.' }
+           elseif ($S.Win2023) { 'Only a stick built with signing 2023 starts here.' }
+           elseif ($S.Win2011) { 'Only a stick built with signing 2011 (the default) starts here.' }
+           else { 'Neither signing starts with Secure Boot on: turn Secure Boot off in the firmware setup.' })
+    $r += , @('Ianitor builder', $b, $(if ($S.Win2011 -or $S.Win2023) { $true } else { $false }))
+    return , $r
+}
+
+function Get-HwSbShort($S) {
+    # the Summary's few words (730A); $null when nothing is known
+    # (after "Secure Boot: "; short, the Summary line has about 55 characters at 1024 px)
+    if (-not $S) { return $null }
+    if (-not $S.Read) { if ($S.On -eq $false) { return 'off, every stick' }; return $null }
+    if ($S.SetupMode) { return 'Setup Mode, every stick' }
+    if ($S.On -eq $false) { return 'off, every stick' }
+    if ($S.Win2011 -and $S.Win2023) { return '2011 + 2023 sticks' }
+    if ($S.Win2023) { return 'only 2023 sticks' }
+    if ($S.Win2011) { return 'only 2011 sticks' }
+    return 'no Windows stick'
+}
+
+function Get-HwSampleSecureBoot {
+    # SAMPLE check for renders (names of real certificates, no thumbprints)
+    $c = { param($k) $x = $script:HwSbKnown | Where-Object { $_.Key -eq $k }; [pscustomobject]@{ Key = $k; Name = $x.Name; Cn = $x.Cn; Thumb = '(sample)'; Until = '(sample)'; ByName = $false } }
+    $s = [ordered]@{
+        Read = $true; Why = $null; On = $true; SetupMode = $false; AuditMode = $false; DeployedMode = $false
+        Pk = @([pscustomobject]@{ Key = $null; Name = 'Lenovo Ltd. PK CA (sample)'; Cn = 'Lenovo Ltd. PK CA (sample)'; Thumb = '(sample)'; Until = '(sample)'; ByName = $false })
+        Kek = @((& $c 'kek2011'), (& $c 'kek2023'))
+        Db = @((& $c 'pca2011'), (& $c 'win2023'), (& $c 'uefi2011'), (& $c 'uefi2023'),
+               [pscustomobject]@{ Key = $null; Name = 'Lenovo UEFI CA (sample)'; Cn = 'Lenovo UEFI CA (sample)'; Thumb = '(sample)'; Until = '(sample)'; ByName = $false })
+        DbxCerts = @(); DbxHashes = '(sample)'; Svn = @(); Pca2011Revoked = $false
+        Db2011 = $true; Db2023 = $true; Uefi2011 = $true; Uefi2023 = $true; Win2011 = $true; Win2023 = $true; Linux = $true
+    }
+    return [pscustomobject]$s
+}
+
+function Get-HwSbListRows($S) {
+    # the known certificates in a list as rows for the page: @( @(name, present, use) ), then the others
+    $rows = @()
+    foreach ($k in @($script:HwSbKnown | Where-Object { $_.Key -notlike 'kek*' })) {
+        $hit = @($S.Db | Where-Object { $_.Key -eq $k.Key }) | Select-Object -First 1
+        $rows += , @($k.Name, [bool]$hit, $k.Use, $(if ($hit) { $hit.ByName } else { $false }))
+    }
+    return , $rows
+}
+
+function Format-HwSbReport($S) {
+    # the report's SECURE BOOT part (737A): verdict, mode, every certificate with thumbprint and valid-until
+    $L = New-Object System.Collections.Generic.List[string]
+    if (-not $S) { return , $L }
+    foreach ($v in (Get-HwSbVerdict $S)) { $L.Add(('  {0,-24} {1}' -f $v[0], $v[1])) }
+    $L.Add(('  {0,-24} {1}' -f 'Secure Boot', (Get-HwSbMode $S)[0]))
+    if (-not $S.Read) { $L.Add('  ' + $S.Why); return , $L }
+    $cl = { param($title, $list)
+        $L.Add('  ' + $title + ':')
+        if (-not @($list).Count) { $L.Add('     (none)') }
+        foreach ($c in @($list)) { $L.Add('     ' + $c.Name + $(if ($c.ByName) { ' (by name)' } else { '' }) + '   SHA-1 ' + $c.Thumb + '   valid until ' + $c.Until) }
+    }
+    & $cl 'Platform key (PK)' $S.Pk
+    & $cl 'Key exchange keys (KEK)' $S.Kek
+    & $cl 'Allowed (db)' $S.Db
+    & $cl 'Revoked certificates (dbx)' $S.DbxCerts
+    $L.Add('  Revoked file hashes (dbx): ' + $S.DbxHashes)
+    foreach ($v in @($S.Svn | Where-Object { $_ })) { $L.Add('  Version floor (SVN, dbx): application ' + $v.App + ' at least ' + $v.Version) }
+    return , $L
+}
+
+# ---------------------------------------------------------------------------
 # Icons: the mockup set. The ones IanitorSensors.ps1 already draws come from New-SnIcon; the three new ones here.
 # ---------------------------------------------------------------------------
 
 function New-HwIcon {
     param([string]$Kind, [int]$Size = 18, $Color = $IanitorTheme.Amber)
-    if ($Kind -notin @('summary', 'windows', 'network', 'save', 'copy', 'refresh') -and (Get-Command New-SnIcon -ErrorAction SilentlyContinue)) {
+    if ($Kind -notin @('summary', 'windows', 'network', 'save', 'copy', 'refresh', 'shield', 'key', 'ban') -and (Get-Command New-SnIcon -ErrorAction SilentlyContinue)) {
         return (New-SnIcon -Kind $Kind -Size $Size -Color $Color)
     }
     $bmp = New-Object System.Drawing.Bitmap($Size, $Size)
@@ -872,6 +1103,15 @@ function New-HwIcon {
         'save' { $g.DrawRectangle($p, 4, 4, 16, 16); $g.DrawRectangle($p, 8, 4, 8, 5); $g.DrawRectangle($p, 7, 13, 10, 7) }
         'copy' { $g.DrawRectangle($p, 8, 8, 12, 13); & $L 4 16 4 3; & $L 4 3 15 3 }
         'refresh' { $g.DrawArc($p, 4, 4, 16, 16, 30, 290); & $L 20 6 20.5 11; & $L 20.5 11 15.5 10.5 }
+        'shield' {
+            # Secure Boot: a shield with a tick
+            $pts = [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(12, 2.5)), (New-Object System.Drawing.PointF(20, 5.5)),
+                (New-Object System.Drawing.PointF(19, 13)), (New-Object System.Drawing.PointF(12, 21.5)), (New-Object System.Drawing.PointF(5, 13)),
+                (New-Object System.Drawing.PointF(4, 5.5)))
+            $g.DrawPolygon($p, $pts); & $L 8.5 12 11 14.5; & $L 11 14.5 15.5 9.5
+        }
+        'key' { $g.DrawEllipse($p, 3, 8, 8, 8); & $L 11 12 21 12; & $L 18 12 18 16; & $L 21 12 21 15 }
+        'ban' { $g.DrawEllipse($p, 3, 3, 18, 18); & $L 6 6 18 18 }
         default { $g.DrawRectangle($p, 4, 4, 16, 16) }
     }
     $p.Dispose(); $g.Dispose()
