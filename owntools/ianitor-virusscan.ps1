@@ -921,8 +921,7 @@ function Invoke-VsQuarantine {
         if ($r.Ok) { $ok++; $h.Done = 'quarantined' } else { $bad += ([IO.Path]::GetFileName($h.Path) + ': ' + $r.Error) }
     }
     Remove-IqEmptyBatch $batch
-    $nq = @($script:VsHits | Where-Object { $_.Done -eq 'quarantined' }).Count
-    $script:VsStage.Text = ('Finished: ' + $script:VsHits.Count + ' file(s) found; ' + $nq + ' quarantined so far (Undo below).')
+    Update-VsStageQ
     Add-VsReport ('Quarantined ' + $ok + ' file(s) to ' + $batch + $(if ($bad.Count) { '; failed: ' + ($bad -join '; ') } else { '' }))
     Show-VsHits; Show-VsQuarantine
     if ($bad.Count) { Set-VsStatus ('Quarantined ' + $ok + '. Not moved: ' + ($bad -join '; ')) 'warn' }
@@ -962,13 +961,27 @@ function Get-VsSelectedQ {
     return @()
 }
 
+function Update-VsStageQ {
+    # the stage line after a quarantine or an Undo: how many of this scan's files are in quarantine now
+    $n = $script:VsHits.Count
+    $nq = @($script:VsHits | Where-Object { $_.Done -eq 'quarantined' }).Count
+    $t = 'Finished: ' + $n + ' file' + $(if ($n -eq 1) { '' } else { 's' }) + ' found'
+    if ($nq) { $t += '; ' + $nq + ' quarantined so far (Undo below).' } else { $t += '. Nothing has been changed now.' }
+    $script:VsStage.Text = $t
+}
+
 function Invoke-VsUndo {
     $sel = @(Get-VsSelectedQ); if (-not $sel.Count) { return }
     $ok = 0; $bad = @()
     foreach ($q in $sel) {
         $r = Restore-IqItem $q
-        if ($r.Ok) { $ok++; Add-VsReport ('Put back: ' + $q.OriginalPath) } else { $bad += ([IO.Path]::GetFileName($q.OriginalPath) + ': ' + $r.Error) }
+        if ($r.Ok) {
+            $ok++; Add-VsReport ('Put back: ' + $q.OriginalPath)
+            # the found row goes back to its signature (VM 2 Dec 07:30: it still said "quarantined" after Undo)
+            foreach ($h in @($script:VsHits | Where-Object { $_.Done -eq 'quarantined' -and [string]$_.Path -ieq [string]$q.OriginalPath })) { $h.Done = '' }
+        } else { $bad += ([IO.Path]::GetFileName($q.OriginalPath) + ': ' + $r.Error) }
     }
+    if ($script:VsHits.Count) { Update-VsStageQ; Show-VsHits }
     Show-VsQuarantine
     if ($bad.Count) { Set-VsStatus ('Put back ' + $ok + '. Not put back: ' + ($bad -join '; ')) 'warn' } else { Set-VsStatus ('Put back ' + $ok + ' file(s) where they were.') 'good' }
 }
