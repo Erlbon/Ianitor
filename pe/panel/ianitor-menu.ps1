@@ -852,7 +852,25 @@ function Invoke-Act([hashtable]$Entry) {
                      "Load driver... : choose the driver's folder or its .inf file, for example on another USB stick (the PC maker's " +
                      "'Intel Rapid Storage Technology' driver, the F6 or VMD version).`r`n`r`n" +
                      "For every start: put the driver folder in the stick's ianitorpe\drivers\storage folder. It is loaded at boot."
-            if ($Ui.Form) { [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, $about, 'Ianitor - Disk controller driver') }
+            if ($Ui.Form) {
+                # a small Ianitor window with a rounded OK (227A: every button rounded), not the square message box
+                $af = New-Object System.Windows.Forms.Form
+                $af.Text = 'Ianitor - Disk controller driver'; $af.StartPosition = 'CenterScreen'; $af.TopMost = $true
+                $af.FormBorderStyle = 'FixedDialog'; $af.MaximizeBox = $false; $af.MinimizeBox = $false
+                $af.ClientSize = New-Object System.Drawing.Size(560, 300)
+                $af.BackColor = [System.Drawing.Color]::FromArgb(0x17, 0x1C, 0x27); $af.ForeColor = [System.Drawing.Color]::FromArgb(0xE6, 0xE9, 0xEF)
+                $af.Font = New-Object System.Drawing.Font($Family, 11)   # the panel's own Calibri (private font collection)
+                $al = New-Object System.Windows.Forms.Label
+                $al.Text = $about; $al.UseMnemonic = $false; $al.Location = New-Object System.Drawing.Point(20, 16)
+                $al.Size = New-Object System.Drawing.Size(520, 220); $af.Controls.Add($al)
+                $ab = New-Object System.Windows.Forms.Button
+                $ab.Text = 'OK'; $ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
+                $ab.FlatStyle = 'Flat'; $ab.FlatAppearance.BorderSize = 0; $ab.DialogResult = 'OK'
+                $ab.BackColor = [System.Drawing.Color]::FromArgb(0xE8, 0xA3, 0x3D); $ab.ForeColor = [System.Drawing.Color]::FromArgb(0x12, 0x17, 0x1F)
+                $ab.Region = New-Object System.Drawing.Region((New-RoundPath 0 0 110 32 8))
+                $af.Controls.Add($ab); $af.AcceptButton = $ab; $af.CancelButton = $ab
+                [void]$af.ShowDialog($Ui.Form); $af.Dispose()
+            }
             else { Write-Host $about }
         }
         'back' { Undo-Screen }
