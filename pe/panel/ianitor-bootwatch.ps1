@@ -4,7 +4,7 @@
   Why: on 1 Dec from ~15:00 the PE stopped at a solid blue screen, CPU 0 %, no console, no logs - in old and new VMs,
   old and new sticks, with and without the Windows disk and the network. The boot path says it never got past wpeinit,
   but nothing could show it. This step:
-    - is winpeshl's FIRST line (in a visible console titled "Ianitor - starting Windows PE");
+    - is winpeshl's FIRST line (in a visible console titled "Windows PE - Launching IanitorPE");
     - starts wpeinit hidden and waits for it, printing a timestamped line every 15 s with the running processes;
     - copies its own log, wpeinit.log and the setupapi logs to <stick>\ianitorpe\logs\boot\ every 15 s while it waits
       and once at the end, so a hang leaves evidence on the stick;
@@ -81,8 +81,8 @@ function Get-BwProcs {
     try { return ((Get-Process -ErrorAction Stop | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') } catch { return '(no process list)' }
 }
 
-try { $host.UI.RawUI.WindowTitle = 'Ianitor - starting Windows PE' } catch { }
-Write-Bw 'Ianitor boot watch: starting wpeinit (Windows PE start-up: devices, drives, network)'
+try { $host.UI.RawUI.WindowTitle = 'Windows PE - Launching IanitorPE' } catch { }     # Erlend 2 Dec 2026
+Write-Bw 'IanitorPE boot watch: starting wpeinit (Windows PE start-up: devices, drives, network)'
 $wpe = Join-Path $env:SystemRoot 'System32\wpeinit.exe'
 $p = $null
 $wpeArgs = $null

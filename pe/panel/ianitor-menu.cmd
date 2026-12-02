@@ -2,14 +2,14 @@
 rem Ianitor's FALLBACK start menu (28 Nov 2026). The real menu is the panel ianitor-menu.ps1 (design B); winpeshl.ini
 rem starts this one with "nobg" only when the panel cannot run (the desktop is drawn by then), and starts it again
 rem when it is closed. Started without "nobg" it draws the desktop first, as before.
-title Ianitor test
+title IanitorPE
 if /i "%~1"=="nobg" goto menu
 echo Preparing the desktop (reading this PC's facts, up to 20 seconds for the network) ...
 powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\System32\ianitor-notae.ps1 > X:\ianitor-notae.log 2>&1
 :menu
 cls
 echo.
-echo   Ianitor test PE
+echo   IanitorPE
 echo.
 echo     1   Roda desktop
 echo     2   Install Windows from an ISO FILE on the stick  (ISO route test)
