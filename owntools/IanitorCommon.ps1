@@ -90,6 +90,38 @@ function New-IanitorRoundPath([float]$X, [float]$Y, [float]$W, [float]$H, [float
     return , $p
 }
 
+function Show-IanitorGreyedButton($Button, $G) {
+    # WinForms paints a greyed flat button's text in a dark shade of its own (nearly invisible on slate, Erlend 2 Dec,
+    # A). Paint it again on top: the face in its back colour, the icon greyed, the text in TextOff.
+    $face = $Button.BackColor
+    if ($face.A -eq 0 -and $Button.Parent) { $face = $Button.Parent.BackColor }
+    $br = New-Object System.Drawing.SolidBrush($face); $G.FillRectangle($br, $Button.ClientRectangle); $br.Dispose()
+    $pad = $Button.Padding
+    $r = New-Object System.Drawing.Rectangle(($pad.Left + 3), ($pad.Top + 2), ($Button.Width - $pad.Horizontal - 6), ($Button.Height - $pad.Vertical - 4))
+    $img = $Button.Image
+    if ($img) {
+        $iy = $r.Top + [int](($r.Height - $img.Height) / 2)
+        if ([string]$Button.TextImageRelation -eq 'ImageBeforeText' -or [string]$Button.ImageAlign -like '*Left') {
+            [System.Windows.Forms.ControlPaint]::DrawImageDisabled($G, $img, $r.Left, $iy, $face)
+            $shift = $img.Width + 4
+            $r = New-Object System.Drawing.Rectangle(($r.Left + $shift), $r.Top, ($r.Width - $shift), $r.Height)
+        } else {
+            [System.Windows.Forms.ControlPaint]::DrawImageDisabled($G, $img, ($r.Left + [int](($r.Width - $img.Width) / 2)), $iy, $face)
+        }
+    }
+    if (-not $Button.Text) { return }
+    $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, EndEllipsis'
+    $a = [string]$Button.TextAlign
+    if ($img -and [string]$Button.TextImageRelation -eq 'ImageBeforeText') { $a = 'MiddleLeft' }   # text follows the icon, as WinForms draws it
+    if ($a -like '*Left') { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::Left }
+    elseif ($a -like '*Right') { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::Right }
+    else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::HorizontalCenter }
+    if ($Button.Text.Contains("`n")) { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::WordBreak } else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::SingleLine }
+    $off = $IanitorTheme.TextOff
+    if (-not $off) { $off = [System.Drawing.Color]::FromArgb(165, 172, 186) }   # a tool with an older theme file
+    [System.Windows.Forms.TextRenderer]::DrawText($G, $Button.Text, $Button.Font, $r, $off, $flags)
+}
+
 function Set-IanitorRounded($Button) {
     # WinForms has no corner radius: the button is clipped to a rounded shape (Region, kept in step with its size) and
     # its border is drawn smooth on top, in FlatAppearance.BorderColor - so a caller that turns the border amber (a
@@ -104,8 +136,10 @@ function Set-IanitorRounded($Button) {
     })
     $Button.Add_Paint({
         param($snd, $ev)
+        if (-not $snd.Enabled) { Show-IanitorGreyedButton $snd $ev.Graphics }
         $c = $snd.FlatAppearance.BorderColor
         if ($c.IsEmpty -or $c.A -eq 0) { return }
+        if (-not $snd.Enabled -and $IanitorTheme -and $IanitorTheme.Line) { $c = $IanitorTheme.Line }   # a greyed button never keeps its amber edge
         $ev.Graphics.SmoothingMode = 'AntiAlias'
         $pen = New-Object System.Drawing.Pen($c, 1)
         $path = New-IanitorRoundPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonRadius
