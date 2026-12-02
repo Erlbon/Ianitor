@@ -13,6 +13,15 @@ function New-IanitorForm {
     $f = New-Object System.Windows.Forms.Form
     $f.Text = $Title
     $f.StartPosition = 'CenterScreen'
+    # never bigger than the screen's free area (2 Dec: at 1024x768 PEroxide's 760 px went under the taskbar);
+    # 16 px for the borders, 40 px for title bar + borders. The tools' pages scroll.
+    try {
+        $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+        if ($wa.Width -ge 480 -and $wa.Height -ge 360) {
+            $Width = [Math]::Min($Width, $wa.Width - 16)
+            $Height = [Math]::Min($Height, $wa.Height - 40)
+        }
+    } catch { }
     $f.ClientSize = New-Object System.Drawing.Size($Width, $Height)
     $f.BackColor = $IanitorTheme.Slate
     $f.ForeColor = $IanitorTheme.Text
