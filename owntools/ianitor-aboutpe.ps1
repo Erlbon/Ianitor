@@ -106,6 +106,11 @@ Add-AboutCard 'What is not here' ('This is not your installed Windows. There is 
     'programs, no Start menu search and no Windows Update. Your real Windows - if the machine has one - is sitting on ' +
     'the disk, switched off; this little Windows is here to work ON it.')
 
+# 302: the builder's list of what is on this stick and what was left out, and why
+$wos = $null
+try { $st = Find-IanitorStick; if ($st) { $p = Join-Path $st 'ianitorpe\whats-on-this-stick.txt'; if (Test-Path -LiteralPath $p) { $wos = (Get-Content -LiteralPath $p -ErrorAction Stop | Where-Object { $_ -notmatch '^\s*#' }) -join "`r`n" } } } catch { }
+if ($wos) { Add-AboutCard 'What is on this stick' $wos.Trim() }
+
 # Places is gone from the top bar in RodaPE (Erlend, 30 Nov), so only the two Programs-menu entries are named now.
 Add-AboutCard 'Why some desktop-menu entries do nothing' ('The desktop keeps two of Windows'' own menu entries - ' +
     '"Windows Control Panel" and "Uninstall a Program" on the Programs menu. They open parts of a full, installed ' +

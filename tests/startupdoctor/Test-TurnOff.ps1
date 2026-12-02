@@ -6,9 +6,10 @@
 #>
 $ErrorActionPreference = 'Stop'
 $d = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools'   # the repo's owntools
-& "$PSScriptRoot\Build-FakeTree.ps1" | Out-Null
+$Work = Join-Path ([IO.Path]::GetTempPath()) ('IanitorSdTest-' + [guid]::NewGuid().ToString('N').Substring(0, 8))   # never inside the repo
+& "$PSScriptRoot\Build-FakeTree.ps1" -Root $Work | Out-Null
 . "$d\IanitorHive.ps1"; . "$d\IanitorQuarantine.ps1"; . "$d\IanitorStartupScan.ps1"
-$T = Join-Path $PSScriptRoot 'fake'
+$T = Join-Path $Work 'fake'
 $RegBase = 'Software\IanitorStartupDoctorTest'
 $ctx = New-SdContext $T $RegBase
 $list = Invoke-SdScan $ctx $null
@@ -83,6 +84,61 @@ $r = Invoke-SdUndo $ctx $u
 Check (-not $r.Ok -and $r.Error -match 'exists again') ('Undo refuses to overwrite a value that came back: ' + $r.Error)
 $r = Invoke-SdTurnOff $ctx @($list | Where-Object { $_.Name -eq 'OneDrive' })[0]
 Check (-not $r.Ok) ('Turn off of a value that is not in the hive copy fails cleanly: ' + $r.Error)
+# 257 / 258 / 268: the failure paths (TestFail points act only with -TestRegRoot; no real reg load)
+'Failure paths:'
+$snapF = Get-Snap
+$nRec = @(Get-SdUndoItems $T).Count
+$ai = @($list | Where-Object { $_.Name -eq 'AppInit_DLLs' })[0]
+$aiKey = 'Microsoft\Windows NT\CurrentVersion\Windows'
+$ctx.TestFail = @('op2')
+$r = Invoke-SdTurnOff $ctx $ai
+Check (-not $r.Ok -and $r.Error -match 'taken back') ('257 step 2 fails: step 1 is taken back (' + $r.Error + ')')
+Check ((Test-Reg 'Windows_System32_config_SOFTWARE' $aiKey 'AppInit_DLLs') -eq 'C:\ProgramData\inj.dll') '257 AppInit_DLLs still holds its list'
+Check (@(Get-SdUndoItems $T).Count -eq $nRec) '257 no Undo record for a change that was taken back'
+$ctx.TestFail = @('op2', 'rollback')
+$r = Invoke-SdTurnOff $ctx $ai
+Check (-not $r.Ok -and $r.Error -match 'Undo puts it back') ('257 step 2 and the rollback fail: what was done gets a record (' + $r.Error + ')')
+$part = @(Get-SdUndoItems $T | Where-Object { $_.Text -like 'PARTLY*' })
+Check ($part.Count -eq 1 -and @($part[0].Reg).Count -eq 1) ('257 the record holds the one step done: ' + $part.Count)
+Check ((Test-Reg 'Windows_System32_config_SOFTWARE' $aiKey 'AppInit_DLLs') -eq '') '257 (step 1 was done)'
+$ctx.TestFail = @()
+if ($part.Count) { $r = Invoke-SdUndo $ctx $part[0]; Check $r.Ok ('257 Undo of the partial record: ' + $r.Error) }
+Check ((Test-Reg 'Windows_System32_config_SOFTWARE' $aiKey 'AppInit_DLLs') -eq 'C:\ProgramData\inj.dll' -and (Test-Reg 'Windows_System32_config_SOFTWARE' $aiKey 'LoadAppInit_DLLs') -eq 1) '257 the list is back after Undo'
+$ctx.TestFail = @('saveundo')
+$r = Invoke-SdTurnOff $ctx @($list | Where-Object { $_.Name -eq 'WindowsHost' })[0]
+Check (-not $r.Ok -and $r.Error -match 'nothing is changed') ('257 record cannot be written: the change is taken back (' + $r.Error + ')')
+Check ($null -ne (Test-Reg 'Users_alice_NTUSER.DAT' 'Software\Microsoft\Windows\CurrentVersion\Run' 'WindowsHost')) '257 the Run value is still there'
+$task = @($list | Where-Object { $_.Name -eq 'OneSyncUpdater' })[0]
+$taskFile = Join-Path $T 'Windows\System32\Tasks\OneSyncUpdater'
+$treeKey = 'Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tree\OneSyncUpdater'
+$r = Invoke-SdTurnOff $ctx $task
+Check (-not $r.Ok -and (Test-Path -LiteralPath $taskFile) -and (Test-Reg 'Windows_System32_config_SOFTWARE' $treeKey '')) ('257 task: record cannot be written, file and registration are back (' + $r.Error + ')')
+Check (@(Get-IqItems $T).Count -eq 0) '257 task: nothing left in the quarantine'
+$ctx.TestFail = @()
+$r = Invoke-SdTurnOff $ctx $task
+Check $r.Ok ('258 task turned off: ' + $r.Error)
+$u = @(Get-SdUndoItems $T | Where-Object { $_.Title -like '*OneSyncUpdater' })[0]
+[void][Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($RegBase + '\Windows_System32_config_SOFTWARE\' + $treeKey).Close()   # something made it again
+$r = Invoke-SdUndo $ctx $u
+Check (-not $r.Ok -and $r.Error -match 'exists again') ('258 first Undo fails on the registry: ' + $r.Error)
+Check ((Test-Path -LiteralPath $taskFile) -and -not (Test-Reg 'Windows_System32_config_SOFTWARE' 'Microsoft\Windows NT\CurrentVersion\Schedule\TaskCache\Tasks\{5B3A0C41-9D2E-4F7A-8C11-0A1B2C3D4E5F}' '')) '258 the file is back, the registry part done so far is taken out again'
+[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase + '\Windows_System32_config_SOFTWARE\' + $treeKey)
+$r = Invoke-SdUndo $ctx $u
+Check $r.Ok ('258 Undo tried again works (file already back): ' + $r.Error)
+Check ((Test-Reg 'Windows_System32_config_SOFTWARE' $treeKey 'Id') -eq '{5B3A0C41-9D2E-4F7A-8C11-0A1B2C3D4E5F}') '258 the registration is back'
+$ctx.TestFail = @('unload')
+$wh = @($list | Where-Object { $_.Name -eq 'WindowsHost' })[0]
+$r = Invoke-SdTurnOff $ctx $wh
+Check ($r.Ok -and $r.Warn -match 'could not be closed') ('268 unload fails: done, but the user is told (' + $r.Warn + ')')
+$u = @(Get-SdUndoItems $T | Where-Object { $_.Title -like '*WindowsHost' })[0]
+$r = Invoke-SdUndo $ctx $u
+Check ($r.Ok -and $r.Warn -match 'Restart the PE') ('268 the same on Undo (' + $r.Warn + ')')
+$ctx.TestFail = @()
+$diff = @(Compare-Object $snapF (Get-Snap))
+Check ($diff.Count -eq 0) ('failure paths leave everything as before (' + $diff.Count + ' differences)')
+foreach ($x in ($diff | Select-Object -First 10)) { '     ' + $x.SideIndicator + ' ' + $x.InputObject }
+Check (@(Get-SdUndoItems $T).Count -eq $nRec) 'failure paths leave no extra Undo records'
+
 # a registry file that was not closed cleanly (sequence numbers differ): a warning, and Turn off is refused for it
 $sw = Join-Path $T 'Windows\System32\config\SOFTWARE'
 $b = [IO.File]::ReadAllBytes($sw); $b[4] = [byte](($b[4] + 1) % 256); [IO.File]::WriteAllBytes($sw, $b)
@@ -92,6 +148,6 @@ Check (@($ctx2.Notes | Where-Object { $_ -match 'not closed cleanly' }).Count -e
 $r = Invoke-SdTurnOff $ctx2 @($list2 | Where-Object { $_.Name -eq 'sethc.exe' })[0]
 Check (-not $r.Ok -and $r.Error -match 'not closed cleanly') ('Turn off refused on a dirty hive: ' + $r.Error)
 # tidy up: the fake tree (it holds a copy of this PC's Default-profile hive) and the HKCU test key
-Remove-Item -LiteralPath $T, (Join-Path $PSScriptRoot 'bin') -Recurse -Force
+Remove-Item -LiteralPath $Work -Recurse -Force
 [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase, $false)
 if ($fail) { "FAILED: $fail"; exit 1 } else { 'ALL PASSED' }

@@ -18,13 +18,13 @@ $fails = 0
 function Check([string]$Name, [bool]$Ok, [string]$Got) {
     if ($Ok) { Write-Host ('OK   ' + $Name) } else { Write-Host ('FAIL ' + $Name + '  got: ' + $Got); $script:fails++ }
 }
-New-Item -ItemType Directory -Force -Path $Work | Out-Null
+$Work = (New-Item -ItemType Directory -Force -Path $Work).FullName   # full path: the cases below compare paths with it
 # a build PC's folders (C:\Temp, C:\Dev, a real C:\Users\<name>), the home server, a share address. Allowed: X: (the
 # PE's own drive), another drive's Users folder (a target in examples), Windows' own Default/Public profiles and the
 # made-up test users (alice, bob, anna, Oyvind).
-$privatePath = '(?i)\b[A-W]:\\(Temp|Dev)\\|\bC:\\Users\\(?!(Default|Public|alice|bob|anna|Oyvind)\\)|homeserver|\\\\\d+\.\d+\.\d+\.\d+'
+$privatePath = '(?i)\b[A-W]:(?>\\{1,2})(Temp|Dev)\\|\bC:(?>\\{1,2})Users(?>\\{1,2})(?!(Default|Public|alice|bob|anna|Oyvind)\\)|homeserver|\\\\\d+\.\d+\.\d+\.\d+'   # 296: JSON doubles backslashes
 
-foreach ($f in @('IanitorBuild.ps1', 'IanitorPe.ps1', 'Build-Ianitor.ps1', 'pe\w11ppi-start.cmd', 'ianitor-builder.ps1', 'tests\builder\fake-tool.ps1', 'tests\builder\check.ps1', 'tests\builder\compare-python.ps1', 'Start-Builder.cmd', 'tools-manifest.json', 'README.md', 'LICENSE', '.gitignore')) {
+foreach ($f in @('IanitorBuild.ps1', 'IanitorPe.ps1', 'Build-Ianitor.ps1', 'pe\w11ppi-start.cmd', 'ianitor-builder.ps1', 'tests\builder\fake-tool.ps1', 'tests\builder\check.ps1', 'tests\builder\compare-python.ps1', 'Start-Builder.cmd', 'Start-Builder.ps1', 'Update-IanitorStick.ps1', 'tools-manifest.json', 'README.md', 'LICENSE', '.gitignore')) {
     $p = Join-Path $here $f
     if (-not (Test-Path -LiteralPath $p)) { Check ('exists ' + $f) $false 'missing'; continue }
     $t = [IO.File]::ReadAllText($p)
@@ -109,6 +109,84 @@ if ($CatalogCab) {
     Write-Host ('     (' + $cat.Count + ' ESDs, ' + $langs.Count + ' languages; en-us = ' + $e.Name + ', ' + (Format-IbSize $e.Size) + ')')
 }
 
+# ---- 272 / 287 / 252 / 251 / 302 / 303 / 286: settings checks, stick checks, the tool plan, the keyboard list
+$err = ''; try { [void](Read-IbSettings (Join-Path $Work 'no-such-settings.json') 'R' -MustExist) } catch { $err = $_.Exception.Message }
+Check 'a missing settings file is refused (-MustExist)' ($err -match 'not there') $err
+$noWork = Join-Path $Work 'nowork.json'; [IO.File]::WriteAllText($noWork, '{"SchemaVersion":1}', (New-Object System.Text.UTF8Encoding($false)))
+$err = ''; try { [void](Read-IbSettings $noWork 'R' -MustExist) } catch { $err = $_.Exception.Message }
+Check 'a settings file with no WorkDir is refused (-MustExist)' ($err -match 'no WorkDir') $err
+$s = New-IbSettings 'R'; $s.Output.IsoName = 'x" & calc & ".iso'
+Check 'a quote in IsoName is refused' (@(Test-IbSettingsValues $s).Count -eq 1) (@(Test-IbSettingsValues $s) -join '; ')
+$s = New-IbSettings 'R'; $s.Output.Stick = [ordered]@{ Number = 2; Letter = 'E: & x' }
+Check 'a stick letter that is not one letter is refused' (@(Test-IbSettingsValues $s).Count -eq 1) (@(Test-IbSettingsValues $s) -join '; ')
+$s = New-IbSettings 'R'; Check 'the default settings pass the value check' (@(Test-IbSettingsValues $s).Count -eq 0) (@(Test-IbSettingsValues $s) -join '; ')
+$s = New-IbSettings 'R'; $s.WorkDir = 'E:\IanitorBuild'; $s.OutputDir = 'D:\out'; $s.Source.Kind = 'file'; $s.Source.Path = 'e:\win\install.esd'
+$sp2 = @(Get-IbStickProblems $s 'E')
+Check 'work folder and Windows image on the stick letter are refused' ($sp2.Count -eq 2) ($sp2 -join '; ')
+Check 'nothing on another letter' (@(Get-IbStickProblems $s 'F').Count -eq 0) 'flagged'
+Check 'a share path is never on a letter' (-not (Test-IbPathOnLetter '\\server\share\x' 'E')) 'true'
+$now = Test-IbStickNow ([ordered]@{ Number = 987; Serial = ''; Name = 'x'; Size = 1; Letter = 'E' })
+Check 'a stick that is gone is refused before writing' (-not $now.Ok -and $now.Why -match 'gone') $now.Why
+$s = New-IbSettings 'R'; $s.Tools['dmde'] = $false; $s.ToolPaths['rodape'] = 'C:\fake'
+$tp = @(Get-IbToolPlan $man $s)
+$rd = @($tp | Where-Object { $_.Id -eq 'rodape' })[0]; $dm = @($tp | Where-Object { $_.Id -eq 'dmde' })[0]
+Check 'tool plan: a local build is in, an unticked tool is out' ($rd.In -and $rd.Why -eq 'your local build' -and -not $dm.In -and $dm.Why -eq 'not ticked') ((Format-IbToolPlan $tp))
+Check 'tool plan line names what is left out' ((Format-IbToolPlan $tp) -match 'Not on it: .*DMDE.*not ticked') (Format-IbToolPlan $tp)
+$kb = @(Get-IbKeyboards (Join-Path $here 'pe\panel\ianitor-menu.ps1'))
+Check 'the panel keyboard list is read (8 layouts, no first)' ($kb.Count -eq 8 -and $kb[0].Id -eq 'no' -and $kb[0].Code -eq '0414:00000414') ([string]$kb.Count)
+$err = ''; try { Save-IbDownload 'http://127.0.0.1:1/x' (Join-Path $Work 'dl\nohash.bin') 'not-a-hash' 0 } catch { $err = $_.Exception.Message }
+Check 'a hash that is not 40 or 64 hex is refused' ($err -match 'not a SHA-1 or SHA-256') $err
+Check 'host check: https microsoft.com is ok, http or another host is not' ((Test-IbHostOk ([Uri]'https://download.microsoft.com/x.cab') $IbMicrosoftHost) -and -not (Test-IbHostOk ([Uri]'http://download.microsoft.com/x.cab') $IbMicrosoftHost) -and -not (Test-IbHostOk ([Uri]'https://microsoft.com.evil.example/x') $IbMicrosoftHost)) 'wrong'
+
+# ---- 250 / 272: the builder refuses its test switches without a fake engine and a scratch settings file (exits before
+# any window; -TestFacts keeps the error box away)
+$bld = Join-Path $here 'ianitor-builder.ps1'
+$facts = Join-Path $PSScriptRoot 'facts-ready.json'
+$eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bld -AutoBuild -TestConfirm -TestFacts $facts -SettingsPath (Join-Path $Work 'b.json') 2>&1 | Out-String
+$c1 = $LASTEXITCODE
+$o2 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bld -TestTool (Join-Path $PSScriptRoot 'fake-tool.ps1') -TestFacts $facts 2>&1 | Out-String
+$c2 = $LASTEXITCODE
+$ErrorActionPreference = $eap
+Check 'builder: -AutoBuild -TestConfirm without -TestTool is refused' ($c1 -ne 0 -and $o -match 'need -TestTool') ($o.Trim())
+Check 'builder: -TestTool without -SettingsPath is refused' ($c2 -ne 0 -and $o2 -match 'need -SettingsPath') ($o2.Trim())
+
+# ---- 272 / 296: the engine refuses a missing settings file, and -Plan against a scratch settings file writes only there
+$eng = Join-Path $here 'Build-Ianitor.ps1'
+$sysBuild = Join-Path $env:SystemDrive 'IanitorBuild'; $hadSysBuild = Test-Path -LiteralPath $sysBuild
+$eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings (Join-Path $Work 'no-such-settings.json') -Plan 2>&1 | Out-String
+$c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
+Check 'engine: a missing settings file stops it (no C:\IanitorBuild fallback)' ($c1 -eq 1 -and $o -match 'IANITOR-RESULT fail Not started' -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild)) ($o.Trim())
+if ((Find-IbAdk).PeFound) {
+    $pc = Join-Path $Work 'plan-case'
+    if (Test-Path -LiteralPath $pc) { Remove-Item -LiteralPath $pc -Recurse -Force }
+    foreach ($d in @('rodape', '7zip', 'clamav')) { New-Item -ItemType Directory -Force -Path (Join-Path $pc $d) | Out-Null }
+    foreach ($f in @('rodape\Roda.exe', '7zip\7z.exe', 'clamav\freshclam.exe', 'install.wim')) { [IO.File]::WriteAllText((Join-Path $pc $f), '') }
+    $ps = New-IbSettings $here
+    $ps.WorkDir = Join-Path $pc 'work'; $ps.OutputDir = Join-Path $pc 'out'
+    $ps.Source.Kind = 'file'; $ps.Source.Path = Join-Path $pc 'install.wim'
+    $ps.Tools['clamav'] = $true
+    $ps.ToolPaths['rodape'] = Join-Path $pc 'rodape'; $ps.ToolPaths['7zip'] = Join-Path $pc '7zip'; $ps.ToolPaths['clamav'] = Join-Path $pc 'clamav'
+    $ps.Keyboard = 'de'; $ps.TimeZone = 'GMT Standard Time'; $ps.Output.BootSigning = '2023'
+    $psFile = Join-Path $pc 'settings.json'; Save-IbSettings $ps $psFile
+    $before = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile -Plan 2>&1 | Out-String
+    $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
+    $after = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
+    $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
+    Check 'engine -Plan with a scratch settings file: exit 0, not failed' ($c1 -eq 0 -and $res -match '^IANITOR-RESULT (ok|warn)') ([string]$res)
+    Check 'engine -Plan: nothing written in the repo, nothing in C:\IanitorBuild' ($before -eq $after -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild)) ('repo files ' + $before + ' -> ' + $after)
+    $pl = Join-Path $ps.WorkDir 'plan'
+    Check 'engine -Plan: stick.id, keyboard.txt and the contents list are staged' ((Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\stick.id')) -and ([IO.File]::ReadAllText((Join-Path $pl 'stick\ianitorpe\keyboard.txt')) -match '(?m)^de\r?$') -and (Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\whats-on-this-stick.txt'))) 'missing'
+    Check 'engine -Plan: no override in a user build, /bootex for 2023 signing, paths only as variables' ((-not ([IO.File]::ReadAllText((Join-Path $pl 'winpeshl.ini')) -match 'override')) -and ([IO.File]::ReadAllText((Join-Path $pl 'makemedia-run.cmd')) -match '/bootex "%IB_PE%" "%IB_ISO%"')) 'wrong'
+    Check 'engine -Plan: menu entries start through the windowless launcher' (([IO.File]::ReadAllText((Join-Path $pl 'AppConfig.xml')) -match 'Programs') -and (Test-Path -LiteralPath (Join-Path $pl 'ianitor-run.vbs'))) 'no launcher'
+} else { Write-Host 'SKIP engine -Plan case (no Windows ADK with the PE add-on on this PC)' }
+
+# ---- the hash test always runs (296): with no -ServeFile, a small file of this repo is served
+if (-not $ServeFile -and (Get-Command python -ErrorAction SilentlyContinue)) { $ServeFile = Join-Path $here 'LICENSE' }
+if (-not $ServeFile) { Write-Host 'SKIP download tests (no python for the local http server)' }
 if ($ServeFile) {
     $port = 0; foreach ($q in 8771..8790) { if (-not (Get-NetTCPConnection -LocalPort $q -ErrorAction SilentlyContinue)) { $port = $q; break } }
     $dir = Split-Path -Parent $ServeFile; $name = Split-Path -Leaf $ServeFile
@@ -129,6 +207,9 @@ if ($ServeFile) {
         $err = ''
         try { Save-IbDownload $url (Join-Path $Work 'dl\size.bin') $good ($size + 1) } catch { $err = $_.Exception.Message }
         Check 'download, wrong size refused' ($err -match 'expected') $err
+        $err = ''; $to3 = Join-Path $Work ('dl\host-' + $name)
+        try { Save-IbDownload $url $to3 '' 0 $IbMicrosoftHost } catch { $err = $_.Exception.Message }
+        Check 'download, not from Microsoft over https: refused, nothing kept' ($err -match 'did not come from Microsoft' -and -not (Test-Path -LiteralPath $to3)) $err
     } finally { try { Stop-Process -Id $srv.Id -Force } catch { } }
 }
 

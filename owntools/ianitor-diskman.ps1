@@ -10,6 +10,7 @@
     ianitor-diskman.ps1 -Probe       # no UI: print every disk and partition
     ianitor-diskman.ps1 -Save <f>    # no UI: write a disk/partition report (read-only)
     ianitor-diskman.ps1 -RenderPng <f>  # draw the window to a PNG and exit
+    ianitor-diskman.ps1 -RenderPng <f> -TestStorageProblem   # the same, with the "needs a driver" banner (test)
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1 + IanitorDisks.ps1.
 #>
@@ -17,11 +18,13 @@
 param(
     [switch]$Probe,
     [string]$Save,
-    [string]$RenderPng
+    [string]$RenderPng,
+    [switch]$TestStorageProblem   # test only: draw the "controller needs a driver" banner (307) as if a VMD PC
 )
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorDisks.ps1"
+if ($TestStorageProblem) { $script:DmStorageFake = @{ Text = 'This PC''s disk controller needs a driver (Intel VMD / RST). Windows may be there, but this stick cannot see it yet.'; Devices = @('Intel RST VMD Controller 9A0B (test)'); Vmd = $true } }
 
 if ($Save) {
     $ok = $false

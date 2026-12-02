@@ -72,7 +72,7 @@ returns later (far2l is the first candidate), revisit a skin then.
 
 Per findings.md "Stick-override dev loop": the PE overlays scripts/config from
 `<stick>\ianitorpe\override\` at boot. A theme file that lands via a copied script or a config
-the override already handles (`CairoAppConfig.xml` / `settings.json`) can be tried with a
+the override already handles (`AppConfig.xml` / `settings.json`, Roda's) can be tried with a
 reboot, not a rebuild. For the tool skins here (which live beside each tool's exe under
 `Program Files\`), the override currently copies `*.ps1`/`*.cmd` into System32 only - so the
 cleanest test is still the parent's build copying these files to each tool folder, OR a small

@@ -4,6 +4,8 @@
 # Dot-source after the theme:  . "$PSScriptRoot\IanitorTheme.ps1" ; . "$PSScriptRoot\IanitorCommon.ps1"
 
 . "$PSScriptRoot\IanitorTheme.ps1"
+# the read-only hive reader, for Get-IanitorSavedSession (it ships beside this file; harmless when a tool loads it too)
+if (-not (Get-Command Open-IhHive -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorHive.ps1'))) { . "$PSScriptRoot\IanitorHive.ps1" }
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -227,6 +229,167 @@ function Add-IanitorPageFoot {
         $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $y)) }.GetNewClosure()
     $btn.Add_MouseWheel($wheel); $Form.Add_MouseWheel($wheel)
     return $btn
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The stick, a saved Windows session, and loaded hives: one rule each, shared by every tool (reviews 2 Dec 2026)
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Find-IanitorStick {
+    # 300: the IanitorPE stick's data drive ('E:'), or $null. A stick made by the builder holds \ianitorpe\stick.id,
+    # a W11PPI stick \w11ppi\stick.id. X: (the PE itself) and network drives are never it; C: is tried last, so a
+    # patient's disk is not taken first. The answer is kept for 15 s (a click must not probe 23 letters, 289);
+    # -Fresh asks again.
+    param([switch]$Fresh)
+    $now = [DateTime]::UtcNow
+    if (-not $Fresh -and $script:IcStickAt -and (($now - $script:IcStickAt).TotalSeconds -lt 15)) { return $script:IcStick }
+    $found = $null
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    $order = @($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives | Where-Object { $_.Name -like 'C*' })
+    foreach ($d in $order) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpper()
+            if ($l -eq 'X') { continue }
+            if ($d.DriveType -eq [System.IO.DriveType]::Network -or $d.DriveType -eq [System.IO.DriveType]::NoRootDirectory) { continue }
+            if (-not $d.IsReady) { continue }
+            foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) {
+                if ([System.IO.File]::Exists($d.Name + $m)) { $found = $l + ':'; break }
+            }
+            if ($found) { break }
+        } catch { }
+    }
+    $script:IcStick = $found; $script:IcStickAt = $now
+    return $found
+}
+
+function Get-IanitorSavedSession {
+    # 265/310: does this Windows hold a saved session in hiberfil.sys (Fast startup, or a real Hibernate)? Windows
+    # resuming from it does not know about changes made from the stick, and its file system can be damaged.
+    # $Root: 'C:', 'C:\'. Returns @{ State = 'none' | 'empty' | 'session' | 'unknown'; FastStartup = 1 | 0 | $null;
+    # Hiberfil = path }. FastStartup is read (read-only, nothing mounted) only when there is a session.
+    param([string]$Root)
+    $r = $Root.TrimEnd('\') + '\'
+    $res = @{ State = 'none'; FastStartup = $null; Hiberfil = ($r + 'hiberfil.sys') }
+    if (-not [System.IO.File]::Exists($res.Hiberfil)) { return $res }
+    try {
+        $fs = [System.IO.File]::Open($res.Hiberfil, 'Open', 'Read', 'ReadWrite')
+        try { $buf = New-Object byte[] 4; $n = $fs.Read($buf, 0, 4) } finally { $fs.Close() }
+        $sig = [System.Text.Encoding]::ASCII.GetString($buf, 0, [Math]::Max(0, $n))
+        if ($sig -ieq 'HIBR' -or $sig -ieq 'WAKE' -or $sig -ieq 'RSTR') { $res.State = 'session' } else { $res.State = 'empty' }
+    } catch { $res.State = 'unknown' }
+    if ($res.State -eq 'empty') { return $res }
+    if (Get-Command Open-IhHive -ErrorAction SilentlyContinue) {
+        try {
+            $h = Open-IhHive ($r + 'Windows\System32\config\SYSTEM')
+            $cur = 1
+            $sel = Get-IhKey $h 'Select'
+            if ($null -ne $sel) { $c = Get-IhValue $h $sel 'Current'; if ($c) { $cur = [int]$c } }
+            $k = Get-IhKey $h ('ControlSet{0:000}\Control\Session Manager\Power' -f $cur)
+            if ($null -ne $k) { $v = Get-IhValue $h $k 'HiberbootEnabled'; if ($null -ne $v) { $res.FastStartup = [int]$v } }
+            $h = $null
+        } catch { }
+    }
+    return $res
+}
+
+function Get-IanitorSavedSessionText {
+    # the plain words for a saved session (banner and confirm), or '' when there is none
+    param($S)
+    if (-not $S -or ($S.State -ne 'session' -and $S.State -ne 'unknown')) { return '' }
+    if ($S.State -eq 'unknown') {
+        return 'Could not read hiberfil.sys to see whether this Windows was shut down fully. If it was put to sleep with Fast startup or Hibernate, changes made from this stick can be lost, or damage the disk, when it wakes.'
+    }
+    if ($S.FastStartup -eq 0) {
+        return 'This Windows was HIBERNATED with programs open (Fast startup is off). Changes made from this stick can be lost, or damage the disk, when it wakes. Discarding the saved session loses the open programs and any unsaved work in them.'
+    }
+    return 'This Windows was not shut down fully (Fast startup saved a session). Changes made from this stick can be lost, or damage the disk, when it wakes. Discarding the saved session is safe for Fast startup; if it was a real Hibernate, the open programs and unsaved work are lost.'
+}
+
+function New-IanitorSavedSessionBanner {
+    # 310: a red banner for a Windows with a saved session, or $null. Width in pixels; the caller places it.
+    param([string]$Root, [int]$Width = 640)
+    $t = Get-IanitorSavedSessionText (Get-IanitorSavedSession $Root)
+    if (-not $t) { return $null }
+    $l = New-IanitorLabel -Text ('! ' + $t)
+    $l.ForeColor = $IanitorTheme.Bad
+    $l.Font = $IanitorTheme.UiFontBold
+    $l.MaximumSize = New-Object System.Drawing.Size($Width, 0)
+    return $l
+}
+
+function Confirm-IanitorSavedSession {
+    # 310: call before the first write to a Windows. No saved session: $true at once. Otherwise asks "Discard the
+    # saved session (delete hiberfil.sys) and go on / Cancel"; $true only when the session is gone. Asked once per
+    # Windows per tool run. -Quiet (tests, no window): never asks, returns $true only when there is no session.
+    param([string]$Root, $Owner, [switch]$Quiet)
+    $key = $Root.TrimEnd('\').ToUpper()
+    if (-not $script:IcSessionOk) { $script:IcSessionOk = @{} }
+    if ($script:IcSessionOk[$key]) { return $true }
+    $s = Get-IanitorSavedSession $Root
+    $t = Get-IanitorSavedSessionText $s
+    if (-not $t) { $script:IcSessionOk[$key] = $true; return $true }
+    if ($Quiet) { return $false }
+    $f = New-IanitorForm -Title 'Ianitor - saved Windows session' -Width 560 -Height 250
+    $f.MinimumSize = New-Object System.Drawing.Size(560, 250)
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $h = New-IanitorLabel -Text 'This Windows was not shut down fully' -Heading
+    $h.ForeColor = $IanitorTheme.Bad; $h.Location = New-Object System.Drawing.Point(20, 16); $f.Controls.Add($h)
+    $b = New-IanitorLabel -Text $t
+    $b.MaximumSize = New-Object System.Drawing.Size(520, 0); $b.Location = New-Object System.Drawing.Point(20, 46); $f.Controls.Add($b)
+    $go = New-IanitorButton -Text 'Discard the saved session and go on' -Width 290 -Height 34
+    $go.FlatAppearance.BorderColor = $IanitorTheme.Bad
+    $go.Location = New-Object System.Drawing.Point(20, 196); $go.DialogResult = 'OK'; $f.Controls.Add($go)
+    $no = New-IanitorButton -Text 'Cancel' -Width 120 -Height 34
+    $no.Location = New-Object System.Drawing.Point(420, 196); $no.DialogResult = 'Cancel'; $f.Controls.Add($no)
+    $f.AcceptButton = $no; $f.CancelButton = $no
+    $ans = $(if ($Owner) { $f.ShowDialog($Owner) } else { $f.ShowDialog() })
+    $f.Dispose()
+    if ([string]$ans -ne 'OK') { return $false }
+    try {
+        $fi = New-Object System.IO.FileInfo $s.Hiberfil
+        if ($fi.Exists) { $fi.Attributes = 'Normal'; $fi.Delete() }
+    } catch {
+        [void][System.Windows.Forms.MessageBox]::Show(('Could not delete ' + $s.Hiberfil + ': ' + $_.Exception.Message + "`r`nNothing was changed."), 'Ianitor')
+        return $false
+    }
+    $script:IcSessionOk[$key] = $true
+    return $true
+}
+
+function Test-IanitorHiveLoaded([string]$Name) {
+    # is HKLM\<Name> loaded? (a stale mount from a killed run, or our own)
+    $k = $null
+    try { $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($Name); return ($null -ne $k) }
+    catch { return $true }
+    finally { if ($k) { $k.Close() } }
+}
+
+function Dismount-IanitorHive {
+    # 268: unload HKLM\<Name>, with what makes it work: collect .NET's open keys first, then retry. $true when the
+    # hive is gone (or was never loaded); $false when it is still loaded: the caller must say so ("restart the PE
+    # before removing the disk").
+    param([string]$Name, [int]$Tries = 6)
+    $ErrorActionPreference = 'Continue'
+    for ($i = 0; $i -lt $Tries; $i++) {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        $null = (& reg.exe unload ('HKLM\' + $Name) 2>&1)
+        if ($LASTEXITCODE -eq 0) { return $true }
+        if (-not (Test-IanitorHiveLoaded $Name)) { return $true }
+        Start-Sleep -Milliseconds 400
+    }
+    return (-not (Test-IanitorHiveLoaded $Name))
+}
+
+function Mount-IanitorHive {
+    # 268: reg load HKLM\<Name> from a hive file; a stale mount of the same name is unloaded first. Throws on failure.
+    param([string]$Name, [string]$File)
+    if (Test-IanitorHiveLoaded $Name) {
+        if (-not (Dismount-IanitorHive $Name)) { throw ('HKLM\' + $Name + ' is still loaded from an earlier run and could not be closed. Restart the PE, then try again.') }
+    }
+    $ErrorActionPreference = 'Continue'
+    $out = (& reg.exe load ('HKLM\' + $Name) $File 2>&1 | Out-String)
+    if ($LASTEXITCODE -ne 0) { throw ('reg load failed: ' + $out.Trim()) }
 }
 
 function New-IanitorCredit {

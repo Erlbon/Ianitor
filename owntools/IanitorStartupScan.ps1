@@ -64,6 +64,16 @@ function New-SdContext([string]$Root, [string]$TestRegRoot) {
     }
 }
 
+function Step-SdTick($Ctx) {
+    # 289: lets the window breathe during a scan: calls the scan's progress block with $null (no new text) at most
+    # every 100 ms. Every reader loop calls it; without a progress block (tests) it does nothing.
+    if (-not $Ctx.Progress) { return }
+    $now = [Environment]::TickCount
+    if ([Math]::Abs($now - [int]$Ctx.TickAt) -lt 100) { return }
+    $Ctx.TickAt = $now
+    & $Ctx.Progress $null
+}
+
 function Get-SdHive($Ctx, [string]$File) {
     # a hive read once per scan (cached); $null when missing or unreadable (the reason goes to Notes)
     if ($Ctx.Hives.ContainsKey($File)) { return $Ctx.Hives[$File] }
@@ -282,6 +292,7 @@ function Get-SdFileFacts($Ctx, [string]$Path) {
     # cached per path: Exists, Place, Created, Company, Sig (Kind/Who), FolderNew
     if (-not $Path) { return @{ Exists = $false; Place = 'other'; Path = '' } }
     if ($Ctx.Facts.ContainsKey($Path)) { return $Ctx.Facts[$Path] }
+    Step-SdTick $Ctx   # 289: a signature check can take a second
     $f = @{ Path = $Path; Exists = $false; Place = (Get-SdPlace $Ctx $Path); Created = $null; Company = ''; Sig = @{ Kind = 'unknown'; Who = '' }; FolderCreated = $null; IsDir = $false }
     if ($f.Place -ne 'away') {
         try {
@@ -292,6 +303,9 @@ function Get-SdFileFacts($Ctx, [string]$Path) {
                 try { $f.Company = [string]$it.VersionInfo.CompanyName } catch { }
                 # Windows' own files are catalog-signed (not checkable here): skip the slow check for them
                 if (-not ($f.Place -eq 'windows' -and $f.Company -match 'Microsoft')) { $f.Sig = Get-SdSigner $Path }
+                # 277: a catalog-signed file (Microsoft's in Program Files, WHQL drivers from Intel, Realtek, NVIDIA)
+                # reads NotSigned from the PE. Under Windows or Program Files with a company name: 'unknown', no point
+                if ($f.Sig.Kind -eq 'none' -and $f.Company.Trim() -and ($f.Place -eq 'windows' -or $f.Place -eq 'programs')) { $f.Sig = @{ Kind = 'unknown'; Who = '' } }
             }
             try { $f.FolderCreated = (Get-Item -LiteralPath (Split-Path -Parent $Path) -Force).CreationTime } catch { }
         } catch { }
@@ -415,7 +429,7 @@ function Get-SdComFile($Ctx, [string]$ClassId) {
             foreach ($base in @('Classes\CLSID', 'Wow6432Node\Classes\CLSID')) {
                 $idx = @{}
                 $bk = Get-IhKey $sw $base
-                if ($bk) { foreach ($sk in (Get-IhSubkeys $sw $bk)) { $idx[$sk.Name.ToLowerInvariant()] = $sk.Off } }
+                if ($bk) { foreach ($sk in (Get-IhSubkeys $sw $bk)) { $idx[$sk.Name.ToLowerInvariant()] = $sk.Off; Step-SdTick $Ctx } }
                 $Ctx.ClsidIdx += , $idx
             }
         }
@@ -498,8 +512,9 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
         if ($f.Company -and $f.Sig.Kind -ne 'ms' -and -not ($f.Place -eq 'windows' -and $f.Company -match 'Microsoft')) { Add-SdReason $E 0 ('Made by (from the file details): ' + $f.Company + '.') }
         # 241A: scripts never carry file details, so "no maker" is not held against them
         $isScript = $false; try { $isScript = ([IO.Path]::GetExtension($File).ToLowerInvariant() -in $SdScriptExt) } catch { }
-        if ($f.Place -eq 'windows' -and -not $isScript -and $f.Company -notmatch 'Microsoft' -and $f.Sig.Kind -in 'none', 'unknown') {
-            Add-SdReason $E 1 $(if ($f.Company) { 'In the Windows folder but not from Microsoft by its details, and not signed.' } else { 'In the Windows folder, with no maker in its file details and no signature.' })
+        # 277: a maker in the file details plus a signature we cannot check (catalog) is a normal driver, no point
+        if ($f.Place -eq 'windows' -and -not $isScript -and -not ([string]$f.Company).Trim() -and $f.Sig.Kind -in 'none', 'unknown') {
+            Add-SdReason $E 1 'In the Windows folder, with no maker in its file details and no signature.'
         }
     }
     if ($leaf) {
@@ -563,6 +578,7 @@ function Read-SdRunKeys($Ctx, $List) {
             $kp = $hv.Prefix + $rk.Key
             $k = Get-IhKey $h $kp; if (-not $k) { continue }
             foreach ($v in (Get-IhValues $h $k)) {
+                Step-SdTick $Ctx
                 if ($v.Type -notin 1, 2) { continue }
                 $cmd = ConvertFrom-IhData $v.Type $v.Data
                 $nm = $(if ($v.Name) { $v.Name } else { '(Default)' })
@@ -576,6 +592,7 @@ function Read-SdRunKeys($Ctx, $List) {
         $k = Get-IhKey $h $kp
         if ($k) {
             foreach ($s in (Get-IhSubkeys $h $k)) {
+                Step-SdTick $Ctx
                 foreach ($v in (Get-IhValues $h $s.Off)) {
                     if ($v.Type -notin 1, 2 -or -not $v.Name) { continue }
                     $act = @{ Kind = 'regvalue'; Hive = $hv.File; Key = ($kp + '\' + $s.Name); Value = $v.Name; Text = 'remove this RunOnceEx entry (kept for Undo)' }
@@ -611,6 +628,7 @@ function Read-SdStartupFolders($Ctx, $List) {
         if ($seen.ContainsKey($fd.Dir.ToLowerInvariant())) { continue }; $seen[$fd.Dir.ToLowerInvariant()] = 1
         if (-not (Test-Path -LiteralPath $fd.Dir)) { continue }
         foreach ($fi in @(Get-ChildItem -LiteralPath $fd.Dir -File -Force -ErrorAction SilentlyContinue)) {
+            Step-SdTick $Ctx
             if ($fi.Name -ieq 'desktop.ini') { continue }
             $e = New-SdEntry 'Startup folders' ('Startup folder, ' + $fd.Who) $fi.Name $fi.FullName
             if ($fd.Moved) { Add-SdReason $e 1 'The startup folder was moved to another place in the registry.' }
@@ -641,7 +659,7 @@ function Read-SdServices($Ctx, $List, [scriptblock]$Progress) {
     $subs = Get-IhSubkeys $h $sk
     $i = 0
     foreach ($s in $subs) {
-        $i++; if ($Progress -and ($i % 40) -eq 0) { & $Progress ('Services and drivers: ' + $i + ' of ' + $subs.Count) }
+        $i++; if ($Progress -and ($i % 40) -eq 0) { & $Progress ('Services and drivers: ' + $i + ' of ' + $subs.Count) } else { Step-SdTick $Ctx }
         $vm = Get-IhValueMap $h $s.Off
         if (-not $vm.Contains('Start') -or -not $vm.Contains('Type')) { continue }
         $start = [int]$vm['Start']; $type = [int]$vm['Type']
@@ -682,7 +700,7 @@ function Read-SdTasks($Ctx, $List, [scriptblock]$Progress) {
     $files = @(Get-ChildItem -LiteralPath $dir -File -Recurse -Force -ErrorAction SilentlyContinue)
     $i = 0; $seenPaths = @{}
     foreach ($fi in $files) {
-        $i++; if ($Progress -and ($i % 25) -eq 0) { & $Progress ('Scheduled tasks: ' + $i + ' of ' + $files.Count) }
+        $i++; if ($Progress -and ($i % 25) -eq 0) { & $Progress ('Scheduled tasks: ' + $i + ' of ' + $files.Count) } else { Step-SdTick $Ctx }
         $rel = $fi.FullName.Substring($dir.Length).TrimStart('\')
         $seenPaths[('\' + $rel).ToLowerInvariant()] = 1
         $x = $null
@@ -746,6 +764,7 @@ function Read-SdTasks($Ctx, $List, [scriptblock]$Progress) {
         $tk = Get-IhKey $sw ($SdTaskCache + '\Tasks')
         if ($tk) {
             foreach ($g in (Get-IhSubkeys $sw $tk)) {
+                Step-SdTick $Ctx
                 $p = [string](Get-IhValue $sw $g.Off 'Path')
                 if (-not $p -or $seenPaths.ContainsKey($p.ToLowerInvariant())) { continue }
                 $e = New-SdEntry 'Scheduled tasks' ('Task ' + $p) ([IO.Path]::GetFileName($p)) ('registry only: ' + $g.Name)
@@ -791,6 +810,7 @@ function Read-SdWinlogon($Ctx, $List) {
             $nk = Get-IhKey $sw 'Notify' $k
             if ($nk) {
                 foreach ($s in (Get-IhSubkeys $sw $nk)) {
+                    Step-SdTick $Ctx
                     $dll = [string](Get-IhValue $sw $s.Off 'DllName')
                     $e = New-SdEntry 'Sign-in (Winlogon)' 'Winlogon Notify, all users' $s.Name $dll
                     Add-SdReason $e 1 'An old-style Winlogon add-in (Notify): Windows 10 and 11 do not use these.'
@@ -820,6 +840,7 @@ function Read-SdIfeo($Ctx, $List) {
     foreach ($base in $SdIfeo) {
         $k = Get-IhKey $sw $base; if (-not $k) { continue }
         foreach ($s in (Get-IhSubkeys $sw $k)) {
+            Step-SdTick $Ctx
             $dbg = Get-IhValue $sw $s.Off 'Debugger'
             if (-not $dbg) { continue }
             $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($base + '\' + $s.Name); Value = 'Debugger'; Text = 'remove this Debugger value (kept for Undo); the program then starts normally' }
@@ -832,6 +853,7 @@ function Read-SdIfeo($Ctx, $List) {
     $k = Get-IhKey $sw $SdSilentExit
     if ($k) {
         foreach ($s in (Get-IhSubkeys $sw $k)) {
+            Step-SdTick $Ctx
             $mp = Get-IhValue $sw $s.Off 'MonitorProcess'
             if (-not $mp) { continue }
             $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($SdSilentExit + '\' + $s.Name); Value = 'MonitorProcess'; Text = 'remove this MonitorProcess value (kept for Undo)' }
@@ -854,6 +876,7 @@ function Read-SdAppInit($Ctx, $List) {
         else { Add-SdReason $e 1 'Set, but switched off (LoadAppInit_DLLs is 0).' }
         Add-SdReason $e 0 'On Windows 8 and later, AppInit DLLs are not loaded when Secure Boot is on (MITRE ATT&CK T1546.010).'
         foreach ($d in @($dlls -split '[ ,]' | Where-Object { $_ })) {
+            Step-SdTick $Ctx
             $p = Expand-SdPath $Ctx $d $null
             if ($p -notmatch '\\') { $p = Join-Path $Ctx.Root ('Windows\System32\' + $p) }
             $sub = New-SdEntry 'x' '' '' ''
@@ -908,6 +931,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
             $ud = Join-Path $u.Home $br.Rel
             if (-not (Test-Path -LiteralPath $ud)) { continue }
             foreach ($pd in @(Get-ChildItem -LiteralPath $ud -Directory -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'Default' -or $_.Name -like 'Profile *' })) {
+                Step-SdTick $Ctx
                 $who = $br.Name + ', ' + $u.Label + ', profile ' + $pd.Name
                 $prefs = Read-SdJson (Join-Path $pd.FullName 'Preferences')
                 $sec = Read-SdJson (Join-Path $pd.FullName 'Secure Preferences')
@@ -926,6 +950,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
                     if (-not $ids.ContainsKey($id)) { $pth = [string](Get-SdProp $st 'path'); if ($pth -and [IO.Path]::IsPathRooted($pth)) { $ids[$id] = (Expand-SdPath $Ctx $pth $u) } }
                 }
                 foreach ($id in $ids.Keys) {
+                    Step-SdTick $Ctx
                     $dir = $ids[$id]
                     $verDir = $dir
                     $vers = @(Get-ChildItem -LiteralPath $dir -Directory -Force -ErrorAction SilentlyContinue | Sort-Object Name)
@@ -998,6 +1023,7 @@ function Read-SdFirefox($Ctx, $List) {
             $who = 'Firefox, ' + $u.Label + ', profile ' + $pd.Name
             $j = Read-SdJson (Join-Path $pd.FullName 'extensions.json')
             foreach ($a in @(Get-SdProp $j 'addons')) {
+                Step-SdTick $Ctx
                 if (-not $a -or (Get-SdProp $a 'type') -ne 'extension') { continue }
                 $loc = [string](Get-SdProp $a 'location')
                 if ($loc -like 'app-system*' -or $loc -eq 'app-builtin') { continue }
@@ -1066,6 +1092,7 @@ function Read-SdPolicies($Ctx, $List) {
             $k = Get-IhKey $h $kp; if (-not $k) { continue }
             $who = $pr.Browser + ' policy, ' + $hv.Who
             foreach ($v in (Get-IhValues $h $k)) {
+                Step-SdTick $Ctx
                 $val = ConvertFrom-IhData $v.Type $v.Data
                 $e = New-SdEntry 'Browsers' $who $v.Name ([string]$val)
                 if ($v.Name -match '(?i)^(Proxy|ProxyServer|ProxyPacUrl|ProxyMode|ProxySettings)$') { Add-SdReason $e 2 'A policy sets the browser''s proxy (where web traffic goes).' }
@@ -1079,6 +1106,7 @@ function Read-SdPolicies($Ctx, $List) {
             foreach ($s in (Get-IhSubkeys $h $k)) {
                 $isForce = $s.Name -in 'ExtensionInstallForcelist', 'ExtensionInstallAllowlist', 'ExtensionInstallWhitelist'
                 foreach ($v in (Get-IhValues $h $s.Off)) {
+                    Step-SdTick $Ctx
                     $val = [string](ConvertFrom-IhData $v.Type $v.Data)
                     $e = New-SdEntry 'Browsers' ($who + ', ' + $s.Name) ($s.Name + ' ' + $v.Name) $val
                     if ($s.Name -eq 'ExtensionInstallForcelist') {
@@ -1102,6 +1130,7 @@ function Read-SdPolicies($Ctx, $List) {
 
 function Read-SdProxyHosts($Ctx, $List) {
     foreach ($u in $Ctx.Users) {
+        Step-SdTick $Ctx
         $h = Get-SdHive $Ctx $u.Hive; if (-not $h) { continue }
         $kp = 'Software\' + $SdInetSettings
         $k = Get-IhKey $h $kp; if (-not $k) { continue }
@@ -1141,6 +1170,7 @@ function Read-SdProxyHosts($Ctx, $List) {
 function Invoke-SdScan($Ctx, [scriptblock]$Progress) {
     # returns the entry list (each with a running Id); notes about the reading are in $Ctx.Notes
     $list = New-Object System.Collections.ArrayList
+    $Ctx.Progress = $Progress; $Ctx.TickAt = [Environment]::TickCount   # 289: Step-SdTick in every reader loop
     $Ctx.Hives = @{}; $Ctx.Facts = @{}; $Ctx.Notes.Clear(); $Ctx.Com = @{}; $Ctx.Texts = @{}; $Ctx.Remove('InstallDate'); $Ctx.Remove('ClsidIdx')
     $Ctx.Users = Get-SdUsers $Ctx
     $sw = Get-SdHive $Ctx $Ctx.Software
@@ -1166,7 +1196,7 @@ function Invoke-SdScan($Ctx, [scriptblock]$Progress) {
     }
     $i = 0; foreach ($e in $list) { $i++; $e.Id = $i }
     # free the hive bytes (a SOFTWARE hive can be 100 MB)
-    $Ctx.Hives = @{}; [gc]::Collect()
+    $Ctx.Hives = @{}; $Ctx.Progress = $null; [gc]::Collect()
     return , $list
 }
 
@@ -1201,23 +1231,28 @@ function Open-SdHiveWrite($Ctx, [string]$HiveFile) {
         $k = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey($sub)
         return @{ Base = $k; Name = $sub; Test = $true }
     }
+    # 268: the shared helpers (IanitorCommon.ps1): a stale HKLM\IanitorSD from a killed run is unloaded first
     $name = 'IanitorSD'
-    $ErrorActionPreference = 'Continue'
-    $out = (& reg.exe load ('HKLM\' + $name) $HiveFile 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { throw ('reg load failed: ' + $out.Trim()) }
-    return @{ Base = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($name, $true); Name = $name; Test = $false }
+    Mount-IanitorHive -Name $name -File $HiveFile
+    $base = $null
+    try { $base = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($name, $true) } catch { }
+    if (-not $base) {
+        $null = Dismount-IanitorHive $name
+        throw 'the registry file was loaded but could not be opened for writing'
+    }
+    return @{ Base = $base; Name = $name; Test = $false }
 }
 
-function Close-SdHiveWrite($M) {
+$SdStuckText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
+
+function Close-SdHiveWrite($Ctx, $M) {
+    # 268: when the unload fails, $Ctx.HiveStuck is set; the caller tells the user and does not report plain success
     try { $M.Base.Close() } catch { }
-    if ($M.Test) { return }
-    [gc]::Collect(); [gc]::WaitForPendingFinalizers()
-    $ErrorActionPreference = 'Continue'
-    for ($i = 0; $i -lt 5; $i++) {
-        $null = (& reg.exe unload ('HKLM\' + $M.Name) 2>&1)
-        if ($LASTEXITCODE -eq 0) { return }
-        Start-Sleep -Milliseconds 400; [gc]::Collect()
+    if ($M.Test) {
+        if ($Ctx.TestFail -contains 'unload') { $Ctx.HiveStuck = $true }   # test only: act as if the unload failed
+        return
     }
+    if (-not (Dismount-IanitorHive $M.Name)) { $Ctx.HiveStuck = $true }
 }
 
 function ConvertTo-SdSaved($Kind, $Data) {
@@ -1258,61 +1293,115 @@ function Restore-SdKeyTree($Parent, [string]$Name, $Tree) {
     } finally { $k.Close() }
 }
 
+function Restore-SdRegPrior($Base, $Recs, [switch]$Force, $Prior) {
+    # puts each record's old state back, in the order given. Records: 'delkey' (the key existed: Tree), 'addkey' (the
+    # key was not there), 'del' / 'set' (a value: Had, Kind, Data). Without -Force it refuses to overwrite what came
+    # back since (Undo); -Force is the rollback of our own half-done step. $Prior (a List): gets the state each step
+    # replaced, so a half-done restore can itself be taken back.
+    foreach ($o in @($Recs)) {
+        if (-not $o) { continue }
+        $leaf = Split-Path -Leaf $o.Key
+        if ($o.Op -eq 'delkey' -or $o.Op -eq 'addkey') {
+            $pk = $Base.CreateSubKey((Split-Path -Parent $o.Key))
+            try {
+                $chk = $pk.OpenSubKey($leaf)
+                if ($chk) {
+                    if ($o.Op -eq 'delkey' -and -not $Force) { $chk.Close(); throw ('the key exists again: ' + $o.Key) }
+                    $tree = $null; try { $tree = Save-SdKeyTree $chk } finally { $chk.Close() }
+                    $pk.DeleteSubKeyTree($leaf)
+                    if ($null -ne $Prior) { $Prior.Add([ordered]@{ Op = 'delkey'; Key = $o.Key; Tree = $tree }) }
+                } elseif ($null -ne $Prior -and $o.Op -eq 'delkey') { $Prior.Add([ordered]@{ Op = 'addkey'; Key = $o.Key }) }
+                if ($o.Op -eq 'delkey') { Restore-SdKeyTree $pk $leaf $o.Tree }
+            } finally { $pk.Close() }
+            continue
+        }
+        $k = $Base.CreateSubKey($o.Key)
+        try {
+            $has = $k.GetValueNames() -contains $o.Value
+            if ($null -ne $Prior) {
+                $p = [ordered]@{ Op = 'set'; Key = $o.Key; Value = $o.Value; Had = $has; Kind = ''; Data = $null }
+                if ($has) { $p.Kind = [string]$k.GetValueKind($o.Value); $p.Data = ConvertTo-SdSaved $p.Kind $k.GetValue($o.Value, $null, 'DoNotExpandEnvironmentNames') }
+            }
+            if ($o.Had) {
+                if ($o.Op -eq 'del' -and $has -and -not $Force) { throw ('a value with this name exists again: ' + $o.Value) }
+                $k.SetValue($o.Value, (ConvertFrom-SdSaved $o.Kind $o.Data), [Microsoft.Win32.RegistryValueKind]([string]$o.Kind))
+            } elseif ($has) { $k.DeleteValue($o.Value) }
+            if ($null -ne $Prior) { $Prior.Add($p) }
+        } finally { $k.Close() }
+    }
+}
+
 function Invoke-SdRegChange($Ctx, [string]$HiveFile, $Ops) {
     # $Ops: @{ Op = 'del' | 'set' | 'delkey'; Key; Value; Type; Data }. Returns the old state of each, for Undo.
+    # 257: all or nothing. When a step fails, the steps already done are taken back before the error is thrown; when
+    # even that fails, their old state is left in $Ctx.PartialReg so the caller can still write an Undo record.
+    $Ctx.PartialReg = $null
     $m = Open-SdHiveWrite $Ctx $HiveFile
-    $old = @()
+    $old = New-Object System.Collections.Generic.List[object]
     try {
-        foreach ($o in $Ops) {
-            if ($o.Op -eq 'delkey') {
-                $parentPath = Split-Path -Parent $o.Key; $leaf = Split-Path -Leaf $o.Key
-                $pk = $m.Base.OpenSubKey($parentPath, $true); if (-not $pk) { continue }
+        try {
+            $n = 0
+            foreach ($o in $Ops) {
+                $n++
+                if ($Ctx.TestRegRoot -and $Ctx.TestFail -contains ('op' + $n)) { throw ('test: step ' + $n + ' failed') }
+                if ($o.Op -eq 'delkey') {
+                    $parentPath = Split-Path -Parent $o.Key; $leaf = Split-Path -Leaf $o.Key
+                    $pk = $m.Base.OpenSubKey($parentPath, $true); if (-not $pk) { continue }
+                    try {
+                        $k = $pk.OpenSubKey($leaf); if (-not $k) { continue }
+                        $tree = $null; try { $tree = Save-SdKeyTree $k } finally { $k.Close() }
+                        $pk.DeleteSubKeyTree($leaf)
+                        $old.Add([ordered]@{ Op = 'delkey'; Key = $o.Key; Tree = $tree })
+                    } finally { $pk.Close() }
+                    continue
+                }
+                $k = $m.Base.OpenSubKey($o.Key, $true)
+                if (-not $k) { if ($o.Op -eq 'del') { throw ('the key is not there any more: ' + $o.Key) }; $k = $m.Base.CreateSubKey($o.Key) }
                 try {
-                    $k = $pk.OpenSubKey($leaf); if (-not $k) { continue }
-                    $tree = $null; try { $tree = Save-SdKeyTree $k } finally { $k.Close() }
-                    $pk.DeleteSubKeyTree($leaf)
-                    $old += [ordered]@{ Op = 'delkey'; Key = $o.Key; Tree = $tree }
-                } finally { $pk.Close() }
-                continue
+                    $had = $k.GetValueNames() -contains $o.Value
+                    $rec = [ordered]@{ Op = $o.Op; Key = $o.Key; Value = $o.Value; Had = $had; Kind = ''; Data = $null }
+                    if ($had) { $rec.Kind = [string]$k.GetValueKind($o.Value); $rec.Data = ConvertTo-SdSaved $rec.Kind $k.GetValue($o.Value, $null, 'DoNotExpandEnvironmentNames') }
+                    if ($o.Op -eq 'del') { if (-not $had) { throw ('the value is not there any more: ' + $o.Value) }; $k.DeleteValue($o.Value) }
+                    else { $k.SetValue($o.Value, (ConvertFrom-SdSaved $o.Type $o.Data), [Microsoft.Win32.RegistryValueKind]$o.Type) }
+                    $old.Add($rec)
+                } finally { $k.Close() }
             }
-            $k = $m.Base.OpenSubKey($o.Key, $true)
-            if (-not $k) { if ($o.Op -eq 'del') { throw ('the key is not there any more: ' + $o.Key) }; $k = $m.Base.CreateSubKey($o.Key) }
-            try {
-                $had = $k.GetValueNames() -contains $o.Value
-                $rec = [ordered]@{ Op = $o.Op; Key = $o.Key; Value = $o.Value; Had = $had; Kind = ''; Data = $null }
-                if ($had) { $rec.Kind = [string]$k.GetValueKind($o.Value); $rec.Data = ConvertTo-SdSaved $rec.Kind $k.GetValue($o.Value, $null, 'DoNotExpandEnvironmentNames') }
-                if ($o.Op -eq 'del') { if (-not $had) { throw ('the value is not there any more: ' + $o.Value) }; $k.DeleteValue($o.Value) }
-                else { $k.SetValue($o.Value, (ConvertFrom-SdSaved $o.Type $o.Data), [Microsoft.Win32.RegistryValueKind]$o.Type) }
-                $old += $rec
-            } finally { $k.Close() }
+        } catch {
+            $err = $_.Exception.Message
+            if ($old.Count) {
+                $back = $old.ToArray(); [array]::Reverse($back)
+                try {
+                    if ($Ctx.TestRegRoot -and $Ctx.TestFail -contains 'rollback') { throw 'test: rollback failed' }
+                    Restore-SdRegPrior $m.Base $back -Force
+                    $err += ' (the steps already done were taken back: nothing is changed)'
+                } catch {
+                    $Ctx.PartialReg = $old.ToArray()
+                    $err += ' (the steps already done could not be taken back: ' + $_.Exception.Message + ')'
+                }
+            }
+            throw $err
         }
-    } finally { Close-SdHiveWrite $m }
-    return , $old
+    } finally { Close-SdHiveWrite $Ctx $m }
+    return , $old.ToArray()
 }
 
 function Undo-SdRegChange($Ctx, [string]$HiveFile, $Old) {
+    # all or nothing as well: a half-done Undo is taken back, so it can be tried again later
     $m = Open-SdHiveWrite $Ctx $HiveFile
     try {
         $arr = @($Old); [array]::Reverse($arr)
-        foreach ($o in $arr) {
-            if ($o.Op -eq 'delkey') {
-                $parentPath = Split-Path -Parent $o.Key
-                $pk = $m.Base.CreateSubKey($parentPath)
-                try {
-                    $chk = $pk.OpenSubKey((Split-Path -Leaf $o.Key)); if ($chk) { $chk.Close(); throw ('the key exists again: ' + $o.Key) }
-                    Restore-SdKeyTree $pk (Split-Path -Leaf $o.Key) $o.Tree
-                } finally { $pk.Close() }
-                continue
+        $prior = New-Object System.Collections.Generic.List[object]
+        try { Restore-SdRegPrior $m.Base $arr -Prior $prior }
+        catch {
+            $err = $_.Exception.Message
+            if ($prior.Count) {
+                $back = $prior.ToArray(); [array]::Reverse($back)
+                try { Restore-SdRegPrior $m.Base $back -Force; $err += ' (the steps already put back were taken out again, so Undo can be tried again)' }
+                catch { $err += ' (the steps already put back could not be taken out again: ' + $_.Exception.Message + ')' }
             }
-            $k = $m.Base.CreateSubKey($o.Key)
-            try {
-                if ($o.Had) {
-                    if ($o.Op -eq 'del' -and ($k.GetValueNames() -contains $o.Value)) { throw ('a value with this name exists again: ' + $o.Value) }
-                    $k.SetValue($o.Value, (ConvertFrom-SdSaved $o.Kind $o.Data), [Microsoft.Win32.RegistryValueKind]([string]$o.Kind))
-                } elseif ($k.GetValueNames() -contains $o.Value) { $k.DeleteValue($o.Value) }
-            } finally { $k.Close() }
+            throw $err
         }
-    } finally { Close-SdHiveWrite $m }
+    } finally { Close-SdHiveWrite $Ctx $m }
 }
 
 function Save-SdUndo($Ctx, $Rec) {
@@ -1322,16 +1411,31 @@ function Save-SdUndo($Ctx, $Rec) {
     $p = Join-Path $dir ($base + '.sdundo'); $i = 1
     while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($base + '-' + $i + '.sdundo'); $i++ }
     $Rec.When = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+    if ($Ctx.TestRegRoot -and $Ctx.TestFail -contains 'saveundo') { throw 'test: the record could not be written' }
     ($Rec | ConvertTo-Json -Depth 30) | Out-File -LiteralPath $p -Encoding utf8
     return $p
 }
 
+function Restore-SdQuarantined($Ctx, [string]$OriginalPath) {
+    # puts a file this tool quarantined back; '' when done (or not in the quarantine), else the error
+    # 260: OriginalPath is rebuilt from this boot's root; RecordedPath is the path as it was at Turn off (in .sdundo)
+    $it = @(Get-IqItems $Ctx.Root | Where-Object { ($_.RecordedPath -eq $OriginalPath -or $_.OriginalPath -eq $OriginalPath) -and $_.Tool -eq 'Startup doctor' })[0]
+    if (-not $it) { return '' }
+    $q = Restore-IqItem $it
+    if ($q.Ok) { return '' }
+    return [string]$q.Error
+}
+
 function Invoke-SdTurnOff($Ctx, $E) {
-    # returns @{ Ok; Error; Text }. Never deletes: everything it changes is recorded for Undo.
-    $r = @{ Ok = $false; Error = ''; Text = '' }
+    # returns @{ Ok; Error; Text; Warn }. Never deletes: everything it changes is recorded for Undo.
+    # 257: a change is all or nothing. When a half-done change cannot be taken back, what was done still gets an Undo
+    # record. 268: Warn holds the "could not be closed" text when a registry file stayed loaded.
+    $r = @{ Ok = $false; Error = ''; Text = ''; Warn = '' }
+    $Ctx.HiveStuck = $false; $Ctx.PartialReg = $null
     $a = $E.Action
     $rec = [ordered]@{ Title = ($E.Cat + ': ' + $E.Name); Where = $E.Where; Kind = $a.Kind; Hive = ''; Reg = @(); Iq = @(); When = '' }
     $batch = $null
+    $moved = $null   # a file this Turn off moved to the quarantine that is still there
     try {
         switch ($a.Kind) {
             'regvalue' {
@@ -1354,33 +1458,60 @@ function Invoke-SdTurnOff($Ctx, $E) {
                 $batch = New-IqBatch $Ctx.Root
                 $q = Move-IqToQuarantine -Path $a.Path -Batch $batch -Threat ('Startup doctor: ' + (Get-SdMarkText $E.Mark) + ', ' + $E.Cat) -Tool 'Startup doctor'
                 if (-not $q.Ok) { throw $(if ($q.Error -eq 'is a folder') { 'moving a whole folder to the quarantine is not possible yet (shared quarantine); use Show in folder' } else { $q.Error }) }
-                $rec.Iq = @($q.Item.OriginalPath)
+                $rec.Iq = @($q.Item.OriginalPath); $moved = $q.Item.OriginalPath
                 $r.Text = 'moved to the quarantine'
             }
             'task' {
                 $batch = New-IqBatch $Ctx.Root
                 $q = Move-IqToQuarantine -Path $a.Path -Batch $batch -Threat ('Startup doctor: scheduled task ' + $a.Rel) -Tool 'Startup doctor'
                 if (-not $q.Ok) { throw $q.Error }
-                $rec.Iq = @($q.Item.OriginalPath)
+                $rec.Iq = @($q.Item.OriginalPath); $moved = $q.Item.OriginalPath
                 $rec.Hive = Get-SdRel $Ctx $a.Hive
                 $ops = @(@{ Op = 'delkey'; Key = ($SdTaskCache + '\Tree\' + $a.Rel) })
                 if ($a.Guid) { foreach ($sub in @('Tasks', 'Boot', 'Logon', 'Plain', 'Maintenance')) { $ops += @{ Op = 'delkey'; Key = ($SdTaskCache + '\' + $sub + '\' + $a.Guid) } } }
                 try { $rec.Reg = Invoke-SdRegChange $Ctx $a.Hive $ops }
                 catch {
                     # the file move is undone when the registry part fails, so a task is never half off
-                    $it = @(Get-IqItems $Ctx.Root | Where-Object { $_.OriginalPath -eq $q.Item.OriginalPath })[0]
-                    if ($it) { [void](Restore-IqItem $it) }
-                    throw
+                    $msg = $_.Exception.Message
+                    $fe = Restore-SdQuarantined $Ctx $moved
+                    if ($fe) { $msg += ' The task file could not be put back either: ' + $fe } else { $moved = $null }
+                    throw $msg
                 }
                 $r.Text = 'task file quarantined and taken out of the Task Scheduler'
             }
             default { throw 'this entry cannot be turned off from here' }
         }
         $rec.Text = $r.Text
-        [void](Save-SdUndo $Ctx $rec)
+        try { [void](Save-SdUndo $Ctx $rec) }
+        catch {
+            # 257: no record, no Undo: take the change back instead of leaving it
+            $err = 'the Undo record could not be written (' + $_.Exception.Message + ')'
+            $back = @()
+            if (@($rec.Reg).Count) {
+                try { Undo-SdRegChange $Ctx (Join-Path $Ctx.Root $rec.Hive) $rec.Reg }
+                catch { $back += ('registry: ' + $_.Exception.Message); $Ctx.PartialReg = @($rec.Reg) }
+            }
+            if ($moved) { $fe = Restore-SdQuarantined $Ctx $moved; if ($fe) { $back += ('file: ' + $fe) } else { $moved = $null } }
+            if ($back.Count) {
+                $bk = @($Ctx.Backed.Values) -join ', '
+                throw ($err + '; the change could NOT be taken back: ' + ($back -join '; ') + $(if ($bk) { '. The registry backup is in ' + $bk } else { '' }))
+            }
+            throw ($err + '; the change was taken back: nothing is changed')
+        }
         $r.Ok = $true
-    } catch { $r.Error = $_.Exception.Message }
+    } catch {
+        $r.Error = $_.Exception.Message
+        # 257: a half-done change that could not be taken back still gets a record, so Undo can put it back
+        if ($Ctx.PartialReg -or $moved) {
+            $rec.Reg = @($Ctx.PartialReg | Where-Object { $_ })
+            $rec.Iq = @($moved | Where-Object { $_ })
+            $rec.Text = 'PARTLY turned off (an error stopped it); Undo puts back what was done'
+            try { [void](Save-SdUndo $Ctx $rec); $r.Error += ' What was done is in the Turned off list: Undo puts it back.' }
+            catch { $r.Error += ' The Undo record could not be written either (' + $_.Exception.Message + ').' }
+        }
+    }
     if ($batch) { Remove-IqEmptyBatch $batch }
+    if ($Ctx.HiveStuck) { $r.Warn = $SdStuckText }
     return $r
 }
 
@@ -1394,12 +1525,18 @@ function Get-SdUndoItems([string]$Root) {
 }
 
 function Invoke-SdUndo($Ctx, $Rec) {
-    $r = @{ Ok = $false; Error = '' }
+    # returns @{ Ok; Error; Warn }. Files first, then the registry; both steps can be tried again (258)
+    $r = @{ Ok = $false; Error = ''; Warn = '' }
+    $Ctx.HiveStuck = $false
     try {
         foreach ($p in @($Rec.Iq)) {
             if (-not $p) { continue }
-            $it = @(Get-IqItems $Ctx.Root | Where-Object { $_.OriginalPath -eq $p -and $_.Tool -eq 'Startup doctor' })[0]
-            if (-not $it) { throw ('the quarantined file is not in the quarantine any more (put back or deleted in Virus scan?): ' + $p) }
+            $it = @(Get-IqItems $Ctx.Root | Where-Object { ($_.RecordedPath -eq $p -or $_.OriginalPath -eq $p) -and $_.Tool -eq 'Startup doctor' })[0]
+            if (-not $it) {
+                # 258: an earlier Undo put the file back and then failed on the registry: the file is at its place
+                if (Test-Path -LiteralPath $p) { continue }
+                throw ('the quarantined file is not in the quarantine any more (put back or deleted in Virus scan?): ' + $p)
+            }
             $q = Restore-IqItem $it
             if (-not $q.Ok) { throw $q.Error }
         }
@@ -1407,5 +1544,6 @@ function Invoke-SdUndo($Ctx, $Rec) {
         Remove-Item -LiteralPath $Rec.File -Force
         $r.Ok = $true
     } catch { $r.Error = $_.Exception.Message }
+    if ($Ctx.HiveStuck) { $r.Warn = $SdStuckText }
     return $r
 }

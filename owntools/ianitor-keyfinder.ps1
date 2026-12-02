@@ -15,6 +15,7 @@
     ianitor-keyfinder.ps1 -Hive <path>    # read a dead install's SOFTWARE hive (key + programs)
     ianitor-keyfinder.ps1 -Probe          # no UI: print keys + program count (testing)
     ianitor-keyfinder.ps1 -Save <path>    # no UI: write the rescue record to a file
+        [-IncludeBitLocker]               #   with the BitLocker recovery keys (left out unless asked, 313)
     ianitor-keyfinder.ps1 -RenderPng <f>  # draw the window to a PNG and exit (review)
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
@@ -24,10 +25,16 @@ param(
     [string]$Hive,
     [switch]$Probe,
     [string]$RenderPng,
-    [string]$Save
+    [string]$Save,
+    [switch]$IncludeBitLocker
 )
 
 $ErrorActionPreference = 'Stop'
+# the shared helpers (Mount-IanitorHive / Dismount-IanitorHive, Find-IanitorStick) are needed in every mode
+. "$PSScriptRoot\IanitorTheme.ps1"
+. "$PSScriptRoot\IanitorCommon.ps1"
+$ErrorActionPreference = 'Stop'
+$KfUnloadText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
 
 # --- the decode (long-public DigitalProductId algorithm; handles Windows 8+ keys) ---
 function ConvertFrom-DigitalProductId {
@@ -227,26 +234,29 @@ function Read-OfflineHive {
     # loads a dead install's SOFTWARE hive ONCE, reads key + product + programs, unloads.
     # NOTE: reg load can hit Windows error 87 for elevated processes Claude starts on this
     # laptop (findings.md). Test the offline path in the VM or Erlend's own admin shell.
+    # 268: Mount-IanitorHive clears a stale mount from a killed run first; Dismount-IanitorHive retries. A failed
+    # unload keeps what was read and adds UnloadFailed (the caller tells the user); it never throws the keys away.
     param([string]$HivePath)
     if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = "hive not found: $HivePath" } }
     $mount = 'IANITOR_KF'
-    $loaded = $false
+    try { Mount-IanitorHive -Name $mount -File $HivePath }
+    catch { return @{ Error = ($_.Exception.Message + ' (hive-load trap? run in VM/admin)') } }
+    $res = $null
     try {
-        $null = reg load "HKLM\$mount" "$HivePath" 2>&1
-        if ($LASTEXITCODE -ne 0) { return @{ Error = "reg load failed (exit $LASTEXITCODE) - hive-load trap? run in VM/admin" } }
-        $loaded = $true
         $base = "HKLM:\$mount\Microsoft\Windows NT\CurrentVersion"
         $key = $null; $prod = $null
         try { $key = ConvertFrom-DigitalProductId -Id (Get-ItemProperty $base -Name DigitalProductId -ErrorAction Stop).DigitalProductId } catch {}
         try { $prod = (Get-ItemProperty $base -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
         $progs = Get-InstalledPrograms -Root "HKLM:\$mount"
         $office = Get-OfficeKeys -Root "HKLM:\$mount"
-        return @{ Key = $key; Product = $prod; Programs = $progs; Office = $office }
+        $res = @{ Key = $key; Product = $prod; Programs = $progs; Office = $office; UnloadFailed = $false }
     } catch {
-        return @{ Error = $_.Exception.Message }
-    } finally {
-        if ($loaded) { [gc]::Collect(); Start-Sleep -Milliseconds 200; $null = reg unload "HKLM\$mount" 2>&1 }
+        $res = @{ Error = $_.Exception.Message; UnloadFailed = $false }
     }
+    $ok = $false
+    try { $ok = Dismount-IanitorHive $mount } catch { $ok = $false }
+    if (-not $ok) { $res.UnloadFailed = $true }
+    return $res
 }
 
 function Get-PcIdentity {
@@ -267,8 +277,10 @@ function Get-RescueData {
     try { $prodLive = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
     $keys += [pscustomobject]@{ Source = 'This Windows (live)'; Key = $live; Note = $prodLive }
     $programs = @()
+    $hiveWarn = $null
     if ($Hive) {
         $off = Read-OfflineHive -HivePath $Hive
+        if ($off.UnloadFailed) { $hiveWarn = $KfUnloadText }
         if ($off.Error) {
             $keys += [pscustomobject]@{ Source = 'Offline install'; Key = $null; Note = $off.Error }
         } else {
@@ -283,11 +295,21 @@ function Get-RescueData {
     }
     $bitlocker = Get-BitLockerKeys
     $wifi = Get-WifiProfiles
-    return [pscustomobject]@{ Pc = $pc; Keys = $keys; Programs = $programs; BitLocker = $bitlocker; Wifi = $wifi }
+    return [pscustomobject]@{ Pc = $pc; Keys = $keys; Programs = $programs; BitLocker = $bitlocker; Wifi = $wifi; HiveWarning = $hiveWarn }
+}
+
+function Get-RescueFileName {
+    # 313: each saved record is named with the PC and the date (Anna-PC-rescue-2026-12-02.txt). In the PE the computer
+    # name is the PE's own (MININT-...), so the serial number names the PC then.
+    param($Pc)
+    $n = [string]$Pc.Name
+    if ((-not $n -or $n -like 'MININT-*') -and $Pc.Serial -and ([string]$Pc.Serial).Trim()) { $n = 'PC-' + ([string]$Pc.Serial).Trim() }
+    if (-not $n) { $n = 'PC' }
+    return (($n + '-rescue-' + (Get-Date -Format 'yyyy-MM-dd') + '.txt') -replace '[^\w\.-]', '_')
 }
 
 function Format-RescueRecord {
-    param($Data)
+    param($Data, [switch]$IncludeBitLocker)
     $sb = New-Object System.Text.StringBuilder
     [void]$sb.AppendLine('Ianitor - rescue record')
     [void]$sb.AppendLine('Saved:  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
@@ -305,9 +327,14 @@ function Format-RescueRecord {
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('== BitLocker recovery (' + (@($Data.BitLocker).Count) + ') ==')
     if (@($Data.BitLocker).Count -eq 0) { [void]$sb.AppendLine('(none found on accessible volumes)') }
-    foreach ($bl in $Data.BitLocker) {
-        [void]$sb.AppendLine($bl.Mount + '  ' + $bl.Recovery)
-        if ($bl.Id) { [void]$sb.AppendLine('   protector ' + $bl.Id) }
+    elseif (-not $IncludeBitLocker) {
+        # 313: a tech's stick goes from customer to customer; the keys are written only when the customer asked
+        [void]$sb.AppendLine('(not included: written only when the customer asks for them)')
+    } else {
+        foreach ($bl in $Data.BitLocker) {
+            [void]$sb.AppendLine($bl.Mount + '  ' + $bl.Recovery)
+            if ($bl.Id) { [void]$sb.AppendLine('   protector ' + $bl.Id) }
+        }
     }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('== Wi-Fi profiles (' + (@($Data.Wifi).Count) + ', live OS only) ==')
@@ -330,35 +357,25 @@ function Format-RescueRecord {
     return $sb.ToString()
 }
 
-function Find-IanitorStick {
-    foreach ($n in 67..90) {                       # C..Z
-        if ($n -eq 88) { continue }                # skip X (the RAM disk)
-        $root = [char]$n + ':\'
-        if (-not (Test-Path -LiteralPath $root)) { continue }
-        if (Test-Path -LiteralPath ($root + 'ianitorpe') -PathType Container) { return $root }
-        if (Test-Path -LiteralPath ($root + 'w11ppi\stick.id')) { return $root }
-    }
-    try {
-        $rem = Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=2' -ErrorAction Stop | Select-Object -First 1
-        if ($rem) { return ($rem.DeviceID + '\') }
-    } catch {}
-    return $null
-}
+# 300/281: the stick is the one Find-IanitorStick (IanitorCommon) finds - never "the first removable drive", which can
+# be the customer's own USB disk.
 
 function Save-RescueRecord {
-    param([string]$Path, $Data)
+    param([string]$Path, $Data, [switch]$IncludeBitLocker)
     try {
         $dir = Split-Path -Parent $Path
         if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Path $dir -Force | Out-Null }
-        (Format-RescueRecord -Data $Data) | Out-File -FilePath $Path -Encoding UTF8
+        (Format-RescueRecord -Data $Data -IncludeBitLocker:$IncludeBitLocker) | Out-File -FilePath $Path -Encoding UTF8
         return $true
     } catch { return $false }
 }
 
 # --- Save mode (no UI) ---
 if ($Save) {
-    $ok = Save-RescueRecord -Path $Save -Data (Get-RescueData)
+    $d = Get-RescueData
+    $ok = Save-RescueRecord -Path $Save -Data $d -IncludeBitLocker:$IncludeBitLocker
     if ($ok) { "wrote $Save" } else { "FAILED to write $Save" }
+    if ($d.HiveWarning) { $d.HiveWarning }
     return
 }
 
@@ -373,13 +390,11 @@ if ($Probe) {
     'Installed programs: {0}' -f (@($d.Programs).Count)
     'BitLocker recovery keys: {0}' -f (@($d.BitLocker).Count)
     'Wi-Fi profiles (live OS): {0}' -f (@($d.Wifi).Count)
+    if ($d.HiveWarning) { $d.HiveWarning }
     return
 }
 
 # --- UI ---
-. "$PSScriptRoot\IanitorTheme.ps1"
-. "$PSScriptRoot\IanitorCommon.ps1"
-
 $data = Get-RescueData
 $keys = $data.Keys
 $progCount = @($data.Programs).Count
@@ -388,7 +403,8 @@ $wifiCount = @($data.Wifi).Count
 $pc = $data.Pc
 $stick = Find-IanitorStick
 
-$form = New-IanitorForm -Title 'Ianitor - Keys & rescue record' -Width 660 -Height (240 + 92 * $keys.Count)
+# 318: the window title is the tile's name
+$form = New-IanitorForm -Title 'Ianitor - Rescue Record' -Width 660 -Height (300 + 92 * $keys.Count)
 
 $header = New-IanitorHeader -Text 'Product keys'
 $header.Location = New-Object System.Drawing.Point(20, 16)
@@ -441,45 +457,62 @@ $recordLine = New-IanitorLabel -Text ('Rescue record (Save) also captures ' + $p
 $recordLine.MaximumSize = New-Object System.Drawing.Size(620, 0)
 $recordLine.Location = New-Object System.Drawing.Point(22, $y)
 $form.Controls.Add($recordLine)
-$y += 46
+$y = $recordLine.Bottom + 10
+
+# 268: the offline hive could not be closed: say so (the keys read are still shown)
+if ($data.HiveWarning) {
+    $hw = New-IanitorLabel -Text ('! ' + $data.HiveWarning)
+    $hw.ForeColor = $IanitorTheme.Bad; $hw.Font = $IanitorTheme.UiFontBold
+    $hw.MaximumSize = New-Object System.Drawing.Size(620, 0); $hw.Location = New-Object System.Drawing.Point(22, $y)
+    $form.Controls.Add($hw)
+    $y = $hw.Bottom + 10
+}
+
+# 313: BitLocker recovery keys go into the record only when the customer asked (the stick goes from PC to PC)
+$blBox = New-Object System.Windows.Forms.CheckBox
+$blBox.Text = 'Include BitLocker recovery keys: only if the customer asked'
+$blBox.Checked = $false; $blBox.AutoSize = $true
+$blBox.ForeColor = $IanitorTheme.Text; $blBox.BackColor = [System.Drawing.Color]::Transparent; $blBox.Font = $IanitorTheme.UiFont
+$blBox.Location = New-Object System.Drawing.Point(22, $y)
+if ($blCount -eq 0) { $blBox.Enabled = $false; $blBox.Text = 'Include BitLocker recovery keys (none found)' }
+$form.Controls.Add($blBox)
+$y = $blBox.Bottom + 10
 
 # --- Save controls (X: is gone at restart, so save the record off-box) ---
-$defaultName = ($pc.Name + '-rescue.txt') -replace '[^\w\.-]', '_'
-
 $status = New-IanitorLabel -Text '' -Dim
 $status.MaximumSize = New-Object System.Drawing.Size(620, 0)
 $status.Location = New-Object System.Drawing.Point(22, ($y + 40))
 
-$saveStick = New-IanitorButton -Text 'Save to stick' -Width 120 -Height 28
-$saveStick.Location = New-Object System.Drawing.Point(20, $y)
+$saveAs = New-IanitorButton -Text 'Save as...' -Width 110 -Height 28
+# 281: "Save to stick" only for the Ianitor stick that Find-IanitorStick found; otherwise only Save as
 if ($stick) {
+    $saveStick = New-IanitorButton -Text ('Save to stick (' + $stick + ')') -Width 170 -Height 28
+    $saveStick.Location = New-Object System.Drawing.Point(20, $y)
     $saveStick.Add_Click({
-        $path = Join-Path $stick ('ianitorpe\keys\' + $defaultName)
-        if (Save-RescueRecord -Path $path -Data $data) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
+        $path = Join-Path $stick ('ianitorpe\keys\' + (Get-RescueFileName $pc))
+        if (Save-RescueRecord -Path $path -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
         else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write to the stick.' }
     }.GetNewClosure())
+    $form.Controls.Add($saveStick)
+    $saveAs.Location = New-Object System.Drawing.Point(200, $y)
 } else {
-    $saveStick.Enabled = $false
-    $saveStick.Text = 'No stick found'
+    $saveAs.Location = New-Object System.Drawing.Point(20, $y)
+    $status.Text = 'No Ianitor stick found. Use Save as and pick a place you trust (not the customer''s own USB disk).'
 }
-$form.Controls.Add($saveStick)
-
-$saveAs = New-IanitorButton -Text 'Save as...' -Width 110 -Height 28
-$saveAs.Location = New-Object System.Drawing.Point(150, $y)
 $saveAs.Add_Click({
     try {
         $dlg = New-Object System.Windows.Forms.SaveFileDialog
         $dlg.Title = 'Save rescue record (a network drive or any mounted location)'
         $dlg.Filter = 'Text file (*.txt)|*.txt'
-        $dlg.FileName = $defaultName
-        if ($stick) { $dlg.InitialDirectory = $stick }
+        $dlg.FileName = Get-RescueFileName $pc
+        if ($stick) { $dlg.InitialDirectory = $stick + '\' }
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            if (Save-RescueRecord -Path $dlg.FileName -Data $data) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName }
+            if (Save-RescueRecord -Path $dlg.FileName -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName }
             else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write there.' }
         }
     } catch {
         $status.ForeColor = $IanitorTheme.Bad
-        $status.Text = 'Save dialog unavailable here; use Save to stick.'
+        $status.Text = $(if ($stick) { 'Save dialog unavailable here; use Save to stick.' } else { 'Save dialog unavailable here.' })
     }
 }.GetNewClosure())
 $form.Controls.Add($saveAs)
@@ -489,6 +522,7 @@ $credit = New-IanitorCredit -Text 'Reads the firmware MSDM key and the DigitalPr
 $credit.MaximumSize = New-Object System.Drawing.Size(620, 0)
 $credit.Location = New-Object System.Drawing.Point(22, ($y + 72))
 $form.Controls.Add($credit)
+$form.ClientSize = New-Object System.Drawing.Size(660, ($credit.Bottom + 16))
 
 if ($RenderPng) {
     $form.ShowInTaskbar = $false

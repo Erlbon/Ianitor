@@ -29,11 +29,14 @@ function Test-MarkerGone([string]$Path) {
     return @{ Found = $found; Length = $len }
 }
 
-function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Refuse, [switch]$Lie, [int]$StopAfterMs = 0) {
+function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Refuse, [switch]$Lie, [int]$StopAfterMs = 0, [string]$JobPath = '') {
     $target = Join-Path $out ($Name + '.bin'); New-OldFile $target
+    # -JobPath: the job names this target instead of the test file (297: a device path must be refused in a test job;
+    # the device named does not exist, and the worker must refuse it before it opens anything)
+    $jobTarget = $target; if ($JobPath) { $jobTarget = $JobPath }
     $status = Join-Path $out ($Name + '.status.json'); $stop = Join-Path $out ($Name + '.stop'); $cert = Join-Path $out ($Name + '.cert.txt')
     foreach ($p in $status, $stop, $cert) { if (Test-Path $p) { Remove-Item $p -Force } }
-    $job = [ordered]@{ Id = $Name; DiskNumber = 9; Path = $target; Fake = $true; FakeRefuse = [bool]$Refuse; FakeLie = [bool]$Lie; Size = $size
+    $job = [ordered]@{ Id = $Name; DiskNumber = 9; Path = $jobTarget; Fake = $true; FakeRefuse = [bool]$Refuse; FakeLie = [bool]$Lie; Size = $size
         SectorSize = 512; Method = $Method; FullCheck = [bool]$Full; UniqueId = 'FAKE-9'; Serial = 'TESTSERIAL123456'
         Model = 'Test file disk'; Bus = 'File'; Media = 'HDD'; PartitionsText = '1 partition: T: 100 MB NTFS "old"'
         WindowsText = @('T: "TESTPC"'); HiddenText = 'none (test file)'; Code = '123456'; CodeFromSerial = $true
@@ -69,6 +72,7 @@ $results += Invoke-Case 'fw-block' 'ata-sanitize-block'
 $results += Invoke-Case 'fw-refused' 'nvme-sanitize-crypto' -Refuse
 $results += Invoke-Case 'stopped' 'dod3' -StopAfterMs 2500
 $results += Invoke-Case 'fw-lies' 'ata-sanitize-crypto' -Lie
+$results += Invoke-Case 'fake-device' 'random' -JobPath '\\.\PhysicalDrive97'
 
 $expect = @{
     'random'      = @{ State = 'done';    Result = 'WIPED'; Old = 0 }
@@ -79,6 +83,7 @@ $expect = @{
     'fw-refused'  = @{ State = 'failed';  Result = 'NOT WIPED (the drive refused its own erase)'; Old = -1 }
     'stopped'     = @{ State = 'stopped'; Result = 'STOPPED - NOT WIPED'; Old = -1 }
     'fw-lies'     = @{ State = 'failed';  Result = 'NOT WIPED (the check found old data)'; Old = -1 }
+    'fake-device' = @{ State = 'failed';  Result = 'NOT WIPED'; Old = -1 }
 }
 $fail = 0
 foreach ($r in $results) {

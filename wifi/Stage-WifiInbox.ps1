@@ -32,8 +32,19 @@ $I = "$Index"
 $fr = "$I\Windows\System32\DriverStore\FileRepository"
 
 # --- 1. every DriverStore INF, to find the Wi-Fi miniports (*IfType = 71, IF_TYPE_IEEE80211) -----------------------
-if (Test-Path $Work) { Remove-Item $Work -Recurse -Force }
+# 297: -Work is emptied, so only a folder this script made (its marker file inside) or an empty one is ever removed
+$marker = '.ianitor-stage-wifi-work'
+function Clear-StageWork {
+    if (-not (Test-Path -LiteralPath $Work)) { return }
+    $items = @(Get-ChildItem -LiteralPath $Work -Force)
+    if ($items.Count -and -not (Test-Path -LiteralPath (Join-Path $Work $marker))) {
+        throw "-Work $Work is not empty and was not made by this script: give an empty or new scratch folder"
+    }
+    Remove-Item -LiteralPath $Work -Recurse -Force
+}
+Clear-StageWork
 New-Item -ItemType Directory -Force $Work | Out-Null
+[IO.File]::WriteAllText((Join-Path $Work $marker), "scratch folder of Stage-WifiInbox.ps1; removed when it is done`r`n")
 Log 'reading the DriverStore INFs from the esd...'
 & $Seven x -y ("-o" + (Join-Path $Work 'infs')) $Esd "$fr\*\*.inf" | Out-Null
 if ($LASTEXITCODE -ne 0) { throw "7z failed reading INFs (exit $LASTEXITCODE)" }
@@ -116,5 +127,5 @@ Log ("catalogs needed: {0} ({1:n0} KB) -> {2}" -f $need.Count, $ck, $catOut)
 # the copies of vwifibus.sys are the same file each time; a missing hash elsewhere is worth knowing
 $missing = @($missing | Sort-Object -Unique)
 if ($missing.Count) { Log ("not in the esd's catalogs (fine for a hand-added package with its own .cat, e.g. Netwtw6e; otherwise it cannot load under Secure Boot): " + ($missing -join ', ')) }
-Remove-Item $Work -Recurse -Force
+Clear-StageWork
 Log 'done'

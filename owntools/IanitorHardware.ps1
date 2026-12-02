@@ -253,10 +253,16 @@ function Get-HwGraphics {
 }
 
 function Get-HwStickRoot {
-    # the stick's data partition root (holds w11ppi\stick.id), or $null
+    # the stick's data partition root ('E:\'), or $null. 300: Find-IanitorStick (IanitorCommon.ps1) - a builder stick
+    # holds \ianitorpe\stick.id, a W11PPI stick \w11ppi\stick.id
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
+        try { $s = Find-IanitorStick; if ($s) { return ($s + '\') } } catch { }
+        return $null
+    }
     try {
         foreach ($r in @(Get-PSDrive -PSProvider FileSystem -ErrorAction SilentlyContinue | ForEach-Object { $_.Root })) {
-            if ($r -and (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { return $r }
+            if (-not $r -or $r -like 'X:*') { continue }
+            if ((Test-Path -LiteralPath (Join-Path $r 'ianitorpe\stick.id')) -or (Test-Path -LiteralPath (Join-Path $r 'w11ppi\stick.id'))) { return $r }
         }
     } catch {}
     return $null
