@@ -595,7 +595,8 @@ try {
     foreach ($f in @('IanitorLhm.ps1', 'IanitorQuarantine.ps1', 'ianitor-peroxide.ps1', 'ianitor-virusscan.ps1',
                      'ianitor-startupdoctor.ps1', 'IanitorStartupScan.ps1', 'IanitorHive.ps1',
                      'ianitor-hardware.ps1', 'IanitorHardware.ps1',      # + the Hardware tool (201A, 2 Dec 2026)
-                     'IanitorUefiVars.ps1')) {   # read-only UEFI variables: Hardware's Secure Boot check (730A)
+                     'IanitorUefiVars.ps1',      # read-only UEFI variables: Hardware's Secure Boot check (730A)
+                     'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1')) {   # Boot repair's firmware boot entries (550C)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
