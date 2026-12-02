@@ -735,6 +735,9 @@ function Stop-VsScan {
     if (-not $script:VsProc) { return }
     $script:VsStopped = $true
     try { $script:VsProc.Kill() } catch { }
+    # a stopped scan left a log with only clamscan's dashes line (VM 2 Dec 09:22 and 10:44): say so in it
+    try { [void]$script:VsProc.WaitForExit(3000) } catch { }
+    Add-VsReport 'Scan stopped before the end (Stop, or the window was closed). Nothing was changed.'
 }
 
 function Get-VsSigner([string]$Path) {
