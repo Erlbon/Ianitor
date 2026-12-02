@@ -203,7 +203,8 @@ function Invoke-HwGridPaint($Grid, $G) {
                         if ($fw -gt 0) { $fb = New-Object System.Drawing.SolidBrush($bl.C); $G.FillRectangle($fb, ($bx + 1), ($by2 + 1), $fw, 8); $fb.Dispose() }
                         [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.T, $script:HwFontSmall, (New-Object System.Drawing.Rectangle(($bx + $bw2 + 8), $top, $vw, $lh)), $IanitorTheme.Text, $script:HwFlagsL)
                     } else {
-                        [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.T, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($bx, $top, ($cw - $lw), $lh)), $IanitorTheme.TextDim, $script:HwFlagsL)
+                        $nc = $(if ($bl.C) { $bl.C } else { $IanitorTheme.TextDim })   # words only (fans, "and N more")
+                        [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$bl.T, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($bx, $top, ($cw - $lw), $lh)), $nc, $script:HwFlagsL)
                     }
                     $top += $lh
                 }
@@ -562,6 +563,8 @@ function Get-HwBarColor($B) {
         'temp'  { return (Get-HwTempColor $B.Part $B.P) }
         'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
         'mem'   { if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
+        'fan'   { if ($B.Warn) { return $IanitorTheme.Warn }; return $IanitorTheme.Text }   # words, no bar
+        'note'  { return $IanitorTheme.TextDim }
         default { return $IanitorTheme.Amber }
     }
 }

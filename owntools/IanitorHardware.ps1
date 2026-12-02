@@ -519,6 +519,19 @@ function Get-HwSummaryBars {
     }
     # battery (on the Motherboard row: it is part of the machine, not of a component page)
     if ($null -ne $Battery) { & $add 'board' @{ L = 'Battery'; P = $Battery; T = ([string]$Battery + ' %'); Kind = 'charge' } }
+    # fans as words on the Motherboard row (Erlend 2 Dec, A): only fans seen turning this session (an empty fan header
+    # reads 0 and is left out); a fan that has stopped while the CPU is hot is flagged
+    $fans = @()
+    foreach ($g in @($Snap)) { foreach ($s in $g.Sensors) { if ($s.Type -eq 'Fan' -and $null -ne $s.Value -and (([double]$s.Value -gt 0) -or ($null -ne $s.Max -and [double]$s.Max -gt 0))) { $fans += $s } } }
+    if ($fans.Count) {
+        $stopped = $false; $w = @()
+        foreach ($f in ($fans | Select-Object -First 3)) {   # a plain loop: $stopped set inside ForEach-Object would stay local
+            if ([double]$f.Value -le 0 -and $null -ne $ct -and $ct -ge 80) { $stopped = $true }
+            $w += ($f.Name + ' ' + [string]::Format($ic, '{0:#,0} rpm', [double]$f.Value))
+        }
+        $t = $w -join ', '; if ($fans.Count -gt 3) { $t += ', +' + ($fans.Count - 3) }
+        & $add 'board' @{ L = 'Fans'; P = $null; T = $t; Kind = 'fan'; Warn = $stopped }
+    }
     # GPU: load, temperature, memory used (only where the sensor library reports them: real graphics with its driver)
     $gl = Get-HwSnapPick $Snap 'Load' @('^GPU Core$', '^D3D 3D$') -Kind 'gpu'
     if ($null -ne $gl) { & $add 'gpu' @{ L = 'Load'; P = $gl; T = ([string]::Format($ic, '{0:0} %', $gl)); Kind = 'load' } }
