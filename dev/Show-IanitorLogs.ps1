@@ -68,11 +68,12 @@ $mn = Newest 'ianitor-menu-*.txt'
 if ($mn) {
     $ml = @(Get-Content $mn.FullName)
     $ml | Where-Object { $_ -match ' keyboard: | time zone: ' } | ForEach-Object { Info $_ }
-    $starts = @($ml | Where-Object { $_ -match 'starting Cairo' }).Count
-    $restarts = @($ml | Where-Object { $_ -match 'Restart Cairo' }).Count
-    Info ('Cairo started ' + $starts + ' time(s), ' + $restarts + ' by the Restart button')
-    $ended = @($ml | Where-Object { $_ -match 'Cairo ended' })
-    if ($ended.Count) { foreach ($e in $ended) { Bad $e } } else { Ok 'Cairo never ended by itself' }
+    # panel logs before 2 Dec 2026 say Cairo, later ones Roda
+    $starts = @($ml | Where-Object { $_ -match 'starting (Cairo|Roda)' }).Count
+    $restarts = @($ml | Where-Object { $_ -match 'Restart (Cairo|shell)' }).Count
+    Info ('Roda started ' + $starts + ' time(s), ' + $restarts + ' by the Restart button')
+    $ended = @($ml | Where-Object { $_ -match '(Cairo|Roda) ended' })
+    if ($ended.Count) { foreach ($e in $ended) { Bad $e } } else { Ok 'Roda never ended by itself' }
     $ml | Where-Object { $_ -match 'stall:' } | ForEach-Object { Bad $_ }
     $ml | Where-Object { $_ -match 'FAILED|error|exception' } | Select-Object -First 8 | ForEach-Object { Bad $_ }
 } else { Bad 'no ianitor-menu log' }
