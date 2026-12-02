@@ -178,6 +178,7 @@ function Set-SdStatus([string]$Text, [string]$Kind) {
 function Show-SdConfirm([string]$Title, [string[]]$Lines, [string]$OkText) {
     $d = New-IanitorForm -Title $Title -Width 600 -Height 260
     $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.StartPosition = 'CenterParent'
+    $d.MinimumSize = [System.Drawing.Size]::Empty   # New-IanitorForm's 320 px minimum left an empty area under the buttons (VM 2 Dec 10:44)
     $y = 18
     foreach ($ln in $Lines) {
         $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(560, 0)
