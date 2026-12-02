@@ -12,7 +12,7 @@
    3. hardware driver: the PC's devices without a driver are matched by hardware ID against the inbox Wi-Fi packages on
       the stick (<stick>\ianitorpe\drivers\wifi\, from Stage-WifiInbox.ps1); only a package whose INF names the device is
       installed (pnputil /add-driver /install). W11DI with an SDI pack still runs after it when it is on the stick.
-   4. WLAN AutoConfig: sc config + net start wlansvc (SCM pulls in Wcmsvc, Ndisuio, NativeWifiP).
+   4. WLAN AutoConfig: net start wlansvc (SCM pulls in Wcmsvc, Ndisuio, NativeWifiP); no sc.exe in WinPE (278).
    5. a diagnostic report on the stick: <stick>\ianitorpe\logs\ianitor-wifi-diag-<time>.txt (+ setupapi.dev.log copy).
 
   Manual re-run in the PE (a console): powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\System32\ianitor-wifi-up.ps1 -Foreground
@@ -44,7 +44,11 @@ function WLog($m) {
     if ($Foreground) { Write-Host $line }
 }
 function Run-Native([string]$Exe, [string[]]$ArgList) {
-    # run a console tool, log its exit code and output (trimmed), return the exit code
+    # run a console tool, log its exit code and output (trimmed), return the exit code. 278: a tool that is not in this
+    # PE is logged as "missing" (-1), and $LASTEXITCODE is cleared first, so a stale code from the call before is never
+    # logged as this one's
+    if (-not (Test-Path -LiteralPath $Exe)) { WLog ("{0} {1} -> missing (not in this PE)" -f (Split-Path $Exe -Leaf), ($ArgList -join ' ')); return -1 }
+    $global:LASTEXITCODE = $null
     $out = & $Exe @ArgList 2>&1 | Out-String
     $code = $LASTEXITCODE
     WLog ("{0} {1} -> exit {2}" -f (Split-Path $Exe -Leaf), ($ArgList -join ' '), $code)
@@ -170,7 +174,14 @@ if ($stick) {
 if ($installed) { Start-Sleep -Seconds 3 }   # let the miniport start and the filters attach
 
 # --- 4. WLAN AutoConfig ---------------------------------------------------------------------------------------------
-[void](Run-Native (Join-Path $Sys 'sc.exe') @('config', 'wlansvc', 'start=', 'auto'))
+# 278: sc.exe is not in WinPE. The start type is read from the registry (2 auto, 3 demand, 4 disabled); only a disabled
+# service is set to demand, since net start then starts it either way.
+$wlanKey = 'HKLM:\SYSTEM\CurrentControlSet\Services\WlanSvc'
+try {
+    $st0 = (Get-ItemProperty -LiteralPath $wlanKey -Name Start -ErrorAction Stop).Start
+    WLog "wlansvc start type: $st0 (2 auto, 3 demand, 4 disabled)"
+    if ($st0 -eq 4) { Set-ItemProperty -LiteralPath $wlanKey -Name Start -Value 3 -Type DWord -ErrorAction Stop; WLog 'wlansvc was disabled: set to demand (3)' }
+} catch { WLog ('wlansvc start type: ' + $_.Exception.Message) }
 [void](Run-Native (Join-Path $Sys 'net.exe') @('start', 'wlansvc'))
 Start-Sleep -Seconds 2
 $ifs = & (Join-Path $Sys 'netsh.exe') wlan show interfaces 2>&1
@@ -190,15 +201,29 @@ if ($stick) {
         $rep = Join-Path $ld ('ianitor-wifi-diag-' + $Stamp + '.txt')
         $r = New-Object System.Collections.Generic.List[string]
         $r.Add("Ianitor Wi-Fi diagnostics  $(Get-Date -Format 's')")
+        # 278: no sc.exe in WinPE (the old "sc query" lines threw and this report was never written): each service's
+        # state from Win32_Service (Win32_SystemDriver for the drivers) and its Start value from the registry
+        $svcState = @{}
+        try { foreach ($o in @(Get-CimInstance Win32_Service -ErrorAction Stop) + @(Get-CimInstance Win32_SystemDriver -ErrorAction Stop)) { $svcState[$o.Name.ToLowerInvariant()] = $o } } catch { $r.Add('services: ' + $_.Exception.Message) }
+        $r.Add(''); $r.Add('== services (state from WMI, start type from the registry: 0 boot, 1 system, 2 auto, 3 demand, 4 disabled)')
         foreach ($s in 'cryptsvc', 'wlansvc', 'wcmsvc', 'ndisuio', 'nativewifip', 'vwififlt', 'vwifibus', 'eaphost') {
-            $r.Add(''); $r.Add("== sc query $s"); (& (Join-Path $Sys 'sc.exe') query $s 2>&1) | ForEach-Object { $r.Add([string]$_) }
+            $start = 'no service key'
+            try { $start = [string](Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Services\' + $s) -Name Start -ErrorAction Stop).Start } catch { }
+            $o = $svcState[$s]
+            $r.Add(('{0,-12} start {1,-14} state {2}' -f $s, $start, $(if ($o) { [string]$o.State } else { 'not listed by WMI' })))
         }
-        foreach ($a in @(@('wlan', 'show', 'drivers'), @('wlan', 'show', 'interfaces'), @('wlan', 'show', 'networks', 'mode=bssid'))) {
-            $r.Add(''); $r.Add('== netsh ' + ($a -join ' ')); (& (Join-Path $Sys 'netsh.exe') @a 2>&1) | ForEach-Object { $r.Add([string]$_) }
+        # each tool on its own: one that is missing or fails adds a line and the report goes on (278)
+        $cmds = @(
+            @('netsh.exe', @('wlan', 'show', 'drivers')), @('netsh.exe', @('wlan', 'show', 'interfaces')),
+            @('netsh.exe', @('wlan', 'show', 'networks', 'mode=bssid')),
+            @('pnputil.exe', @('/enum-devices', '/class', 'Net')), @('pnputil.exe', @('/enum-devices', '/problem')),
+            @('ipconfig.exe', @('/all')))
+        foreach ($c in $cmds) {
+            $exe = Join-Path $Sys $c[0]
+            $r.Add(''); $r.Add(('== {0} {1}' -f [IO.Path]::GetFileNameWithoutExtension($c[0]), ($c[1] -join ' ')))
+            if (-not (Test-Path -LiteralPath $exe)) { $r.Add('missing: not in this PE'); continue }
+            try { $ca = $c[1]; (& $exe @ca 2>&1) | ForEach-Object { $r.Add([string]$_) } } catch { $r.Add('failed: ' + $_.Exception.Message) }
         }
-        $r.Add(''); $r.Add('== pnputil /enum-devices /class Net'); (& (Join-Path $Sys 'pnputil.exe') /enum-devices /class Net 2>&1) | ForEach-Object { $r.Add([string]$_) }
-        $r.Add(''); $r.Add('== pnputil /enum-devices /problem'); (& (Join-Path $Sys 'pnputil.exe') /enum-devices /problem 2>&1) | ForEach-Object { $r.Add([string]$_) }
-        $r.Add(''); $r.Add('== ipconfig /all'); (& (Join-Path $Sys 'ipconfig.exe') /all 2>&1) | ForEach-Object { $r.Add([string]$_) }
         $r.Add(''); $r.Add('== this log'); Get-Content $Log -ErrorAction SilentlyContinue | ForEach-Object { $r.Add($_) }
         [IO.File]::WriteAllLines($rep, [string[]]$r, [Text.Encoding]::ASCII)
         foreach ($sl in 'setupapi.dev.log', 'setupapi.app.log') {
