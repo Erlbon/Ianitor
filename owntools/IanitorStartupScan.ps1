@@ -1418,7 +1418,8 @@ function Save-SdUndo($Ctx, $Rec) {
 
 function Restore-SdQuarantined($Ctx, [string]$OriginalPath) {
     # puts a file this tool quarantined back; '' when done (or not in the quarantine), else the error
-    $it = @(Get-IqItems $Ctx.Root | Where-Object { $_.OriginalPath -eq $OriginalPath -and $_.Tool -eq 'Startup doctor' })[0]
+    # 260: OriginalPath is rebuilt from this boot's root; RecordedPath is the path as it was at Turn off (in .sdundo)
+    $it = @(Get-IqItems $Ctx.Root | Where-Object { ($_.RecordedPath -eq $OriginalPath -or $_.OriginalPath -eq $OriginalPath) -and $_.Tool -eq 'Startup doctor' })[0]
     if (-not $it) { return '' }
     $q = Restore-IqItem $it
     if ($q.Ok) { return '' }
@@ -1530,7 +1531,7 @@ function Invoke-SdUndo($Ctx, $Rec) {
     try {
         foreach ($p in @($Rec.Iq)) {
             if (-not $p) { continue }
-            $it = @(Get-IqItems $Ctx.Root | Where-Object { $_.OriginalPath -eq $p -and $_.Tool -eq 'Startup doctor' })[0]
+            $it = @(Get-IqItems $Ctx.Root | Where-Object { ($_.RecordedPath -eq $p -or $_.OriginalPath -eq $p) -and $_.Tool -eq 'Startup doctor' })[0]
             if (-not $it) {
                 # 258: an earlier Undo put the file back and then failed on the registry: the file is at its place
                 if (Test-Path -LiteralPath $p) { continue }
