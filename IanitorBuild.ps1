@@ -20,6 +20,7 @@
     powershell -File IanitorBuild.ps1 -Do FetchTools  -Settings <settings.json>
     powershell -File IanitorBuild.ps1 -Do FetchPinget -Settings <settings.json>
     powershell -File IanitorBuild.ps1 -Do Catalog     -Settings <settings.json>   (refresh the ESD catalog only)
+    powershell -File IanitorBuild.ps1 -Do FetchSignatures -Settings <settings.json> (ClamAV signatures, this PC)
 
   Engine protocol: every line that starts with "IANITOR-" is for the window; all other lines are the raw output.
     IANITOR-STAGE <n> <of> <safe|unsafe> <plain words>   a new stage; "unsafe" = Stop is not offered
@@ -39,6 +40,8 @@ param([Alias('Do')][string]$IbDo, [Alias('Settings')][string]$IbSettingsPath)
 # The Media Creation Tool's Windows 11 catalog (a cab around an LZ-compressed products.xml). Checked 1 Dec 2026: it
 # redirects to Products-Win11-24H2-6B.cab on download.microsoft.com.
 $IbCatalogUrl = 'https://go.microsoft.com/fwlink/?LinkId=2156292'
+# Microsoft's own download hosts (286): the catalog must come from one of these over https (the ESDs have their SHA-1)
+$IbMicrosoftHost = '(^|\.)microsoft\.com$'
 
 # The ADK version the Ianitor build was tested with; a package manager installs this one.
 $IbAdkTested = '10.1.26100.9457'
@@ -91,9 +94,61 @@ function New-IbSettings([string]$RepoRoot) {
         Source        = [ordered]@{ Kind = 'download'; Path = ''; Language = 'en-us'; Esd = $null }
         Tools         = [ordered]@{}
         ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
-        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false }   # the engine's build switches
-        Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null }
+        # the engine's build switches; DevOverride (256): bake ianitor-override.ps1 into the boot line (developer test loop)
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false }
+        # BootSigning (314): '2011' (older PCs) or '2023' (PCs with the 2023 Secure Boot certificate: MakeWinPEMedia /bootex)
+        Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null; BootSigning = '2011' }
+        Keyboard      = ''   # 303: the stick's keyboard (an id from the panel's list, e.g. no, us, de); '' = the panel's own default
+        TimeZone      = ''   # 303: a Windows time zone id for /Set-TimeZone; '' = W. Europe Standard Time (the old default)
+        ExtraDrivers  = ''   # 308: a folder of extra drivers (storage, network) added to boot.wim; '' = none
     }
+}
+
+function Test-IbSettingsValues($S) {
+    # values that go into generated command lines must be plain (287): a settings file can be loaded by hand
+    $bad = @()
+    if ($S.Output.IsoName -and -not ([string]$S.Output.IsoName -match '^[A-Za-z0-9._ -]+\.iso$')) { $bad += ('ISO name "' + $S.Output.IsoName + '" (letters, digits, dot, dash, space; ends in .iso)') }
+    if ($S.Output.Stick) {
+        if (-not ([string]$S.Output.Stick.Letter -match '^[A-Za-z]$')) { $bad += ('stick letter "' + $S.Output.Stick.Letter + '" (one letter)') }
+    }
+    if ($S.Output.Contains('BootSigning') -and $S.Output.BootSigning -and -not ([string]$S.Output.BootSigning -match '^(2011|2023)$')) { $bad += ('boot signing "' + $S.Output.BootSigning + '" (2011 or 2023)') }
+    if ($S.Contains('Keyboard') -and $S.Keyboard -and -not ([string]$S.Keyboard -match '^[a-z]{2}$|^[0-9a-fA-F]{4}:[0-9a-fA-F]{8}$')) { $bad += ('keyboard "' + $S.Keyboard + '"') }
+    if ($S.Contains('TimeZone') -and $S.TimeZone -and -not ([string]$S.TimeZone -match '^[A-Za-z0-9 .()+-]+$')) { $bad += ('time zone "' + $S.TimeZone + '"') }
+    return $bad
+}
+
+function Test-IbPathOnLetter([string]$Path, [string]$Letter) {
+    # is this path on drive <Letter>:? (252) A share path or an empty one never is.
+    if (-not $Path -or -not $Letter) { return $false }
+    try { $r = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path)) } catch { return $false }
+    return ($r -and $r.Length -ge 2 -and $r[1] -eq ':' -and $r.Substring(0, 1).ToUpperInvariant() -eq $Letter.Substring(0, 1).ToUpperInvariant())
+}
+
+function Get-IbStickProblems($S, [string]$Letter) {
+    # 252: the work folder, the output folder and the Windows source must not be on the stick that is erased
+    $p = @()
+    if (-not $Letter) { return $p }
+    if (Test-IbPathOnLetter $S.WorkDir $Letter) { $p += ('the work folder is on the stick (' + $Letter + ':)') }
+    if (Test-IbPathOnLetter $S.OutputDir $Letter) { $p += ('the output folder is on the stick (' + $Letter + ':)') }
+    if ($S.Source.Kind -eq 'file' -and (Test-IbPathOnLetter $S.Source.Path $Letter)) { $p += ('the Windows image is on the stick (' + $Letter + ':)') }
+    if ($S.Contains('ExtraDrivers') -and (Test-IbPathOnLetter $S.ExtraDrivers $Letter)) { $p += ('the extra drivers folder is on the stick (' + $Letter + ':)') }
+    return $p
+}
+
+function Test-IbStickNow($Stick) {
+    # 251: right before MakeWinPEMedia /UFD. The disk must still be the one the user confirmed (number, USB, serial when it
+    # has one, size, name), and the letter must still belong to a partition of THAT disk. -> @{ Ok; Why }
+    $d = Get-Disk -Number $Stick.Number -ErrorAction SilentlyContinue
+    if (-not $d) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' is gone') } }
+    if ($d.BusType -ne 'USB' -or $d.IsBoot -or $d.IsSystem) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' is not a USB stick any more') } }
+    if ([string]$Stick.Serial -and ([string]$d.SerialNumber).Trim() -ne [string]$Stick.Serial) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another serial number') } }
+    if ($Stick.Size -and [int64]$d.Size -ne [int64]$Stick.Size) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another size') } }
+    if ($Stick.Name -and [string]$d.FriendlyName -ne [string]$Stick.Name) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another name') } }
+    if (-not ([string]$Stick.Letter -match '^[A-Za-z]$')) { return @{ Ok = $false; Why = 'the stick has no drive letter' } }
+    $part = Get-Partition -DriveLetter ([string]$Stick.Letter) -ErrorAction SilentlyContinue
+    if (-not $part) { return @{ Ok = $false; Why = ('drive ' + $Stick.Letter + ': is gone') } }
+    if ([int]$part.DiskNumber -ne [int]$Stick.Number) { return @{ Ok = $false; Why = ('drive ' + $Stick.Letter + ': is now on another disk') } }
+    return @{ Ok = $true; Why = '' }
 }
 
 function ConvertTo-IbOrdered($o) {
@@ -108,10 +163,16 @@ function ConvertTo-IbOrdered($o) {
     return $o
 }
 
-function Read-IbSettings([string]$Path, [string]$RepoRoot) {
+function Read-IbSettings([string]$Path, [string]$RepoRoot, [switch]$MustExist) {
+    # -MustExist (272): the engine and the command mode never fall back to the defaults (C:\IanitorBuild) for a missing
+    # or mistyped file; the window does (its first run has no file yet)
     $d = New-IbSettings $RepoRoot
-    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) { return $d }
+    if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {
+        if ($MustExist) { throw ('the settings file is not there: ' + $Path) }
+        return $d
+    }
     $j = ConvertTo-IbOrdered (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
+    if ($MustExist -and -not ($j -is [System.Collections.Specialized.OrderedDictionary] -and $j['WorkDir'])) { throw ('the settings file names no WorkDir: ' + $Path) }
     foreach ($k in @($j.Keys)) {
         # nested sections merge key by key, so an older settings file still gets every new default
         if ($d[$k] -is [System.Collections.Specialized.OrderedDictionary] -and $j[$k] -is [System.Collections.Specialized.OrderedDictionary]) {
@@ -119,6 +180,8 @@ function Read-IbSettings([string]$Path, [string]$RepoRoot) {
         } else { $d[$k] = $j[$k] }
     }
     if ($RepoRoot) { $d.RepoRoot = $RepoRoot }
+    $bad = @(Test-IbSettingsValues $d)
+    if ($bad.Count) { throw ('the settings file has values that are not allowed: ' + ($bad -join '; ')) }
     return $d
 }
 
@@ -191,6 +254,41 @@ function Get-IbUsbDisks {
         $out += [ordered]@{ Number = [int]$d.Number; Name = [string]$d.FriendlyName; Size = [int64]$d.Size; Serial = ([string]$d.SerialNumber).Trim(); Letter = $(if ($letters.Count) { $letters[0] } else { '' }) }
     }
     return $out
+}
+
+function Get-IbKeyboards([string]$MenuPath) {
+    # 303: the panel's own keyboard list (pe\panel\ianitor-menu.ps1, $Keyboards), so the builder offers exactly what the
+    # PE knows -> @{ Id; Name; Code; Tz } per layout. English (US) alone when the file cannot be read.
+    $out = @()
+    try {
+        $t = [IO.File]::ReadAllText($MenuPath)
+        foreach ($m in [regex]::Matches($t, "@\{\s*Id\s*=\s*'([a-z]{2})';\s*Name\s*=\s*'([^']+)';\s*Code\s*=\s*'([0-9a-fA-F]{4}:[0-9a-fA-F]{8})';\s*Tz\s*=\s*'([^']*)'\s*\}")) {
+            $out += @{ Id = $m.Groups[1].Value; Name = $m.Groups[2].Value; Code = $m.Groups[3].Value.ToLowerInvariant(); Tz = $m.Groups[4].Value }
+        }
+    } catch { }
+    if (-not $out.Count) { $out = @(@{ Id = 'us'; Name = 'English (US)'; Code = '0409:00000409'; Tz = '' }) }
+    return $out
+}
+
+function Get-IbPcKeyboard($Keyboards) {
+    # 303: this PC's own keyboard as an id from the list ('us' when it is not one of them)
+    $codes = @()
+    try { foreach ($l in @(Get-WinUserLanguageList)) { foreach ($tip in @($l.InputMethodTips)) { if ($tip) { $codes += ([string]$tip).ToLowerInvariant() } } } } catch { }
+    try {
+        Add-Type -AssemblyName System.Windows.Forms -ErrorAction Stop
+        $kl = [System.Windows.Forms.InputLanguage]::DefaultInputLanguage.Culture.KeyboardLayoutId
+        $codes = @(('{0:x4}:{0:x8}' -f $kl)) + $codes
+    } catch { }
+    foreach ($c in $codes) { $hit = @($Keyboards | Where-Object { $_.Code -eq $c })[0]; if ($hit) { return $hit.Id } }
+    return 'us'
+}
+
+function Get-IbSignatureState([string]$WorkDir) {
+    # 316: the ClamAV signatures fetched on this PC (<work>\cache\clamav-db) -> @{ Count; Bytes; Date }
+    $db = Join-Path $WorkDir 'cache\clamav-db'
+    $f = @(Get-ChildItem -LiteralPath $db -File -ErrorAction SilentlyContinue | Where-Object { $_.Extension -in '.cvd', '.cld', '.cud' })
+    if (-not $f.Count) { return @{ Count = 0; Bytes = 0; Date = $null } }
+    return @{ Count = $f.Count; Bytes = [int64](($f | Measure-Object Length -Sum).Sum); Date = ($f | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime }
 }
 
 function Format-IbSize([double]$Bytes) {
@@ -276,9 +374,17 @@ function Test-IbFileHash([string]$Path, [string]$Hash) {
     return ($got -eq $Hash.ToUpperInvariant())
 }
 
-function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size) {
+function Test-IbHostOk([Uri]$Uri, [string]$HostPattern) {
+    # an https address whose host matches the pattern (e.g. Microsoft's own download hosts)
+    return ($Uri -and $Uri.Scheme -eq 'https' -and $Uri.Host -match $HostPattern)
+}
+
+function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size, [string]$HostPattern) {
+    # -HostPattern: the final address (after redirects) must be https on a host that matches it, else nothing is kept
     # streams Url to To.part while hashing, prints IANITOR-PCT, checks the hash, then renames. A file already there with
     # the right hash is kept (no second download). Throws on any mismatch; the .part file is removed then.
+    # 286: a hash that is given must be a real SHA-1 (40 hex) or SHA-256 (64 hex); an empty one is said out loud.
+    if ($Hash -and -not ($Hash -match '^([0-9a-fA-F]{40}|[0-9a-fA-F]{64})$')) { throw ('not a SHA-1 or SHA-256 hash for ' + [IO.Path]::GetFileName($To) + ': "' + $Hash + '"') }
     if ($Hash -and (Test-IbFileHash $To $Hash)) { Write-IbOut ('Already here, hash checked: ' + $To); Write-IbPct 100; return }
     Add-Type -AssemblyName System.Net.Http -ErrorAction SilentlyContinue
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
@@ -293,6 +399,11 @@ function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size)
     try {
         $resp = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
         if (-not $resp.IsSuccessStatusCode) { throw ('HTTP ' + [int]$resp.StatusCode + ' for ' + $Url) }
+        if ($HostPattern) {
+            $final = $resp.RequestMessage.RequestUri
+            if (-not (Test-IbHostOk $final $HostPattern)) { throw ('the download did not come from Microsoft over https (' + $final + '): not kept') }
+            Write-IbOut ('From ' + $final.Scheme + '://' + $final.Host + ' (checked)')
+        }
         $total = $resp.Content.Headers.ContentLength
         if (-not $total) { $total = $Size }
         if ($Size -and $total -and $total -ne $Size) { throw ('the server offers ' + $total + ' bytes, expected ' + $Size) }
@@ -317,7 +428,8 @@ function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size)
         }
         if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Force }
         Move-Item -LiteralPath $part -Destination $To
-        Write-IbOut ('Saved and hash checked: ' + $To + ' (' + (Format-IbSize $done) + ')')
+        if ($algo) { Write-IbOut ('Saved and hash checked: ' + $To + ' (' + (Format-IbSize $done) + ')') }
+        else { Write-IbOut ('Saved, NOT hash checked (no hash given): ' + $To + ' (' + (Format-IbSize $done) + ')') }
     } catch {
         if ($out) { $out.Close() }
         if (Test-Path -LiteralPath $part) { Remove-Item -LiteralPath $part -Force -ErrorAction SilentlyContinue }
@@ -340,6 +452,29 @@ function Test-IbToolWanted($Tool, $Settings) {
     return [bool]$Tool.Default
 }
 
+function Get-IbToolPlan($Manifest, $Settings) {
+    # 302: per tool (helpers left out), in the tools file's order: @{ Id; Name; In; Why } - what a build with these
+    # settings takes and what it leaves out, and why, in plain words. The engine's Get-IbToolDir follows the same rules.
+    $out = @()
+    foreach ($t in @($Manifest | Where-Object { -not $_.helper })) {
+        $local = ($Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($t.id) -and $Settings.ToolPaths[$t.id])
+        if ($local) { $out += @{ Id = $t.id; Name = $t.name; In = $true; Why = 'your local build' }; continue }
+        if (-not $t.required -and -not (Test-IbToolWanted $t $Settings)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'not ticked' }; continue }
+        if (-not ($t.url -and $t.sha256)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'no download yet' }; continue }
+        $out += @{ Id = $t.id; Name = $t.name; In = $true; Why = 'from its maker' }
+    }
+    return $out
+}
+
+function Format-IbToolPlan($Plan) {
+    # -> one plain line: "This stick will have: A, B. Not on it: C (no download yet), D (not ticked)."
+    $in = @($Plan | Where-Object { $_.In } | ForEach-Object { $_.Name })
+    $out = @($Plan | Where-Object { -not $_.In } | ForEach-Object { $_.Name + ' (' + $_.Why + ')' })
+    $t = 'This stick will have: ' + $(if ($in.Count) { $in -join ', ' } else { 'only the Ianitor tools' }) + '.'
+    if ($out.Count) { $t += ' Not on it: ' + ($out -join ', ') + '.' }
+    return $t
+}
+
 # ---------------------------------------------------------------- command mode ---------------------------------------
 
 function Invoke-IbFetchEsd($S) {
@@ -351,8 +486,11 @@ function Invoke-IbFetchEsd($S) {
     $cat = Read-IbCatalog $xml
     $e = Select-IbEsd $cat $src.Language
     if (-not $e) { Write-IbResult fail "Microsoft's list has no Windows 11 x64 download for this language."; exit 1 }
+    # 286: never a download without its SHA-1 (an empty one would have been saved as "hash checked")
+    if (-not ([string]$e.Sha1 -match '^[0-9a-f]{40}$')) { Write-IbResult fail ("Microsoft's list gives no proper SHA-1 for " + $e.Name + ': not downloaded.'); exit 1 }
     Write-IbOut ('Chosen: ' + $e.Name + ' (' + (Format-IbSize $e.Size) + ', SHA-1 ' + $e.Sha1 + ')')
     Write-IbStage 2 2 $true ('Downloading Windows ' + $e.Build + ' (' + $e.LanguageName + ', ' + (Format-IbSize $e.Size) + ') from Microsoft')
+    # the ESD links in the catalog are plain http (dl.delivery.mp.microsoft.com): the SHA-1 from the https catalog guards them
     Save-IbDownload $e.Url (Join-Path $cache $e.Name) $e.Sha1 $e.Size
     Write-IbOut ('IANITOR-OUTPUT ' + (Join-Path $cache $e.Name))
     Write-IbResult ok ('Windows ' + $e.Build + ' downloaded and checked.')
@@ -362,9 +500,11 @@ function Get-IbCatalogXml($S) {
     # the catalog is fetched once per build folder and reused; delete cache\catalog to fetch it again
     $dir = Join-Path $S.WorkDir 'cache\catalog'
     $xml = Join-Path $dir 'x\products.xml'
-    if (Test-Path -LiteralPath $xml) { Write-IbOut ('Catalog already here: ' + $xml); return $xml }
     $cab = Join-Path $dir 'products.cab'
-    Save-IbDownload $IbCatalogUrl $cab '' 0
+    if (Test-Path -LiteralPath $xml) { Write-IbOut ('Catalog already here: ' + $xml); return $xml }
+    # 286: the catalog has no published hash, and the cab carries no Authenticode signature (checked 2 Dec 2026: NotSigned),
+    # so it is trusted only when it came over HTTPS from a microsoft.com host, after every redirect
+    Save-IbDownload $IbCatalogUrl $cab '' 0 $IbMicrosoftHost
     return (Expand-IbCab $cab (Join-Path $dir 'x'))
 }
 
@@ -396,6 +536,32 @@ function Invoke-IbFetchTools($S) {
     Write-IbResult ok 'All tools fetched and checked.'
 }
 
+function Invoke-IbFetchSignatures($S) {
+    # 316: the stick's own freshclam (the ClamAV this build ships) fetches the virus signatures on this PC into
+    # <work>\cache\clamav-db; the next build puts them on the stick. Nothing of ClamAV's database is shipped by us (76C).
+    $man = Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json')
+    $t = @($man | Where-Object { $_.id -eq 'clamav' })[0]
+    if (-not $t) { Write-IbResult fail 'This Ianitor has no Virus scan (ClamAV) in its tools list.'; exit 1 }
+    $dir = $null
+    if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains('clamav') -and $S.ToolPaths['clamav']) { $dir = [string]$S.ToolPaths['clamav'] }
+    else { $dir = Join-Path $S.WorkDir 'cache\tools\clamav\unpacked' }
+    $fc = Join-Path $dir 'freshclam.exe'
+    if (-not (Test-Path -LiteralPath $fc)) { Write-IbResult fail ('ClamAV is not here yet (' + $fc + '). Build once with Virus scan ticked, then try again.'); exit 1 }
+    $conf = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
+    if (-not (Test-Path -LiteralPath $conf)) { Write-IbResult fail ('missing ' + $conf); exit 1 }
+    $db = Join-Path $S.WorkDir 'cache\clamav-db'
+    New-Item -ItemType Directory -Force -Path $db | Out-Null
+    Write-IbStage 1 1 $true 'Fetching the virus signatures (ClamAV freshclam, about 250 MB the first time)'
+    # PS 5.1: freshclam writes warnings to stderr; under 'Stop' a 2>&1 would throw on the first one
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & $fc ('--config-file=' + $conf) ('--datadir=' + $db) 2>&1 | ForEach-Object { Write-IbOut ([string]$_) }
+    $code = $LASTEXITCODE; $ErrorActionPreference = $eap
+    $st = Get-IbSignatureState $S.WorkDir
+    if ($code -ne 0 -or -not $st.Count) { Write-IbResult fail ('freshclam could not fetch the signatures (exit ' + $code + '). Is this PC online?'); exit 1 }
+    Write-IbOut ('IANITOR-OUTPUT ' + $db)
+    Write-IbResult ok ('Virus signatures ready (' + (Format-IbSize $st.Bytes) + '). The next build puts them on the stick.')
+}
+
 function Invoke-IbFetchPinget($S) {
     $dir = Join-Path $S.WorkDir 'cache\pinget'
     Write-IbStage 1 1 $true ('Fetching pinget ' + $IbPinget.Version + ' (Devolutions, MIT)')
@@ -412,11 +578,12 @@ function Invoke-IbFetchPinget($S) {
 if ($IbDo) {
     $ErrorActionPreference = 'Stop'
     try {
-        $S = Read-IbSettings $IbSettingsPath $PSScriptRoot
+        $S = Read-IbSettings $IbSettingsPath $PSScriptRoot -MustExist
         switch ($IbDo) {
             'FetchEsd'    { Invoke-IbFetchEsd $S }
             'FetchTools'  { Invoke-IbFetchTools $S }
             'FetchPinget' { Invoke-IbFetchPinget $S }
+            'FetchSignatures' { Invoke-IbFetchSignatures $S }
             'Catalog'     { $x = Get-IbCatalogXml $S; Write-IbOut ('IANITOR-OUTPUT ' + $x); Write-IbResult ok 'Catalog ready.' }
             default       { throw ('unknown -Do ' + $IbDo) }
         }
