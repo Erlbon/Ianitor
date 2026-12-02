@@ -100,7 +100,7 @@ if ($cl) {
 } else { Bad 'no cairo\*.log' }
 
 Head 'Crash dumps'
-$dumps = @(Get-ChildItem $Path -File -Filter 'cairo-crash-*.dmp' -ErrorAction SilentlyContinue)
+$dumps = @(Get-ChildItem $Path -File -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
 if (-not $dumps.Count) { Ok 'none' }
 foreach ($dmp in $dumps) {
     Bad ('{0} ({1:n0} MB)' -f $dmp.Name, ($dmp.Length / 1MB))
