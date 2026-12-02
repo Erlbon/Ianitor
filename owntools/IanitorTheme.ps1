@@ -23,6 +23,7 @@ $IanitorTheme = [ordered]@{
     Text      = New-IanitorColor 0xE6 0xE9 0xEF
     TextDim   = New-IanitorColor 0x8A 0x93 0xA3
     TextFaint = New-IanitorColor 0x5A 0x66 0x78
+    TextOff   = New-IanitorColor 0xA5 0xAC 0xBA   # a greyed button's text = the PE's GrayText 165,172,186 (Erlend 2 Dec, A)
     Good      = New-IanitorColor 0x7F 0xB9 0x8A
     Info      = New-IanitorColor 0x6A 0xB0 0xC4
     Warn      = New-IanitorColor 0xE8 0xA3 0x3D
