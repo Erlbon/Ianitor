@@ -582,7 +582,7 @@ function Open-FgCert([int]$Num) {
     if (-not $p -or -not (Test-Path -LiteralPath $p)) { Set-FgStatus 'The certificate is not there.' -Bad; return }
     $viewer = Join-Path $script:FgHere 'ianitor-logs.ps1'
     try {
-        if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
+        if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
         else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }
     } catch { Set-FgStatus ('Could not open the certificate: ' + $_.Exception.Message) -Bad }
 }

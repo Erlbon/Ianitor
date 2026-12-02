@@ -955,7 +955,7 @@ function Stop-WrRun([string]$Why) {
 
 function Open-WrDisks {
     $p = Join-Path $PSScriptRoot 'ianitor-disks-hardware.ps1'
-    if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
+    if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
     else { Set-WrStatus 'Disks is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
 }
 
@@ -966,7 +966,7 @@ function Open-WrLog {
         $dossier = 'X:\Program Files\Dossier\dossier.exe'
         try {
             if (Test-Path $viewer) {
-                Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:WrRunLog + '"')) | Out-Null
+                Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:WrRunLog + '"')) | Out-Null
             } elseif (Test-Path $dossier) { Start-Process -FilePath $dossier -ArgumentList @('edit', ('"' + $script:WrRunLog + '"')) | Out-Null }
             else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $script:WrRunLog + '"')) | Out-Null }
         } catch { Set-WrStatus ('Could not open the log: ' + $_.Exception.Message) 'bad' }

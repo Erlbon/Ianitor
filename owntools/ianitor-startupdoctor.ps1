@@ -540,7 +540,7 @@ function Open-SdLog {
     $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
     try {
         if (Test-Path $viewer) {
-            Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:SdLog + '"')) | Out-Null
+            Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:SdLog + '"')) | Out-Null
         } else { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:SdLog + '"') | Out-Null }
     } catch { Set-SdStatus ('Could not open the log: ' + $_.Exception.Message) 'warn' }
 }
