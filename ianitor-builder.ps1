@@ -379,7 +379,16 @@ foreach ($row in @(Get-IbToolRows)) {
     $cb.Checked = Test-IbToolWanted $t $script:S
     # a required tool stays ticked but readable (a disabled box greys its words out)
     if ($t.required) { $cb.Checked = $true; $cb.AutoCheck = $false; $cb.Text = $cb.Text + ' (always included)' }
-    $cb.Add_CheckedChanged({ param($s, $e) $script:S.Tools[$s.Tag] = $s.Checked; Update-IbState })
+    $cb.Add_CheckedChanged({ param($s, $e)
+        $script:S.Tools[$s.Tag] = $s.Checked
+        # a GPL tool never ships without its source: ticking the tool ticks its source, unticking the source unticks the tool
+        foreach ($k in @($script:ToolBoxes.Keys)) {
+            $o = $script:ToolBoxes[$k]
+            if ($s.Checked -and $o.Tool.sourceOf -eq $s.Tag -and -not $o.Box.Checked) { $o.Box.Checked = $true }
+            $me = $script:ToolBoxes[$s.Tag]
+            if (-not $s.Checked -and $me -and $me.Tool.sourceOf -eq $k -and $o.Box.Checked -and -not $o.Tool.required) { $o.Box.Checked = $false }
+        }
+        Update-IbState })
     $note = $t.licence
     $more = @()
     $pinned = [bool]($t.url -and $t.sha256)

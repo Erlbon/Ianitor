@@ -910,7 +910,9 @@ try {
     # 303: the stick's keyboard, in the panel's own format (ianitor-menu.ps1, Save-StickKeyboard)
     if ($S.Contains('Keyboard') -and $S.Keyboard) {
         try {
-            Save-IbStageText 'ianitorpe\keyboard.txt' ('# Ianitor keyboard layout: no, us, uk, se, dk, fi, de, fr, or a code like 0414:00000414' + "`r`n" + [string]$S.Keyboard + "`r`n")
+            # the panel keeps the builder's zone at boot when this comment line is there (it then does not follow the keyboard)
+            $tzStick = $(if ($S.Contains('TimeZone') -and $S.TimeZone) { [string]$S.TimeZone } else { 'W. Europe Standard Time' })
+            Save-IbStageText 'ianitorpe\keyboard.txt' ('# Ianitor keyboard layout: no, us, uk, se, dk, fi, de, fr, or a code like 0414:00000414' + "`r`n" + '# time zone set by the builder: ' + $tzStick + "`r`n" + [string]$S.Keyboard + "`r`n")
             Write-Log ('   keyboard.txt: ' + $S.Keyboard)
         } catch { Add-IbNote ('KEYBOARD NOT SET ON THE STICK: ' + $_.Exception.Message) }
     }
