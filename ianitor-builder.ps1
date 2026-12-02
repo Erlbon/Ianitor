@@ -29,6 +29,26 @@ param([string]$SettingsPath, [string]$Engine, [string]$RepoRoot, [string]$ThemeD
       [string]$TestFacts, [string]$TestTool, [switch]$AutoBuild, [switch]$TestConfirm, [int]$ScrollTo = 0, [string]$RenderMid)
 
 $ErrorActionPreference = 'Stop'
+
+# Start-Builder.cmd runs this window with -WindowStyle Hidden, so an error before (or outside) the window would die
+# unseen. Show it in a box and keep a copy in %TEMP%. Test runs (-RenderPng, -TestFacts, -TestTool, -AutoBuild) get
+# the plain error instead, so no box waits for a click.
+$script:IbShown = $false
+trap {
+    $what = $(if ($script:IbShown) { 'The Ianitor builder stopped with an error.' } else { 'The Ianitor builder could not start.' })
+    $msg = $what + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message
+    if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) { $msg += [Environment]::NewLine + [Environment]::NewLine + '(ianitor-builder.ps1 line ' + $_.InvocationInfo.ScriptLineNumber + ')' }
+    $errFile = Join-Path ([IO.Path]::GetTempPath()) 'ianitor-builder-error.txt'
+    try { [IO.File]::WriteAllText($errFile, $msg); $msg += [Environment]::NewLine + 'A copy is in ' + $errFile } catch { }
+    if (-not ($RenderPng -or $TestFacts -or $TestTool -or $AutoBuild)) {
+        try {
+            Add-Type -AssemblyName System.Windows.Forms
+            [void][System.Windows.Forms.MessageBox]::Show($msg, 'Ianitor builder', 'OK', 'Error', 'Button1', 'DefaultDesktopOnly')
+        } catch { }
+    }
+    break
+}
+
 if (-not $RepoRoot) { $RepoRoot = $PSScriptRoot }
 if (-not $ThemeDir) {
     $cands = @($PSScriptRoot, (Join-Path $RepoRoot 'owntools'))
@@ -1028,6 +1048,13 @@ $form.Add_FormClosing({
 $form.Add_Resize({ Update-IbLayout })
 
 $form.Add_Shown({
+    $script:IbShown = $true
+    if (-not $RenderPng) {
+        # started hidden and elevated, the window often opened behind others without focus (Erlend 2 Dec):
+        # lift it to the top once, then let it behave like any window again
+        $form.TopMost = $true; $form.Activate(); $form.BringToFront(); $form.TopMost = $false
+        [System.Windows.Forms.Application]::DoEvents()
+    }
     Update-IbFacts
     $form.ActiveControl = $btnLook   # not the language list (a focused list paints white)
     [System.Windows.Forms.Application]::DoEvents()
