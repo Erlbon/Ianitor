@@ -643,7 +643,15 @@ try {
     Write-CrlfFile (Join-Path $sys32 'w11ppi-start.cmd') (Test-IbScript $src.StartCmd)
     $ps = '%SYSTEMROOT%\System32\WindowsPowerShell\v1.0\powershell.exe'
     $wifiStep = $(if ($noWifi) { '' } else { $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-wifi-up.ps1 >nul 2>&1 & ' })
-    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-override.ps1 >nul 2>&1 & ' + $wifiStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
+    # network log (2 Dec, Erlend A): after the Wi-Fi start; it hands its 90 s wait to a hidden copy and returns at once.
+    # NEW, so NON-FATAL: without the script the line stays as before.
+    $netStep = ''
+    try {
+        Write-CrlfFile (Join-Path $sys32 'ianitor-netlog.ps1') (Test-IbScript (Join-Path $src.Panel 'ianitor-netlog.ps1'))
+        $netStep = $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-netlog.ps1 >nul 2>&1 & '
+        Write-Log '   network log: ianitor-netlog.ps1 after the Wi-Fi start (stick \ianitorpe\logs\network-*.txt)'
+    } catch { Write-Log ('   network log NOT in this build: ' + $_.Exception.Message) }
+    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title Ianitor & ' + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-override.ps1 >nul 2>&1 & ' + $wifiStep + $netStep + $ps +' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
     $menuLine = $ps + ', -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { & X:\Windows\System32\ianitor-menu.ps1 -Boot } catch { } ; while ($true) { Start-Process -Wait X:\Windows\System32\cmd.exe ''/c X:\Windows\System32\ianitor-menu.cmd nobg'' }"'
     # Firewall OFF (Erlend, 1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
     # mpssvc Start = 4 in the SYSTEM hive (wpeinit starts it BEFORE it reads the answer file, so the answer file alone did
