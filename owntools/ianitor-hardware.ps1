@@ -318,7 +318,9 @@ function Add-HwHeader($Pg, [string]$Title, [string]$Sub) {
 function Add-HwSection($Pg, [string]$Icon, [string]$Text, [int]$Gap = 6) {
     # a small heading with its icon (every section has one)
     $f = New-Object System.Windows.Forms.FlowLayoutPanel
-    $f.AutoSize = $true; $f.WrapContents = $false; $f.BackColor = $IanitorTheme.Slate
+    # GrowAndShrink: the default GrowOnly keeps the panel's first size, 200 x 100, and in the PE that opaque box covered
+    # the first 200 px of the table below every heading (VM 2 Dec 07:01)
+    $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.WrapContents = $false; $f.BackColor = $IanitorTheme.Slate
     $pb = New-Object System.Windows.Forms.PictureBox
     $pb.Size = New-Object System.Drawing.Size(18, 18); $pb.Image = Get-HwIconImg $Icon 18
     $pb.Margin = New-Object System.Windows.Forms.Padding(0, 3, 8, 0)
@@ -354,7 +356,7 @@ function Add-HwButtonRow($Pg, [object[]]$Buttons) {
     $line = New-Object System.Windows.Forms.Panel; $line.Height = 1; $line.BackColor = $IanitorTheme.Line
     Add-HwItem $Pg $line -Wide -Gap 12
     $f = New-Object System.Windows.Forms.FlowLayoutPanel
-    $f.AutoSize = $true; $f.WrapContents = $true; $f.BackColor = $IanitorTheme.Slate
+    $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'; $f.WrapContents = $true; $f.BackColor = $IanitorTheme.Slate
     foreach ($b in $Buttons) { $f.Controls.Add($b) }
     $st = New-IanitorLabel -Text '' -Dim; $st.Margin = New-Object System.Windows.Forms.Padding(4, 7, 0, 0)
     $f.Controls.Add($st); $Pg.Status = $st
@@ -774,7 +776,7 @@ function New-HwStressCard {
     $p = New-Object System.Windows.Forms.Panel
     $p.BackColor = $IanitorTheme.SlateRise; Set-HwDoubleBuffer $p
     $p.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)); $pen.Dispose() })
-    $head = New-Object System.Windows.Forms.FlowLayoutPanel; $head.AutoSize = $true; $head.WrapContents = $false; $head.BackColor = $IanitorTheme.SlateRise
+    $head = New-Object System.Windows.Forms.FlowLayoutPanel; $head.AutoSize = $true; $head.AutoSizeMode = 'GrowAndShrink'; $head.WrapContents = $false; $head.BackColor = $IanitorTheme.SlateRise
     $pb = New-Object System.Windows.Forms.PictureBox; $pb.Size = New-Object System.Drawing.Size(18, 18); $pb.Image = Get-HwIconImg 'flame' 18
     $pb.Margin = New-Object System.Windows.Forms.Padding(0, 3, 8, 0)
     $hl = New-IanitorLabel -Text 'CPU stress test' -Heading; $hl.ForeColor = $IanitorTheme.Amber; $hl.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 0)
@@ -784,7 +786,7 @@ function New-HwStressCard {
     $graph.Add_Paint({ param($s, $e) Invoke-HwGraphPaint $s $e.Graphics })
     $graph.Add_Resize({ param($s, $e) $s.Invalidate() })
     $facts = New-HwGrid -Cols @(@{ W = 140; Key = $true }, @{ W = 0; Right = $true; Mono = $true }) -RowH 28
-    $bf = New-Object System.Windows.Forms.FlowLayoutPanel; $bf.AutoSize = $true; $bf.WrapContents = $true; $bf.BackColor = $IanitorTheme.SlateRise
+    $bf = New-Object System.Windows.Forms.FlowLayoutPanel; $bf.AutoSize = $true; $bf.AutoSizeMode = 'GrowAndShrink'; $bf.WrapContents = $true; $bf.BackColor = $IanitorTheme.SlateRise
     $bStart = New-HwButton 'Start' 'flame' -Amber -Width 96; $bStart.Add_Click({ Start-HwStress })
     $bStop = New-HwButton 'Stop' '' -Width 80; $bStop.Add_Click({ Stop-HwStress })
     $bSave = New-HwButton 'Save result' 'save' -Width 124; $bSave.Add_Click({ Save-HwReport 'Sensors' })
