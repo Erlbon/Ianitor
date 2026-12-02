@@ -18,7 +18,7 @@
     -Place bottom|left|right   where the panel sits. bottom (default, Erlend 28 Nov): the main screen is a horizontal
                        strip above Cairo's dock, short titles, the selected item's subtitle on the line below; the
                        installer list stays vertical. left: over the facts list (first design). right: over the door.
-  Test switches: -DryRun (print actions instead of running them), -Stick <folder> (a fake stick), -ForceLinux,
+  Test switches: -DryRun (print actions instead of running them), -Stick <folder> (a fake stick), -ForceLinux, -ForceStorage,
   -TestItems, -TestKeys 'Down,Enter,...' (fed to the key handler before rendering), -AutoCloseSeconds <n>.
   Restart, Shut down and Linux only act inside WinPE; on a normal PC they are always printed instead.
 #>
@@ -28,6 +28,7 @@ param(
     [string]$InstallIso = '',
     [switch]$Unlock,
     [switch]$ForceBitLocker,
+    [switch]$ForceStorage,      # test: show the storage-driver banner (307) as if a disk controller had no driver
     [string]$RenderPng = '',
     [int]$Width = 0, [int]$Height = 0,
     [string]$Background = '',
@@ -427,7 +428,7 @@ $Tools = @{
     'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
                       Desc = 'Windows settings in the registry (for experts)' }
     'dmde'       = @{ Name = 'DMDE'; Path = (Join-Path $Pf 'DMDE\dmde.exe')
-                      Desc = 'Find and copy files off a damaged, deleted or formatted disk' }
+                      Desc = 'Copy a failing disk sector by sector, or find and copy files' }    # 315
     'testdisk'   = @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
                       Desc = 'Find lost partitions and make a disk start again' }
     'photorec'   = @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\qphotorec_win.exe')
@@ -444,7 +445,8 @@ $Tools = @{
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
     'record'     = (New-OwnTool 'Rescue Record' 'ianitor-keyfinder.ps1' 'Save the PC''s keys and program list to the stick')
-    'minidump'   = (New-OwnTool 'Minidump Reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
+    # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Rescue Record, Wi-Fi)
+    'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
                       Desc = 'Install Windows from one of the installers on the stick' }
     'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'
@@ -709,6 +711,10 @@ function Update-Rows {
         # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
         $testLink = if ($Ui.TestItems) { @{ Text = 'Hide test tools'; Act = 'toggle-test' } } else { @{ Text = 'Test tools (F8)'; Act = 'toggle-test' } }
         $links = @(@{ Text = 'Restart'; Act = 'ask-restart' }, @{ Text = 'Shut down'; Act = 'ask-shutdown' }, $testLink, @{ Text = 'Hide menu (Esc)'; Act = 'hide' })
+        # 307: the storage banner's two buttons (drawn in the banner above the items, reached by the keys like links)
+        if ($Ui.Storage -and $Place -eq 'bottom') {
+            $links = @(@{ Text = 'Load driver...'; Act = 'storage-load'; Banner = $true }, @{ Text = 'What is this?'; Act = 'storage-about'; Banner = $true }) + $links
+        }
     } elseif ($Ui.Screen -eq 'tools') {
         # one row per tile of the current tab, in group order (the layout puts them in a grid)
         $tab = $Tabs[$Ui.Tab]
@@ -825,6 +831,29 @@ function Invoke-Act([hashtable]$Entry) {
             # the launcher stays open behind it.
             $about = Join-Path $env:SystemRoot 'Web\Ianitor\ianitor-aboutpe.ps1'
             [void](Start-Thing 'What is this?' $PsExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $about + '"')) $home_)
+        }
+        'storage-load' {
+            # 307: IanitorStorage.ps1 (group D2) opens a folder/INF picker and runs drvload; then look again
+            if ($DryRun -or $RenderPng -or -not (Get-Command Invoke-IanitorLoadDriver -ErrorAction SilentlyContinue)) {
+                $Ui.Message = 'Load driver: not here (test run, or IanitorStorage.ps1 is not in this build).'
+            } else {
+                try {
+                    $res = Invoke-IanitorLoadDriver -Owner $Ui.Form
+                    if ($res -and $res.Text) { $Ui.Message = [string]$res.Text }
+                    Write-MenuLog ('storage: load driver: ok=' + [bool]$res.Ok + ' ' + [string]$res.Text)
+                    if ($res -and $res.Ok) { Update-StorageProblem }
+                } catch { $Ui.Message = 'Load driver failed: ' + $_.Exception.Message; Write-MenuLog $Ui.Message }
+            }
+        }
+        'storage-about' {
+            $about = "Many newer laptops (Intel 11th generation and later) have Intel VMD switched on. The disk then sits behind " +
+                     "a controller that needs Intel's RST / VMD driver. Until that driver is loaded, this stick cannot see the disk " +
+                     "or the Windows on it. The disk is most likely fine.`r`n`r`n" +
+                     "Load driver... : choose the driver's folder or its .inf file, for example on another USB stick (the PC maker's " +
+                     "'Intel Rapid Storage Technology' driver, the F6 or VMD version).`r`n`r`n" +
+                     "For every start: put the driver folder in the stick's ianitorpe\drivers\storage folder. It is loaded at boot."
+            if ($Ui.Form) { [void][System.Windows.Forms.MessageBox]::Show($Ui.Form, $about, 'Ianitor - Disk controller driver') }
+            else { Write-Host $about }
         }
         'back' { Undo-Screen }
         'rescan' { Open-Install; $Ui.Sel = $Ui.Installers.Count + 1 }   # stays on "Look again"
@@ -970,6 +999,17 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     $maxRowW = [Math]::Max($avail, 320 * $s)
     $hits = @(); $Ui.RowGeo = @()
     $xx = $pad; $yy = $pad; $rowMaxX = $pad
+    # 307: the storage banner first, above the items: two lines of text and its two buttons
+    $Ui.BannerGeo = $null
+    $bannerW = 0
+    if ($Ui.Storage) {
+        $bl1 = $MeasureG.MeasureString($Ui.StorageLines[0], $Ui.Fonts.BTitle).Width
+        $bl2 = $MeasureG.MeasureString($Ui.StorageLines[1], $Ui.Fonts.ISub).Width
+        $bannerW = [Math]::Max($bl1, $bl2) + 72 * $s + 2 * $pad
+        $bh0 = 26 * $s + 24 * $s + 12 * $s + 40 * $s + 14 * $s
+        $Ui.BannerGeo = [System.Drawing.RectangleF]::new($pad, $pad, 0, $bh0)    # width set below, once the panel width is known
+        $yy = $pad + $bh0 + $gap
+    }
     for ($i = 0; $i -lt $nr; $i++) {
         $iw = [Math]::Min($nat[$i], $maxRowW)
         if ($i -gt 0 -and ($xx - $pad + $iw) -gt $maxRowW) { $xx = $pad; $yy += $bh + $gap }   # wrap to the next row
@@ -984,11 +1024,12 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     # looked "mini" and the right-hand hint was cut to "Cho..."). The subtitle now gets its own readable line below the
     # items instead of being squeezed to the right of the links.
     $linksW = $pad
-    foreach ($lnk in $Ui.Links) { $linksW += (Measure-W $lnk.Text $Ui.Fonts.Link) + 30 * $s }
+    foreach ($lnk in $Ui.Links) { if (-not $lnk.Banner) { $linksW += (Measure-W $lnk.Text $Ui.Fonts.Link) + 30 * $s } }
     $linksW += $pad - 30 * $s
     $maxSub = 0
     foreach ($row in $Ui.Rows) { if ($row.Sub) { $sw2 = $MeasureG.MeasureString($row.Sub, $Ui.Fonts.ISub).Width; if ($sw2 -gt $maxSub) { $maxSub = $sw2 } } }
-    $Ui.Pw = [int][Math]::Max([Math]::Max($rowMaxX + $pad, 520 * $s), [Math]::Max($linksW, $maxSub + 2 * $pad))
+    $Ui.Pw = [int][Math]::Max([Math]::Max([Math]::Max($rowMaxX + $pad, 520 * $s), [Math]::Max($linksW, $maxSub + 2 * $pad)), $bannerW)
+    if ($Ui.BannerGeo) { $Ui.BannerGeo = [System.Drawing.RectangleF]::new($pad, $pad, $Ui.Pw - 2 * $pad, $Ui.BannerGeo.Height) }
     $y = $stripBottom + 8 * $s
     $Ui.MsgY = $y
     $anySub = @($Ui.Rows | Where-Object { $_.Sub }).Count -gt 0
@@ -996,8 +1037,17 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     $Ui.LinkY = $y
     $lx = $pad
     $Ui.LinkGeo = @()
+    $bx = $pad + 56 * $s     # the banner's buttons: under its text, after the warning mark
     for ($k = 0; $k -lt $Ui.Links.Count; $k++) {
         $lw = Measure-W $Ui.Links[$k].Text $Ui.Fonts.Link
+        if ($Ui.Links[$k].Banner -and $Ui.BannerGeo) {
+            $by = $Ui.BannerGeo.Y + 26 * $s + 24 * $s + 16 * $s
+            $r = [System.Drawing.RectangleF]::new($bx, $by, $lw + 32 * $s, 40 * $s)
+            $Ui.LinkGeo += , @(($nr + $k), $r, ($bx + 16 * $s), $true)
+            $hits += , @(($nr + $k), $r)
+            $bx += $lw + 32 * $s + 12 * $s
+            continue
+        }
         $r = [System.Drawing.RectangleF]::new($lx - 4 * $s, $y - 2 * $s, $lw + 8 * $s, 34 * $s)
         $Ui.LinkGeo += , @(($nr + $k), $r, $lx)
         $hits += , @(($nr + $k), $r)
@@ -1190,7 +1240,8 @@ function Update-Layout {
     $bw = 576 * $s
     $Ui.Fonts = @{ Title = (New-F 32); Sub = (New-F 20); Key = (New-F 30 -Bold); Link = (New-F 24); Hint = (New-F 20)
                   Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
-                  TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22) }
+                  TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22)
+                  BTitle = (New-F 21 -Bold) }
     $Ui.HintRight = $false; $Ui.Strip = $false
     if ($Ui.Screen -eq 'tools') { Update-LayoutTools $s $x; return }
     if ($Place -eq 'bottom' -and $Ui.Screen -eq 'main') { Update-LayoutStrip $s $x $pad; return }
@@ -1281,13 +1332,14 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     if ($install -or $kbd) {
         $g.DrawString($(if ($kbd) { 'Keyboard' } else { 'Install Windows' }), $F.Head, $brush.Text, [single]($pad - 2 * $s), [single]($pad - 4 * $s))
         $sub = if ($kbd) { 'Pick a layout for now. Save makes it the default.' }
-               elseif ($Ui.Stick) { "Installers on the stick $($Ui.Stick)" } else { 'The stick was not found (no drive has \w11ppi\stick.id)' }
+               elseif ($Ui.Stick -and $nr -eq 0) { 'No Windows installers on this stick.' }     # 306: plain words, no paths
+               elseif ($Ui.Stick) { "Installers on the stick $($Ui.Stick)" } else { 'The stick was not found.' }
         $clip0 = New-Object System.Drawing.StringFormat; $clip0.Trimming = 'EllipsisCharacter'; $clip0.FormatFlags = 'NoWrap'
         $g.DrawString($sub, $F.Sub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $pad + 36 * $s, $Ui.Pw - 2 * $pad, 28 * $s), $clip0)
     }
     $nr = $Ui.Rows.Count
     if ($nr -eq 0 -and $install) {
-        $t = if ($Ui.Stick) { 'No installer found: no win\<name>\setup.exe and no iso\*.iso on the stick.' } else { 'Plug the stick in, then choose Look again.' }
+        $t = if ($Ui.Stick) { "Copy a Windows ISO into $($Ui.Stick.TrimEnd('\'))\iso\ , then press Look again." } else { 'Plug the stick in, then press Look again.' }
         $g.DrawString($t, $F.Sub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $pad + 80 * $s, $Ui.Pw - 2 * $pad, 56 * $s))
     }
     foreach ($rg in $Ui.RowGeo) {
@@ -1335,7 +1387,34 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
         $g.DrawString($Ui.Rows[$Ui.Sel].Sub, $F.ISub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 26 * $s), $clip)
     }
+    if ($Ui.Strip -and $Ui.BannerGeo) {
+        # 307: the storage banner: an amber-edged box with a warning mark, two lines, and its two rounded buttons
+        $bg = $Ui.BannerGeo
+        $bp = New-RoundPath $bg.X $bg.Y $bg.Width $bg.Height (12 * $s)
+        $g.FillPath((New-Object System.Drawing.SolidBrush (C 232 163 61 30)), $bp)
+        $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s))), $bp)
+        $mx = $bg.X + 14 * $s; $my = $bg.Y + 14 * $s; $mw = 30 * $s
+        $tri = New-Object System.Drawing.Drawing2D.GraphicsPath
+        $tri.AddPolygon([System.Drawing.PointF[]]@([System.Drawing.PointF]::new($mx + $mw / 2, $my), [System.Drawing.PointF]::new($mx + $mw, $my + $mw * 0.9),
+                                                   [System.Drawing.PointF]::new($mx, $my + $mw * 0.9)))
+        $g.FillPath($brush.Amber, $tri)
+        $sfm = New-Object System.Drawing.StringFormat; $sfm.Alignment = 'Center'; $sfm.LineAlignment = 'Center'
+        $g.DrawString('!', $F.BTitle, $brush.Dark, [System.Drawing.RectangleF]::new($mx, $my + 4 * $s, $mw, $mw * 0.9), $sfm)
+        $tx0 = $bg.X + 56 * $s
+        $g.DrawString($Ui.StorageLines[0], $F.BTitle, $brush.Text, [single]$tx0, [single]($bg.Y + 12 * $s))
+        $g.DrawString($Ui.StorageLines[1], $F.ISub, $brush.Grey, [single]$tx0, [single]($bg.Y + 40 * $s))
+        foreach ($lg in $Ui.LinkGeo) {
+            if (-not $lg[3]) { continue }
+            $i = $lg[0]; $r = $lg[1]; $sel = ($i -eq $Ui.Sel)
+            $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (8 * $s)
+            $g.FillPath($(if ($sel) { $brush.Amber } else { $brush.Row }), $rp)
+            $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](1.5 * $s))), $rp)
+            $sfb = New-Object System.Drawing.StringFormat; $sfb.Alignment = 'Center'; $sfb.LineAlignment = 'Center'
+            $g.DrawString($Ui.Links[$i - $nr].Text, $F.Link, $(if ($sel) { $brush.Dark } else { $brush.Text }), $r, $sfb)
+        }
+    }
     foreach ($lg in $Ui.LinkGeo) {
+        if ($lg[3]) { continue }     # a banner button, drawn above
         $i = $lg[0]; $r = $lg[1]; $lx = $lg[2]
         $sel = ($i -eq $Ui.Sel)
         $text = $Ui.Links[$i - $nr].Text
@@ -1350,6 +1429,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     # confirm screens keep theirs
     $hint = if ($Ui.Strip) { '' }
             elseif ($Ui.Confirm) { 'Enter = yes, Esc = no.' }
+            elseif ($install -and $nr -eq 0) { 'Esc goes back.' }      # 306: nothing to start, so no "Enter to start"
             elseif ($install) { 'Arrow keys or numbers, Enter to start. Setup stops at the disk choice.' }
             elseif ($kbd) { 'Arrow keys or numbers, Enter to switch. Esc goes back.' }
             else { 'Arrow keys or numbers, Enter to start.' }
@@ -1419,6 +1499,26 @@ if ($Ui.Linux) { Write-MenuLog "GRUB entry: $($Ui.Linux.Guid) $($Ui.Linux.Desc) 
 $Ui.Locked = Find-LockedVolume
 if ($Ui.Locked) { Write-MenuLog ('BitLocker locked volumes: ' + ($Ui.Locked -join ', ')) } else { Write-MenuLog 'no locked BitLocker volume: no BitLocker item' }
 $Ui.Kbd = Get-StickKeyboard
+
+# ---- 307: a disk controller this PE has no driver for (Intel VMD / RST). The check is IanitorStorage.ps1 (group D2,
+# beside the own tools); without that file nothing is shown. Dot-sourced here at script level so its functions stay.
+$StorageLib = Join-Path $WebI 'IanitorStorage.ps1'
+if (-not $ForceStorage -and (Test-Path -LiteralPath $StorageLib)) {
+    try { . $StorageLib } catch { Write-MenuLog ('IanitorStorage.ps1 did not load: ' + $_.Exception.Message) }
+}
+function Update-StorageProblem {
+    # sets $Ui.Storage (the problem, or $null) and the banner's two lines; redraws when the panel is up
+    $p = $null
+    if ($ForceStorage) { $p = @{ Text = 'test'; Devices = @('Intel RST VMD Controller 9A0B (test)') } }
+    elseif (Get-Command Get-IanitorStorageProblem -ErrorAction SilentlyContinue) {
+        try { $p = Get-IanitorStorageProblem } catch { Write-MenuLog ('storage check: ' + $_.Exception.Message) }
+    }
+    $Ui.Storage = $p
+    $Ui.StorageLines = @("This PC's disk controller needs a driver (Intel VMD / RST).", 'Windows may be there, but this stick cannot see it yet.')
+    if ($p) { Write-MenuLog ('storage: ' + [string]$p.Text + ' | devices: ' + (@($p.Devices) -join '; ')) } else { Write-MenuLog 'storage: no problem found' }
+    if ($Ui.Form) { Update-Rows; Update-Layout }
+}
+Update-StorageProblem
 
 # ---- render mode (tests on a normal PC) ---------------------------------------------------------------------------
 if ($RenderPng) {
