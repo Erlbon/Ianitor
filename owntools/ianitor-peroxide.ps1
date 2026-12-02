@@ -493,6 +493,7 @@ function New-PxSection([string]$Kind, [string]$Title) {
 
 function Set-PxLabel($Label, [string]$Text, [string]$Kind) {
     $Label.Text = $Text
+    $Label.Visible = [bool]$Text   # an empty line takes no room (VM 2 Dec 07:23: a blank line under "Deleted.")
     $Label.ForeColor = switch ($Kind) { 'good' { $IanitorTheme.Good } 'bad' { $IanitorTheme.Bad } 'warn' { $IanitorTheme.Warn } 'dim' { $IanitorTheme.TextDim } default { $IanitorTheme.Text } }
 }
 
@@ -720,7 +721,9 @@ function Set-PxButtons {
     $m = $script:PxMeasure
     $btnOld.Enabled = ($has -and -not $busy -and $null -ne $m -and @($m.Old).Count -gt 0)
     $btnSwap.Enabled = ($has -and -not $busy -and @(Get-PxSwapFiles).Count -gt 0)
-    $btnHibOff.Enabled = ($has -and -not $busy -and $script:PxTarget.Hives.SystemOk)
+    # greyed when both are off already (VM 2 Dec 07:22: it could be pressed with "Hibernation is off" beside it)
+    $hibAlreadyOff = ($has -and $script:PxTarget.Hives.HibernateEnabled -eq 0 -and $script:PxTarget.Hives.HiberbootEnabled -eq 0)
+    $btnHibOff.Enabled = ($has -and -not $busy -and $script:PxTarget.Hives.SystemOk -and -not $hibAlreadyOff)
     $btnDumps.Enabled = ($has -and -not $busy -and $null -ne $m -and @($m.Dumps).Count -gt 0)
     $btnReader.Enabled = $has
     $btnLog.Enabled = ($null -ne $script:PxLog)
@@ -967,7 +970,12 @@ function Start-PxRemoveSwap {
         param($left, $err)
         Update-PxSwap
         if ($DryRun) { Set-PxLabel $script:PxSwapText ('DRY RUN: nothing deleted. ' + $script:PxSwapText.Text) 'warn' }
-        elseif ($left.Count -eq 0) { Set-PxLabel $script:PxSwapText ('Deleted. Free space now ' + (Format-PxSize (Get-PxFree $script:PxTarget.Root)) + '. To keep hiberfil.sys from coming back before you shrink, turn hibernation off.') 'good' }
+        elseif ($left.Count -eq 0) {
+            # the hint only while hibernation or Fast startup is still on (VM 2 Dec 07:23: it showed with both off)
+            $hh = $script:PxTarget.Hives
+            $hint = $(if ($hh.HibernateEnabled -eq 0 -and $hh.HiberbootEnabled -eq 0) { '' } else { ' To keep hiberfil.sys from coming back before you shrink, turn hibernation off.' })
+            Set-PxLabel $script:PxSwapText ('Deleted. Free space now ' + (Format-PxSize (Get-PxFree $script:PxTarget.Root)) + '.' + $hint) 'good'
+        }
         else { Set-PxLabel $script:PxSwapText ('Could not delete: ' + (@($left | ForEach-Object { $_.Path }) -join ', ') + '. See the log.') 'bad' }
         Set-PxButtons; Update-PxLayout
     }
@@ -975,9 +983,11 @@ function Start-PxRemoveSwap {
 
 function Start-PxHibernationOff {
     $cs = $script:PxTarget.Hives.ControlSet
-    if (-not (Confirm-PxType 'Turn hibernation off' @('Turn hibernation and Fast startup off in this Windows, so hiberfil.sys does not come back at the next start?',
-        'This writes two values in its SYSTEM registry hive (' + $cs + '\Control\Power HibernateEnabled = 0, ' + $cs + '\Control\Session Manager\Power HiberbootEnabled = 0).',
-        'To turn it back on later, inside Windows as administrator:  powercfg /hibernate on') 'Turn off')) { return }
+    # each sentence in ( ): a comma binds tighter than +, so 'a', 'b' + $x made separate items (VM 2 Dec 07:22: the
+    # registry paths came out as their own paragraphs)
+    if (-not (Confirm-PxType 'Turn hibernation off' @(('Turn hibernation and Fast startup off in this Windows, so hiberfil.sys does not come back at the next start?'),
+        ('This writes two values in its SYSTEM registry hive (' + $cs + '\Control\Power HibernateEnabled = 0, ' + $cs + '\Control\Session Manager\Power HiberbootEnabled = 0).'),
+        ('To turn it back on later, inside Windows as administrator:  powercfg /hibernate on')) 'Turn off')) { return }
     $key = 'HKLM\IanitorPX_SYS'
     $vals = @(@("$key\$cs\Control\Power", 'HibernateEnabled'), @("$key\$cs\Control\Session Manager\Power", 'HiberbootEnabled'))
     if ($DryRun) {
@@ -998,7 +1008,7 @@ function Start-PxHibernationOff {
     } finally { $null = & reg.exe unload $key 2>&1 }
     $script:PxTarget.Hives.HibernateEnabled = 0; $script:PxTarget.Hives.HiberbootEnabled = 0
     Update-PxSwap
-    if ($ok) { Set-PxLabel $script:PxHiberText ('Hibernation and Fast startup are now off in this Windows. ' + $script:PxHiberText.Text) 'good' }
+    if ($ok) { Set-PxLabel $script:PxHiberText ('Turned off. ' + $script:PxHiberText.Text) 'good' }
     else { Set-PxLabel $script:PxHiberText 'Could not write one of the values. See the log.' 'bad' }
 }
 
