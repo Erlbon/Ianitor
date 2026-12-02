@@ -25,7 +25,7 @@
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Summary', 'Processor', 'Memory', 'Motherboard', 'Graphics', 'Storage', 'Network', 'Sensors')]
+    [ValidateSet('Summary', 'Processor', 'Memory', 'Motherboard', 'SecureBoot', 'Graphics', 'Storage', 'Network', 'Sensors')]
     [string]$Page = 'Summary',
     [switch]$Probe,
     [string]$Save,
@@ -46,6 +46,8 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorSensors.ps1"      # also loads IanitorLhm.ps1 when it is there
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorHive.ps1')) { . "$PSScriptRoot\IanitorHive.ps1" }
 . "$PSScriptRoot\IanitorHardware.ps1"
+# read-only UEFI variables for the Secure Boot page (730A); without the file the page says the reader is missing
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorUefiVars.ps1')) { . "$PSScriptRoot\IanitorUefiVars.ps1" }
 
 $script:HwRender = [bool]($RenderPng -or $RenderAll)
 $script:HwSample = [bool]$Sample
@@ -264,8 +266,8 @@ function New-HwFactGrid($Facts, [string]$Icon, [int]$KeyW = 150) {
 
 $script:HwPages = [ordered]@{}
 $script:HwNavText = [ordered]@{ Summary = 'Summary'; Processor = 'Processor'; Memory = 'Memory'; Motherboard = 'Motherboard'
-                                Graphics = 'Graphics'; Storage = 'Storage'; Network = 'Network'; Sensors = 'Sensors and stress' }
-$script:HwNavIcon = @{ Summary = 'summary'; Processor = 'cpu'; Memory = 'memory'; Motherboard = 'board'; Graphics = 'gpu'
+                                SecureBoot = 'Secure Boot'; Graphics = 'Graphics'; Storage = 'Storage'; Network = 'Network'; Sensors = 'Sensors and stress' }
+$script:HwNavIcon = @{ Summary = 'summary'; Processor = 'cpu'; Memory = 'memory'; Motherboard = 'board'; SecureBoot = 'shield'; Graphics = 'gpu'
                        Storage = 'storage'; Network = 'network'; Sensors = 'temp' }
 
 function New-HwPage([string]$Name) {
@@ -732,6 +734,60 @@ function Build-HwBoard {
     Add-HwPageButtons $pg 'Motherboard'
 }
 
+function New-HwSbGrid($Rows, [string]$Icon) {
+    # rows: @( @(label, text, colour or $null, sub or $null) ) -> a fact grid; a row with a sub line is 44 px high
+    $g = New-HwGrid -Cols @(@{ W = 270; Key = $true }, @{ W = 0 })   # 270: "Windows Production PCA 2011" + icon fits
+    $out = @(); $first = $true
+    foreach ($r in $Rows) {
+        $cell = @{ T = $r[1] }; if ($r[2]) { $cell.C = $r[2] }; if ($r[3]) { $cell.Sub = $r[3] }
+        $out += @{ Cells = @($r[0], $cell); Icon = $(if ($first) { $Icon } else { $null }); H = $(if ($r[3]) { 44 } else { 30 }) }
+        $first = $false
+    }
+    [void](Set-HwGridRows $g $out)
+    return $g
+}
+
+function Build-HwSecureBoot {
+    # 730-737A (2 Dec 2026): which sticks this PC starts, from the firmware's own lists (read only)
+    $S = $script:HwModel.SecureBootCheck
+    $pg = New-HwPage 'SecureBoot'
+    Add-HwHeader $pg 'Secure Boot' 'Which sticks this PC starts, read from the firmware''s own lists (read only, nothing is changed).'
+    $good = $IanitorTheme.Good; $bad = $IanitorTheme.Bad; $dim = $IanitorTheme.TextDim
+    $yn = { param($v) if ($null -eq $v) { $dim } elseif ($v) { $good } else { $bad } }
+    [void](Add-HwSection $pg 'shield' 'Sticks this PC starts')
+    $rows = @(); foreach ($v in (Get-HwSbVerdict $S)) { $rows += , @($v[0], $v[1], $(if ($v[0] -eq 'Ianitor builder') { $null } else { & $yn $v[2] }), $null) }
+    Add-HwItem $pg (New-HwSbGrid $rows 'shield') -Wide -Gap 16
+    [void](Add-HwSection $pg 'board' 'State')
+    $mode = Get-HwSbMode $S
+    $st = @(, @('Secure Boot', $mode[0], $(if ($mode[1]) { $IanitorTheme.Warn } else { $null }), $null))
+    if ($S.Read) { $st += , @('Platform key (PK)', $(if (@($S.Pk).Count) { (@($S.Pk) | ForEach-Object { $_.Name }) -join ', ' } else { 'none (Setup Mode)' }), $null, 'the PC maker''s master key') }
+    else { $st += , @('Firmware lists', $S.Why, $dim, $null) }
+    Add-HwItem $pg (New-HwSbGrid $st 'board') -Wide -Gap 16
+    if ($S.Read) {
+        $pres = { param($list, $k) $h = @($list | Where-Object { $_.Key -eq $k.Key }) | Select-Object -First 1
+            if ($h) { , @($k.Name, ('Present' + $(if ($h.ByName) { ' (by name)' } else { '' })), $good, $k.Use) } else { , @($k.Name, 'Not present', $bad, $k.Use) } }
+        [void](Add-HwSection $pg 'key' 'Allowed (db)')
+        $rows = @(); foreach ($k in @($script:HwSbKnown | Where-Object { $_.Key -notlike 'kek*' })) { $rows += , (& $pres $S.Db $k) }
+        $other = @($S.Db | Where-Object { -not $_.Key } | ForEach-Object { $_.Name })
+        if ($other.Count) { $rows += , @('Other', ($other -join ', '), $null, $null) }
+        Add-HwItem $pg (New-HwSbGrid $rows 'key') -Wide -Gap 16
+        [void](Add-HwSection $pg 'key' 'Key exchange (KEK)')
+        $rows = @(); foreach ($k in @($script:HwSbKnown | Where-Object { $_.Key -like 'kek*' })) { $rows += , (& $pres $S.Kek $k) }
+        $other = @($S.Kek | Where-Object { -not $_.Key } | ForEach-Object { $_.Name })
+        if ($other.Count) { $rows += , @('Other', ($other -join ', '), $null, $null) }
+        Add-HwItem $pg (New-HwSbGrid $rows 'key') -Wide -Gap 16
+        [void](Add-HwSection $pg 'ban' 'Revoked (dbx)')
+        $rows = @(, @('Windows Production PCA 2011', $(if ($S.Pca2011Revoked) { 'Revoked: 2011-signed Windows sticks are refused' } else { 'Not revoked' }), $(if ($S.Pca2011Revoked) { $bad } else { $good }), $null))
+        $oc = @($S.DbxCerts | Where-Object { $_.Key -ne 'pca2011' } | ForEach-Object { $_.Name })
+        if ($oc.Count) { $rows += , @('Other revoked certificates', ($oc -join ', '), $null, $null) }
+        $rows += , @('Blocked files', ([string]$S.DbxHashes + ' hashes'), $null, 'single boot programs Microsoft has blocked')
+        $nv = @($S.Svn | Where-Object { $_ }).Count
+        if ($nv) { $rows += , @('Version floors (SVN)', ([string]$nv + ' entr' + $(if ($nv -eq 1) { 'y' } else { 'ies' })), $null, 'older Windows boot managers below these are refused (details in the saved report)') }
+        Add-HwItem $pg (New-HwSbGrid $rows 'ban') -Wide -Gap 18
+    }
+    Add-HwPageButtons $pg 'SecureBoot'
+}
+
 function Build-HwGraphics {
     $gx = $script:HwModel.Graphics
     $pg = New-HwPage 'Graphics'
@@ -1138,7 +1194,7 @@ function Show-HwPage([string]$Name) {
 function Build-HwAllPages {
     foreach ($k in @($script:HwPages.Keys)) { $script:HwPages[$k].Root.Dispose() }
     $script:HwPages.Clear(); $script:HwStrips.Clear()
-    Build-HwSummary; Build-HwProcessor; Build-HwMemory; Build-HwBoard; Build-HwGraphics; Build-HwStorage; Build-HwNetwork; Build-HwSensors
+    Build-HwSummary; Build-HwProcessor; Build-HwMemory; Build-HwBoard; Build-HwSecureBoot; Build-HwGraphics; Build-HwStorage; Build-HwNetwork; Build-HwSensors
     if (Test-IanitorStressing) {
         $t = $script:HwPages['Sensors'].Card.Tag; Set-HwButtonOn $t.Start $false; Set-HwButtonOn $t.Stop $true -Amber
     }
