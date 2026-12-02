@@ -31,9 +31,16 @@ their makers when you build, and checks each download against a pinned hash.
    - Windows source
    - Tools: closed freeware is off until you tick it, because its licence is yours to accept
    - Folders
-   - What to make: the ISO is always made, and you can also write a USB stick
-3. Press **Build Ianitor**. The run shows each step in plain words, with a percentage, the time taken and a
-   bar.
+   - What to make: the ISO is always made, and you can also write a USB stick. Here you also choose:
+     - the keyboard on the stick and the time zone (both start as this PC's own);
+     - Secure Boot signing: 2011 (older PCs, the default) or 2023 (PCs with Microsoft's 2023 Secure Boot
+       certificate). If a PC will not start the stick, make one with the other signing;
+     - extra drivers (optional): a folder of storage or network drivers that goes into the PE itself;
+     - **Get virus signatures now**: the stick's own ClamAV fetches them on this PC, so Virus scan works on a
+       PC with no network.
+3. Above **Build Ianitor** one line says what the stick will have and what it will not have, and why. Press
+   **Build Ianitor**. The run shows each step in plain words, with a percentage, the time taken and a bar.
+   If a part could not go in, the run ends amber and names it.
    - **Stop** is offered only while stopping is safe, for example during downloads.
    - **Open the log** opens the builder's log in the work folder.
    - Writing a USB stick erases it. You type the stick's letter to confirm before anything is written.
@@ -47,11 +54,26 @@ powershell -File IanitorBuild.ps1 -Do FetchTools -Settings <settings.json>
 powershell -File Build-Ianitor.ps1 -Settings <settings.json>
 ```
 
+## On the stick
+
+Beside the PE, the stick (and the ISO) carries a folder `\ianitorpe`:
+- `stick.id`: how the tools in the PE find the stick (for logs, reports and saved keys);
+- `whats-on-this-stick.txt`: what this build has and what it left out;
+- `keyboard.txt`: the keyboard the PE starts with;
+- `drivers\storage` and `drivers\net`: put your own drivers here (one folder per driver, with its .inf, .sys
+  and .cat); the PE loads them when it starts;
+- the PEroxide engine and ClamAV with their source code, when they are in the build.
+
+`Update-IanitorStick.ps1` at the stick's root fetches fresh virus signatures on any Windows PC with internet:
+right-click it, **Run with PowerShell**.
+
 ## Developer builds (how Ianitor itself is tested)
 
 Ianitor's own test builds go through this same builder and engine, never a separate script, so every test
 round also tests what users get. The **Developer** section of the window holds:
-- the build switches: no Wi-Fi, the stock Aero look, and RodaPE as the PE shell (an experiment);
+- the build switches: no Wi-Fi, the stock Aero look, RodaPE as the PE shell (an experiment), and the boot
+  overlay that lets `\ianitorpe\override` on the stick replace PE scripts (the developer test loop; never in a
+  user's build);
 - local builds to use instead of downloads, for any tool (for example your own RodaPE publish folder);
 - **Load settings...** and **Save settings as...**, so a test setup is one file. The engine reads that file
   without the window:
@@ -69,7 +91,8 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `IanitorBuild.ps1` | the shared library: settings, checks, the Windows catalog, hash-checked downloads, the engine's progress lines |
 | `IanitorPe.ps1` | image helpers for the engine: import tables, the DLLs Windows PE lacks, COM proxy keys, driver catalogs, offline service keys (no Python needed) |
 | `tools-manifest.json` | other people's tools: maker's URL, pinned hash, licence, on or off by default, where they go |
-| `Start-Builder.cmd` | starts the window with administrator rights |
+| `Start-Builder.cmd`, `Start-Builder.ps1` | start the window with administrator rights |
+| `Update-IanitorStick.ps1` | copied to the stick's root: fresh virus signatures on any Windows PC |
 | `pe\` | `pe\panel\` = the IanitorPE panel and boot scripts; `pe\w11ppi-start.cmd` = the start script |
 | `owntools\` | Ianitor's own tool windows and their shared modules (`IanitorTheme.ps1`, `IanitorCommon.ps1`, `IanitorQuarantine.ps1`, ...) |
 | `peroxide\` | "PEroxide dejunker": our patch set for BleachBit. **This folder is GPL-3.0-or-later** (`peroxide\COPYING`) |
@@ -79,7 +102,7 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `footgun\`, `samreset\` | the disk wipe and the Account unlock engine |
 | `wifi\` | the Wi-Fi injector and boot step. Its build inputs are made from your own Windows image and are not in git |
 | `tests\` | `tests\builder\check.ps1` (engine tests) and each tool's host tests |
-| `dev\` | the developer's VM round scripts. Their local folders come from ONE file, `dev\ianitor-dev-settings.json` |
+| `dev\` | the developer's VM round scripts. Their local folders come from ONE file, `dev\ianitor-dev-settings.json`. `Run-IanitorVm.ps1 -BuilderStick` boots what a user gets (a VHDX written by MakeWinPEMedia /UFD; `-FromIso` boots the ISO) |
 
 Nothing from Microsoft and no other maker's program is in this repository: the engine takes them from your ADK, your
 Windows image, the tools' own download links (`tools-manifest.json`) or local folders named in the settings

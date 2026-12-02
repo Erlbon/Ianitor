@@ -37,6 +37,19 @@ param(
 
 $ErrorActionPreference = 'Stop'
 function Log($m) { Write-Host ("[wlan] {0}" -f $m) }
+function Close-WlanHive([string]$Name) {
+    # 271: up to 5 tries with the .NET handles released first (one try left the hive loaded and the commit then failed);
+    # -> $true when HKLM\<Name> is gone. Runs with ErrorActionPreference Continue (reg.exe writes to stderr).
+    foreach ($try in 1..5) {
+        [gc]::Collect(); [gc]::WaitForPendingFinalizers()
+        reg.exe unload ('HKLM\' + $Name) 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { return $true }
+        reg.exe query ('HKLM\' + $Name) 2>$null | Out-Null
+        if ($LASTEXITCODE -ne 0) { return $true }
+        Start-Sleep -Seconds 2
+    }
+    return $false
+}
 
 foreach ($p in @($Mount, $Esd, $Seven, $Backend, $PeList, $CollectTool)) {
     if (-not (Test-Path $p)) { throw "missing path: $p" }
@@ -178,9 +191,7 @@ try {
     reg.exe add 'HKLM\IANITOR_SYS\ControlSet001\Services\vwifibus' /v ImagePath /t REG_EXPAND_SZ /d '\SystemRoot\System32\drivers\vwifibus.sys' /f 2>$null | Out-Null
     if ($LASTEXITCODE -ne 0) { $imp = 99 }
 } finally {
-    [gc]::Collect(); [gc]::WaitForPendingFinalizers()
-    reg.exe unload 'HKLM\IANITOR_SYS' 2>$null | Out-Null
-    $unl = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $eapWas
+    $unl = Close-WlanHive 'IANITOR_SYS'; $ErrorActionPreference = $eapWas
 }
 if (-not $unl) { throw 'reg unload of the PE SYSTEM hive failed' }
 if ($imp -ne 0 -or -not $wlanOk) { throw "importing $reg failed (missing service keys: $($missing -join ', '); vwifibus ImagePath set: $($imp -ne 99); WlanSvc key present: $wlanOk)" }
@@ -193,24 +204,26 @@ $ErrorActionPreference = 'Continue'
 reg.exe load 'HKLM\IANITOR_SW' $swHive 2>$null | Out-Null
 if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $eapWas; throw "reg load of the PE SOFTWARE hive failed (exit $LASTEXITCODE)" }
 try {
+    # 271: this step runs with ErrorActionPreference Continue (for reg.exe), so every cmdlet says -ErrorAction Stop: a failed
+    # write must fail the Wi-Fi step here, not be logged as done and fail only at boot
     $svc = 'HKLM:\IANITOR_SW\Microsoft\Windows NT\CurrentVersion\Svchost'
-    if (-not (Test-Path $svc)) { New-Item -Path $svc -Force | Out-Null }
+    if (-not (Test-Path $svc)) { New-Item -Path $svc -Force -ErrorAction Stop | Out-Null }
     $groups = @{ 'LocalSystemNetworkRestricted' = 'wlansvc'; 'LocalServiceNetworkRestricted' = 'wcmsvc'; 'netsvcs' = 'EapHost' }
     foreach ($g in $groups.Keys) {
         $cur = @()
-        $v = (Get-ItemProperty -Path $svc -Name $g -ErrorAction SilentlyContinue).$g
+        $v = (Get-ItemProperty -Path $svc -Name $g -ErrorAction SilentlyContinue).$g   # a group that is not there yet is fine
         if ($v) { $cur = @($v) }
         if ($cur -notcontains $groups[$g]) {
-            Set-ItemProperty -Path $svc -Name $g -Value ([string[]]($cur + $groups[$g])) -Type MultiString
+            Set-ItemProperty -Path $svc -Name $g -Value ([string[]]($cur + $groups[$g])) -Type MultiString -ErrorAction Stop
+            $back = @((Get-ItemProperty -Path $svc -Name $g -ErrorAction Stop).$g)
+            if ($back -notcontains $groups[$g]) { throw ("svchost group $g does not list $($groups[$g]) after the write") }
             Log "svchost group $g += $($groups[$g])"
         } else {
             Log "svchost group $g already lists $($groups[$g])"
         }
     }
 } finally {
-    [gc]::Collect(); [gc]::WaitForPendingFinalizers()
-    reg.exe unload 'HKLM\IANITOR_SW' 2>$null | Out-Null
-    $unl2 = ($LASTEXITCODE -eq 0); $ErrorActionPreference = $eapWas
+    $unl2 = Close-WlanHive 'IANITOR_SW'; $ErrorActionPreference = $eapWas
 }
 if (-not $unl2) { throw 'reg unload of the PE SOFTWARE hive failed' }
 
