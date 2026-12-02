@@ -10,7 +10,8 @@
     - show link state + IPv4 after connect; disconnect / forget buttons.
 
   v1 scope: WPA2-Personal + open. Shown but not connectable in v1 (flagged on the card):
-    WPA3/SAE, enterprise/802.1X, hidden SSIDs (manual entry) - later passes.
+    WPA3/SAE, enterprise/802.1X, hidden SSIDs (manual entry) - later passes. Not supported: old WPA (WPA1) and
+    TKIP-only networks, and names with a double quote (netsh cannot take them safely).
 
   No upstream credit needed (our UI; netsh is Windows'). The user types their own key into their
   own connect panel, so there is no secret-handling issue.
@@ -40,9 +41,13 @@ function Invoke-Netsh {
     # run netsh and return its stdout lines (array). Never throws; empty array on failure.
     # NOTE: the parameter must NOT be named $Args - that collides with PowerShell's automatic
     # $args variable and the splat silently passes nothing (netsh then prints its own help).
+    # $script:NetshExit holds netsh's exit code afterwards (-1 when it could not be run).
     param([string[]]$NetshArgs)
+    $ErrorActionPreference = 'Continue'   # with Stop, 2>&1 on a native exe throws on its first stderr line (5.1)
+    $script:NetshExit = -1
     try {
         $out = & netsh @NetshArgs 2>&1
+        $script:NetshExit = $LASTEXITCODE
         if ($null -eq $out) { return @() }
         return @($out | ForEach-Object { [string]$_ })
     } catch { return @() }
@@ -72,7 +77,7 @@ function Get-WlanInterface {
         elseif ($ln -match '^\s*Description\s*:\s*(.+?)\s*$')        { $o.Description = $matches[1] }
         elseif ($ln -match '^\s*GUID\s*:\s*(.+?)\s*$')              { $o.GuidSeen = $true; $o.Present = $true }
         elseif ($ln -match '^\s*State\s*:\s*(.+?)\s*$')             { $o.State = $matches[1] }
-        elseif ($ln -match '^\s*SSID\s*:\s*(.+?)\s*$')             { $o.Ssid = $matches[1] }
+        elseif ($ln -match '^\s*SSID\s*:\s?(.*)$')                 { $o.Ssid = $matches[1] }   # 280: a name may start or end with a space
         elseif ($ln -match '^\s*Signal\s*:\s*(\d+)%')              { $o.Signal = [int]$matches[1] }
         elseif ($ln -match '^\s*Authentication\s*:\s*(.+?)\s*$')    { $o.Auth = $matches[1] }
         elseif ($ln -match '^\s*Radio type\s*:\s*(.+?)\s*$')       { $o.Radio = $matches[1] }
@@ -86,12 +91,15 @@ function Get-WlanInterface {
 }
 
 function Get-WlanKind {
-    # classify an Authentication string into: Open / Personal (connectable v1) / WPA3 / Enterprise.
-    param([string]$Auth)
+    # classify an Authentication string into: Open / Personal (connectable v1) / WPA3 / Enterprise / Old.
+    # Old (280): WPA1 ("WPA-Personal") or TKIP-only encryption; the profile here is WPA2PSK/AES, so those fail.
+    param([string]$Auth, [string]$Encryption)
     $a = ($Auth + '')
+    $e = ($Encryption + '')
     if ($a -match 'Open' -or $a -eq '' ) { return 'Open' }
     if ($a -match 'WPA3' -or $a -match 'SAE') { return 'WPA3' }
     if ($a -match 'Enterprise' -or $a -match '802\.1X') { return 'Enterprise' }
+    if ($a -match '^\s*WPA-' -or $a -match '^\s*WPAPSK' -or ($e -match 'TKIP' -and $e -notmatch 'CCMP|AES')) { return 'Old' }
     if ($a -match 'WPA2' -or $a -match 'WPA-' -or $a -match 'WPA ' -or $a -match 'Personal' -or $a -match 'PSK') { return 'Personal' }
     return 'Personal'
 }
@@ -104,7 +112,7 @@ function Get-WlanNetworks {
     foreach ($ln in $lines) {
         if ($ln -match '^\s*SSID\s+\d+\s*:\s?(.*)$') {
             if ($cur) { $nets += $cur }
-            $name = $matches[1].Trim()
+            $name = $matches[1]   # 280: kept as broadcast (leading / trailing spaces are part of the name); trimmed only for display
             $cur = [ordered]@{ Ssid = $name; Hidden = [string]::IsNullOrEmpty($name); Auth = ''; Encryption = ''; Signal = 0 }
         }
         elseif ($cur) {
@@ -117,14 +125,14 @@ function Get-WlanNetworks {
 
     $out = @()
     foreach ($n in $nets) {
-        $kind = Get-WlanKind $n.Auth
-        $disp = $n.Ssid
-        if ($n.Hidden) { $disp = '(hidden network)' }
+        $kind = Get-WlanKind $n.Auth $n.Encryption
+        $disp = $n.Ssid.Trim()
+        if ($n.Hidden -or -not $disp) { $disp = '(hidden network)' }
         $out += [pscustomobject]@{
             Ssid = $n.Ssid; Display = $disp; Hidden = $n.Hidden
             Auth = $n.Auth; Encryption = $n.Encryption; Signal = $n.Signal
-            Kind = $kind
-            Connectable = ((-not $n.Hidden) -and ($kind -eq 'Open' -or $kind -eq 'Personal'))
+            Kind = $kind; Quote = $n.Ssid.Contains('"')
+            Connectable = ((-not $n.Hidden) -and ($kind -eq 'Open' -or $kind -eq 'Personal') -and -not $n.Ssid.Contains('"'))
         }
     }
     return ($out | Sort-Object -Property @{ Expression = 'Signal'; Descending = $true }, @{ Expression = 'Display'; Descending = $false })
@@ -183,12 +191,16 @@ function New-WlanProfileXml {
 function Connect-WlanNetwork {
     # add the profile, then connect. Returns @{ Ok; Message }.
     param([string]$Ssid, [string]$Kind, [string]$Key)
+    # 280: a double quote in the name would add netsh parameters (PowerShell 5.1 does not escape it)
+    if ($Ssid.Contains('"')) { return @{ Ok = $false; Message = (Get-WlanQuoteText) } }
     $xml = New-WlanProfileXml -Ssid $Ssid -Kind $Kind -Key $Key
     $tmp = [System.IO.Path]::Combine($env:TEMP, ('ianitor-wifi-' + [guid]::NewGuid().ToString('N') + '.xml'))
     try {
         [System.IO.File]::WriteAllText($tmp, $xml, (New-Object System.Text.UTF8Encoding($false)))
+        # 280: an earlier try (wrong password) left a profile; take it away quietly so the new key is used
+        $null = Invoke-Netsh @('wlan', 'delete', 'profile', ('name=' + $Ssid))
         $addOut = (Invoke-Netsh @('wlan', 'add', 'profile', ('filename=' + $tmp), 'user=all')) -join "`n"
-        if ($addOut -notmatch 'added on interface' -and $addOut -notmatch 'is added') {
+        if ($script:NetshExit -ne 0 -and $addOut -notmatch 'added on interface' -and $addOut -notmatch 'is added' -and $addOut -notmatch 'is updated') {
             return @{ Ok = $false; Message = ('Could not add the Wi-Fi profile. ' + $addOut.Trim()) }
         }
         $conOut = (Invoke-Netsh @('wlan', 'connect', ('name=' + $Ssid), ('ssid=' + $Ssid))) -join "`n"
@@ -208,8 +220,13 @@ function Disconnect-Wlan {
     return @{ Ok = ($out -match 'completed successfully' -or $out -match 'request was completed'); Message = $out.Trim() }
 }
 
+function Get-WlanQuoteText {
+    return 'This network''s name has a double quote (") in it. Windows'' netsh cannot take such a name safely, so this window cannot connect to it.'
+}
+
 function Remove-WlanProfile {
     param([string]$Ssid)
+    if ($Ssid.Contains('"')) { return @{ Ok = $false; Message = (Get-WlanQuoteText) } }
     $out = (Invoke-Netsh @('wlan', 'delete', 'profile', ('name=' + $Ssid))) -join "`n"
     return @{ Ok = ($out -match 'is deleted' -or $out -match 'deleted from'); Message = $out.Trim() }
 }
@@ -241,6 +258,7 @@ function Get-MockNetworks {
         @{ S = 'MeetingRoom-AX'; A = 'WPA3-Personal';    E = 'CCMP'; Sig = 64; K = 'WPA3' },
         @{ S = 'Corp-Secure';    A = 'WPA2-Enterprise';  E = 'CCMP'; Sig = 55; K = 'Enterprise' },
         @{ S = 'BackOffice';     A = 'WPA2-Personal';    E = 'CCMP'; Sig = 41; K = 'Personal' },
+        @{ S = 'OldRouter';      A = 'WPA-Personal';     E = 'TKIP'; Sig = 37; K = 'Old' },
         @{ S = '';               A = 'WPA2-Personal';    E = 'CCMP'; Sig = 33; K = 'Personal' }
     )
     $out = @()
@@ -249,8 +267,8 @@ function Get-MockNetworks {
         $disp = $r.S; if ($hidden) { $disp = '(hidden network)' }
         $out += [pscustomobject]@{
             Ssid = $r.S; Display = $disp; Hidden = $hidden; Auth = $r.A; Encryption = $r.E
-            Signal = $r.Sig; Kind = $r.K
-            Connectable = ((-not $hidden) -and ($r.K -eq 'Open' -or $r.K -eq 'Personal'))
+            Signal = $r.Sig; Kind = $r.K; Quote = $r.S.Contains('"')
+            Connectable = ((-not $hidden) -and ($r.K -eq 'Open' -or $r.K -eq 'Personal') -and -not $r.S.Contains('"'))
         }
     }
     return $out
@@ -361,7 +379,7 @@ function Update-State {
 
 Update-State
 
-$form = New-IanitorForm -Title 'Ianitor - Connect to Wi-Fi' -Width 680 -Height 600
+$form = New-IanitorForm -Title 'Ianitor - Wi-Fi' -Width 680 -Height 600   # 318: the tile's name
 
 $header = New-IanitorHeader -Text 'Connect to Wi-Fi'
 $header.Location = New-Object System.Drawing.Point(20, 16)
@@ -456,11 +474,14 @@ function Get-KindBadge {
     if ($Net.Kind -eq 'Open')        { return @{ Text = 'open';       Color = $IanitorTheme.Info } }
     if ($Net.Kind -eq 'WPA3')        { return @{ Text = 'WPA3';       Color = $IanitorTheme.TextFaint } }
     if ($Net.Kind -eq 'Enterprise')  { return @{ Text = 'enterprise'; Color = $IanitorTheme.TextFaint } }
+    if ($Net.Kind -eq 'Old')         { return @{ Text = 'old WPA / TKIP'; Color = $IanitorTheme.TextFaint } }
     return @{ Text = 'WPA2';         Color = $IanitorTheme.Good }
 }
 
 function Do-Connect {
     param($Net)
+    if ($Net.Ssid.Contains('"')) { Set-Msg (Get-WlanQuoteText) 'bad'; return }
+    if ($Net.Kind -eq 'Old') { Set-Msg 'This network uses old WPA or TKIP security. Not supported here: the router needs WPA2 (AES).' 'bad'; return }
     $key = ''
     if ($Net.Kind -ne 'Open') {
         $key = Show-IanitorKeyPrompt -Ssid $Net.Ssid
@@ -485,6 +506,7 @@ function Do-Forget {
     param($Net)
     if ($Mock) { Set-Msg 'Mock mode: forget not performed.' 'dim'; return }
     $res = Remove-WlanProfile -Ssid $Net.Ssid
+    if ($Net.Ssid.Contains('"')) { Set-Msg $res.Message 'bad'; return }
     if ($res.Ok) { Set-Msg ('Forgot ' + $Net.Ssid + '.') 'dim' } else { Set-Msg ('No saved profile for ' + $Net.Ssid + '.') 'dim' }
 }
 
@@ -535,6 +557,8 @@ function Render-Networks {
             if ($n.Kind -eq 'WPA3')       { $why = 'WPA3 - later' }
             elseif ($n.Kind -eq 'Enterprise') { $why = 'enterprise - later' }
             elseif ($n.Hidden)            { $why = 'hidden - later' }
+            elseif ($n.Kind -eq 'Old')    { $why = 'not supported' }
+            elseif ($n.Quote)             { $why = 'odd name - not supported' }
             $na = New-IanitorLabel -Text $why -Dim
             $na.ForeColor = $IanitorTheme.TextFaint
             $na.Location = New-Object System.Drawing.Point(430, 20)
