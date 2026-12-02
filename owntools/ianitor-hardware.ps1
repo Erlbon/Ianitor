@@ -146,11 +146,17 @@ function Get-HwGridRowAt($Grid, [int]$Y) {
 }
 
 function Get-HwColX($T, [int]$W) {
+    # DropBelow = N: on a grid narrower than N px the column goes (width 0) and its room goes to the flexible column
+    # (249A, 2 Dec 2026: the Sensors grid drops Min at 1024 px so the sensor names fit)
     $fixed = 0; $flex = 0
-    foreach ($c in $T.Cols) { if ($c.W) { $fixed += [int]$c.W } else { $flex++ } }
+    foreach ($c in $T.Cols) { if ($c.W) { if (-not ($c.DropBelow -and $W -lt [int]$c.DropBelow)) { $fixed += [int]$c.W } } else { $flex++ } }
     $share = 0; if ($flex) { $share = [Math]::Max(60, [int](($W - $fixed) / $flex)) }
     $xs = @(); $x = 0
-    foreach ($c in $T.Cols) { $w = $(if ($c.W) { [int]$c.W } else { $share }); $xs += , @($x, $w); $x += $w }
+    foreach ($c in $T.Cols) {
+        $w = $(if ($c.W) { [int]$c.W } else { $share })
+        if ($c.DropBelow -and $W -lt [int]$c.DropBelow) { $w = 0 }
+        $xs += , @($x, $w); $x += $w
+    }
     return $xs
 }
 
@@ -162,7 +168,7 @@ function Invoke-HwGridPaint($Grid, $G) {
     $y = 0
     if ($t.Head) {
         for ($i = 0; $i -lt $t.Cols.Count; $i++) {
-            $c = $t.Cols[$i]; if (-not $c.Head) { continue }
+            $c = $t.Cols[$i]; if (-not $c.Head -or $xs[$i][1] -le 0) { continue }
             $rc = New-Object System.Drawing.Rectangle(($xs[$i][0] + 8), 0, ($xs[$i][1] - 16), 26)
             [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$c.Head, $script:HwFontSmall, $rc, $IanitorTheme.TextDim, $(if ($c.Right) { $script:HwFlagsR } else { $script:HwFlagsL }))
         }
@@ -185,7 +191,7 @@ function Invoke-HwGridPaint($Grid, $G) {
         }
         for ($i = 0; $i -lt $t.Cols.Count -and $i -lt @($r.Cells).Count; $i++) {
             $c = $t.Cols[$i]; $cell = $r.Cells[$i]
-            if ($null -eq $cell) { continue }
+            if ($null -eq $cell -or $xs[$i][1] -le 0) { continue }     # a dropped column (DropBelow)
             $txt = $cell; $col = $IanitorTheme.Text; $sub = $null; $bar = $null
             if ($cell -is [hashtable]) { $txt = $cell.T; if ($cell.C) { $col = $cell.C }; $sub = $cell.Sub; $bar = $cell.Bar }
             if ($c.Key) { $col = $IanitorTheme.Amber }
@@ -784,7 +790,7 @@ function Build-HwSensors {
     $pg = New-HwPage 'Sensors'
     Add-HwHeader $pg 'Sensors and stress' 'Every sensor this computer gives, grouped by part, with now / min / max. The stress test loads every thread so you can watch the temperatures climb.'
     Add-HwItem $pg (New-HwStrip) -Wide -Gap 14
-    $g = New-HwGrid -Head -Cols @(@{ Head = 'Sensor'; W = 0 }, @{ Head = 'Now'; W = 92; Right = $true; Mono = $true }, @{ Head = 'Min'; W = 92; Right = $true; Mono = $true }, @{ Head = 'Max'; W = 92; Right = $true; Mono = $true })
+    $g = New-HwGrid -Head -Cols @(@{ Head = 'Sensor'; W = 0 }, @{ Head = 'Now'; W = 92; Right = $true; Mono = $true }, @{ Head = 'Min'; W = 92; Right = $true; Mono = $true; DropBelow = 440 }, @{ Head = 'Max'; W = 92; Right = $true; Mono = $true })
     $pg.Grid = $g
     $card = New-HwStressCard
     $pg.Card = $card
@@ -1082,7 +1088,8 @@ $script:HwContent.Dock = 'Fill'; $script:HwContent.BackColor = $IanitorTheme.Sla
 $script:HwForm.Controls.Add($script:HwContent)
 
 $nav = New-Object System.Windows.Forms.Panel
-$nav.Dock = 'Left'; $nav.Width = 206; $nav.BackColor = $IanitorTheme.SlateDark
+# nav 180 px (was 206; Erlend 2 Dec 2026: room to spare there; "Stress test running" still fits)
+$nav.Dock = 'Left'; $nav.Width = 180; $nav.BackColor = $IanitorTheme.SlateDark
 $nav.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $e.Graphics.DrawLine($pen, ($s.Width - 1), 0, ($s.Width - 1), $s.Height); $pen.Dispose() })
 $script:HwForm.Controls.Add($nav)
 $script:HwContent.BringToFront()
@@ -1092,7 +1099,7 @@ $y = 12
 foreach ($k in $script:HwNavText.Keys) {
     $b = New-Object System.Windows.Forms.Button
     $b.Text = '  ' + $script:HwNavText[$k]; $b.Tag = $k     # two spaces: room between the icon and the word
-    $b.Size = New-Object System.Drawing.Size(205, 40); $b.Location = New-Object System.Drawing.Point(0, $y)
+    $b.Size = New-Object System.Drawing.Size(179, 40); $b.Location = New-Object System.Drawing.Point(0, $y)
     $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0
     $b.FlatAppearance.MouseOverBackColor = $IanitorTheme.SlateSel; $b.FlatAppearance.MouseDownBackColor = $IanitorTheme.SlateRise
     $b.BackColor = $IanitorTheme.SlateDark; $b.ForeColor = $IanitorTheme.TextDim; $b.Font = $IanitorTheme.UiFont
