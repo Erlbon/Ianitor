@@ -73,16 +73,22 @@ $ParamHints = @{
     0xF4  = @('Terminated object type', 'Object address', 'Process/thread', 'Status / reason')
 }
 
+# 262: every key as [uint32], so a stop code above 0x7FFFFFFF (0xC000021A) is looked up instead of throwing
+$t = @{}; foreach ($k in $Bugchecks.Keys) { $t[[uint32]$k] = $Bugchecks[$k] }; $Bugchecks = $t
+$Bugchecks[[uint32]3221226010] =@{ Name = 'WINLOGON_FATAL_ERROR'; Explain = 'A core Windows sign-in process (winlogon or csrss) failed.'; Likely = 'Damaged system files, a bad update or a broken user-mode driver. Run Windows repair (DISM and SFC); undo the last update.' }   # 0xC000021A
+$t = @{}; foreach ($k in $ParamHints.Keys) { $t[[uint32]$k] = $ParamHints[$k] }; $ParamHints = $t
+Remove-Variable t
+
 function Get-BugcheckInfo {
     param([uint32]$Code)
-    if ($Bugchecks.ContainsKey([int]$Code)) { return $Bugchecks[[int]$Code] }
+    if ($Bugchecks.ContainsKey([uint32]$Code)) { return $Bugchecks[[uint32]$Code] }
     return @{ Name = 'Unrecognised stop code'; Explain = 'This stop code is not in the built-in list.'; Likely = ('Look it up: search the web for "' + ('0x{0:X8}' -f $Code) + ' bugcheck".') }
 }
 
 function Get-ParamLines {
     param([uint32]$Code, [string[]]$Hex)
     $labels = $null
-    if ($ParamHints.ContainsKey([int]$Code)) { $labels = $ParamHints[[int]$Code] }
+    if ($ParamHints.ContainsKey([uint32]$Code)) { $labels = $ParamHints[[uint32]$Code] }
     $lines = @()
     for ($i = 0; $i -lt 4; $i++) {
         $lab = ''
@@ -102,8 +108,14 @@ $NtStatusHints = @{
 
 function Read-Minidump {
     param([string]$Path)
-    try { $b = [System.IO.File]::ReadAllBytes($Path) } catch { return $null }
-    if ($b.Length -lt 0x60) { return $null }
+    # 262: only the header (0x60 bytes) is read; a MEMORY.DMP of many GB is never loaded into RAM
+    $b = New-Object byte[] 0x60
+    $n = 0
+    try {
+        $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        try { while ($n -lt 0x60) { $r = $fs.Read($b, $n, 0x60 - $n); if ($r -le 0) { break }; $n += $r } } finally { $fs.Close() }
+    } catch { return $null }
+    if ($n -lt 0x60) { return $null }
     if ([System.Text.Encoding]::ASCII.GetString($b, 0, 4) -ne 'PAGE') { return $null }
     $kind = [System.Text.Encoding]::ASCII.GetString($b, 4, 4)
     if ($kind -eq 'DU64') {
@@ -150,13 +162,23 @@ function Get-DumpFolders {
     # under X: (Erlend, 30 Nov: "There will never be dumps under X. That is a bad default value"). On a normal PC (tests)
     # this includes the running Windows' C:.
     if ($DumpPath) { return @($DumpPath) }
+    # 298: the drives Windows knows (DriveInfo), local and ready ones only; never a network drive, never X:
     $list = @()
-    foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
-        $p = "$($l):\Windows\Minidump"
-        try { if (Test-Path -LiteralPath $p -PathType Container) { $list += $p } } catch { }
+    $drives = @()
+    try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    foreach ($d in $drives) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpperInvariant()
+            if ($l -eq 'X' -or $l -eq 'A' -or $l -eq 'B') { continue }
+            if ($d.DriveType -eq [System.IO.DriveType]::Network -or $d.DriveType -eq [System.IO.DriveType]::NoRootDirectory -or -not $d.IsReady) { continue }
+            $p = "$($l):\Windows\Minidump"
+            if (Test-Path -LiteralPath $p -PathType Container) { $list += $p }
+        } catch { }
     }
     return $list
 }
+
+$script:DumpErrors = @()
 
 function Get-Dumps {
     $files = @()
@@ -167,10 +189,14 @@ function Get-Dumps {
         }
     }
     $out = @()
+    $script:DumpErrors = @()
     foreach ($f in $files) {
-        $d = Read-Minidump -Path $f
-        # with several disks, say which one: "D:  Minidump\113024-1234-01.dmp"
-        if ($d) { $d.File = ((Split-Path -Qualifier $f) + '  ' + $d.File); $out += $d }
+        # 262: one dump that cannot be read never hides the others
+        try {
+            $d = Read-Minidump -Path $f
+            # with several disks, say which one: "D:  Minidump\113024-1234-01.dmp"
+            if ($d) { $d.File = ((Split-Path -Qualifier $f) + '  ' + $d.File); $out += $d }
+        } catch { $script:DumpErrors += ($f + ': ' + $_.Exception.Message) }
     }
     return @($out | Sort-Object { if ($_.When) { $_.When } else { [datetime]::MinValue } } -Descending)
 }
@@ -178,10 +204,11 @@ function Get-Dumps {
 function Format-DumpReport {
     param($Dumps, [string]$Source)
     $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine('Ianitor - crash dumps')
+    [void]$sb.AppendLine('Ianitor - Minidump reader')
     [void]$sb.AppendLine('Saved:  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     [void]$sb.AppendLine('Source: ' + $Source)
     [void]$sb.AppendLine('Dumps:  ' + (@($Dumps).Count))
+    foreach ($e in $script:DumpErrors) { [void]$sb.AppendLine('Not readable: ' + $e) }
     [void]$sb.AppendLine('')
     foreach ($d in $Dumps) {
         $w = ''
@@ -221,6 +248,7 @@ if ($Probe) {
     $d = Get-Dumps
     'Source: {0}' -f (Resolve-DumpSource)
     'Dumps: {0}' -f (@($d).Count)
+    foreach ($e in $script:DumpErrors) { 'Not readable: ' + $e }
     $d | ForEach-Object {
         $w = ''
         if ($_.When) { $w = $_.When.ToString('yyyy-MM-dd HH:mm') }
@@ -241,13 +269,16 @@ $dumps = Get-Dumps
 $count = @($dumps).Count
 
 $panelH = 430
-$form = New-IanitorForm -Title 'Ianitor - Crash dumps' -Width 700 -Height (76 + $panelH + 128)
+# 318: the window title is the tile's name
+$form = New-IanitorForm -Title 'Ianitor - Minidump reader' -Width 700 -Height (76 + $panelH + 128)
 
-$header = New-IanitorHeader -Text 'Crash dumps'
+$header = New-IanitorHeader -Text 'Minidump reader'
 $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
-$sub = New-IanitorLabel -Text ('What stopped the machine. Source: ' + $source) -Dim
+$subText = 'What stopped the machine. Source: ' + $source
+if ($script:DumpErrors.Count) { $subText += '   (' + $script:DumpErrors.Count + ' dump file' + $(if ($script:DumpErrors.Count -eq 1) { '' } else { 's' }) + ' could not be read; Save summary lists them)' }
+$sub = New-IanitorLabel -Text $subText -Dim
 $sub.MaximumSize = New-Object System.Drawing.Size(660, 0)
 $sub.Location = New-Object System.Drawing.Point(22, 48)
 $form.Controls.Add($sub)
@@ -324,12 +355,10 @@ if ($count -eq 0) {
     }
 }
 
+# 300: the shared stick rule (\ianitorpe\stick.id or \w11ppi\stick.id)
 $stick = $null
-foreach ($n in 67..90) {
-    if ($n -eq 88) { continue }
-    $root = [char]$n + ':\'
-    if ((Test-Path -LiteralPath $root) -and (Test-Path -LiteralPath ($root + 'ianitorpe') -PathType Container)) { $stick = $root; break }
-}
+$sl = Find-IanitorStick
+if ($sl) { $stick = $sl + '\' }
 
 $by = 76 + $panelH + 10
 $status = New-IanitorLabel -Text '' -Dim
