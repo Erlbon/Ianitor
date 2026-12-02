@@ -1949,7 +1949,13 @@ Write-MenuLog ("==== ianitor-menu.ps1 boot={0} pe={1} dryrun={2}" -f [bool]$Boot
 if ($Boot) {
     # the stick's keyboard layout first, so Cairo and every program started after it get it
     try { [void](Set-Keyboard $Ui.Kbd) } catch { Write-MenuLog ('keyboard: ' + $_.Exception.Message) }
-    Set-ZoneForKeyboard $Ui.Kbd
+    # 303: a builder stick's keyboard.txt says the builder set the time zone in the image: keep that zone at boot
+    $zoneByBuilder = $false
+    try {
+        $st0 = Find-Stick
+        if ($st0) { $kf = Join-Path $st0 'ianitorpe\keyboard.txt'; if (Test-Path -LiteralPath $kf) { $zoneByBuilder = [bool](Select-String -LiteralPath $kf -SimpleMatch '# time zone set by the builder' -Quiet) } }
+    } catch { }
+    if ($zoneByBuilder) { Write-MenuLog 'time zone: kept as the builder set it' } else { Set-ZoneForKeyboard $Ui.Kbd }
     try { Start-Cairo } catch { Write-MenuLog ('Cairo: ' + $_.Exception.Message) }
     while ($true) {
         try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage) }
