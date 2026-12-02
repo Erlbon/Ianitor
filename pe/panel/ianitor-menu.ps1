@@ -691,7 +691,7 @@ function Update-Rows {
         # failure took Cairo down), so it can bring the desktop back WITHOUT a reboot - and a reboot wipes the in-memory X:.
         # Shown only when Roda is not running, so it appears exactly when the desktop has died.
         $cairoUp = [bool](Get-Process -Name Roda -ErrorAction SilentlyContinue)
-        if (-not $cairoUp) { $rows += @{ Title = 'Restart Cairo'; Short = 'Restart Cairo'; Sub = 'Bring the desktop back (no reboot)'; Act = 'restart-cairo' } }
+        if (-not $cairoUp) { $rows += @{ Title = 'Restart shell'; Short = 'Restart shell'; Sub = 'Bring the desktop back (no reboot)'; Act = 'restart-cairo' } }     # Erlend 2 Dec: "Shell", not Cairo
         # Dossier and Command prompt moved off the strip to desktop/dock icons (Erlend, 28 Nov): the strip is system
         # actions now (Install, BitLocker/Linux when they apply), the tools are icons. The 'dossier'/'cmd' Act handlers
         # stay for the F8 test items and in case a row is added back.
@@ -705,7 +705,7 @@ function Update-Rows {
                 $rows += @{ Title = 'Dossier DLL probe'; Short = 'DLL probe'; Sub = 'Test: DLL load check + Qt log to the stick'; Act = 'dllprobe' } }
             # restart Cairo on demand even while it runs (testing: reload settings/skin without a reboot); the recovery
             # row above covers the Cairo-is-down case, so only add this when Cairo IS up to avoid a duplicate row.
-            if ($cairoUp) { $rows += @{ Title = 'Restart Cairo'; Short = 'Restart Cairo'; Sub = 'Test: restart Cairo while it is running'; Act = 'restart-cairo' } }
+            if ($cairoUp) { $rows += @{ Title = 'Restart shell'; Short = 'Restart shell'; Sub = 'Test: restart the shell while it is running'; Act = 'restart-cairo' } }
         }
         # "always have a button" (Erlend, 30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
         # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
@@ -1746,7 +1746,7 @@ function Start-Cairo {
         $script:CairoDumpDir = Join-Path $hbStick 'ianitorpe\logs'
         $env:DOTNET_DbgEnableMiniDump = '1'
         $env:DOTNET_DbgMiniDumpType = '2'
-        $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'cairo-crash-%p.dmp'
+        $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'roda-crash-%p.dmp'
         $env:DOTNET_CreateDumpDiagnostics = '1'
     }
     Write-MenuLog 'starting Cairo'
@@ -1895,7 +1895,7 @@ function Show-Menu {
                     $code = $script:CairoProc.ExitCode
                     Write-MenuLog ('Cairo ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
                     if ($script:CairoDumpDir) {
-                        $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter 'cairo-crash-*.dmp' -ErrorAction SilentlyContinue)
+                        $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
                         Write-MenuLog ('Cairo crash dumps on the stick: ' + $dumps.Count)
                     }
                 }
