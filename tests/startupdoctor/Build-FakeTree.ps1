@@ -1,14 +1,19 @@
 <#
-  Build-FakeTree.ps1 - TEST ONLY: builds a fake OFFLINE Windows for the Startup doctor under
-  tests\startupdoctor\fake\ (hive files written by New-TestHive.ps1, copies of a few real
+  Build-FakeTree.ps1 - TEST ONLY: builds a fake OFFLINE Windows for the Startup doctor under <Root>\fake\ (hive
+  files written by New-TestHive.ps1, copies of a few real
   program files, a made-up unsigned program), and the same registry keys under HKCU\Software\IanitorStartupDoctorTest
   so Turn off / Undo can be tried without reg load. Nothing of this PC's own hives is loaded or changed; the Default
   profile's NTUSER.DAT is COPIED (read only) as a real Windows-written hive.
-  Usage: & 'tests\startupdoctor\Build-FakeTree.ps1'
+  -Root: the work folder (default: a new folder in the user's temp folder, never inside the repo). The last line of
+  output is the fake tree's path.
+  Usage: & 'tests\startupdoctor\Build-FakeTree.ps1' -Root <temp folder>
 #>
+param([string]$Root)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\New-TestHive.ps1"
-$T = Join-Path $PSScriptRoot 'fake'
+if (-not $Root) { $Root = Join-Path ([IO.Path]::GetTempPath()) ('IanitorSdTest-' + [guid]::NewGuid().ToString('N').Substring(0, 8)) }
+New-Item -ItemType Directory -Force -Path $Root | Out-Null
+$T = Join-Path $Root 'fake'
 $RegBase = 'Software\IanitorStartupDoctorTest'
 if (Test-Path -LiteralPath $T) { Remove-Item -LiteralPath $T -Recurse -Force }
 try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase, $false) } catch { }
@@ -17,7 +22,7 @@ function New-Dir([string]$Rel) { $p = Join-Path $T $Rel; New-Item -ItemType Dire
 function Copy-In([string]$From, [string]$Rel) { $d = Join-Path $T $Rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null; Copy-Item -LiteralPath $From -Destination $d -Force }
 
 # an unsigned program of our own (a real PE file, does nothing)
-$bin = Join-Path $PSScriptRoot 'bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null
+$bin = Join-Path $Root 'bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $unsigned = Join-Path $bin 'unsigned.exe'
 if (-not (Test-Path -LiteralPath $unsigned)) {
     Add-Type -TypeDefinition 'public static class P { public static void Main() { } }' -OutputAssembly $unsigned -OutputType ConsoleApplication
@@ -157,4 +162,4 @@ foreach ($rel in 'Users\alice\AppData\Roaming\x7kqzvtw', 'Users\alice\AppData\Ro
                  'Users\alice\AppData\Local\Google\Chrome\User Data\Default\Extensions\abcdefghijklmnopabcdefghijklmnop') {
     $i = Get-Item -LiteralPath (Join-Path $T $rel) -Force; $i.CreationTime = $new; $i.LastWriteTime = $new
 }
-'fake tree: ' + $T
+$T
