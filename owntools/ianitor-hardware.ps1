@@ -558,11 +558,12 @@ function Update-HwSummaryRows {
 
 function Get-HwBarColor($B) {
     # 248A: the bar itself takes the warning colour. Temperatures by their part's limits; a drive amber from 85 % full,
-    # red from 95 %; memory amber from 85 % used; loads and the battery stay amber (a busy CPU is not a fault)
+    # red from 95 %; memory amber from 85 % used; loads and the battery stay amber (a busy CPU is not a fault).
+    # Bars that can warn are green while fine (Erlend 2 Dec, A): Warn is the same amber, so it could not show before.
     switch ($B.Kind) {
         'temp'  { return (Get-HwTempColor $B.Part $B.P) }
-        'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
-        'mem'   { if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Amber }
+        'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Good }
+        'mem'   { if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Good }
         'fan'   { if ($B.Warn) { return $IanitorTheme.Warn }; return $IanitorTheme.Text }   # words, no bar
         'note'  { return $IanitorTheme.TextDim }
         default { return $IanitorTheme.Amber }
