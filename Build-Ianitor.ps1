@@ -379,7 +379,7 @@ try {
             Window = '23 28 39'; WindowText = '220 220 220'; AppWorkspace = '23 28 39'; Background = '18 23 31'
             Menu = '23 28 39'; MenuText = '220 220 220'; MenuBar = '23 28 39'; MenuHilight = '232 163 61'
             Hilight = '232 163 61'; HilightText = '18 23 31'; HotTrackingColor = '232 163 61'
-            GrayText = '130 130 130'; Scrollbar = '30 37 53'; InfoWindow = '30 37 53'; InfoText = '220 220 220'
+            GrayText = '165 172 186'; Scrollbar = '30 37 53'   # Erlend 2 Dec 2026 (A): 130 grey was unreadable on ButtonFace; InfoWindow = '30 37 53'; InfoText = '220 220 220'
         }
         Use-IbHive 'IANITOR_DEF' $defHive {
             $bad = 0
