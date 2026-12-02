@@ -11,8 +11,9 @@
   record) and again at the end, whatever happened.
 
   Safety in here, again, right before anything is written: the disk number must still be the same disk (unique id,
-  serial and size as confirmed), and it must not have become the stick, the PE's source or the running system.
-  A FAKE job writes only to its test file.
+  serial, size, model, connection and partition layout as confirmed), and it must not have become the stick, the PE's
+  source or the running system. The disk must go offline, or nothing is written; the identity is checked once more
+  right before the disk is opened. A FAKE job writes only to its test file, never to a device path.
 #>
 param([Parameter(Mandatory = $true)][string]$Job)
 
@@ -116,29 +117,67 @@ function Complete-Wipe([string]$State, [string]$Result, [string]$Message) {
 # Identity and safety, right before writing
 # ---------------------------------------------------------------------------
 
-function Test-StillSameDisk {
+function Test-StillSameDisk([switch]$IdentityOnly) {
+    # 254: the disk under this number must still be the confirmed one: unique id, serial, size, model, bus and the
+    # partition layout stored in the job. -IdentityOnly is the last check right before the disk is opened (it is offline
+    # by then, so its letters are gone and the stick/source refusals cannot be worked out again; they were checked just
+    # before it went offline).
     if ($J.Fake) { return '' }
     $now = @(Get-FgDisks -NoProbe -NoHive | Where-Object { $_.Number -eq [int]$J.DiskNumber })
-    if ($now.Count -eq 0) { return 'Disk ' + $J.DiskNumber + ' is gone. Nothing was written.' }
+    if ($now.Count -eq 0) { return 'Disk ' + $J.DiskNumber + ' is gone. NOT WIPED, nothing written.' }
     $d = $now[0]
-    if ($d.UniqueId -ne $J.UniqueId -or $d.Serial -ne $J.Serial -or [uint64]$d.Size -ne [uint64]$J.Size) {
-        return 'Disk ' + $J.DiskNumber + ' is not the disk you confirmed any more (a disk was plugged in or out). Nothing was written.'
+    $diff = @()
+    if ([string]$d.UniqueId -ne [string]$J.UniqueId) { $diff += 'unique id' }
+    if ([string]$d.Serial -ne [string]$J.Serial) { $diff += 'serial' }
+    if ([uint64]$d.Size -ne [uint64]$J.Size) { $diff += 'size' }
+    if ($J.PSObject.Properties['Model'] -and ([string]$d.Model -ne [string]$J.Model)) { $diff += 'model' }
+    if ($J.PSObject.Properties['Bus'] -and ([string]$d.Bus -ne [string]$J.Bus)) { $diff += 'connection' }
+    if ($J.PSObject.Properties['Layout'] -and [string]$J.Layout) {
+        if ($d.PartsFailed) {
+            # an offline disk may not list its partitions; then the layout cannot be compared again (it was just before)
+            if ($IdentityOnly) { Add-Log 'The partition layout could not be read again while the disk is offline; it matched just before.' } else { $diff += 'partitions (could not be read)' }
+        } elseif ([string]$d.Layout -ne [string]$J.Layout) { $diff += 'partition layout' }
     }
-    if (@($d.Refuse).Count) { return (@($d.Refuse)[0] + ' Nothing was written.') }
+    if ($diff.Count) {
+        return ('Disk ' + $J.DiskNumber + ' is not the disk you confirmed any more (' + ($diff -join ', ') + ' changed: a disk was plugged in or out). NOT WIPED, nothing written.')
+    }
+    if (-not $IdentityOnly -and @($d.Refuse).Count) { return (@($d.Refuse)[0] + ' NOT WIPED, nothing written.') }
     return ''
 }
 
 function Set-DiskOffline([bool]$Off) {
-    if ($J.Fake) { return }
+    # 254: returns @{ Ok; Why }. Taking the disk offline closes its volumes, so nothing else writes to it while it is
+    # wiped; a disk that did not go offline is NOT wiped (the caller stops).
+    if ($J.Fake) { return @{ Ok = $true; Why = '' } }
     try {
         if ($Off) {
-            $d = Get-Disk -Number $J.DiskNumber
-            if ($d.IsReadOnly) { Set-Disk -Number $J.DiskNumber -IsReadOnly $false; Add-Log 'Cleared the disk''s read-only flag.' }
-            if ($d.OperationalStatus -notmatch 'Offline') { Set-Disk -Number $J.DiskNumber -IsOffline $true; Add-Log 'Took the disk offline (its volumes are closed, so nothing else can write to it).' }
+            $d = Get-Disk -Number $J.DiskNumber -ErrorAction Stop
+            if ($d.IsReadOnly) { Set-Disk -Number $J.DiskNumber -IsReadOnly $false -ErrorAction Stop; Add-Log 'Cleared the disk''s read-only flag.' }
+            if (-not $d.IsOffline -and $d.OperationalStatus -notmatch 'Offline') { Set-Disk -Number $J.DiskNumber -IsOffline $true -ErrorAction Stop }
+            $d2 = Get-Disk -Number $J.DiskNumber -ErrorAction Stop
+            if (-not ($d2.IsOffline -or $d2.OperationalStatus -match 'Offline')) { return @{ Ok = $false; Why = 'Windows did not take the disk offline (it still says ' + [string]$d2.OperationalStatus + ').' } }
+            Add-Log 'Took the disk offline (its volumes are closed, so nothing else can write to it).'
         } else {
-            Set-Disk -Number $J.DiskNumber -IsOffline $false; Add-Log 'Brought the disk back online.'
+            Set-Disk -Number $J.DiskNumber -IsOffline $false -ErrorAction Stop; Add-Log 'Brought the disk back online.'
         }
-    } catch { Add-Log ('Could not change the disk''s online state: ' + $_.Exception.Message) }
+        return @{ Ok = $true; Why = '' }
+    } catch {
+        Add-Log ('Could not change the disk''s online state: ' + $_.Exception.Message)
+        return @{ Ok = $false; Why = $_.Exception.Message }
+    }
+}
+
+function Test-TargetPath {
+    # 297: a test (fake) job writes only to a FILE, never to a device path; a real job only to its own disk number
+    $p = [string]$J.Path
+    $isDevice = ($p -match '^\\\\[.?]\\' -or $p -match 'PhysicalDrive' -or $p -match '^\\\\\?\\GLOBALROOT')
+    if ($J.Fake) {
+        if (-not $p) { return 'The test job names no target file. NOT WIPED, nothing written.' }
+        if ($isDevice) { return ('A test job may only write to a file, and this one names a device (' + $p + '). NOT WIPED, nothing written.') }
+        return ''
+    }
+    if ($p -ne ('\\.\PhysicalDrive' + [int]$J.DiskNumber)) { return ('The job''s target ' + $p + ' is not disk ' + $J.DiskNumber + '. NOT WIPED, nothing written.') }
+    return ''
 }
 
 # ---------------------------------------------------------------------------
@@ -325,9 +364,21 @@ try {
     Add-Log ('Footgun started: ' + (Get-FgMethodName $J.Method) + $(if ($J.FullCheck) { ', full check ticked' } else { '' }) + '.')
     Write-Certificate 'RUNNING (if this line is still here, the wipe never finished: treat the disk as NOT wiped)'
     Write-Status -Force
+    $why = Test-TargetPath
+    if ($why) { $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
     $why = Test-StillSameDisk
-    if ($why) { Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
-    Set-DiskOffline $true
+    if ($why) { $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
+    if ($J.IdWeak) { Add-Log 'This disk reports no serial and no unique id: it was matched by model, connection, size and partition layout, checked again right before it was opened.' }
+    $off = Set-DiskOffline $true
+    if (-not $off.Ok) {
+        [void](Set-DiskOffline $false)
+        $script:CheckLines.Add('Not run: nothing was written.')
+        Complete-Wipe -State 'failed' 'NOT WIPED' ('The disk could not be taken offline (' + $off.Why + '), so other programs could still write to it. NOT WIPED, nothing written.')
+        exit 1
+    }
+    # 254: the last check, right before the disk is opened
+    $why = Test-StillSameDisk -IdentityOnly
+    if ($why) { [void](Set-DiskOffline $false); $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
     $size = [uint64]$J.Size
     if ($J.Fake) {
         if (-not (Test-Path -LiteralPath $J.Path)) { $f = [System.IO.File]::Create($J.Path); $f.SetLength([int64]$size); $f.Dispose() }
@@ -341,11 +392,11 @@ try {
     if (Test-FgFirmwareMethod $J.Method) {
         $script:St.Phase = 'Reading a sample before the erase'; Write-Status -Force
         $before = Read-Samples $fs $size
-        if (Test-Stop) { Set-DiskOffline $false; Complete-Wipe -State 'stopped' 'STOPPED BEFORE ANYTHING WAS WRITTEN' 'Stopped before the drive was told to erase. Nothing was changed.'; exit 0 }
+        if (Test-Stop) { [void](Set-DiskOffline $false); Complete-Wipe -State 'stopped' 'STOPPED BEFORE ANYTHING WAS WRITTEN' 'Stopped before the drive was told to erase. Nothing was changed.'; exit 0 }
         if ($J.Fake) { $r = Invoke-FakeFirmware $fs $size } else { $r = Invoke-Firmware $h $size }
         if (-not $r.Ok) {
             $script:CheckLines.Add('Not run: the erase did not happen.')
-            Set-DiskOffline $false
+            [void](Set-DiskOffline $false)
             $script:St.Refused = $true
             Complete-Wipe -State 'failed' 'NOT WIPED (the drive refused its own erase)' $r.Why
             exit 1
@@ -369,7 +420,7 @@ try {
             $script:CheckLines.Add('Sample: ' + $unchanged + ' of ' + $meaningful + ' places that held data came back UNCHANGED. FAILED: the drive did not really erase.')
         }
         Add-Log ('Sample check: ' + $meaningful + ' places held data, ' + $unchanged + ' unchanged.')
-        Set-DiskOffline $false
+        [void](Set-DiskOffline $false)
         if ($unchanged -gt 0) { Complete-Wipe -State 'failed' 'NOT WIPED (the check found old data)' 'The drive said it erased, but the check found old data. Treat the disk as NOT wiped.'; exit 1 }
         $script:St.Pct = 100
         Complete-Wipe -State 'done' 'WIPED' ('Wiped in ' + (Format-FgDuration ((Get-Date) - $script:Started).TotalSeconds) + '. ' + $script:CheckLines[0])
@@ -377,14 +428,14 @@ try {
     }
     $res = Invoke-Overwrite $fs $size
     $fs.Flush()
-    Set-DiskOffline $false
+    [void](Set-DiskOffline $false)
     switch ($res) {
         'stopped' { $script:CheckLines.Add('Not run: stopped.'); Complete-Wipe -State 'stopped' 'STOPPED - NOT WIPED' 'Stopped by you. The disk is partly overwritten: treat it as NOT wiped.' }
         'checkfailed' { Complete-Wipe -State 'failed' 'NOT WIPED (the check failed)' 'The check found places that did not read back as written. The disk may be failing. Treat it as NOT wiped.' }
         default { $script:St.Pct = 100; Complete-Wipe -State 'done' 'WIPED' ('Wiped in ' + (Format-FgDuration ((Get-Date) - $script:Started).TotalSeconds) + '. ' + $script:CheckLines[0]) }
     }
 } catch {
-    try { Set-DiskOffline $false } catch { }
+    try { [void](Set-DiskOffline $false) } catch { }
     Complete-Wipe -State 'failed' 'NOT WIPED (an error stopped it)' ('Stopped by an error: ' + $_.Exception.Message)
     exit 1
 } finally {
