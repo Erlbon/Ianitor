@@ -405,6 +405,24 @@ try {
             if (-not $Plan) { try { Copy-Item -LiteralPath $cdiIni -Destination (Join-Path $pf 'CrystalDiskInfo') -Force } catch { Write-Log ('   CrystalDiskInfo settings NOT copied: ' + $_.Exception.Message) } }
             Write-Log '   CrystalDiskInfo: DiskInfo.ini (dark theme, Calibri)'
         }
+        # 2 Dec A: own theme "Ianitor" = the Dark theme's pictures + theme.ini with readable ButtonText (Dark has black
+        # button text on our dark button face). Only when it is made does DiskInfo.ini switch to it; else Dark stays.
+        $cdiThemeIni = Join-Path $src.Theming 'crystaldiskinfo\theme-ianitor.ini'
+        $cdiDark = Join-Path $pf 'CrystalDiskInfo\CdiResource\themes\Dark'
+        if ((Test-Path -LiteralPath $cdiThemeIni) -and -not $Plan) {
+            try {
+                if (-not (Test-Path -LiteralPath $cdiDark)) { throw 'no CdiResource\themes\Dark in the placed CrystalDiskInfo' }
+                $cdiOwn = Join-Path $pf 'CrystalDiskInfo\CdiResource\themes\Ianitor'
+                New-Item -ItemType Directory -Force -Path $cdiOwn | Out-Null
+                Copy-Item -Path (Join-Path $cdiDark '*') -Destination $cdiOwn -Force
+                Get-Content -LiteralPath $cdiThemeIni | Set-Content -LiteralPath (Join-Path $cdiOwn 'theme.ini') -Encoding ASCII
+                $cdiShip = Join-Path $pf 'CrystalDiskInfo\DiskInfo.ini'
+                if (Test-Path -LiteralPath $cdiShip) {
+                    (Get-Content -LiteralPath $cdiShip) -replace '^Theme=.*$', 'Theme="Ianitor"' | Set-Content -LiteralPath $cdiShip -Encoding ASCII
+                }
+                Write-Log '   CrystalDiskInfo: own theme Ianitor (Dark + readable button text)'
+            } catch { Write-Log ('   CrystalDiskInfo theme Ianitor NOT made (Dark stays): ' + $_.Exception.Message) }
+        }
     }
 
     Step $false 'Adding the desktop, the own tools and the menus'
