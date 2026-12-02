@@ -5,16 +5,19 @@
   password, unlock a locked account or enable a disabled one. Type-the-account-name confirms every change. It drives
   samreset.ps1's own functions (loaded with -DefineOnly) - no password is ever read, decrypted or set.
 
-  Use on a FULLY shut-down Windows (no fast startup / hibernation), BitLocker unlocked first.
+  A Windows with a saved session (Fast startup or Hibernate) gets a red banner, and the first change asks to discard
+  that session (310). A SAM that Windows did not close cleanly is refused by samreset (265). A Microsoft account is
+  never offered Blank: the card says what to do instead, and the built-in Administrator is listed first (311).
 
   Usage:
-    ianitor-accountunlock.ps1                # the window
-    ianitor-accountunlock.ps1 -RenderPng <f> # draw the window to a PNG and exit (test)
+    ianitor-accountunlock.ps1                    # the window
+    ianitor-accountunlock.ps1 -RenderPng <f>     # draw the window to a PNG and exit (test)
+    ianitor-accountunlock.ps1 -TestRoot <dir>    # treat <dir> as a Windows (<dir>\Windows\System32\config\SAM); tests
 
   Ships at X:\Windows\Web\Ianitor\ beside samreset.ps1, IanitorTheme.ps1 + IanitorCommon.ps1.
 #>
 [CmdletBinding()]
-param([string]$RenderPng)
+param([string]$RenderPng, [string]$TestRoot, [int]$SelectRid = 0)
 
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorTheme.ps1"
@@ -35,11 +38,18 @@ $ErrorActionPreference = 'Stop'   # samreset sets StrictMode/EAP in our scope; k
 Set-StrictMode -Off
 
 $script:AuSam = $null       # the SAM path currently open
+$script:AuRoot = $null      # the Windows it belongs to ('C:'), for the saved-session check
 $script:AuAccts = @()       # accounts in it
 $script:AuSelRid = $null    # selected account RID
+$script:AuBanner = $null    # the saved-session banner shown now, or $null
 
 function Find-WindowsInstalls {
     $out = @()
+    if ($TestRoot) {
+        $sam = Join-Path $TestRoot 'Windows\System32\config\SAM'
+        if (Test-Path -LiteralPath $sam) { $out += [pscustomobject]@{ Drive = $TestRoot.TrimEnd('\'); Sam = $sam } }
+        return , $out
+    }
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         try { if (-not $d.IsReady) { continue } } catch { continue }
         $root = $d.RootDirectory.FullName
@@ -57,7 +67,9 @@ function Get-AuAccounts([string]$samPath) {
     Open-Hive $samPath
     $users = Open-Users
     if ($users -eq 0) { throw 'SAM\Domains\Account\Users not found in this hive' }
-    return @(Get-Accounts $users)
+    # 311: the built-in Administrator (RID 500) first: it is the way in when the owner has a Microsoft account
+    $all = @(Get-Accounts $users)
+    return @(@($all | Where-Object { $_.Rid -eq 500 }) + @($all | Where-Object { $_.Rid -ne 500 } | Sort-Object { [uint32]$_.Rid }))
 }
 
 function Format-AcctState($a) {
@@ -65,10 +77,15 @@ function Format-AcctState($a) {
     if ($a.Blank) { $st += 'blank password' }
     if ($a.Disabled) { $st += 'disabled' }
     if ($a.Locked) { $st += 'locked' }
-    if ($a.MsLinked) { $st += 'Microsoft account' }
+    if ($a.MsLinked) {
+        if ($a.MsName) { $st += ('Microsoft account (' + $a.MsName + ')') } else { $st += 'Microsoft account' }
+    }
     if ($st.Count -eq 0) { $st += 'normal' }
     return ($st -join ', ')
 }
+
+$AuMsText = 'This is a Microsoft account. A blank password will not let you in. Reset it online at account.live.com, or enable the built-in Administrator above and sign in with that.'
+$AuBlankWarn = 'Warning: blanking the password loses this account''s encrypted (EFS) files and its saved passwords (browser, Wi-Fi, Outlook). They cannot be got back.'
 
 # --- build the window ---
 $form = New-IanitorForm -Title 'Ianitor - Account unlock' -Width 760 -Height 620
@@ -86,12 +103,13 @@ $script:AuWhere.Location = New-Object System.Drawing.Point(22, 46); $root.Contro
 $script:AuDisks = New-Object System.Windows.Forms.FlowLayoutPanel
 $script:AuDisks.Location = New-Object System.Drawing.Point(18, 72); $script:AuDisks.Size = New-Object System.Drawing.Size(720, 34)
 $script:AuDisks.FlowDirection = 'LeftToRight'; $script:AuDisks.WrapContents = $false; $script:AuDisks.BackColor = $IanitorTheme.Slate
+$script:AuDisks.Visible = $false
 $root.Controls.Add($script:AuDisks)
 
 # account list
 $script:AuList = New-Object System.Windows.Forms.FlowLayoutPanel
 $script:AuList.Location = New-Object System.Drawing.Point(18, 112); $script:AuList.Size = New-Object System.Drawing.Size(720, 330)
-$script:AuList.Anchor = 'Top,Left,Right,Bottom'; $script:AuList.FlowDirection = 'TopDown'; $script:AuList.WrapContents = $false
+$script:AuList.FlowDirection = 'TopDown'; $script:AuList.WrapContents = $false
 $script:AuList.AutoScroll = $true; $script:AuList.BackColor = $IanitorTheme.Slate
 $root.Controls.Add($script:AuList)
 
@@ -108,37 +126,64 @@ $script:AuActions.BackColor = $IanitorTheme.Slate; $bottom.Controls.Add($script:
 $script:AuStatus = New-IanitorLabel -Text '' -Dim
 $script:AuStatus.MaximumSize = New-Object System.Drawing.Size(720, 0); $script:AuStatus.Location = New-Object System.Drawing.Point(22, 70)
 $bottom.Controls.Add($script:AuStatus)
-$warn = New-IanitorCredit -Text 'Use on a fully shut-down Windows (no fast startup or hibernation), BitLocker unlocked first. Blank clears the stored password; it never reads or sets one. A backup (SAM.samreset.bak) is written beside the hive. Based on samreset.'
+$warn = New-IanitorCredit -Text 'BitLocker unlocked first. Blank clears the stored password; it never reads or sets one. The first change keeps the original as SAM.samreset.bak beside the hive; later changes get a dated copy. Based on samreset.'
 $warn.MaximumSize = New-Object System.Drawing.Size(720, 0); $warn.Location = New-Object System.Drawing.Point(22, 92)
 $bottom.Controls.Add($warn)
+
+function Set-AuLayout {
+    # the rows under the heading: where, the saved-session banner (if any), the disk picker (if any), then the list
+    $y = $script:AuWhere.Bottom + 8
+    if ($script:AuBanner) { $script:AuBanner.Location = New-Object System.Drawing.Point(22, $y); $y = $script:AuBanner.Bottom + 8 }
+    if ($script:AuDisks.Visible) { $script:AuDisks.Location = New-Object System.Drawing.Point(18, $y); $y = $script:AuDisks.Bottom + 6 }
+    $h = [Math]::Max(80, $root.ClientSize.Height - $bottom.Height - $y - 8)
+    $script:AuList.Location = New-Object System.Drawing.Point(18, $y)
+    $script:AuList.Size = New-Object System.Drawing.Size(([Math]::Max(300, $root.ClientSize.Width - 36)), $h)
+}
+$root.Add_Resize({ Set-AuLayout })
 
 function Set-AuStatus([string]$t, [string]$kind) {
     $script:AuStatus.Text = $t
     $script:AuStatus.ForeColor = switch ($kind) { 'good' { $IanitorTheme.Good } 'bad' { $IanitorTheme.Warn } default { $IanitorTheme.TextDim } }
 }
 
-function Confirm-Type([string]$prompt, [string]$want) {
+function Confirm-Type([string]$prompt, [string]$want, [string]$warning) {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = 'Confirm'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
-    $dlg.ClientSize = New-Object System.Drawing.Size(440, 170); $dlg.BackColor = $IanitorTheme.Slate
+    $dlg.BackColor = $IanitorTheme.Slate; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
-    $l = New-IanitorLabel -Text $prompt; $l.MaximumSize = New-Object System.Drawing.Size(408, 0)
-    $l.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($l)
+    $y = 14
+    if ($warning) {
+        # 261: the EFS / saved-passwords warning the command line gives, in the Blank confirm
+        $w = New-IanitorLabel -Text $warning; $w.ForeColor = $IanitorTheme.Warn; $w.Font = $IanitorTheme.UiFontBold
+        $w.MaximumSize = New-Object System.Drawing.Size(448, 0); $w.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($w)
+        $y = $w.Bottom + 12
+    }
+    $l = New-IanitorLabel -Text $prompt; $l.MaximumSize = New-Object System.Drawing.Size(448, 0)
+    $l.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($l)
+    $y = $l.Bottom + 10
     $tb = New-Object System.Windows.Forms.TextBox
     $tb.BackColor = $IanitorTheme.SlateRise; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'
-    $tb.Location = New-Object System.Drawing.Point(16, 96); $tb.Size = New-Object System.Drawing.Size(260, 24); $dlg.Controls.Add($tb)
-    $ok = New-IanitorButton -Text 'Confirm' -Width 100 -Height 30; $ok.Location = New-Object System.Drawing.Point(292, 128)
-    $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(196, 128)
+    $tb.Location = New-Object System.Drawing.Point(16, $y); $tb.Size = New-Object System.Drawing.Size(260, 24); $dlg.Controls.Add($tb)
+    $y = $tb.Bottom + 14
+    $ok = New-IanitorButton -Text 'Confirm' -Width 100 -Height 30; $ok.Location = New-Object System.Drawing.Point(364, $y)
+    $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(266, $y)
     $ok.Add_Click({ $dlg.DialogResult = 'OK'; $dlg.Close() }.GetNewClosure())
     $cancel.Add_Click({ $dlg.DialogResult = 'Cancel'; $dlg.Close() }.GetNewClosure())
     $dlg.Controls.Add($ok); $dlg.Controls.Add($cancel); $dlg.AcceptButton = $ok; $dlg.CancelButton = $cancel
+    $dlg.ClientSize = New-Object System.Drawing.Size(480, ($y + 44))
     $r = $dlg.ShowDialog($form)
     return ($r -eq 'OK' -and $tb.Text.Trim() -eq $want)
 }
 
 function Invoke-AuAction([string]$action, $acct) {
     $verb = switch ($action) { 'blank' { 'blank the password of' } 'unlock' { 'unlock' } 'enable' { 'enable' } }
-    if (-not (Confirm-Type ("To $verb account '" + $acct.Name + "', type its name to confirm:") $acct.Name)) {
+    if ($action -eq 'blank' -and $acct.MsLinked) { Set-AuStatus $AuMsText 'bad'; return }   # 311: never for a Microsoft account
+    # 310: a saved session (Fast startup / Hibernate) is discarded first, or nothing is written
+    if (-not (Confirm-IanitorSavedSession -Root $script:AuRoot -Owner $form)) {
+        Set-AuStatus 'Cancelled: this Windows still has a saved session. Nothing was changed.' 'dim'; return
+    }
+    $w = $(if ($action -eq 'blank') { $AuBlankWarn } else { '' })
+    if (-not (Confirm-Type ("To $verb account '" + $acct.Name + "', type its name to confirm:") $acct.Name $w)) {
         Set-AuStatus 'Cancelled (name did not match).' 'dim'; return
     }
     try {
@@ -150,10 +195,11 @@ function Invoke-AuAction([string]$action, $acct) {
             'unlock' { Clear-AcbBit $live $ACB_AUTOLOCK }
             'enable' { Clear-AcbBit $live $ACB_DISABLED }
         }
-        Save-Hive $script:AuSam
-        Set-AuStatus ("Done: " + $verb + " '" + $acct.Name + "'. Backup written beside the hive.") 'good'
+        $bak = Save-Hive $script:AuSam
+        Set-AuStatus ("Done: " + $verb + " '" + $acct.Name + "'. Backup: " + (Split-Path -Leaf $bak) + " beside the hive.") 'good'
     } catch { Set-AuStatus ('Failed: ' + $_.Exception.Message) 'bad' }
     Load-Accounts $script:AuSam
+    Update-AuBanner
 }
 
 function Update-AuSelection {
@@ -166,7 +212,17 @@ function Update-AuSelection {
         $b = New-IanitorButton -Text $text -Width 150 -Height 30; $b.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 2)
         $b.Add_Click({ Invoke-AuAction $act $a }.GetNewClosure()); return $b
     }
-    $script:AuActions.Controls.Add((& $mk 'Blank password' 'blank'))
+    if ($a.MsLinked) {
+        # 311: no Blank for a Microsoft account; the card says why. Offer the way in instead.
+        $adm = $script:AuAccts | Where-Object { $_.Rid -eq 500 } | Select-Object -First 1
+        if ($adm) {
+            $g = New-IanitorButton -Text 'Go to Administrator' -Width 170 -Height 30; $g.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 2)
+            $g.Add_Click({ $script:AuSelRid = [uint32]500; Update-AuSelection })
+            $script:AuActions.Controls.Add($g)
+        }
+    } else {
+        $script:AuActions.Controls.Add((& $mk 'Blank password' 'blank'))
+    }
     if ($a.Locked) { $script:AuActions.Controls.Add((& $mk 'Unlock' 'unlock')) }
     if ($a.Disabled) { $script:AuActions.Controls.Add((& $mk 'Enable' 'enable')) }
 }
@@ -174,10 +230,16 @@ function Update-AuSelection {
 function Load-Accounts([string]$samPath) {
     $script:AuList.Controls.Clear(); $script:AuAccts = @()
     try { $script:AuAccts = Get-AuAccounts $samPath; $script:AuSam = $samPath }
-    catch { $script:AuWhere.Text = 'Could not read this SAM: ' + $_.Exception.Message; return }
+    catch {
+        $script:AuWhere.Text = 'Windows on ' + $script:AuRoot + ': ' + $_.Exception.Message; $script:AuWhere.ForeColor = $IanitorTheme.Warn
+        Set-AuLayout; Update-AuSelection; return
+    }
     if (@($script:AuAccts).Count -eq 0) { $script:AuList.Controls.Add((New-IanitorLabel -Text 'No local accounts in this hive.' -Dim)); return }
+    $hasMs = [bool](@($script:AuAccts | Where-Object { $_.MsLinked }).Count)
+    $cw = [Math]::Max(280, $script:AuList.ClientSize.Width - 28)
     foreach ($a in $script:AuAccts) {
-        $card = New-IanitorCard -Width 692 -Height 58
+        $isMs = [bool]$a.MsLinked
+        $card = New-IanitorCard -Width $cw -Height $(if ($isMs) { 104 } else { 58 })
         $nm = New-IanitorLabel -Text ($a.Name + '   (RID ' + $a.Rid + ')') -Heading
         $nm.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($nm)
         $st = New-IanitorLabel -Text (Format-AcctState $a) -Dim
@@ -188,13 +250,44 @@ function Load-Accounts([string]$samPath) {
         $card.Tag = $a.Rid; $nm.Tag = $a.Rid; $st.Tag = $a.Rid
         $onClick = { $script:AuSelRid = $this.Tag; Update-AuSelection }
         $card.Add_Click($onClick); $nm.Add_Click($onClick); $st.Add_Click($onClick)
+        if ($isMs) {
+            # 311: plain words instead of Blank
+            $ms = New-IanitorLabel -Text $AuMsText; $ms.ForeColor = $IanitorTheme.Amber
+            $ms.MaximumSize = New-Object System.Drawing.Size(($cw - 30), 0); $ms.Location = New-Object System.Drawing.Point(14, 56)
+            $ms.Tag = $a.Rid; $ms.Add_Click($onClick); $card.Controls.Add($ms)
+            $card.Height = [Math]::Max(58, $ms.Bottom + 10)
+        }
+        if ($a.Rid -eq 500 -and $a.Disabled -and $hasMs) {
+            # 311: the way in for a Microsoft-account PC, one press away
+            $en = New-IanitorButton -Text 'Enable' -Width 110 -Height 30
+            $en.Location = New-Object System.Drawing.Point(($cw - 126), 14); $en.Tag = $a.Rid
+            $en.Add_Click({ $script:AuSelRid = $this.Tag; Update-AuSelection
+                $x = $script:AuAccts | Where-Object { $_.Rid -eq 500 } | Select-Object -First 1
+                if ($x) { Invoke-AuAction 'enable' $x } })
+            $card.Controls.Add($en)
+        }
         $card.Cursor = 'Hand'
         $script:AuList.Controls.Add($card)
     }
     Update-AuSelection
 }
 
-function Load-Install($inst) { $script:AuWhere.Text = 'Windows on ' + $inst.Drive + ' - ' + $inst.Sam; $script:AuSelRid = $null; Load-Accounts $inst.Sam }
+function Update-AuBanner {
+    # 310: the red saved-session banner for the chosen Windows (gone once the session is discarded)
+    if ($script:AuBanner) { $root.Controls.Remove($script:AuBanner); $script:AuBanner.Dispose(); $script:AuBanner = $null }
+    if ($script:AuRoot) {
+        $b = New-IanitorSavedSessionBanner -Root $script:AuRoot -Width 700
+        if ($b) { $script:AuBanner = $b; $root.Controls.Add($b) }
+    }
+    Set-AuLayout
+}
+
+function Load-Install($inst) {
+    $script:AuWhere.Text = 'Windows on ' + $inst.Drive + ' - ' + $inst.Sam; $script:AuWhere.ForeColor = $IanitorTheme.TextDim
+    $script:AuRoot = $inst.Drive; $script:AuSelRid = $null
+    Update-AuBanner
+    Load-Accounts $inst.Sam
+}
 
 $installs = Find-WindowsInstalls
 if (@($installs).Count -eq 0) {
@@ -206,13 +299,17 @@ if (@($installs).Count -eq 0) {
             $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 8, 0)
             $b.Add_Click({ Load-Install $inst }.GetNewClosure()); $script:AuDisks.Controls.Add($b)
         }
+        $script:AuDisks.Visible = $true
     }
+    Set-AuLayout
     Load-Install $installs[0]
 }
 
 $closeBtn = New-IanitorButton -Text 'Close' -Width 100 -Height 30
 $closeBtn.Location = New-Object System.Drawing.Point(632, 10); $closeBtn.Anchor = 'Top,Right'
 $closeBtn.Add_Click({ $form.Close() }.GetNewClosure()); $root.Controls.Add($closeBtn); $closeBtn.BringToFront()
+
+if ($SelectRid) { $script:AuSelRid = [uint32]$SelectRid; Update-AuSelection }
 
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
