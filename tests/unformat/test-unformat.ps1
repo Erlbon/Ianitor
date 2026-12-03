@@ -1,7 +1,7 @@
 <#
   test-unformat.ps1 - host tests for Recover formatted disk (808A-819A), on COPIES of the format test disks.
-  The original images (C:\Temp\Claude\ianitor-recuperabit\testdisk) are only read, to copy them; everything else is
-  written under -Work.
+  The original images (-Source: A-quick.vhd, B-quick-write.vhd, D-system.vhd and their *-manifest-before.csv, made by
+  Make-FormatTestDisks.ps1) are only read, to copy them; everything else is written under -Work (a scratch folder).
 
   1. Worker on disks D (system layout), A (data disk) and B (written after the format): scan, restore every file,
      scored with score_recovery.py against the manifests. Expected (host trial 3 Dec): D 59/60 exact, A 59/60 by name
@@ -12,19 +12,22 @@
      through the window on D (-AutoJob), scan + restore on A.
 
   Process starts: Python about 20, PowerShell 2 (+ PhotoRec 1 unless -NoPhotoRec).
-  Usage: & 'C:\Temp\Claude\ianitor-repo\tests\unformat\test-unformat.ps1' [-NoPhotoRec] [-NoWindow]
+  Usage: test-unformat.ps1 -Work <scratch folder> -Source <test disk folder> -Python <stick python.exe>
+         -Scorer <score_recovery.py> [-PhotoRec <photorec_win.exe>] [-NoPhotoRec] [-NoWindow]
+  (no default paths: the repo keeps no private paths)
 #>
 param(
-    [string]$Work = 'C:\Temp\Claude\ianitor-unformat-test',
-    [string]$Source = 'C:\Temp\Claude\ianitor-recuperabit\testdisk',
-    [string]$Python = 'C:\Temp\Claude\ianitor\output\stick\ianitorpe\peroxide\engine\python.exe',
-    [string]$Scorer = 'C:\Temp\Claude\ianitor-recuperabit\score_recovery.py',
-    [string]$PhotoRec = 'C:\Temp\Claude\ianitor\tools-raw\testdisk\photorec_win.exe',
+    [Parameter(Mandatory = $true)][string]$Work,
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$Python,
+    [Parameter(Mandatory = $true)][string]$Scorer,
+    [string]$PhotoRec = '',
     [switch]$NoPhotoRec,
     [switch]$NoWindow
 )
 $ErrorActionPreference = 'Stop'
-$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+if (-not $PhotoRec) { $NoPhotoRec = [switch]$true }
+$repo =Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $worker = Join-Path $repo 'recuperabit\ianitor_unformat.py'
 $window = Join-Path $repo 'owntools\ianitor-unformat.ps1'
 $script:Ok = 0; $script:Fail = 0
