@@ -597,7 +597,8 @@ try {
                      'ianitor-hardware.ps1', 'IanitorHardware.ps1',      # + the Hardware tool (201A, 2 Dec 2026)
                      'IanitorUefiVars.ps1',      # read-only UEFI variables: Hardware's Secure Boot check (730A)
                      'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1',      # Boot repair's firmware boot entries (550C)
-                     'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1')) {   # Fake drive check (800A)
+                     'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Fake drive check (800A)
+                     'ianitor-unformat.ps1')) {   # Recover formatted disk (808A); its engine is a stick part (recuperabit)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -624,7 +625,10 @@ try {
         hardware = [bool]($newIn['ianitor-hardware.ps1'] -and $newIn['IanitorHardware.ps1'] -and $newIn['IanitorLhm.ps1'])
         # Fake drive check (800A): window + engine + worker; it also needs Footgun's IanitorWipe.ps1 (copied above)
         fakecheck = [bool]($newIn['ianitor-fakecheck.ps1'] -and $newIn['IanitorFakeCheck.ps1'] -and $newIn['IanitorFakeCheckWorker.ps1'])
+        # Recover formatted disk (808A): the window here; the worker + RecuperaBit go on the stick (needs PEroxide's Python)
+        unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
     }
+    if (-not $newTool.unformat -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-unformat.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.fakecheck -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-fakecheck.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.hardware -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-hardware.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
@@ -711,6 +715,7 @@ try {
                                (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
+                               $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
                                (Own 'Rescue Record' 'ianitor-keyfinder.ps1'),
                                # 805A: the Fake drive check where the copying happens (and on Install, beside Footgun)
                                $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
@@ -915,6 +920,14 @@ try {
             Copy-IbTree $tools[$id] (Join-Path $stage $t.stick) $xd
             Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
         } catch { Add-IbNote ($t.name + ' NOT ON THE STICK: ' + $_.Exception.Message) }
+    }
+    if ($newTool.unformat) {
+        # 808A: Recover formatted disk's worker + RecuperaBit (GPL-3; the unchanged source is the engine itself, with its
+        # LICENSE and SOURCE.txt) -> <stick>\ianitorpe\recuperabit. It runs on PEroxide's Python. NEW, so NON-FATAL.
+        try {
+            Copy-IbTree (Join-Path $S.RepoRoot 'recuperabit') (Join-Path $stage 'ianitorpe\recuperabit') @('/XD', '__pycache__')
+            Write-Log ('   Recover formatted disk: worker + RecuperaBit -> <stick>\ianitorpe\recuperabit' + $(if ($stickParts -contains 'peroxide-engine') { '' } else { ' (NO PEroxide Python in this build: the tool will say its engine is missing)' }))
+        } catch { Add-IbNote ('RECOVER FORMATTED DISK ENGINE NOT ON THE STICK: ' + $_.Exception.Message) }
     }
     $sigDate = $null
     try {
