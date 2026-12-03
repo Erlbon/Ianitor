@@ -26,6 +26,20 @@ param(
     [switch]$SetWallpaper
 )
 $ErrorActionPreference = 'Continue'
+# 858B/859A (Erlend, 3 Dec 2026): the desktop follows the theme picked in Roda Settings, read once here at boot by
+# IanitorTheme.ps1's Get-IanitorThemeName (the stick's ianitorpe\roda\settings.json, then %LOCALAPPDATA%\Roda; the
+# IANITOR_THEME variable overrides). "Ianitor Light" gives the pale wall (background-light*.png, make_background.py) and
+# dark text; anything else, or a build without the light pictures, gives the dark desktop.
+$NotaeTheme = 'dark'
+$themeFile = @((Join-Path $Dir 'IanitorTheme.ps1'), (Join-Path $PSScriptRoot '..\..\owntools\IanitorTheme.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($themeFile) { try { . $themeFile; if ($IanitorThemeName -eq 'light') { $NotaeTheme = 'light' } } catch { } }
+elseif ([string]$env:IANITOR_THEME -match '^\s*light\s*$') { $NotaeTheme = 'light' }
+$bgName = 'background'
+if ($NotaeTheme -eq 'light') {
+    $lightBg = if ($Background) { Join-Path (Split-Path $Background) 'background-light.png' } else { Join-Path $Dir 'background-light.png' }
+    if (Test-Path -LiteralPath $lightBg) { $Background = $lightBg; $bgName = 'background-light' } else { $NotaeTheme = 'dark' }
+}
 if (-not $Background) { $Background = Join-Path $Dir 'background.png' }
 if (-not $Out) { $Out = Join-Path $Dir 'desktop.png' }
 if (-not $FontDir) { $FontDir = $Dir }
@@ -291,7 +305,7 @@ if (-not $Width -or -not $Height) {
     if ($vc) { $Width = [int]$vc.CurrentHorizontalResolution; $Height = [int]$vc.CurrentVerticalResolution }
 }
 if (-not $Width -or -not $Height) { $Width = 1920; $Height = 1080 }
-$big = Join-Path (Split-Path $Background) 'background-2560.png'
+$big = Join-Path (Split-Path $Background) ($bgName + '-2560.png')
 $src = if ($Height -gt 1200 -and (Test-Path $big)) { $big } else { $Background }
 $bg = [System.Drawing.Image]::FromFile($src)
 $canvas = New-Object System.Drawing.Bitmap $Width, $Height
@@ -312,7 +326,12 @@ $s = $Height / 1080.0
 $px = [System.Drawing.GraphicsUnit]::Pixel
 function New-Font($fam, [double]$size) { New-Object System.Drawing.Font $fam, ([single]($size * $s)), ([System.Drawing.FontStyle]::Regular), $px }
 function New-Brush([int]$r, [int]$gg, [int]$b) { New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb($r, $gg, $b)) }
-$TEXT = New-Brush 236 235 230; $AMBER = New-Brush 232 163 61; $GREY = New-Brush 154 163 178; $DIM = New-Brush 95 104 120
+if ($NotaeTheme -eq 'light') {
+    # Ianitor Light's text colours, a step darker for the pale wall: text #1D2330, gold #8A6410
+    $TEXT = New-Brush 29 35 48; $AMBER = New-Brush 138 100 16; $GREY = New-Brush 78 85 102; $DIM = New-Brush 106 114 132
+} else {
+    $TEXT = New-Brush 236 235 230; $AMBER = New-Brush 232 163 61; $GREY = New-Brush 154 163 178; $DIM = New-Brush 95 104 120
+}
 
 # the text block starts inside the 4:3 middle; on a narrow screen that middle is the whole width
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))

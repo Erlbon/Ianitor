@@ -16,6 +16,8 @@ from PIL import Image, ImageDraw, ImageFilter
 
 SLATE = np.array([0x17, 0x1C, 0x27], float)      # 8A
 AMBER = (0xE8, 0xA3, 0x3D)
+LIGHT_WALL = np.array([0xE6, 0xE9, 0xF0], float)   # Ianitor Light: a shade under the windows' #EEF0F5 bars
+LIGHT_GOLD = (0x8A, 0x64, 0x10)                    # Ianitor Light's accent (852A)
 GOLD = np.array([0xF6, 0xC7, 0x6A], float)       # the light at the arch's sides
 WHITE = np.array([0xFF, 0xF6, 0xE2], float)      # the light's centre
 
@@ -37,7 +39,11 @@ def arch(size, left, top, right, bottom, grow=0.0):
     return m
 
 
-def render(w, h, scale=2):
+def render(w, h, scale=2, light=False):
+    """light=True: the Ianitor Light desktop (858B, 3 Dec 2026): the same frame and door on a pale wall, with Ianitor
+    Light's gold #8A6410 for the frame, so dark desktop text reads on it."""
+    SLATE = LIGHT_WALL if light else globals()["SLATE"]
+    AMBER = LIGHT_GOLD if light else globals()["AMBER"]
     W, H = w * scale, h * scale
     yy, xx = np.mgrid[0:H, 0:W].astype(float)
 
@@ -45,7 +51,8 @@ def render(w, h, scale=2):
     cx, cy = CX * W, CY * H
     d = np.sqrt(((xx - cx) / W) ** 2 + ((yy - cy) / H) ** 2)
     lift = np.clip(1 - d / 0.55, 0, 1) ** 2 * 10.0                   # up to +10 levels near the door
-    img = SLATE + lift[..., None] * np.array([0.55, 0.65, 0.9])     # cool lift, never brown
+    tint = np.array([0.55, 0.65, 0.9]) * (-0.6 if light else 1.0)   # light: the wall dims a touch towards the door
+    img = SLATE + lift[..., None] * tint                            # cool lift, never brown
 
     dh = DOOR_H * H
     dw = DOOR_W * dh
@@ -100,7 +107,9 @@ def main():
     out = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent
     render(1920, 1080).save(out / "background.png", optimize=True)
     render(2560, 1440).save(out / "background-2560.png", optimize=True)
-    print("wrote", out / "background.png", "and", out / "background-2560.png")
+    render(1920, 1080, light=True).save(out / "background-light.png", optimize=True)
+    render(2560, 1440, light=True).save(out / "background-light-2560.png", optimize=True)
+    print("wrote background.png, background-2560.png, background-light.png and background-light-2560.png in", out)
 
 
 if __name__ == "__main__":
