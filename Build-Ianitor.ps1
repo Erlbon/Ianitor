@@ -539,7 +539,7 @@ try {
     $local = Join-Path $prof 'AppData\Local\Roda'
     $web = Join-Path $mount 'Windows\Web\Ianitor'
     if (-not $Plan) { New-Item -ItemType Directory -Force -Path $local, (Join-Path $prof 'AppData\Roaming\Roda'), (Join-Path $prof 'Desktop'), $web | Out-Null }
-    foreach ($f in @('background.png', 'background-2560.png', 'ianitor.ico')) {
+    foreach ($f in @('background.png', 'background-2560.png', 'background-light.png', 'background-light-2560.png', 'ianitor.ico')) {   # light: 858B
         $p = Join-Path $src.Art $f
         if (-not (Test-Path -LiteralPath $p)) { throw ('missing ' + $p) }
         if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }

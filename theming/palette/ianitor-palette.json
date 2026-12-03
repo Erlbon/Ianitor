@@ -23,7 +23,29 @@
     "good":       "#7FB98A",
     "info":       "#6AB0C4",
     "warn":       "#E8A33D",
-    "bad":        "#D9776B"
+    "bad":        "#D9776B",
+    "text_off":   "#A5ACBA"
+  },
+  "_comment_light": "858B/859A (Erlend, 3 Dec 2026): every Ianitor window follows the theme picked in Roda Settings. 'Ianitor Light' uses colors_light (Roda's Themes/Ianitor Light.xaml, Dossier's light tokens, gold accent #8A6410 = 852A); anything else uses colors. Same token names, same roles. Read once when a window opens: <stick>/ianitorpe/roda/settings.json first (PE only), then %LOCALAPPDATA%/Roda/settings.json, key Theme. IANITOR_THEME=light|dark overrides.",
+  "colors_light": {
+    "slate":      "#FFFFFF",
+    "slate_dark": "#EEF0F5",
+    "slate_rise": "#F5F6FA",
+    "slate_sel":  "#ECDFBD",
+    "line":       "#D9DDE7",
+    "line_soft":  "#B9BFCC",
+    "amber":      "#8A6410",
+    "amber_dim":  "#6F500C",
+    "gold":       "#7A580E",
+    "white_warm": "#12161F",
+    "text":       "#1D2330",
+    "text_dim":   "#636B7D",
+    "text_faint": "#9AA1B0",
+    "good":       "#2E7D46",
+    "info":       "#1F6E86",
+    "warn":       "#8A6410",
+    "bad":        "#B3382C",
+    "text_off":   "#9AA1B0"
   },
   "roles": {
     "window_bg":        "slate",

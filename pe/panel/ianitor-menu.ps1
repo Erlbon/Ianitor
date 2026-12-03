@@ -870,7 +870,7 @@ function Invoke-Act([hashtable]$Entry) {
                 $af.Text = 'Ianitor - Disk controller driver'; $af.StartPosition = 'CenterScreen'; $af.TopMost = $true
                 $af.FormBorderStyle = 'FixedDialog'; $af.MaximizeBox = $false; $af.MinimizeBox = $false
                 $af.ClientSize = New-Object System.Drawing.Size(560, 300)
-                $af.BackColor = [System.Drawing.Color]::FromArgb(0x17, 0x1C, 0x27); $af.ForeColor = [System.Drawing.Color]::FromArgb(0xE6, 0xE9, 0xEF)
+                $af.BackColor = $Col.Win; $af.ForeColor = $Col.WinText
                 $af.Font = New-Object System.Drawing.Font($Family, 11)   # the panel's own Calibri (private font collection)
                 $al = New-Object System.Windows.Forms.Label
                 $al.Text = $about; $al.UseMnemonic = $false; $al.Location = New-Object System.Drawing.Point(20, 16)
@@ -878,7 +878,7 @@ function Invoke-Act([hashtable]$Entry) {
                 $ab = New-Object System.Windows.Forms.Button
                 $ab.Text = 'OK'; $ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
                 $ab.FlatStyle = 'Flat'; $ab.FlatAppearance.BorderSize = 0; $ab.DialogResult = 'OK'
-                $ab.BackColor = [System.Drawing.Color]::FromArgb(0xE8, 0xA3, 0x3D); $ab.ForeColor = [System.Drawing.Color]::FromArgb(0x12, 0x17, 0x1F)
+                $ab.BackColor = $Col.Amber; $ab.ForeColor = $(if ($PanelTheme -eq 'light') { $Col.Dark } else { (C 18 23 31) })
                 $ab.Region = New-Object System.Drawing.Region((New-RoundPath 0 0 110 32 8))
                 $af.Controls.Add($ab); $af.AcceptButton = $ab; $af.CancelButton = $ab
                 [void]$af.ShowDialog($Ui.Form); $af.Dispose()
@@ -982,9 +982,27 @@ $Family = if ($pfc.Families.Count) { $pfc.Families[0] } else { New-Object System
 $BoldOk = $Family.IsStyleAvailable([System.Drawing.FontStyle]::Bold)
 
 function C([int]$r, [int]$g, [int]$b, [int]$a = 255) { [System.Drawing.Color]::FromArgb($a, $r, $g, $b) }
-$Col = @{ Text = (C 236 235 230); Amber = (C 232 163 61); Grey = (C 154 163 178); Dim = (C 95 104 120); Dark = (C 23 28 39)
-          Panel = (C 16 20 29 250); PanelLine = (C 60 68 84); Row = (C 255 255 255 14); RowLine = (C 70 78 94); RowSel = (C 232 163 61 38)
-          KeyBox = (C 60 68 84) }
+# 858B/859A (Erlend, 3 Dec 2026; replaces 850A): the panel follows the theme picked in Roda Settings, like every Ianitor
+# window. The pick is IanitorTheme.ps1's Get-IanitorThemeName (the stick's ianitorpe\roda\settings.json first, then
+# %LOCALAPPDATA%\Roda\settings.json; IANITOR_THEME=light|dark overrides), read once at start: no live repaint.
+# The panel only takes the theme's name from that file; its own table below stays the panel's (it draws on the wallpaper).
+$PanelTheme = 'dark'
+$ThemeFile = @((Join-Path $Dir 'IanitorTheme.ps1'), (Join-Path $PSScriptRoot '..\..\owntools\IanitorTheme.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($ThemeFile) { try { . $ThemeFile; if ($IanitorThemeName -eq 'light') { $PanelTheme = 'light' } } catch { Write-MenuLog ('theme: ' + $_.Exception.Message) } }
+elseif ([string]$env:IANITOR_THEME -match '^\s*light\s*$') { $PanelTheme = 'light' }
+# Dark = the text on an amber fill; Win/WinText = the panel's own small windows (the disk-controller note).
+if ($PanelTheme -eq 'light') {
+    # Ianitor Light's colours (Roda Themes\Ianitor Light.xaml): white panel, gold #8A6410 (852A), #1D2330 text
+    $Col = @{ Text = (C 29 35 48); Amber = (C 138 100 16); Grey = (C 99 107 125); Dim = (C 122 130 148); Dark = (C 255 255 255)
+              Panel = (C 255 255 255); PanelLine = (C 185 191 204); Row = (C 245 246 250); RowLine = (C 217 221 231); RowSel = (C 236 223 189)
+              KeyBox = (C 217 221 231); Banner = (C 138 100 16 26); Win = (C 255 255 255); WinText = (C 29 35 48) }
+} else {
+    $Col = @{ Text = (C 236 235 230); Amber = (C 232 163 61); Grey = (C 154 163 178); Dim = (C 95 104 120); Dark = (C 23 28 39)
+              Panel = (C 16 20 29 250); PanelLine = (C 60 68 84); Row = (C 255 255 255 14); RowLine = (C 70 78 94); RowSel = (C 232 163 61 38)
+              KeyBox = (C 60 68 84); Banner = (C 232 163 61 30); Win = (C 23 28 39); WinText = (C 230 233 239) }
+}
+Write-MenuLog ('theme: ' + $PanelTheme)
 
 function Get-Scale { $Ui.ScreenH / 1080.0 }
 function New-F([double]$Size, [switch]$Bold) {
@@ -1484,7 +1502,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         # 307: the storage banner: an amber-edged box with a warning mark, two lines, and its two rounded buttons
         $bg = $Ui.BannerGeo
         $bp = New-RoundPath $bg.X $bg.Y $bg.Width $bg.Height (12 * $s)
-        $g.FillPath((New-Object System.Drawing.SolidBrush (C 232 163 61 30)), $bp)
+        $g.FillPath((New-Object System.Drawing.SolidBrush $Col.Banner), $bp)
         $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s))), $bp)
         $mx = $bg.X + 14 * $s; $my = $bg.Y + 14 * $s; $mw = 30 * $s
         $tri = New-Object System.Drawing.Drawing2D.GraphicsPath
