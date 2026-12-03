@@ -962,6 +962,16 @@ function Add-DmDiskActions {
     }.GetNewClosure())))
     # 540A: put a saved partition table back (backups of this disk only; never the stick)
     $script:DmActions.Controls.Add((New-DmActionButton -Text 'Restore table...' -OnClick ({ Invoke-DmRestoreTable $Disk }.GetNewClosure())))
+    # 523A: Effigi (Copy to a new disk) opens with this disk as the old disk; only when the build put Effigi in
+    $ef = Join-Path $PSScriptRoot 'ianitor-effigi.ps1'
+    if (Test-Path -LiteralPath $ef) {
+        $script:DmActions.Controls.Add((New-DmActionButton -Text 'Copy to a new disk...' -OnClick ({
+            try {
+                Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $ef + '"'), '-OldDisk', [string]$Disk.Number)
+                Set-DmStatus ('Copy to a new disk opened with disk ' + $Disk.Number + ' as the old disk.') -Good
+            } catch { Set-DmStatus ('Copy to a new disk did not start: ' + $_.Exception.Message) -Bad }
+        }.GetNewClosure())))
+    }
 }
 
 function Get-DmLogDir {

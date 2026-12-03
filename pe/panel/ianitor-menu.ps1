@@ -480,6 +480,9 @@ $Tools = @{
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
     # the second try. Beta until a real formatted disk has been read in the PE (raw disk reads untested).
     'unformat'   = (& { $h = New-OwnTool 'Recover formatted disk' 'ianitor-unformat.ps1' 'Get the files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a real formatted disk in the PE'; $h })
+    # Effigi, Copy to a new disk (card 504, 860: Data retrieval tab): a failing disk's used space onto a new disk with
+    # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
+    'effigi'     = (& { $h = New-OwnTool 'Copy to a new disk' 'ianitor-effigi.ps1' 'Copy a failing disk onto a new one and make the copy start'; $h.Status = 'beta'; $h.Missing = 'test 2b (real read errors) and the timeout test (526A)'; $h })
     'wifi'       = (& { $h = New-OwnTool 'Wi-Fi' 'ianitor-wifi.ps1' 'Connect to a wireless network'; $h.Status = 'beta'; $h.Missing = 'a real PC with Wi-Fi'; $h })   # Wi-Fi (1 Dec)
     'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's desktop (FreeRDP)" }
     'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another machine over SSH' }
@@ -503,7 +506,7 @@ $Tabs = @(
            Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') }) },
     @{ Name = 'Data retrieval'; Groups = @(
         @{ Title = ''; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'dmde', 'unformat', 'photorec', 'record', 'fakecheck', 'pluteus') }) },
+           Tools = @('bitlocker', 'dossier', 'dmde', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
     # Repair (42A, Erlend 30 Nov)
     @{ Name = 'Repair'; Groups = @(
         @{ Title = ''; Sub = 'Make it start again'
