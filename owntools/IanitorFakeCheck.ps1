@@ -751,43 +751,44 @@ function Get-FcVerdictText {
     param($Probe, $Fill)
     if ($Probe) {
         switch ($Probe.Verdict) {
-            'fake'    { return ('FAKE: it says ' + (Format-FcSize $Probe.Claimed) + ' but really holds about ' + (Format-FcSize $Probe.Real) + '. Do not copy a rescue onto this drive.') }
-            'damaged' { return 'BAD: part of it does not keep what is written. Do not copy a rescue onto this drive.' }
-            'broken'  { return 'BROKEN: it does not keep what is written. Do not use it.' }
-            'error'   { return 'The probe could not finish; nothing is known about this drive yet.' }
+            'fake'    { return ('FAKE: it says ' + (Format-FcSize $Probe.Claimed) + ' but only holds about ' + (Format-FcSize $Probe.Real) + '. Do not store anything important on it. You can make it usable at its real size.') }
+            'damaged' { return 'DAMAGED: part of it does not keep what is written. Do not store files you need on it.' }
+            'broken'  { return 'FAILED: it does not keep what is written near its start. Do not use it.' }
+            'error'   { return 'The quick check could not finish. Nothing is known about this drive yet. Try again.' }
         }
     }
     if ($Fill) {
         switch ($Fill.Verdict) {
-            'good'    { return 'GOOD: the size is real and every byte of the free space read back right.' }
-            'bad'     { return 'BAD: the free space does not keep what is written. Do not copy a rescue onto this drive.' }
-            'stopped' { return 'The size is real; the fill test was stopped before the end.' }
-            'error'   { return 'The size is real; the fill test could not finish.' }
-            'nospace' { return 'The size is real; there was no free space for a fill test.' }
+            'good'    { return 'GOOD: the size is real and all the free space read back correctly.' }
+            'bad'     { return 'DAMAGED: the free space does not keep what is written. Do not store files you need on it.' }
+            'stopped' { return 'The size is real; the full test was stopped before the end.' }
+            'error'   { return 'The size is real; the full test could not finish.' }
+            'nospace' { return 'The size is real; there was no free space for a full test.' }
         }
     }
-    if ($Probe -and $Probe.Verdict -eq 'real') { return 'REAL SIZE: every place tested kept what was written. The fill test checks every byte.' }
+    if ($Probe -and $Probe.Verdict -eq 'real') { return 'REAL SIZE: every place tested kept what was written. The full test checks every byte.' }
     return ''
 }
 
 function Format-FcReport {
     param($Drive, $Probe, $Fill, $Fix, [string]$RunOn = '')
     $L = New-Object System.Collections.Generic.List[string]
-    $L.Add('FAKE DRIVE CHECK - IanitorPE rescue stick')
+    $L.Add('FAKE DRIVE CHECK (made by Ianitor)')
     $L.Add(('Time:       ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')))
     if ($RunOn) { $L.Add(('Run on:     ' + $RunOn)) }
     $L.Add(('Drive:      ' + [string]$Drive.Model + '  (disk ' + $Drive.Number + ', ' + $Drive.Bus + ')'))
     if ($Drive.Serial) { $L.Add(('Serial:     ' + [string]$Drive.Serial)) }
-    $L.Add(('Says:       ' + (Format-FcSize $Drive.Size) + '  (' + ([int64]$Drive.Size).ToString([System.Globalization.CultureInfo]::InvariantCulture) + ' bytes)'))
+    $L.Add(('Size on the label: ' + (Format-FcSize $Drive.Size) + '  (' + ([int64]$Drive.Size).ToString([System.Globalization.CultureInfo]::InvariantCulture) + ' bytes)'))
     $L.Add('')
     $L.Add(('VERDICT:    ' + (Get-FcVerdictText $Probe $Fill)))
     if ($Probe) {
         $L.Add(''); $L.Add('Quick probe')
         $L.Add(('  Real size:  about ' + (Format-FcSize $Probe.Real) + '  (' + $Probe.Real + ' bytes)'))
-        if ($Probe.Kind -eq 'wrap') { $L.Add(('  Wraps at:   ' + (Format-FcSize $Probe.Module) + ' (writes past that land on top of the start)')) }
-        if ($Probe.Kind -eq 'drop') { $L.Add('  Past it:    what is written is lost') }
-        $L.Add(('  Tests:      ' + $Probe.Tests + ' places, ' + (Format-FcDuration $Probe.Seconds)))
-        $L.Add(('  Files kept: ' + $Probe.RestoreNote))
+        if ($Probe.Kind -eq 'wrap') { $L.Add(('  Wraps at:   ' + (Format-FcSize $Probe.Module) + ' (data written past this point overwrites the start of the drive)')) }
+        if ($Probe.Kind -eq 'drop') { $L.Add('  Beyond that point: data is lost') }
+        $L.Add(('  Places tested: ' + $Probe.Tests + ' (' + (Format-FcDuration $Probe.Seconds) + ')'))
+        $rn = [string]$Probe.RestoreNote -replace '^Put back (\d+) saved blocks; all read back the same\.$', '$1 saved blocks were put back; all of them read back the same.' -replace '^Put back (\d+) saved blocks; (\d+) did not read back the same\.$', '$1 saved blocks were put back; $2 did not read back the same.'
+        $L.Add(('  Your files on the drive: ' + $rn))
         foreach ($t in $Probe.Log) { $L.Add(('  - ' + $t)) }
     }
     if ($Fill) {
@@ -800,15 +801,15 @@ function Format-FcReport {
             $L.Add(('  Changed:    ' + (Format-FcSize $Fill.Changed)))
         }
         if ($Fill.FirstBad -ge 0) { $L.Add(('  Bad from:   about ' + (Format-FcSize $Fill.FirstBad) + ' into the test data')) }
-        $L.Add(('  Time:       ' + (Format-FcDuration $Fill.Seconds) + '; test files removed: ' + $Fill.Removed))
+        $L.Add(('  Time:       ' + (Format-FcDuration $Fill.Seconds) + '; test files deleted: ' + $Fill.Removed))
         foreach ($t in $Fill.Log) { $L.Add(('  - ' + $t)) }
     }
     if ($Fix) {
-        $L.Add(''); $L.Add('Made usable at the real size')
+        $L.Add(''); $L.Add('Made usable at its real size')
         $L.Add(('  ' + [string]$Fix))
     }
     $L.Add('')
-    $L.Add('Method after f3 (Fight Flash Fraud) by Digirati; our own code.')
+    $L.Add('Method after f3 (Fight Flash Fraud) by Digirati. Ianitor''s own code.')
     return ($L -join "`r`n")
 }
 

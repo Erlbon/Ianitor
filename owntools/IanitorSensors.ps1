@@ -122,7 +122,7 @@ function Get-IanitorStressLimit {
     param($TempC = $null)
     if (-not $script:SnStress) { return '' }
     if ($null -ne $TempC -and [double]$TempC -ge $script:SnStressMaxC) {
-        return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, 'The stress test stopped by itself: the CPU reached {0:0} C (the limit is {1} C). Let it cool down, and check the cooler and the fan.', [double]$TempC, $script:SnStressMaxC))
+        return ([string]::Format([System.Globalization.CultureInfo]::InvariantCulture, 'The stress test stopped itself: the CPU reached {0:0} C. Let it cool down and check the cooler and fan.', [double]$TempC))
     }
     if (((Get-Date) - $script:SnStress.Started).TotalSeconds -ge $script:SnStressMaxSec) {
         return ('The stress test stopped by itself after ' + [int]($script:SnStressMaxSec / 60) + ' minutes (the time limit). Start it again for another run.')
@@ -160,6 +160,14 @@ function Stop-IanitorStress {
 }
 
 function Test-IanitorStressing { return ($null -ne $script:SnStress) }
+
+function Format-IanitorStressStatus {
+    # 1084: "Running on 4 threads, 12 seconds. It stops by itself after 10 minutes or at 100 C." (one text for both windows)
+    param([int]$Threads, [int]$Seconds)
+    if ($Seconds -lt 60) { $t = [string]$Seconds + $(if ($Seconds -eq 1) { ' second' } else { ' seconds' }) }
+    else { $t = [string][int][Math]::Floor($Seconds / 60) + ' min ' + [string]($Seconds % 60) + ' s' }
+    return ('Running on ' + $Threads + ' threads, ' + $t + '. It stops by itself after ' + [int]($script:SnStressMaxSec / 60) + ' minutes or at ' + $script:SnStressMaxC + ' C.')
+}
 
 # ---------------------------------------------------------------------------
 # Icons (own line drawings, the same set as the hardware-tool mockups; drawn with GDI+, nothing to ship)
@@ -258,7 +266,7 @@ function New-SensorsPanel {
     $header = New-IanitorHeader -Text 'Sensors and stress'
     $header.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6); [void]$page.Controls.Add($header)
 
-    $sub = New-IanitorLabel -Text 'Live temperatures, fans, voltages, clocks and power for every component, and a CPU stress test. The thermal-zone temperatures need no driver; the detailed sensors use the PawnIO sensor driver.' -Dim
+    $sub = New-IanitorLabel -Text 'Live temperatures, fan speeds, voltages and clock speeds, plus a CPU stress test. Basic temperatures need no driver. Detailed sensors need the PawnIO driver.' -Dim
     $sub.Margin = New-Object System.Windows.Forms.Padding(2, 0, 0, 10); [void]$page.Controls.Add($sub); [void]$script:SnWrap.Add($sub)
 
     # --- driver strip: a dot, plain words, and a button whenever there is something to do ---
@@ -300,16 +308,16 @@ function New-SensorsPanel {
     $stressHead = New-Object System.Windows.Forms.FlowLayoutPanel
     $stressHead.AutoSize = $true; $stressHead.AutoSizeMode = 'GrowAndShrink'; $stressHead.WrapContents = $false; $stressHead.Margin = New-Object System.Windows.Forms.Padding(0, 6, 0, 4)
     $stressHead.Controls.Add((New-SnIconBox -Kind 'flame'))
-    $stressHead.Controls.Add((New-IanitorLabel -Text ('CPU stress test   (' + [Environment]::ProcessorCount + ' logical cores)') -Heading))
+    $stressHead.Controls.Add((New-IanitorLabel -Text ('CPU stress test   (' + [Environment]::ProcessorCount + ' threads)') -Heading))
     [void]$page.Controls.Add($stressHead)
 
-    $stressInfo = New-IanitorLabel -Text 'Loads every core to make temperatures rise so you can watch them and spot throttling or a failing cooler. Stop any time; it stops by itself after 10 minutes, or when the CPU reaches 100 C.' -Dim
+    $stressInfo = New-IanitorLabel -Text 'Loads every thread to make temperatures rise so you can watch them and spot throttling or a failing cooler. Stop any time; it stops by itself after 10 minutes, or when the CPU reaches 100 C.' -Dim
     $stressInfo.Margin = New-Object System.Windows.Forms.Padding(2, 0, 0, 8); [void]$page.Controls.Add($stressInfo); [void]$script:SnWrap.Add($stressInfo)
 
     $btnRow = New-Object System.Windows.Forms.FlowLayoutPanel
     # 291: AutoSizeMode GrowAndShrink on the three AutoSize rows (GrowOnly kept 200x100 and covered what was below)
     $btnRow.AutoSize = $true; $btnRow.AutoSizeMode = 'GrowAndShrink'; $btnRow.WrapContents = $false; $btnRow.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8)
-    $startBtn = New-IanitorButton -Text 'Start stress' -Width 130 -Height 30
+    $startBtn = New-IanitorButton -Text 'Start stress test' -Width 150 -Height 30
     $stopBtn = New-IanitorButton -Text 'Stop' -Width 100 -Height 30
     $stopBtn.Enabled = $false; $stopBtn.ForeColor = $IanitorTheme.TextDim
     $copyBtn = New-IanitorButton -Text 'Copy as text' -Width 130 -Height 30
@@ -354,7 +362,7 @@ function New-SensorsPanel {
         $col = $IanitorTheme.TextDim; $txt = ''; $btn = ''
         switch ($st) {
             'Unknown'       { $txt = 'Looking for the sensor driver ...' }
-            'Installing'    { $col = $IanitorTheme.Warn; $txt = 'Installing the PawnIO sensor driver into this rescue system (memory only, gone after a restart) ...' }
+            'Installing'    { $col = $IanitorTheme.Warn; $txt = 'Installing the sensor driver. It stays only until you restart.' }
             'Ready'         { $col = $IanitorTheme.Good; $txt = 'Detailed sensors on: LibreHardwareMonitor with the PawnIO driver (' + $det + '). Updated every 2 seconds.' }
             'NeedDriver'    { $col = $IanitorTheme.Warn; $btn = 'Install sensor driver'
                               $txt = 'Detailed sensors need the PawnIO driver, which is not installed on this Windows. The button installs it (administrator rights needed; it stays installed until you remove it in Apps).' }
@@ -362,8 +370,8 @@ function New-SensorsPanel {
                               $txt = 'The sensor driver did not install. ' + $det + ' Only the thermal zones below are shown.' }
             'Driverless'    { $col = $IanitorTheme.Warn
                               $txt = 'The sensor driver is not available, so only the sensors Windows gives without it are shown (disks, memory, some graphics cards).' }
-            'LibFailed'     { $col = $IanitorTheme.Bad; $txt = 'LibreHardwareMonitor did not start: ' + $det + ' Only the thermal zones below are shown.' }
-            default         { $txt = 'Detailed sensors are not available: LibreHardwareMonitorLib was not found beside the tools. Only the thermal zones below are shown.' }
+            'LibFailed'     { $col = $IanitorTheme.Bad; $txt = 'The sensor program did not start: ' + $det + ' Only the thermal zones below are shown.' }
+            default         { $txt = 'Detailed sensors are not in this stick. Temperatures from Windows are still shown.' }
         }
         $script:SnDotColor = $col; $script:SnDot.Invalidate()
         $script:SnStripText.Text = $txt
@@ -389,7 +397,7 @@ function New-SensorsPanel {
         foreach ($c in @($box.Controls)) { [void]$script:SnWide.Remove($c); $c.Dispose() }
         $box.Controls.Clear(); $script:SnCells = @{}
         if (@($Groups).Count -eq 0) {
-            $none = New-IanitorLabel -Text 'No sensor readable here. In a virtual machine this is normal: Hyper-V shows no temperatures or fans.' -Dim
+            $none = New-IanitorLabel -Text 'No sensor can be read here. In a virtual machine this is normal: Hyper-V has no temperature or fan sensors.' -Dim
             $none.MaximumSize = New-Object System.Drawing.Size($script:SnPageW, 0); [void]$box.Controls.Add($none)
         }
         foreach ($g in @($Groups)) {
@@ -497,7 +505,7 @@ function New-SensorsPanel {
             if ($null -ne $script:SnNowTemp) { $mx = '   now ' + $script:SnNowTemp + ' C' }
             if ($null -ne $script:SnMaxTemp) { $mx += '   peak ' + $script:SnMaxTemp + ' C' }
             $script:SnStressStat.ForeColor = $IanitorTheme.Warn
-            $script:SnStressStat.Text = ('Stressing ' + $script:SnStress.Count + ' cores - ' + $el + ' s elapsed (stops by itself at 10 min or 100 C)' + $mx)
+            $script:SnStressStat.Text = ((Format-IanitorStressStatus -Threads $script:SnStress.Count -Seconds $el) + $mx)
             $why = Get-IanitorStressLimit $script:SnNowTemp      # 292
             if ($why) { & $script:SnStopStress $why }
         }
@@ -515,7 +523,7 @@ function New-SensorsPanel {
         $pk = ''; if ($null -ne $script:SnMaxTemp) { $pk = '   peak was ' + $script:SnMaxTemp + ' C' }
         if ($Why) {
             $script:SnStressStat.ForeColor = $IanitorTheme.Bad; $script:SnStressStat.Text = $Why + $pk
-            [void][System.Windows.Forms.MessageBox]::Show($Why, 'Ianitor - stress test')
+            [void][System.Windows.Forms.MessageBox]::Show($Why, 'Stress test stopped')
         } else { $script:SnStressStat.ForeColor = $IanitorTheme.TextDim; $script:SnStressStat.Text = 'Stopped.' + $pk }
     }
 
@@ -531,7 +539,7 @@ function New-SensorsPanel {
         $script:SnStartBtn.Enabled = $false; $script:SnStartBtn.ForeColor = $IanitorTheme.TextDim
         $script:SnStopBtn.Enabled = $true; $script:SnStopBtn.ForeColor = $IanitorTheme.Text
         $script:SnStressStat.ForeColor = $IanitorTheme.Warn; $script:SnStressStat.Text = 'Starting...'
-        if ($script:SnOwner) { $script:SnOwner.Text = $script:SnOwnerTitle + ' - STRESS TEST RUNNING' }   # 292: seen from the taskbar too
+        if ($script:SnOwner) { $script:SnOwner.Text = $script:SnOwnerTitle + '  [Stress test is running]' }   # 292: seen from the taskbar too
     })
 
     $stopBtn.Add_Click({ & $script:SnStopStress '' })

@@ -173,7 +173,7 @@ function Save-OldBcd($i, [string]$EspLetter) {
     try {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         Copy-Item -LiteralPath $src -Destination $dest -Force -ErrorAction Stop
-        Write-FixLog ('old boot store kept: ' + $dest + ' (to go back: copy it over \EFI\Microsoft\Boot\BCD on the EFI partition)')
+        Write-FixLog ('A copy of the old boot settings is saved: ' + $dest + '. To go back, copy it over \EFI\Microsoft\Boot\BCD on the EFI partition.')
     } catch {
         # the copy is a safety net, not the repair: go on, but say so
         Write-FixLog ('could not keep a copy of the old boot store: ' + $_.Exception.Message)
@@ -264,7 +264,7 @@ function Read-EbFirmware {
             try {
                 $p = Save-EfiBackup (ConvertTo-EfiBackup $script:Eb.State 'full' $script:Eb.Pc) $script:Eb.BackupDir
                 Write-FixLog ('firmware entries as this PC came in, saved: ' + $p)
-                if (-not (Find-StickRoot)) { Write-FixLog '  (no stick: that copy is on X: and is lost at shutdown)' }
+                if (-not (Find-StickRoot)) { Write-FixLog '  No IanitorPE stick was found, so the copy is saved in memory (X:) and will be lost when the PC is switched off.' }
             } catch { Write-FixLog ('could not save the firmware entries: ' + $_.Exception.Message) }
         }
     } else { $script:Eb.List = $null; $script:Eb.Plan = $null }
@@ -292,7 +292,7 @@ function Write-EbListToLog([string]$Head) {
     Write-FixLog ($Head + ' ' + (Format-EbStatusText) + ' BootOrder: ' + ((@($script:Eb.State.Order) | ForEach-Object { Format-EbBootName $_ }) -join ', '))
     foreach ($e in $script:Eb.List) {
         Write-FixLog ('  ' + $e.Name + '  ' + (Get-EfiEntryTitle $e) + '  |  ' + $e.Where + $(if ($e.FileText) { '  ' + $e.FileText } else { '' }) +
-                      '  |  ' + (@($e.Flags) -join ', ') + $(if ($e.Option) { '  |  ' + $e.Option.PathText } else { '' }))
+                      '  |  ' + (Get-EfiFlagText $e.Flags) + $(if ($e.Option) { '  |  ' + $e.Option.PathText } else { '' }))
     }
 }
 
@@ -306,7 +306,7 @@ function Show-EbProbe {
     foreach ($e in $script:Eb.List) {
         $pos = $script:Eb.State.Order.IndexOf($e.Number)
         '  {0,-3} {1}  {2,-28} {3}{4}  [{5}]' -f $(if ($pos -ge 0) { [string]($pos + 1) } else { '-' }), $e.Name, (Get-EfiEntryTitle $e), $e.Where,
-            $(if ($e.FileText) { '  ' + $e.FileText } else { '' }), (@($e.Flags) -join ', ')
+            $(if ($e.FileText) { '  ' + $e.FileText } else { '' }), (Get-EfiFlagText $e.Flags)
         if ($e.Option -and $e.Option.PathText) { '        ' + $e.Option.PathText }
     }
 }
@@ -326,7 +326,7 @@ if ($Probe) {
 
 # --- UI ---   (IanitorTheme.ps1 and IanitorCommon.ps1 are loaded at the top)
 
-Write-FixLog ("==== boot repair: firmware $Firmware, $($Installs.Count) Windows install(s)" + $(if ($DryRun) { ', DRY RUN' } else { '' }))
+Write-FixLog ("==== boot repair: firmware $Firmware, $($Installs.Count) Windows install" + $(if ($Installs.Count -eq 1) { '' } else { 's' }) +$(if ($DryRun) { ', DRY RUN' } else { '' }))
 
 $form = New-IanitorForm -Title 'Ianitor - Boot repair' -Width 900 -Height 700
 
@@ -336,7 +336,7 @@ $form.Controls.Add($header)
 
 $subText = 'For a Windows that will not start. Each step shows what it will do and asks first.'
 if ($Firmware -eq 'UEFI') { $subText += ' This PC starts in UEFI mode.' }
-elseif ($Firmware -eq 'BIOS') { $subText += ' This PC starts in BIOS mode: rebuilding boot files is not in this version yet.' }
+elseif ($Firmware -eq 'BIOS') { $subText += ' BIOS mode detected: this tool cannot rebuild boot files on this PC.' }
 $sub = New-IanitorLabel -Text $subText -Dim
 $sub.MaximumSize = New-Object System.Drawing.Size(860, 0)
 $sub.Location = New-Object System.Drawing.Point(22, 48)
@@ -353,7 +353,7 @@ $form.Controls.Add($panel)
 
 if ($Installs.Count -eq 0) {
     $t = 'No Windows found on any drive.'
-    if ($Locked.Count) { $t += ' Locked BitLocker drive(s): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock them from the IanitorPE menu first, then open Boot repair again.' }
+    if ($Locked.Count) { $t += $(if ($Locked.Count -eq 1) { ' Locked BitLocker drive: ' } else { ' Locked BitLocker drives: ' }) +(($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock them from the IanitorPE menu first, then open Boot repair again.' }
     $empty = New-IanitorLabel -Text $t -Dim
     $empty.MaximumSize = New-Object System.Drawing.Size(840, 0)
     $panel.Controls.Add($empty)
@@ -387,9 +387,8 @@ if ($Installs.Count -eq 0) {
         $rb.Add_Click({
             $it = $this.Tag
             $msg = "Rebuild the boot files for $($it.Name) on $($it.Letter)?`r`n`r`n" +
-                   "Runs: bcdboot $($it.Letter)\Windows /s <EFI partition> /f UEFI`r`n" +
-                   "($(Format-EspText $it))`r`n`r`n" +
-                   "Windows' own tool writes fresh boot files and a boot menu entry for this Windows. Other entries in the boot menu stay."
+                   "Windows' own tool (bcdboot) will write new boot files to the EFI partition ($(Format-EspText $it)).`r`n`r`n" +
+                   "A copy of the old boot settings is saved first, if there are any. Other boot menu entries stay."
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'rebuild: cancelled'; return }
             if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'rebuild: cancelled (saved Windows session kept)'; return }
@@ -397,14 +396,14 @@ if ($Installs.Count -eq 0) {
         })
         $card.Controls.Add($rb)
 
-        $cb = New-IanitorButton -Text 'Check disk' -Width 120 -Height 28
+        $cb = New-IanitorButton -Text 'Repair disk' -Width 120 -Height 28
         $cb.Location = New-Object System.Drawing.Point(184, $by0)
         $cb.Tag = $i
         $cb.Add_Click({
             $it = $this.Tag
-            $msg = "Check and fix the file system on $($it.Letter)?`r`n`r`n" +
-                   "Runs: chkdsk $($it.Letter) /f /x in its own window.`r`n`r`n" +
-                   'It can take a long time on a big or damaged disk. Leave the window open until it says it is done.'
+            $msg = "Repair the file system on $($it.Letter)?`r`n`r`n" +
+                   "Windows' check tool (chkdsk) will fix errors on the disk. It may move damaged files into a folder named FOUND.000. If the disk is failing, copy your files off first.`r`n`r`n" +
+                   'It can take hours, and must not be stopped. Leave its window open until it says it is done.'
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'check disk: cancelled'; return }
             # chkdsk /f writes to the Windows drive itself
@@ -481,7 +480,7 @@ function Update-EbList {
         $p = '-'
         if ($inOrder -and -not $del) { $pos++; $p = [string]$pos }
         $flags = New-Object System.Collections.Generic.List[string]
-        foreach ($f in $e.Flags) { if ($f -ne 'off') { $flags.Add($f) } }
+        foreach ($f in $e.Flags) { if ($f -ne 'off') { $flags.Add((Get-EfiFlagText $f)) } }
         $act = $true; if ($pl.Active.ContainsKey($n)) { $act = [bool]$pl.Active[$n] }
         if (-not $act) { $flags.Insert(0, 'off') }
         if ($del) { $flags.Insert(0, 'TO BE DELETED') }
@@ -512,14 +511,14 @@ function Update-EbButtons {
     $b = $script:EbBtn
     if (-not $b) { return }
     $ops = Get-EfiPlanChanges $script:Eb.State $script:Eb.Plan
-    $b.Apply.Text = $(if ($ops.Count) { 'Apply ' + $ops.Count + ' change(s)...' } else { 'Apply...' })
+    $b.Apply.Text = $(if ($ops.Count) { 'Apply ' + $ops.Count + $(if ($ops.Count -eq 1) { ' change...' } else { ' changes...' }) } else { 'Apply...' })
     $b.Apply.Enabled = ($ops.Count -gt 0)
     $b.Undo.Enabled = ($ops.Count -gt 0)
     $sel = $null
     if ($script:EbLv.SelectedItems.Count) { $sel = [int]$script:EbLv.SelectedItems[0].Tag }
     $tip = $script:EbTip
     foreach ($k in @('Up', 'Down', 'Active', 'Delete', 'Next', 'Details')) { $b[$k].Enabled = $false; $tip.SetToolTip($b[$k], '') }
-    $b.Active.Text = 'Turn off'; $b.Delete.Text = 'Delete'; $b.Next.Text = 'Boot this next, once'
+    $b.Active.Text = 'Turn off'; $b.Delete.Text = 'Delete'; $b.Next.Text = 'Boot from this next time only'
     # WinForms shows no tooltip on a greyed button (VM round 3 Dec), so the reason is also written under the buttons
     $whys = New-Object System.Collections.Generic.List[string]
     try {
@@ -543,12 +542,12 @@ function Set-EbButtonsFor($b, $sel, $tip, $whys) {
         $why = $(if ($act) { Test-EfiGuard $script:Eb.State $sel 'off' } else { '' })
         $b.Active.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Active, $why); $whys.Add($why) }
     }
-    if ($del) { $b.Delete.Text = 'Keep'; $b.Delete.Enabled = $true }
+    if ($del) { $b.Delete.Text = 'Keep entry'; $b.Delete.Enabled = $true }
     else {
         $why = Test-EfiGuard $script:Eb.State $sel 'delete'
         $b.Delete.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Delete, $why); $whys.Add($why) }
     }
-    if ($pl.Next -eq $sel) { $b.Next.Text = 'Not next'; $b.Next.Enabled = $true }
+    if ($pl.Next -eq $sel) { $b.Next.Text = 'Remove one-time start';$b.Next.Enabled = $true }
     else {
         $b.Next.Enabled = ($i -ge 0 -and -not $del)
         if ($i -lt 0) { $t = 'Only an entry in the boot order can be picked for the next start.'; $tip.SetToolTip($b.Next, $t); $whys.Add($t) }
@@ -568,9 +567,9 @@ function Show-EbDetails {
         if ($hd -and $hd.Guid) { $t += 'Partition GUID: ' + $hd.Guid + "`r`n" }
         $t += "`r`nDevice path:`r`n" + $o.PathText + "`r`n"
         if ($o.OptionalData) { $t += "`r`nExtra data: " + $o.OptionalData.Length + ' bytes' + $(if ($o.IsWindows) { ' (Windows Boot Manager: points into the BCD)' } else { '' }) + "`r`n" }
-        if ($o.Error) { $t += "`r`nCannot be read: " + $o.Error + "`r`n" }
+        if ($o.Error) { $t += "`r`nCannot be read (" + $o.Error + ")`r`n" }
     }
-    $t += "`r`nFlags: " + $(if ($e.Flags.Count) { $e.Flags -join ', ' } else { 'none' })
+    $t += "`r`nFlags: " + $(if ($e.Flags.Count) { Get-EfiFlagText $e.Flags } else { 'none' })
     [void][System.Windows.Forms.MessageBox]::Show($t, 'Firmware boot entry', 'OK', 'Information')
 }
 
@@ -579,8 +578,8 @@ function Invoke-EbApply {
     $ops = Get-EfiPlanChanges $s $pl
     if (-not $ops.Count) { return }
     $msg = "Change the PC's firmware boot entries?`r`n`r`n" + (Format-EfiPlanText $s $pl) + "`r`n`r`n" +
-           'The entries as they are now are saved to the stick first (Restore from a backup puts them back). ' +
-           'Firmware on some PCs handles changes badly; this is the step to be sure about.'
+           'The current entries are saved to the stick first, and "Restore from a backup..." puts them back. ' +
+           'Warning: on some PCs a wrong change can stop the PC from starting. Only press Yes if you are sure.'
     $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair - firmware boot entries', 'YesNo', 'Warning')
     if ($r -ne 'Yes') { Write-FixLog 'firmware entries: cancelled'; return }
     $dry = ($DryRun -or $Sample)
@@ -625,7 +624,7 @@ function Invoke-EbApply {
     if (-not $fail.Count -and -not $diff.Count) { Write-FixLog 'firmware entries: read back, all as asked' }
     else {
         foreach ($d in $diff) { Write-FixLog ('  read back: ' + $d) }
-        [void][System.Windows.Forms.MessageBox]::Show(('Not everything was taken by the firmware:' + "`r`n`r`n" + ((@($fail) + $diff) -join "`r`n") + "`r`n`r`nThe list shows what it holds now. The backup is on the stick."), 'Boot repair', 'OK', 'Warning')
+        [void][System.Windows.Forms.MessageBox]::Show(('The PC did not accept every change:' + "`r`n`r`n" + ((@($fail) + $diff) -join "`r`n") + "`r`n`r`nThe list now shows what the PC holds. A backup is on the stick."), 'Boot repair', 'OK', 'Warning')
     }
     Update-EbCard; Save-LogToStick
 }
@@ -708,16 +707,16 @@ if ($fwMsg) {
     $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HideSelection = $false; $lv.MultiSelect = $false
     $lv.BackColor = $IanitorTheme.SlateDark; $lv.ForeColor = $IanitorTheme.Text; $lv.BorderStyle = 'FixedSingle'
     $lv.Font = $IanitorTheme.UiFont; $lv.HeaderStyle = 'Nonclickable'
-    foreach ($c in @(@('#', 28), @('Entry', 172), @('Where it points', 262), @('File', 204), @('Flags', 136))) { [void]$lv.Columns.Add($c[0], $c[1]) }
+    foreach ($c in @(@('#', 28), @('Entry', 160), @('Where it points', 232), @('File', 138), @('Flags', 232))) { [void]$lv.Columns.Add($c[0], $c[1]) }
     $lv.Location = New-Object System.Drawing.Point(14, 58); $lv.Size = New-Object System.Drawing.Size(808, 150)
     $script:EbLv = $lv
     $script:EbTip = New-Object System.Windows.Forms.ToolTip
     $fwCard.Controls.Add($lv)
     $script:EbBtn = @{
         Up = (New-BfButton 'Up' 'up' 70); Down = (New-BfButton 'Down' 'down' 84); Active = (New-BfButton 'Turn off' 'power' 104)
-        Delete = (New-BfButton 'Delete' 'trash' 92); Next = (New-BfButton 'Boot this next, once' 'next' 176)
+        Delete = (New-BfButton 'Delete' 'trash' 92); Next = (New-BfButton 'Boot from this next time only' 'next' 240)
         Details = (New-BfButton 'Details' 'info' 92); Restore = (New-BfButton 'Restore from a backup...' 'restore' 196)
-        Undo = (New-BfButton 'Undo my clicks' 'undo' 136); Apply = (New-BfButton 'Apply...' 'apply' 170 -Amber)
+        Undo = (New-BfButton 'Undo all changes' 'undo' 150); Apply = (New-BfButton 'Apply...' 'apply' 170 -Amber)
     }
     $x = 14
     foreach ($k in @('Up', 'Down', 'Active', 'Delete', 'Next')) { $script:EbBtn[$k].Location = New-Object System.Drawing.Point($x, 216); $x += $script:EbBtn[$k].Width + 8; $fwCard.Controls.Add($script:EbBtn[$k]) }
@@ -785,7 +784,7 @@ foreach ($l in $script:EarlyLog) { $LogBox.AppendText($l + "`r`n") }
 $script:EarlyLog.Clear()
 Write-FixLog ('found: ' + $(if ($Installs.Count) { ($Installs | ForEach-Object { $_.Name + ' on ' + $_.Letter }) -join ', ' } else { 'no Windows' }))
 
-$credit = New-IanitorCredit -Text "Uses Windows' own bcdboot, chkdsk and bcdedit; firmware entries read as efibootmgr does. UEFI machines in this version; BIOS/MBR and offline system-file repair come later."
+$credit = New-IanitorCredit -Text "Built on Windows' own bcdboot, chkdsk and bcdedit. UEFI only."
 $form.Controls.Add($credit)
 
 # the cards keep the height the bar gives them; the log takes the rest; the credit sits at the bottom in full

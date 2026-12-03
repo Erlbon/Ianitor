@@ -69,7 +69,7 @@ function Update-Progress($Plan, [string]$Map) {
 try {
     $fake = [string]$script:Wj.FakeJson
     $tools = Get-EffigiTools -Bin ([string]$script:Wj.Bin) -NtfsBin ([string]$script:Wj.NtfsBin)
-    if (-not $tools.Ok) { Exit-EfJob 'failed' ('Tools missing: ' + ($tools.Missing -join ', ')) }
+    if (-not $tools.Ok) { Exit-EfJob 'failed' ('The copy programs are missing from this stick (' + (($tools.Missing | ForEach-Object { ([string]$_).ToLower() }) -join ', ') + '). Make the stick again with the Ianitor builder.') }
     $timeout = $script:EfTimeoutSec; if ($null -ne $script:Wj.TimeoutSec) { $timeout = [int]$script:Wj.TimeoutSec }
     $phase = [string]$script:Wj.Phase; if (-not $phase) { $phase = 'all' }
 
@@ -86,7 +86,7 @@ try {
     # ---- the copy folder: the same pair again goes on from its map (517A)
     $root = [string]$script:Wj.CopiesRoot
     if (-not $root) { $root = Get-EffigiCopiesRoot }
-    if (-not $root) { Exit-EfJob 'failed' 'No IanitorPE stick found for the copy folder (map file, logs, table backups). Nothing was done.' }
+    if (-not $root) { Exit-EfJob 'failed' 'The Ianitor stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
     if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Force -Path $root | Out-Null }
     # Fresh = the window's "Start fresh": a new folder even when this pair has one (two look-alike disks without a
     # serial can match an old copy folder: VM run 1, 3 Dec)
@@ -104,7 +104,7 @@ try {
     foreach ($d in @($old, $new)) { $w = Test-EffigiStillSame $d; if ($w) { Exit-EfJob 'failed' $w } }
 
     # ---- /dev/sdX of both, checked before every run (563A)
-    $script:St.Phase = 'Checking the disk names'; Write-Status -Force
+    $script:St.Phase = 'Checking that the disks are the ones you picked'; Write-Status -Force
     foreach ($d in @($old, $new)) {
         $c = Test-EffigiDeviceMap -Disk $d -Tools $tools -WorkDir $folder
         Write-Log ('device check: ' + $c.Message)
@@ -130,7 +130,7 @@ try {
     }
 
     # ---- the plan ($Bitmap read once and kept: a second run reads it from the folder)
-    $script:St.Phase = 'Reading the used space'; Write-Status -Force
+    $script:St.Phase = 'Finding the used space'; Write-Status -Force
     $plan = Get-EffigiPlan -Old $old -New $new -Tools $tools -Folder $folder
     Write-Log ('plan: ' + $plan.Message)
     foreach ($a in $plan.Areas) { Write-Log ('  area ' + $a.Name + ': in ' + $a.InPos + '+' + $a.Size + ' -> out ' + $a.OutPos + ', ' + $a.Note) }
@@ -154,7 +154,7 @@ try {
                 $p = Update-Progress $plan $map
                 $mine = @($p.Areas | Where-Object { $_.Name -eq $a.Name })[0]
                 if ($mine -and $mine.Todo -le 0 -and ($pass -eq 'Fast' -or $mine.Bad -le 0)) { continue }
-                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here. The new disk stays offline until the copy is finished.' }
+                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The new disk stays hidden from Windows until the copy is finished.' }
                 $script:St.Phase = $(if ($pass -eq 'Fast') { 'Copying' } else { 'Trying the unreadable parts again' })
                 $script:St.Area = $a.Name; Write-Status -Force
                 $base = Join-Path $folder ('ddrescue-' + $pass.ToLower() + '-' + $i)
@@ -173,30 +173,29 @@ try {
                 $err = ''; foreach ($x in @(($base + '.err.txt'), ($base + '.out.txt'))) { try { $err += [IO.File]::ReadAllText($x) } catch { } }
                 [void](Update-Progress $plan $map)
                 Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + (($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ' } else { '' }))
-                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here. The new disk stays offline until the copy is finished.' }
+                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The new disk stays hidden from Windows until the copy is finished.' }
                 if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The old disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
-                if ($code -ne 0) { Exit-EfJob 'failed' ('ddrescue stopped with exit ' + $code + ' on ' + $a.Name + ': ' + (($err.Trim() -split "`n") | Select-Object -Last 1)) }
+                if ($code -ne 0) { Exit-EfJob 'failed' ('The copy stopped with an error on ' + $a.Name + '. Open the log for the details, then pick the same two disks again to go on.') }
             }
         }
         $p = Update-Progress $plan $map
         Write-Log ('copy done: ' + $p.Rescued + ' bytes copied, ' + $p.Bad + ' bytes unreadable, ' + $p.Todo + ' bytes not tried')
-        if ($phase -eq 'copy') { Exit-EfJob 'done' ('Copied. ' + (Format-EfSize $p.Rescued) + ' copied, ' + (Format-EfSize $p.Bad) + ' unreadable.') }
+        if ($phase -eq 'copy') { Exit-EfJob 'done' ((Format-EfSize $p.Rescued) + ' copied.' + $(if ([long]$p.Bad -gt 0) { ' ' + (Format-EfSize $p.Bad) + ' could not be read.' } else { '' })) }
     }
 
     # ---- after the copy (on the new disk only)
-    $script:St.Phase = 'Making the copy ready'; $script:St.Area = ''; Write-Status -Force
+    $script:St.Phase = 'Getting ready to copy'; $script:St.Area = ''; Write-Status -Force
     $steps = Invoke-EffigiAfter -Old $old -New $new -Plan $plan -Tools $tools -Folder $folder -Map $map -Log { param($s) Write-Log $s }
     $script:St.Steps = @($steps)
     $newAfter = @(Get-EffigiDisks -FakeJson $fake | Where-Object { $_.Number -eq $new.Number })[0]
     if ($newAfter) { Set-EffigiPairNewIdentity $folder $newAfter }
     $p = Update-Progress $plan $map
     $failed = @($steps | Where-Object { -not $_.Ok })
-    $sum = (Format-EfSize $p.Rescued) + ' copied, ' + (Format-EfSize $p.Bad) + ' unreadable.'
-    if ($failed.Count) { Exit-EfJob 'failed' ('Copied (' + $sum + ') but these steps failed: ' + (($failed | ForEach-Object { $_.Step }) -join ', ') + '. See effigi.log.') }
-    Exit-EfJob 'done' ('Done. ' + $sum)
+    if ($failed.Count) { Exit-EfJob 'failed' ('The data was copied (' + (Format-EfSize $p.Rescued) + ' copied, ' + (Format-EfSize $p.Bad) + ' could not be read), but these steps failed: ' + (($failed | ForEach-Object { $_.Step }) -join ', ') + '. Press Open the log to see why.') }
+    Exit-EfJob 'done' ((Format-EfSize $p.Rescued) + ' copied.' + $(if ([long]$p.Bad -gt 0) { ' ' + (Format-EfSize $p.Bad) + ' could not be read: press Files hit by unreadable parts to see which files are damaged.' } else { '' }))
 } catch {
     $m = $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'
     Write-Log ('ERROR ' + $m)
-    $script:St.State = 'failed'; $script:St.Message = $m; Write-Status -Force
+    $script:St.State = 'failed'; $script:St.Message = ('The copy stopped with an error: ' + ([string]$_.Exception.Message).TrimEnd('.') + '. Open the log for the details.'); Write-Status -Force
     exit 1
 }

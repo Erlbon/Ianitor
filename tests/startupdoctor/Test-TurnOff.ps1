@@ -129,10 +129,10 @@ Check ((Test-Reg 'Windows_System32_config_SOFTWARE' $treeKey 'Id') -eq '{5B3A0C4
 $ctx.TestFail = @('unload')
 $wh = @($list | Where-Object { $_.Name -eq 'WindowsHost' })[0]
 $r = Invoke-SdTurnOff $ctx $wh
-Check ($r.Ok -and $r.Warn -match 'could not be closed') ('268 unload fails: done, but the user is told (' + $r.Warn + ')')
+Check ($r.Ok -and $r.Warn -match 'is still open') ('268 unload fails: done, but the user is told (' + $r.Warn + ')')
 $u = @(Get-SdUndoItems $T | Where-Object { $_.Title -like '*WindowsHost' })[0]
 $r = Invoke-SdUndo $ctx $u
-Check ($r.Ok -and $r.Warn -match 'Restart the PE') ('268 the same on Undo (' + $r.Warn + ')')
+Check ($r.Ok -and $r.Warn -match 'Restart this rescue system') ('268 the same on Undo (' + $r.Warn + ')')
 $ctx.TestFail = @()
 $diff = @(Compare-Object $snapF (Get-Snap))
 Check ($diff.Count -eq 0) ('failure paths leave everything as before (' + $diff.Count + ' differences)')
@@ -144,9 +144,9 @@ $sw = Join-Path $T 'Windows\System32\config\SOFTWARE'
 $b = [IO.File]::ReadAllBytes($sw); $b[4] = [byte](($b[4] + 1) % 256); [IO.File]::WriteAllBytes($sw, $b)
 $ctx2 = New-SdContext $T $RegBase
 $list2 = Invoke-SdScan $ctx2 $null
-Check (@($ctx2.Notes | Where-Object { $_ -match 'not closed cleanly' }).Count -eq 1) ('dirty hive gives a note: ' + @($ctx2.Notes)[0])
+Check (@($ctx2.Notes | Where-Object { $_ -match 'did not close the registry file' }).Count -eq 1) ('dirty hive gives a note: ' + @($ctx2.Notes)[0])
 $r = Invoke-SdTurnOff $ctx2 @($list2 | Where-Object { $_.Name -eq 'sethc.exe' })[0]
-Check (-not $r.Ok -and $r.Error -match 'not closed cleanly') ('Turn off refused on a dirty hive: ' + $r.Error)
+Check (-not $r.Ok -and $r.Error -match 'did not close the registry file') ('Turn off refused on a dirty hive: ' + $r.Error)
 # tidy up: the fake tree (it holds a copy of this PC's Default-profile hive) and the HKCU test key
 Remove-Item -LiteralPath $Work -Recurse -Force
 [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase, $false)

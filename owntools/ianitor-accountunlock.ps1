@@ -63,10 +63,10 @@ function Find-WindowsInstalls {
 }
 
 function Get-AuAccounts([string]$samPath) {
-    if (-not $srLoaded) { throw 'samreset.ps1 not found' }
+    if (-not $srLoaded) { throw 'This tool is incomplete: samreset.ps1 is missing. Make the stick again.' }
     Open-Hive $samPath
     $users = Open-Users
-    if ($users -eq 0) { throw 'SAM\Domains\Account\Users not found in this hive' }
+    if ($users -eq 0) { throw ('Windows on ' + $script:AuRoot + ' has no readable account file (SAM). It may be damaged. Nothing was changed.') }
     # 311: the built-in Administrator (RID 500) first: it is the way in when the owner has a Microsoft account
     $all = @(Get-Accounts $users)
     return @(@($all | Where-Object { $_.Rid -eq 500 }) + @($all | Where-Object { $_.Rid -ne 500 } | Sort-Object { [uint32]$_.Rid }))
@@ -85,7 +85,7 @@ function Format-AcctState($a) {
 }
 
 $AuMsText = 'This is a Microsoft account. A blank password will not let you in. Reset it online at account.live.com, or enable the built-in Administrator above and sign in with that.'
-$AuBlankWarn = 'Warning: blanking the password loses this account''s encrypted (EFS) files and its saved passwords (browser, Wi-Fi, Outlook). They cannot be got back.'
+$AuBlankWarn = 'Blanking the password of ''{0}'' loses its encrypted (EFS) files and its saved passwords (browser, Wi-Fi, Outlook). This cannot be undone.'
 
 # --- build the window ---
 $form = New-IanitorForm -Title 'Ianitor - Account unlock' -Width 760 -Height 620
@@ -126,7 +126,7 @@ $script:AuActions.BackColor = $IanitorTheme.Slate; $bottom.Controls.Add($script:
 $script:AuStatus = New-IanitorLabel -Text '' -Dim
 $script:AuStatus.MaximumSize = New-Object System.Drawing.Size(720, 0); $script:AuStatus.Location = New-Object System.Drawing.Point(22, 70)
 $bottom.Controls.Add($script:AuStatus)
-$warn = New-IanitorCredit -Text 'BitLocker unlocked first. Blank clears the stored password; it never reads or sets one. The first change keeps the original as SAM.samreset.bak beside the hive; later changes get a dated copy. Based on samreset.'
+$warn = New-IanitorCredit -Text 'If the disk uses BitLocker, unlock it first. This tool only clears a password; it cannot read or set one. Every change saves a copy of the account file first.'
 $warn.MaximumSize = New-Object System.Drawing.Size(720, 0); $warn.Location = New-Object System.Drawing.Point(22, 92)
 $bottom.Controls.Add($warn)
 
@@ -176,28 +176,41 @@ function Confirm-Type([string]$prompt, [string]$want, [string]$warning) {
 }
 
 function Invoke-AuAction([string]$action, $acct) {
-    $verb = switch ($action) { 'blank' { 'blank the password of' } 'unlock' { 'unlock' } 'enable' { 'enable' } }
     if ($action -eq 'blank' -and $acct.MsLinked) { Set-AuStatus $AuMsText 'bad'; return }   # 311: never for a Microsoft account
-    $w = $(if ($action -eq 'blank') { $AuBlankWarn } else { '' })
-    if (-not (Confirm-Type ("To $verb account '" + $acct.Name + "', type its name to confirm:") $acct.Name $w)) {
-        Set-AuStatus 'Cancelled (name did not match).' 'dim'; return
+    $here = 'This changes the Windows on ' + $script:AuRoot + '.'
+    $nm = $acct.Name
+    if ($action -eq 'blank') {
+        $w = $here + ' ' + ($AuBlankWarn -f $nm)
+        $q = 'Type the account name to confirm:'
+    } else {
+        $w = ''
+        $what = $(if ($action -eq 'unlock') { "Unlock the account '$nm' so it can sign in again." } else { "Enable the account '$nm' so it can be used to sign in." })
+        $q = $here + ' ' + $what + ' A copy of the account file is saved first. Type the account name to confirm:'
+    }
+    if (-not (Confirm-Type $q $acct.Name $w)) {
+        Set-AuStatus 'Cancelled. Nothing was changed.' 'dim'; return
     }
     # 310: then, before the write, a saved session (Fast startup / Hibernate) is discarded, or nothing is written.
     # Asked after the typed confirm, so the session is never thrown away for a change that is then cancelled.
     if (-not (Confirm-IanitorSavedSession -Root $script:AuRoot -Owner $form)) {
-        Set-AuStatus 'Cancelled: this Windows still has a saved session. Nothing was changed.' 'dim'; Update-AuBanner; return
+        Set-AuStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was changed.' 'dim'; Update-AuBanner; return
     }
     try {
         Open-Hive $script:AuSam
         $users = Open-Users; $live = @(Get-Accounts $users) | Where-Object { $_.Rid -eq $acct.Rid } | Select-Object -First 1
-        if ($null -eq $live) { throw 'account no longer found' }
+        if ($null -eq $live) { throw 'That account is gone. Look at the list again.' }
         switch ($action) {
             'blank'  { Set-BlankPassword $live }
             'unlock' { Clear-AcbBit $live $ACB_AUTOLOCK }
             'enable' { Clear-AcbBit $live $ACB_DISABLED }
         }
         $bak = Save-Hive $script:AuSam
-        Set-AuStatus ("Done: " + $verb + " '" + $acct.Name + "'. Backup: " + (Split-Path -Leaf $bak) + " beside the hive.") 'good'
+        $done = switch ($action) {
+            'blank'  { "Done. The password of '" + $acct.Name + "' is now blank. A copy of the old account file is saved as " + (Split-Path -Leaf $bak) + " in the same folder." }
+            'unlock' { "Done. '" + $acct.Name + "' is unlocked." }
+            'enable' { "Done. '" + $acct.Name + "' is enabled." }
+        }
+        Set-AuStatus $done 'good'
     } catch { Set-AuStatus ('Failed: ' + $_.Exception.Message) 'bad' }
     Load-Accounts $script:AuSam
     Update-AuBanner
@@ -207,7 +220,7 @@ function Update-AuSelection {
     $script:AuActions.Controls.Clear()
     $a = $script:AuAccts | Where-Object { $_.Rid -eq $script:AuSelRid } | Select-Object -First 1
     if ($null -eq $a) { $script:AuDetail.Text = 'Select an account above.'; return }
-    $script:AuDetail.Text = ('{0}  (RID {1})  -  {2}' -f $a.Name, $a.Rid, (Format-AcctState $a))
+    $script:AuDetail.Text = ('{0}  -  {1}' -f $a.Name, (Format-AcctState $a))
     $mk = {
         param($text, $act)
         $b = New-IanitorButton -Text $text -Width 150 -Height 30; $b.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 2)
@@ -232,16 +245,16 @@ function Load-Accounts([string]$samPath) {
     $script:AuList.Controls.Clear(); $script:AuAccts = @()
     try { $script:AuAccts = Get-AuAccounts $samPath; $script:AuSam = $samPath }
     catch {
-        $script:AuWhere.Text = 'Windows on ' + $script:AuRoot + ': ' + $_.Exception.Message; $script:AuWhere.ForeColor = $IanitorTheme.Warn
+        $script:AuWhere.Text = $_.Exception.Message; $script:AuWhere.ForeColor = $IanitorTheme.Warn
         Set-AuLayout; Update-AuSelection; return
     }
-    if (@($script:AuAccts).Count -eq 0) { $script:AuList.Controls.Add((New-IanitorLabel -Text 'No local accounts in this hive.' -Dim)); return }
+    if (@($script:AuAccts).Count -eq 0) { $script:AuList.Controls.Add((New-IanitorLabel -Text 'No local accounts found in this Windows.' -Dim)); return }
     $hasMs = [bool](@($script:AuAccts | Where-Object { $_.MsLinked }).Count)
     $cw = [Math]::Max(280, $script:AuList.ClientSize.Width - 28)
     foreach ($a in $script:AuAccts) {
         $isMs = [bool]$a.MsLinked
         $card = New-IanitorCard -Width $cw -Height $(if ($isMs) { 104 } else { 58 })
-        $nm = New-IanitorLabel -Text ($a.Name + '   (RID ' + $a.Rid + ')') -Heading
+        $nm = New-IanitorLabel -Text $a.Name -Heading
         $nm.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($nm)
         $st = New-IanitorLabel -Text (Format-AcctState $a) -Dim
         if ($a.Disabled -or $a.Locked -or $a.Blank) { $st.ForeColor = $IanitorTheme.Amber }
@@ -292,7 +305,7 @@ function Load-Install($inst) {
 
 $installs = Find-WindowsInstalls
 if (@($installs).Count -eq 0) {
-    $script:AuWhere.Text = 'No installed Windows found on the attached disks. (Looking for <drive>:\Windows\System32\config\SAM.)'
+    $script:AuWhere.Text = 'No installed Windows found on the disks. If a disk is locked by BitLocker, unlock it first: open Unlock BitLocker in the IanitorPE menu. Then open this tool again.'
 } else {
     if (@($installs).Count -gt 1) {
         foreach ($inst in $installs) {

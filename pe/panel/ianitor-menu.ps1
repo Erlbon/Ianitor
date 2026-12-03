@@ -122,11 +122,11 @@ function Get-Installers([string]$StickRoot) {
         $name = $d.Name
         $nf = Join-Path $d.FullName 'w11ppi-name.txt'
         if (Test-Path -LiteralPath $nf) { try { $t = (Get-Content -LiteralPath $nf -TotalCount 1).Trim(); if ($t) { $name = $t } } catch { } }
-        $list += [pscustomobject]@{ Kind = 'folder'; Name = $name; Path = $d.FullName; Sub = "folder  win\$($d.Name)" }
+        $list += [pscustomobject]@{ Kind = 'folder'; Name = $name; Path = $d.FullName; Sub = "From the folder win\$($d.Name)" }
     }
     foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $StickRoot 'iso') -Filter *.iso -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $list += [pscustomobject]@{ Kind = 'iso'; Name = $f.BaseName; Path = $f.FullName
-                                    Sub = "ISO file  iso\$($f.Name)  $([char]0x00B7)  $(Format-Size $f.Length)" }
+                                    Sub = "From the ISO file $($f.Name) ($(Format-Size $f.Length))" }
     }
     return $list
 }
@@ -266,7 +266,7 @@ function Invoke-Unlock {
     Write-Host '  ------------------------'
     $locked = @(Find-LockedVolume | Where-Object { $_ -ne 'Z' })
     if (-not $locked) {
-        Write-Host '  No locked BitLocker volume found. Nothing to unlock.' -ForegroundColor Yellow
+        Write-Host '  No locked BitLocker drive found. Nothing to unlock.' -ForegroundColor Yellow
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
     }
     $drv = $locked[0]
@@ -280,7 +280,7 @@ function Invoke-Unlock {
     # customer with a Microsoft account may have several keys online; the right one has this ID.
     $ids = @(Get-RecoveryKeyId $drv)
     if ($ids.Count) {
-        foreach ($kid in $ids) { Write-Host ("  Key ID: {0}   (find the key with this ID)" -f $kid) -ForegroundColor Yellow }
+        foreach ($kid in $ids) { Write-Host ("  Key ID: {0}  (use the recovery key that has this ID)" -f $kid) -ForegroundColor Yellow }
     } else { Write-Host '  Key ID: not readable from this drive.' }
     Write-Host '  Personal PC:     aka.ms/myrecoverykey'
     Write-Host '  Work or school:  aka.ms/aadrecoverykey'
@@ -303,7 +303,7 @@ function Invoke-Unlock {
         $r = & $exe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
     } else {
         # -Password with no value makes manage-bde prompt for it itself (not echoed), so the panel never holds it
-        Write-Host '  manage-bde will now ask for the password:'
+        Write-Host '  Type the password when asked (it is not shown):'
         $r = & $exe -unlock ($drv + ':') -Password 2>&1 | Out-String
     }
     Write-Host ''
@@ -311,7 +311,7 @@ function Invoke-Unlock {
     if ($r -match 'successfully unlocked|unlocked\.') {
         Write-Host ("  {0}: is unlocked. Open it in Dossier." -f $drv) -ForegroundColor Green
     } else {
-        Write-Host '  Unlock failed. Check the key or password and try again.' -ForegroundColor Yellow
+        Write-Host ("  Could not unlock {0}:. Check the key or password, then start Unlock BitLocker again." -f $drv) -ForegroundColor Yellow
     }
     Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host)
 }
@@ -384,7 +384,7 @@ function Invoke-Install {
     } elseif ($setup) { Say "not found: $setup" }
     Write-Host ''
     Write-Host "Log: $log"
-    Write-Host 'Windows Setup ended without restarting. Press Enter to close this window (the IanitorPE menu is in the dock).'
+    Write-Host 'Windows Setup ended without restarting the PC. Press Enter to close this window. To restart the PC, use Restart in the Ianitor menu.'
     [void](Read-Host)
 }
 
@@ -429,25 +429,23 @@ $Tools = @{
                       Desc = 'Type PowerShell commands (for experts)' }
     'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
                       Desc = 'Windows settings in the registry (for experts)' }
-    'dmde'       = @{ Name = 'DMDE'; Path = (Join-Path $Pf 'DMDE\dmde.exe')
-                      Desc = 'Copy a failing disk sector by sector, or find and copy files' }    # 315
     'testdisk'   = @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
                       Desc = 'Find lost partitions and make a disk start again' }
     'photorec'   = @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\qphotorec_win.exe')
                       Args = @('-stylesheet', ('"' + (Join-Path $Pf 'TestDisk\ianitor-qt.qss') + '"'))
                       Desc = 'Dig photos and documents out of a damaged disk or card' }
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
-                      Desc = 'Is the disk healthy? Good, caution or bad, from its own SMART data' }
+                      Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
     'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
                       Desc = 'Create, resize, format or delete partitions' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives)
-    'diskshw'    = (New-OwnTool 'Disks' 'ianitor-disks-hardware.ps1' 'Disks, partitions and drive health (SMART)')
+    'diskshw'    = (New-OwnTool 'Disks' 'ianitor-disks-hardware.ps1' 'Disks, partitions and disk health')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
-    'record'     = (New-OwnTool 'Rescue Record' 'ianitor-keyfinder.ps1' 'Save the PC''s keys and program list to the stick')
-    # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Rescue Record, Wi-Fi)
+    'record'     = (New-OwnTool 'Rescue record' 'ianitor-keyfinder.ps1' 'Save this PC''s Windows and Office product keys and its program list to the stick')
+    # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Rescue record, Wi-Fi)
     'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
                       Desc = 'Install Windows from one of the installers on the stick' }
@@ -456,24 +454,24 @@ $Tools = @{
     # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
     # Take these out (or drop Planned when the tool lands) before a public release.
     'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Blank or unlock a local Windows account (samreset)'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Remove the password of a Windows account, or unlock it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
     'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # Logs (Erlend, 30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
     # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
-    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, Windows.old, dumps and page files off a full disk'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Free space on a full disk: caches, the old Windows folder, crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'What starts with Windows, marked; turn off with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Serve this PC's files to another machine over the network" }
-    'browser'    = @{ Name = 'Web browser'; Planned = $true; Desc = 'Browse the web; also signs Tailscale in' }
+    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'See what starts with Windows and turn items off. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
+    'browser'    = @{ Name = 'Web browser'; Planned = $true; Desc = 'Browse the web (also signs in to Tailscale)' }
     'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
     # Wi-Fi (1 Dec): the connect panel (open + WPA2-Personal). Beta until a real PC shows the driver binding (gate G);
     # in the VM (no Wi-Fi) it opens and says there is no adapter.
     # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Install tab: wiping comes before a reinstall
     # or handing a PC on, so it stays away from the data-retrieval tools. Beta until the VM wipes a scratch disk.
-    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    'footgun'    = (& { $h = New-OwnTool 'Footgun (wipe a disk)' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
     # Fake drive check (3 Dec, 800A-807B): is this stick or card really as big as it says? 805A: on Data retrieval
     # (where rescued files are copied out) and on Install (before an installer is written). Beta until a real fake stick.
     'fakecheck'  = (& { $h = New-OwnTool 'Fake drive check' 'ianitor-fakecheck.ps1' 'Is this stick or card really as big as it says?'; $h.Status = 'beta'; $h.Missing = 'a real fake stick to test'; $h })
@@ -484,10 +482,10 @@ $Tools = @{
     # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
     'effigi'     = (& { $h = New-OwnTool 'Copy to a new disk' 'ianitor-effigi.ps1' 'Copy a failing disk onto a new one and make the copy start'; $h.Status = 'beta'; $h.Missing = 'test 2b (real read errors) and the timeout test (526A)'; $h })
     'wifi'       = (& { $h = New-OwnTool 'Wi-Fi' 'ianitor-wifi.ps1' 'Connect to a wireless network'; $h.Status = 'beta'; $h.Missing = 'a real PC with Wi-Fi'; $h })   # Wi-Fi (1 Dec)
-    'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's desktop (FreeRDP)" }
-    'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another machine over SSH' }
-    'vnc'        = @{ Name = 'VNC viewer'; Planned = $true; Desc = 'See and control another PC over VNC' }
-    'w11di'      = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers (W11DI)' }
+    'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's screen (Remote Desktop)" }
+    'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another PC (SSH, for experts)' }
+    'vnc'        = @{ Name = 'VNC viewer'; Planned = $true; Desc = 'See and control another PC (VNC)' }
+    'w11di'      = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
     # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
     # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu.
@@ -498,6 +496,8 @@ $Tools = @{
 # what" vs "get my data off this thing". Partition Expert is Install only. A group with an empty title draws no header;
 # a group with only a Sub draws that line alone (855A/856A, 3 Dec 2026: Rescue's three groups became tabs of their own,
 # named with the group titles in full; the subtitle stays as the line under the tabs).
+$KbdSubText = 'Pick a layout to use now. Use "Save as the stick''s default" to keep it for next time.'
+$InstallHintText = 'Arrow keys or numbers, Enter: start. Setup will ask which disk to use before it changes anything.'
 $Tabs = @(
     # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
     # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
@@ -506,7 +506,7 @@ $Tabs = @(
            Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') }) },
     @{ Name = 'Data retrieval'; Groups = @(
         @{ Title = ''; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'dmde', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
+           Tools = @('bitlocker', 'dossier', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
     # Repair (42A, Erlend 30 Nov)
     @{ Name = 'Repair'; Groups = @(
         @{ Title = ''; Sub = 'Make it start again'
@@ -516,10 +516,10 @@ $Tabs = @(
         # No consoles on any tab (they live on the desktop); Sumatra is Dossier's backup (Programs menu only); Notepad++ dropped.
         # Groups proposed with the planned tiles (30 Nov), for Erlend to reshape
         @{ Title = 'Files'; Sub = 'Work with the files on this PC'; Tools = @('dossier', 'pluteus') },
-        @{ Title = 'Remote'; Sub = 'Reach another machine'; Tools = @('rdp', 'putty', 'vnc') },
+        @{ Title = 'Remote'; Sub = 'Reach another PC'; Tools = @('rdp', 'putty', 'vnc') },
         @{ Title = 'Internet'; Sub = 'Get online'; Tools = @('wifi', 'browser', 'tailscale') }) },   # Wi-Fi (1 Dec): 'wifi' first
     @{ Name = 'Install'; Groups = @(
-        @{ Title = ''; Sub = ''; Tools = @('install', 'record', 'partexp', 'footgun', 'fakecheck', 'diskshw', 'w11di') }) }
+        @{ Title = ''; Sub = 'Put Windows on a PC, or get a disk ready'; Tools = @('install', 'record', 'partexp', 'footgun', 'fakecheck', 'diskshw', 'w11di') }) }
 )
 
 # ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt
@@ -644,7 +644,7 @@ function Start-Thing([string]$What, [string]$File, [string[]]$ArgList = @(), [st
         Write-MenuLog "started $What"
         return $true
     } catch {
-        $Ui.Message = "Could not start $What : " + $_.Exception.Message
+        $Ui.Message = "Could not start ${What}: " +$_.Exception.Message
         Write-MenuLog $Ui.Message
         return $false
     }
@@ -672,8 +672,8 @@ function Invoke-Power([string]$What) {
             # 300: a builder stick (MakeWinPEMedia: \sources\boot.wim) or a W11PPI stick (\w11ppi\boot.wim)
             $part = Find-StickBootPart
             if ($part) { $store = "$part\EFI\Microsoft\Boot\BCD" }
-            if (-not $store) { $Ui.Message = 'Memory test: the stick''s boot menu was not found.'; Write-MenuLog ($Ui.Message + ' (no stick drive with \EFI\Microsoft\Boot\BCD and \sources\boot.wim or \w11ppi\boot.wim)'); return }
-            if (-not (Test-Path "$part\EFI\Microsoft\Boot\memtest.efi")) { $Ui.Message = "Memory test: $part\EFI\Microsoft\Boot\memtest.efi is missing on the stick."; Write-MenuLog $Ui.Message; return }
+            if (-not $store) { $Ui.Message = 'Memory test: the boot menu on the stick was not found. Make the stick again with the builder.';Write-MenuLog ($Ui.Message + ' (no stick drive with \EFI\Microsoft\Boot\BCD and \sources\boot.wim or \w11ppi\boot.wim)'); return }
+            if (-not (Test-Path "$part\EFI\Microsoft\Boot\memtest.efi")) { $Ui.Message = 'Memory test: a file (memtest.efi) is missing on the stick. Make the stick again with the builder.'; Write-MenuLog "Memory test: $part\EFI\Microsoft\Boot\memtest.efi is missing on the stick."; return }
             $log = @()
             $null = & $bcd /store $store /enum '{memdiag}' 2>&1
             if ($LASTEXITCODE -ne 0) {
@@ -699,14 +699,14 @@ function Update-Rows {
         $rows += @{ Title = 'Install Windows'; Short = 'Install Windows'; Sub = 'Choose a Windows installer on the stick'; Act = 'install' }
         # keyboard layout (30 Nov, C): the subtitle says which one is on now
         $rows += @{ Title = 'Keyboard'; Short = 'Keyboard'; Sub = ('Keyboard layout now: ' + (Get-KeyboardName $Ui.Kbd) + '. Choose another.'); Act = 'keyboard' }
-        if ($Ui.Linux) { $rows += @{ Title = 'Linux images'; Short = 'Linux'; Sub = 'Restarts into the Linux menu (Secure Boot off)'; Act = 'linux' } }
+        if ($Ui.Linux) { $rows += @{ Title = 'Linux images'; Short = 'Linux'; Sub = 'Restart into Linux (needs Secure Boot turned off)'; Act = 'linux' } }
         # shown only when a BitLocker volume is locked (13A): the panicked admin's encrypted disk
-        if ($Ui.Locked) { $rows += @{ Title = 'Unlock BitLocker'; Short = 'BitLocker'; Sub = ('Locked: ' + (($Ui.Locked | ForEach-Object { $_ + ':' }) -join ' ')); Act = 'bitlocker' } }
+        if ($Ui.Locked) { $rows += @{ Title = 'Unlock BitLocker'; Short = 'BitLocker'; Sub = ('Locked drives: ' +(($Ui.Locked | ForEach-Object { $_ + ':' }) -join ' ')); Act = 'bitlocker' } }
         # Restart Cairo (Erlend, 29 Nov): the panel SURVIVES a Cairo crash (wallpaper + strip stay - seen when mc's SxS
         # failure took Cairo down), so it can bring the desktop back WITHOUT a reboot - and a reboot wipes the in-memory X:.
         # Shown only when Roda is not running, so it appears exactly when the desktop has died.
         $cairoUp = [bool](Get-Process -Name Roda -ErrorAction SilentlyContinue)
-        if (-not $cairoUp) { $rows += @{ Title = 'Restart shell'; Short = 'Restart shell'; Sub = 'Bring the desktop back (no reboot)'; Act = 'restart-cairo' } }     # Erlend 2 Dec: "Shell", not Cairo
+        if (-not $cairoUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Bring the desktop back without restarting the PC'; Act = 'restart-cairo' } }     # 975A (3 Dec): "desktop"; Erlend 2 Dec had "Shell", never Cairo
         # Dossier and Command prompt moved off the strip to desktop/dock icons (Erlend, 28 Nov): the strip is system
         # actions now (Install, BitLocker/Linux when they apply), the tools are icons. The 'dossier'/'cmd' Act handlers
         # stay for the F8 test items and in case a row is added back.
@@ -720,7 +720,7 @@ function Update-Rows {
                 $rows += @{ Title = 'Dossier DLL probe'; Short = 'DLL probe'; Sub = 'Test: DLL load check + Qt log to the stick'; Act = 'dllprobe' } }
             # restart Cairo on demand even while it runs (testing: reload settings/skin without a reboot); the recovery
             # row above covers the Cairo-is-down case, so only add this when Cairo IS up to avoid a duplicate row.
-            if ($cairoUp) { $rows += @{ Title = 'Restart shell'; Short = 'Restart shell'; Sub = 'Test: restart the shell while it is running'; Act = 'restart-cairo' } }
+            if ($cairoUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Test: restart the desktop while it is running'; Act = 'restart-cairo' } }
         }
         # "always have a button" (Erlend, 30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
         # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
@@ -741,11 +741,11 @@ function Update-Rows {
                 $rows += @{ Title = $t.Name; Sub = $t.Desc; Act = $act; Tool = $t; Group = $gi }
             }
         }
-        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu'; Act = 'hide' })
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu (Esc)'; Act = 'hide' })
     } elseif ($Ui.Screen -eq 'keyboard') {
         foreach ($k in $Keyboards) {
             $t = $k.Name; if ($k.Code -eq $Ui.Kbd) { $t += '   (now)' }
-            $rows += @{ Title = $t; Sub = ('Layout ' + $k.Code); Act = 'kbd-set'; Code = $k.Code }
+            $rows += @{ Title = $t; Sub = ''; Act = 'kbd-set'; Code = $k.Code }
         }
         $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'Save as the stick''s default'; Act = 'kbd-save' })
     } else {
@@ -776,14 +776,14 @@ function Invoke-Act([hashtable]$Entry) {
     $home_ = if ($stickNow) { $stickNow + '\' } else { $env:SystemDrive + '\' }
     switch ($Entry.Act) {
         'install' { Open-Install }
-        'planned' { $Ui.Message = "$($Entry.Title) is planned: not in this build yet." }
+        'planned' { $Ui.Message = "$($Entry.Title) is planned. It is not in Ianitor yet." }
         'keyboard' {
             $Ui.Screen = 'keyboard'; $Ui.Top = 0; $Ui.Confirm = $null; $Ui.Sel = 0
             for ($k = 0; $k -lt $Keyboards.Count; $k++) { if ($Keyboards[$k].Code -eq $Ui.Kbd) { $Ui.Sel = $k } }
         }
         'kbd-set' { if (Set-Keyboard $Entry.Code) { $Ui.Message = 'Keyboard now: ' + (Get-KeyboardName $Entry.Code) } }
         'kbd-save' { Save-StickKeyboard $Ui.Kbd }
-        'memtest' { $Ui.Confirm = @{ Text = 'Restart into the memory test? Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'memtest' }; $Ui.Sel = $Ui.Rows.Count }
+        'memtest' { $Ui.Confirm = @{ Text = 'Restart into the memory test? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, restart'; Act = 'memtest' }; $Ui.Sel = $Ui.Rows.Count }
         'tools' { $Ui.Screen = 'tools'; $Ui.Sel = 0; $Ui.Top = 0; $Ui.Confirm = $null; Write-MenuLog "tools: tab $($Tabs[$Ui.Tab].Name)" }
         'tool' {
             $t = $Entry.Tool
@@ -799,7 +799,7 @@ function Invoke-Act([hashtable]$Entry) {
             # that"); the tool's window opens in front of it
             if ($ok) { $Ui.Message = 'Started ' + $t.Name }
         }
-        'linux' { $Ui.Confirm = @{ Text = 'Restart into the Linux menu? Secure Boot must be off. Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'linux' }; $Ui.Sel = $Ui.Rows.Count }
+        'linux' { $Ui.Confirm = @{ Text = 'Restart into the Linux menu? Secure Boot must be turned off in the PC''s firmware first, or Linux will not start. Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, restart'; Act = 'linux' }; $Ui.Sel = $Ui.Rows.Count }
         'dossier' {
             $d = Join-Path $env:SystemDrive 'Program Files\Dossier\dossier.exe'
             # the folder as an argument: Dossier ignores its working folder and opened the SYSTEM profile (VM, 28 Nov).
@@ -807,7 +807,7 @@ function Invoke-Act([hashtable]$Entry) {
             # A program started from the menu gets the screen: the menu hides, the doorway brings it back (Erlend, 28 Nov, A)
             if (Start-Thing 'Dossier' $d @(($home_.TrimEnd('\') + '\.')) $home_) { if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Dossier' } else { Hide-Panel } }
         }
-        'cmd' { if (Start-Thing 'Command prompt' (Join-Path $Sys 'cmd.exe') @('/k', 'title Ianitor prompt') $home_) { Hide-Panel } }
+        'cmd' { if (Start-Thing 'Command Prompt' (Join-Path $Sys 'cmd.exe') @('/k', 'title Ianitor prompt') $home_) { Hide-Panel } }
         'bitlocker' {
             # the unlock front end runs in its own console (it reads a recovery key or password with Read-Host); the
             # menu hides and the doorway brings it back, like the other programs
@@ -833,10 +833,10 @@ function Invoke-Act([hashtable]$Entry) {
             Write-MenuLog 'Restart Roda: killing any running Roda, then Start-Cairo'
             Get-Process -Name Roda -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
             Start-Sleep -Milliseconds 700
-            try { Start-Cairo } catch { Write-MenuLog ('Restart shell: ' +$_.Exception.Message) }
+            try { Start-Cairo } catch { Write-MenuLog ('Restart desktop: ' +$_.Exception.Message) }
         }
-        'ask-restart' { $Ui.Confirm = @{ Text = 'Restart now? Everything on X: is lost.'; Yes = 'Yes, restart'; Act = 'restart' }; $Ui.Sel = $Ui.Rows.Count }
-        'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Everything on X: is lost.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
+        'ask-restart' { $Ui.Confirm = @{ Text = 'Restart now? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, restart'; Act = 'restart' }; $Ui.Sel = $Ui.Rows.Count }
+        'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
         'yes' { $c = $Ui.Confirm; $Ui.Confirm = $null; Invoke-Power $c.Act }
         'no' { $Ui.Confirm = $null }
         'toggle-test' { $Ui.TestItems = -not $Ui.TestItems }   # clickable equivalent of F8 (Erlend's "always have a button")
@@ -850,7 +850,7 @@ function Invoke-Act([hashtable]$Entry) {
         'storage-load' {
             # 307: IanitorStorage.ps1 (group D2) opens a folder/INF picker and runs drvload; then look again
             if ($DryRun -or $RenderPng -or -not (Get-Command Invoke-IanitorLoadDriver -ErrorAction SilentlyContinue)) {
-                $Ui.Message = 'Load driver: not here (test run, or IanitorStorage.ps1 is not in this build).'
+                $Ui.Message = 'Load driver is not available in this version of Ianitor.'
             } else {
                 try {
                     $res = Invoke-IanitorLoadDriver -Owner $Ui.Form
@@ -864,8 +864,8 @@ function Invoke-Act([hashtable]$Entry) {
             $about = "Many newer laptops (Intel 11th generation and later) have Intel VMD switched on. The disk then sits behind " +
                      "a controller that needs Intel's RST / VMD driver. Until that driver is loaded, this stick cannot see the disk " +
                      "or the Windows on it. The disk is most likely fine.`r`n`r`n" +
-                     "Load driver... : choose the driver's folder or its .inf file, for example on another USB stick (the PC maker's " +
-                     "'Intel Rapid Storage Technology' driver, the F6 or VMD version).`r`n`r`n" +
+                     "Load driver...: choose the driver folder or its .inf file, for example on another USB stick. Use the driver named " +
+                     "Intel Rapid Storage Technology (F6 or VMD version) from the PC maker.`r`n`r`n" +
                      "For every start: put the driver folder in the stick's ianitorpe\drivers\storage folder. It is loaded at boot."
             if ($Ui.Form) {
                 # a small Ianitor window with a rounded OK (227A: every button rounded), not the square message box
@@ -879,7 +879,7 @@ function Invoke-Act([hashtable]$Entry) {
                 $al.Text = $about; $al.UseMnemonic = $false; $al.Location = New-Object System.Drawing.Point(20, 16)
                 $al.Size = New-Object System.Drawing.Size(520, 220); $af.Controls.Add($al)
                 $ab = New-Object System.Windows.Forms.Button
-                $ab.Text = 'OK'; $ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
+                $ab.Text = 'Close';$ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
                 $ab.FlatStyle = 'Flat'; $ab.FlatAppearance.BorderSize = 0; $ab.DialogResult = 'OK'
                 $ab.BackColor = $Col.Amber; $ab.ForeColor = $(if ($PanelTheme -eq 'light') { $Col.Dark } else { (C 18 23 31) })
                 $ab.Region = New-Object System.Drawing.Region((New-RoundPath 0 0 110 32 8))
@@ -1024,6 +1024,17 @@ $MeasureG = [System.Drawing.Graphics]::FromImage($MeasureBmp)
 $MeasureG.TextRenderingHint = 'AntiAlias'
 function Measure-W([string]$t, $font) { $MeasureG.MeasureString($t, $font, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width }
 
+function Get-MsgExtra([double]$s, [double]$PanelW) {
+    # 949A/955A: the confirm question and the message line are longer now and wrap instead of running off the panel;
+    # this is the height they take beyond the single line the layout always reserved (0 for a one-line text)
+    $t = ''
+    if ($Ui.Confirm) { $t = [string]$Ui.Confirm.Text } elseif ($Ui.Message) { $t = [string]$Ui.Message }
+    if (-not $t) { return 0 }
+    $room = $PanelW - 2 * 24 * $s
+    $lines = [Math]::Min(4, [Math]::Max(1, [int][Math]::Ceiling($MeasureG.MeasureString($t, $Ui.Fonts.Sub).Width * 1.05 / $room)))
+    return ($lines - 1) * 26 * $s
+}
+
 function Get-RowTitle($row, [bool]$strip) { if ($strip -and $row.Short) { $row.Short } else { $row.Title } }
 
 # tile completeness (Erlend, 30 Nov: "know what is feature-complete, and what is missing"): 'ready' (done), 'beta' (built
@@ -1085,7 +1096,7 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     $y = $stripBottom + 8 * $s
     $Ui.MsgY = $y
     $anySub = @($Ui.Rows | Where-Object { $_.Sub }).Count -gt 0
-    if ($Ui.Confirm -or $Ui.Message -or $anySub) { $y += 30 * $s }
+    if ($Ui.Confirm -or $Ui.Message -or $anySub) { $y += 30 * $s + (Get-MsgExtra $s $Ui.Pw) }
     $Ui.LinkY = $y
     $lx = $pad
     $Ui.LinkGeo = @()
@@ -1211,7 +1222,7 @@ function Update-LayoutTools([double]$s, [double]$tx) {
         $hits += , @($rg[0], $r)
     }
     $Ui.MsgY = $y
-    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s }
+    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s + (Get-MsgExtra $s $Ui.Pw) }
     $nr = $Ui.Rows.Count
     $Ui.LinkY = $y; $lx = $pad; $Ui.LinkGeo = @()
     for ($k = 0; $k -lt $Ui.Links.Count; $k++) {
@@ -1356,6 +1367,10 @@ function Update-Layout {
                   Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
                   TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22)
                   BTitle = (New-F 21 -Bold) }
+    # 954A: the keyboard screen's one-line header text must fit the panel (the rows' own sub-lines are empty now)
+    if ($Ui.Screen -eq 'keyboard') { $kw = $MeasureG.MeasureString($KbdSubText, $Ui.Fonts.Sub).Width * 1.03; if ($kw -gt $bw) { $bw = $kw } }
+    # 957A: the install list's hint line is longer now; the panel grows to hold it on one line
+    if ($Ui.Screen -eq 'install' -and $Ui.Rows.Count) { $kw = $MeasureG.MeasureString($InstallHintText, $Ui.Fonts.Hint).Width * 1.03; if ($kw -gt $bw) { $bw = $kw } }
     $Ui.HintRight = $false; $Ui.Strip = $false
     if ($Ui.Screen -eq 'tools') { Update-LayoutTools $s $x; return }
     if ($Place -eq 'bottom' -and $Ui.Screen -eq 'main') { Update-LayoutStrip $s $x $pad; return }
@@ -1365,7 +1380,7 @@ function Update-Layout {
     if ($install) { $y += 70 * $s }
     $bh = if ($install) { 60 * $s } else { 70 * $s }
     $gap = if ($install) { 10 * $s } else { 12 * $s }
-    $footer = 10 * $s + 40 * $s + 26 * $s + $pad + $(if ($Ui.Confirm -or $Ui.Message) { 34 * $s } else { 0 })
+    $footer = 10 * $s + 40 * $s + 26 * $s + $pad + $(if ($Ui.Confirm -or $Ui.Message) { 34 * $s + (Get-MsgExtra $s ($bw + 2 * $pad)) } else { 0 })
     # rows that fit above the dock (bottom 15% is Cairo's)
     $room = $H * 0.85 - $Ui.Py - $y - $footer
     $vis = [Math]::Max(1, [Math]::Floor(($room + $gap) / ($bh + $gap)))
@@ -1387,7 +1402,7 @@ function Update-Layout {
     if ($nr -eq 0) { $y += 70 * $s + $gap }      # room for the "nothing found" text (two lines)
     $y += 10 * $s - $gap
     $Ui.MsgY = $y
-    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s }
+    if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s + (Get-MsgExtra $s ($bw + 2 * $pad)) }
     $Ui.LinkY = $y
     $lx = $pad
     $Ui.LinkGeo = @()
@@ -1428,10 +1443,9 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     $nr = $Ui.Rows.Count
     if ($Ui.Screen -eq 'tools') {
         Draw-Tools $g $brush
-        if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [single]$pad, [single]$Ui.MsgY) }
+        if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s + (Get-MsgExtra $s $Ui.Pw))) }
         elseif ($Ui.Message) {
-            $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
-            $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s), $clip)
+            $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s + (Get-MsgExtra $s $Ui.Pw)))
         }
         foreach ($lg in $Ui.LinkGeo) {
             $i = $lg[0]; $lx = $lg[2]; $sel = ($i -eq $Ui.Sel); $text = $Ui.Links[$i - $nr].Text
@@ -1445,7 +1459,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     $kbd = $Ui.Screen -eq 'keyboard'
     if ($install -or $kbd) {
         $g.DrawString($(if ($kbd) { 'Keyboard' } else { 'Install Windows' }), $F.Head, $brush.Text, [single]($pad - 2 * $s), [single]($pad - 4 * $s))
-        $sub = if ($kbd) { 'Pick a layout for now. Save makes it the default.' }
+        $sub = if ($kbd) { $KbdSubText }
                elseif ($Ui.Stick -and $nr -eq 0) { 'No Windows installers on this stick.' }     # 306: plain words, no paths
                elseif ($Ui.Stick) { "Installers on the stick $($Ui.Stick)" } else { 'The stick was not found.' }
         $clip0 = New-Object System.Drawing.StringFormat; $clip0.Trimming = 'EllipsisCharacter'; $clip0.FormatFlags = 'NoWrap'
@@ -1453,7 +1467,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     }
     $nr = $Ui.Rows.Count
     if ($nr -eq 0 -and $install) {
-        $t = if ($Ui.Stick) { "Copy a Windows ISO into $($Ui.Stick.TrimEnd('\'))\iso\ , then press Look again." } else { 'Plug the stick in, then press Look again.' }
+        $t = if ($Ui.Stick) { "Copy a Windows ISO into $($Ui.Stick.TrimEnd('\'))\iso, then press Look again." } else { 'Plug the stick in, then press Look again.' }
         $g.DrawString($t, $F.Sub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $pad + 80 * $s, $Ui.Pw - 2 * $pad, 56 * $s))
     }
     foreach ($rg in $Ui.RowGeo) {
@@ -1491,10 +1505,9 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         if (($Ui.Top + $Ui.RowGeo.Count) -lt $nr) { $more += "$($nr - $Ui.Top - $Ui.RowGeo.Count) more below" }
         $g.DrawString(($more -join ', '), $F.Hint, $brush.Dim, [single]($Ui.Pw - $pad - (Measure-W ($more -join ', ') $F.Hint)), [single]($Ui.MsgY - 8 * $s))
     }
-    if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [single]$pad, [single]$Ui.MsgY) }
+    if ($Ui.Confirm) { $g.DrawString($Ui.Confirm.Text, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s + (Get-MsgExtra $s $Ui.Pw))) }
     elseif ($Ui.Message) {
-        $clip = New-Object System.Drawing.StringFormat; $clip.Trimming = 'EllipsisCharacter'; $clip.FormatFlags = 'NoWrap'
-        $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s), $clip)
+        $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s + (Get-MsgExtra $s $Ui.Pw)))
     }
     elseif ($Ui.Strip -and $Ui.Sel -lt $nr -and $Ui.Rows[$Ui.Sel].Sub) {
         # the selected item's subtitle on its own line, left-aligned and full width (readable), Erlend 29 Nov
@@ -1542,11 +1555,11 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     # strip mode carries the context on its own subtitle line now, so it needs no extra hint; the install list and the
     # confirm screens keep theirs
     $hint = if ($Ui.Strip) { '' }
-            elseif ($Ui.Confirm) { 'Enter = yes, Esc = no.' }
+            elseif ($Ui.Confirm) { 'Enter: yes. Esc: no.' }
             elseif ($install -and $nr -eq 0) { 'Esc goes back.' }      # 306: nothing to start, so no "Enter to start"
-            elseif ($install) { 'Arrow keys or numbers, Enter to start. Setup stops at the disk choice.' }
-            elseif ($kbd) { 'Arrow keys or numbers, Enter to switch. Esc goes back.' }
-            else { 'Arrow keys or numbers, Enter to start.' }
+            elseif ($install) { $InstallHintText }
+            elseif ($kbd) { 'Arrow keys or numbers, Enter: switch. Esc goes back.' }
+            else { 'Arrow keys or numbers, Enter: start.' }
     if (-not $hint) { }
     elseif ($Ui.HintRight) {
         # right-aligned, but never over the links on the same line (VM 28 Nov: Dossier's subtitle sat on "Hide menu");
@@ -1628,7 +1641,7 @@ function Update-StorageProblem {
         try { $p = Get-IanitorStorageProblem } catch { Write-MenuLog ('storage check: ' + $_.Exception.Message) }
     }
     $Ui.Storage = $p
-    $Ui.StorageLines = @("This PC's disk controller needs a driver (Intel VMD / RST).", 'Windows may be there, but this stick cannot see it yet.')
+    $Ui.StorageLines = @("This PC's disk cannot be read yet: it needs a driver (Intel VMD / RST).", 'Windows may be on it. Load the driver to see it.')
     if ($p) { Write-MenuLog ('storage: ' + [string]$p.Text + ' | devices: ' + (@($p.Devices) -join '; ')) } else { Write-MenuLog 'storage: no problem found' }
     if ($Ui.Form) { Update-Rows; Update-Layout }
 }
@@ -1848,7 +1861,7 @@ function Start-Cairo {
         if ($cargs) { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }
         else { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
         $null = $script:CairoProc.Handle   # keep the handle, so ExitCode can be read after it ends
-        Write-MenuLog ('Cairo pid {0}; crash dumps to {1}' -f $script:CairoProc.Id, $script:CairoDumpDir)
+        Write-MenuLog ('Roda pid {0}; crash dumps to {1}' -f $script:CairoProc.Id, $script:CairoDumpDir)
     } finally {
         foreach ($n in 'DOTNET_DbgEnableMiniDump', 'DOTNET_DbgMiniDumpType', 'DOTNET_DbgMiniDumpName', 'DOTNET_CreateDumpDiagnostics') {
             Remove-Item ('Env:' + $n) -ErrorAction SilentlyContinue
@@ -1999,10 +2012,10 @@ function Show-Menu {
                     Write-MenuLog ('Roda ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
                     if ($script:CairoDumpDir) {
                         $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
-                        Write-MenuLog ('Cairo crash dumps on the stick: ' + $dumps.Count)
+                        Write-MenuLog ('Roda crash dumps on the stick: ' + $dumps.Count)
                     }
                 }
-            } catch { Write-MenuLog ('Cairo exit check: ' + $_.Exception.Message); $script:CairoExitLogged = $true }
+            } catch { Write-MenuLog ('Roda exit check: ' + $_.Exception.Message); $script:CairoExitLogged = $true }
         }
         # memory, every 30 s: WinPE has no page file, and the VM froze more than once (28 Nov); free RAM and the three
         # biggest processes say whether memory runs out
@@ -2059,7 +2072,7 @@ if ($Boot) {
         if ($st0) { $kf = Join-Path $st0 'ianitorpe\keyboard.txt'; if (Test-Path -LiteralPath $kf) { $zoneByBuilder = [bool](Select-String -LiteralPath $kf -SimpleMatch '# time zone set by the builder' -Quiet) } }
     } catch { }
     if ($zoneByBuilder) { Write-MenuLog 'time zone: kept as the builder set it' } else { Set-ZoneForKeyboard $Ui.Kbd }
-    try { Start-Cairo } catch { Write-MenuLog ('Cairo: ' + $_.Exception.Message) }
+    try { Start-Cairo } catch { Write-MenuLog ('Roda: ' +$_.Exception.Message) }
     while ($true) {
         try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage) }
         $Ui.Form = $null; $Ui.Quit = $false

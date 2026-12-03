@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
 $ErrorActionPreference = 'Stop'
-$KfUnloadText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
+$KfUnloadText = 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.'
 
 # --- the decode (long-public DigitalProductId algorithm; handles Windows 8+ keys) ---
 function ConvertFrom-DigitalProductId {
@@ -237,10 +237,11 @@ function Read-OfflineHive {
     # 268: Mount-IanitorHive clears a stale mount from a killed run first; Dismount-IanitorHive retries. A failed
     # unload keeps what was read and adds UnloadFailed (the caller tells the user); it never throws the keys away.
     param([string]$HivePath)
-    if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = "hive not found: $HivePath" } }
+    $readErr = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'
+    if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = $readErr } }
     $mount = 'IANITOR_KF'
     try { Mount-IanitorHive -Name $mount -File $HivePath }
-    catch { return @{ Error = ($_.Exception.Message + ' (hive-load trap? run in VM/admin)') } }
+    catch { return @{ Error = $readErr } }
     $res = $null
     try {
         $base = "HKLM:\$mount\Microsoft\Windows NT\CurrentVersion"
@@ -251,7 +252,7 @@ function Read-OfflineHive {
         $office = Get-OfficeKeys -Root "HKLM:\$mount"
         $res = @{ Key = $key; Product = $prod; Programs = $progs; Office = $office; UnloadFailed = $false }
     } catch {
-        $res = @{ Error = $_.Exception.Message; UnloadFailed = $false }
+        $res = @{ Error = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'; UnloadFailed = $false }
     }
     $ok = $false
     try { $ok = Dismount-IanitorHive $mount } catch { $ok = $false }
@@ -270,7 +271,7 @@ function Get-RescueData {
     $pc = Get-PcIdentity
     $keys = @()
     $fw = Get-FirmwareKey
-    if ($fw) { $fwNote = 'from the MSDM table' } else { $fwNote = 'none embedded in firmware' }
+    if ($fw) { $fwNote = 'Key stored in the PC''s firmware' } else { $fwNote = 'No key in the firmware' }
     $keys += [pscustomobject]@{ Source = 'Firmware (UEFI / OEM)'; Key = $fw; Note = $fwNote }
     # In the PE the running Windows is the PE itself (VM 2 Dec 13:35: "This Windows (live)" showed "Windows (TM) 10
     # Preinstallation Environment" and its 1 program). So in the PE, with no -Hive, read the installed Windows: the first
@@ -286,7 +287,7 @@ function Get-RescueData {
             if (Test-Path -LiteralPath $sw) { $found += , @($l, $sw) }
         }
         if ($found.Count) { $hivePath = $found[0][1]; $offName = 'Windows on ' + $found[0][0] + ':'; $others = @($found | Select-Object -Skip 1 | ForEach-Object { $_[0] + ':' }) }
-        else { $keys += [pscustomobject]@{ Source = 'Installed Windows'; Key = $null; Note = 'no installed Windows found on this PC''s disks' } }
+        else { $keys += [pscustomobject]@{ Source = 'Installed Windows'; Key = $null; Note = 'No installed Windows found on this PC''s disks' } }
     }
     if (-not $inPe) {
         $live = Get-LiveWindowsKey
@@ -330,7 +331,7 @@ function Get-RescueFileName {
 function Format-RescueRecord {
     param($Data, [switch]$IncludeBitLocker)
     $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine('Ianitor - rescue record')
+    [void]$sb.AppendLine('Ianitor - Rescue record')
     [void]$sb.AppendLine('Saved:  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     [void]$sb.AppendLine('PC:     ' + $Data.Pc.Name)
     $mm = @($Data.Pc.Manufacturer, $Data.Pc.Model | Where-Object { $_ }) -join ' '
@@ -372,7 +373,7 @@ function Format-RescueRecord {
         [void]$sb.AppendLine($line)
     }
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('Read by Ianitor key-finder. Keys: firmware MSDM + DigitalProductId decode. No activation bypass.')
+    [void]$sb.AppendLine('Read by Ianitor Rescue record. Keys: the Windows product key stored in the firmware and in the registry. No activation bypass. This file is plain text: keep it safe.')
     return $sb.ToString()
 }
 
@@ -423,9 +424,9 @@ $pc = $data.Pc
 $stick = Find-IanitorStick
 
 # 318: the window title is the tile's name
-$form = New-IanitorForm -Title 'Ianitor - Rescue Record' -Width 660 -Height (300 + 92 * $keys.Count)
+$form = New-IanitorForm -Title 'Ianitor - Rescue record' -Width 660 -Height (300 + 92 * $keys.Count)
 
-$header = New-IanitorHeader -Text 'Product keys'
+$header = New-IanitorHeader -Text 'Rescue record'
 $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
@@ -472,7 +473,11 @@ foreach ($k in $keys) {
     $y += 92
 }
 
-$recordLine = New-IanitorLabel -Text ('Rescue record (Save) also captures ' + $progCount + ' programs, ' + $blCount + ' BitLocker key(s), ' + $wifiCount + ' Wi-Fi profile(s) - for a post-mortem.') -Dim
+$progWord = $(if ($progCount -eq 1) { '1 program' } else { "$progCount programs" })
+$wifiWord = $(if ($wifiCount -eq 1) { '1 Wi-Fi network' } else { "$wifiCount Wi-Fi networks" })
+if ($blCount -eq 0) { $recordText = 'The saved file also lists ' + $progWord + ' and ' + $wifiWord + '.' }
+else { $recordText = 'The saved file also lists ' + $progWord + ', ' + $wifiWord + ' and, only if you tick the box below, ' + $(if ($blCount -eq 1) { '1 BitLocker key' } else { "$blCount BitLocker keys" }) + '.' }
+$recordLine = New-IanitorLabel -Text $recordText -Dim
 $recordLine.MaximumSize = New-Object System.Drawing.Size(620, 0)
 $recordLine.Location = New-Object System.Drawing.Point(22, $y)
 $form.Controls.Add($recordLine)
@@ -489,7 +494,7 @@ if ($data.HiveWarning) {
 
 # 313: BitLocker recovery keys go into the record only when the customer asked (the stick goes from PC to PC)
 $blBox = New-Object System.Windows.Forms.CheckBox
-$blBox.Text = 'Include BitLocker recovery keys: only if the customer asked'
+$blBox.Text = 'Also save the BitLocker recovery keys (only if the customer asked; the file is plain text)'
 $blBox.Checked = $false; $blBox.AutoSize = $true
 $blBox.ForeColor = $IanitorTheme.Text; $blBox.BackColor = [System.Drawing.Color]::Transparent; $blBox.Font = $IanitorTheme.UiFont
 $blBox.Location = New-Object System.Drawing.Point(22, $y)
@@ -510,7 +515,7 @@ if ($stick) {
     $saveStick.Add_Click({
         $path = Join-Path $stick ('ianitorpe\keys\' + (Get-RescueFileName $pc))
         if (Save-RescueRecord -Path $path -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
-        else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write to the stick.' }
+        else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save to the stick (' + $stick + '). Is it full or write-protected? Try Save as... and pick another place.' }
     }.GetNewClosure())
     $form.Controls.Add($saveStick)
     $saveAs.Location = New-Object System.Drawing.Point(200, $y)
@@ -521,23 +526,23 @@ if ($stick) {
 $saveAs.Add_Click({
     try {
         $dlg = New-Object System.Windows.Forms.SaveFileDialog
-        $dlg.Title = 'Save rescue record (a network drive or any mounted location)'
+        $dlg.Title = 'Save the rescue record'
         $dlg.Filter = 'Text file (*.txt)|*.txt'
         $dlg.FileName = Get-RescueFileName $pc
         if ($stick) { $dlg.InitialDirectory = $stick + '\' }
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
             if (Save-RescueRecord -Path $dlg.FileName -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName }
-            else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not write there.' }
+            else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save there. Pick another folder.' }
         }
     } catch {
         $status.ForeColor = $IanitorTheme.Bad
-        $status.Text = $(if ($stick) { 'Save dialog unavailable here; use Save to stick.' } else { 'Save dialog unavailable here.' })
+        $status.Text = $(if ($stick) { 'The Save window does not open here. Use Save to stick.' } else { 'The Save window does not open here.' })
     }
 }.GetNewClosure())
 $form.Controls.Add($saveAs)
 $form.Controls.Add($status)
 
-$credit = New-IanitorCredit -Text 'Reads the firmware MSDM key and the DigitalProductId (long-public decode). No activation bypass; no secrets recovered.'
+$credit = New-IanitorCredit -Text 'Reads the Windows product key stored in the firmware and in the registry. It does not bypass activation. The saved file is plain text and can contain Wi-Fi passwords and (if you tick the box) BitLocker recovery keys: keep it safe.'
 $credit.MaximumSize = New-Object System.Drawing.Size(620, 0)
 $credit.Location = New-Object System.Drawing.Point(22, ($y + 72))
 $form.Controls.Add($credit)

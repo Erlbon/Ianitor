@@ -69,10 +69,10 @@ $p = ConvertFrom-IbLine 'IANITOR-PCT 140'; Check 'protocol pct capped' ($p.Kind 
 $p = ConvertFrom-IbLine 'IANITOR-RESULT warn left out: x'; Check 'protocol result' ($p.Kind -eq 'result' -and $p.Result -eq 'warn' -and $p.Text -eq 'left out: x') ($p | Out-String)
 $p = ConvertFrom-IbLine 'Deployment Image Servicing 50%'; Check 'protocol raw' ($p.Kind -eq 'raw') $p.Kind
 
-$s = New-IbSettings 'R'; $s.WorkDir = $Work; $s.Tools['dmde'] = $true
+$s = New-IbSettings 'R'; $s.WorkDir = $Work; $s.Tools['macrorit'] = $true
 $sp = Join-Path $Work 'settings.json'; Save-IbSettings $s $sp
 $r = Read-IbSettings $sp 'R2'
-Check 'settings round trip' ($r.WorkDir -eq $Work -and $r.Tools['dmde'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'download') ($r | ConvertTo-Json -Depth 4)
+Check 'settings round trip' ($r.WorkDir -eq $Work -and $r.Tools['macrorit'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'download') ($r | ConvertTo-Json -Depth 4)
 # an older settings file (no Options, Source without Language) still gets every new default
 $old = Join-Path $Work 'old.json'
 [IO.File]::WriteAllText($old, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"file","Path":"P"}}', (New-Object System.Text.UTF8Encoding($false)))
@@ -127,11 +127,11 @@ Check 'nothing on another letter' (@(Get-IbStickProblems $s 'F').Count -eq 0) 'f
 Check 'a share path is never on a letter' (-not (Test-IbPathOnLetter '\\server\share\x' 'E')) 'true'
 $now = Test-IbStickNow ([ordered]@{ Number = 987; Serial = ''; Name = 'x'; Size = 1; Letter = 'E' })
 Check 'a stick that is gone is refused before writing' (-not $now.Ok -and $now.Why -match 'gone') $now.Why
-$s = New-IbSettings 'R'; $s.Tools['dmde'] = $false; $s.ToolPaths['rodape'] = 'C:\fake'
+$s = New-IbSettings 'R'; $s.Tools['macrorit'] = $false; $s.ToolPaths['rodape'] = 'C:\fake'
 $tp = @(Get-IbToolPlan $man $s)
-$rd = @($tp | Where-Object { $_.Id -eq 'rodape' })[0]; $dm = @($tp | Where-Object { $_.Id -eq 'dmde' })[0]
+$rd = @($tp | Where-Object { $_.Id -eq 'rodape' })[0]; $dm = @($tp | Where-Object { $_.Id -eq 'macrorit' })[0]
 Check 'tool plan: a local build is in, an unticked tool is out' ($rd.In -and $rd.Why -eq 'your local build' -and -not $dm.In -and $dm.Why -eq 'not ticked') ((Format-IbToolPlan $tp))
-Check 'tool plan line names what is left out' ((Format-IbToolPlan $tp) -match 'Not on it: .*DMDE.*not ticked') (Format-IbToolPlan $tp)
+Check 'tool plan line names what is left out' ((Format-IbToolPlan $tp) -match 'Left out: .*Macrorit Partition Expert.*not ticked') (Format-IbToolPlan $tp)
 $kb = @(Get-IbKeyboards (Join-Path $here 'pe\panel\ianitor-menu.ps1'))
 Check 'the panel keyboard list is read (8 layouts, no first)' ($kb.Count -eq 8 -and $kb[0].Id -eq 'no' -and $kb[0].Code -eq '0414:00000414') ([string]$kb.Count)
 $err = ''; try { Save-IbDownload 'http://127.0.0.1:1/x' (Join-Path $Work 'dl\nohash.bin') 'not-a-hash' 0 } catch { $err = $_.Exception.Message }
@@ -203,13 +203,13 @@ if ($ServeFile) {
         Check 'second download skipped (hash already right)' (Test-Path -LiteralPath $to) 'gone'
         $to2 = Join-Path $Work ('dl\bad-' + $name); $err = ''
         try { Save-IbDownload $url $to2 ('0' * 64) $size } catch { $err = $_.Exception.Message }
-        Check 'download, wrong hash refused' ($err -match 'hash mismatch' -and -not (Test-Path -LiteralPath $to2) -and -not (Test-Path -LiteralPath ($to2 + '.part'))) $err
+        Check 'download, wrong hash refused' ($err -match 'arrived damaged or changed' -and -not (Test-Path -LiteralPath $to2) -and -not (Test-Path -LiteralPath ($to2 + '.part'))) $err
         $err = ''
         try { Save-IbDownload $url (Join-Path $Work 'dl\size.bin') $good ($size + 1) } catch { $err = $_.Exception.Message }
-        Check 'download, wrong size refused' ($err -match 'expected') $err
+        Check 'download, wrong size refused' ($err -match 'different size than expected') $err
         $err = ''; $to3 = Join-Path $Work ('dl\host-' + $name)
         try { Save-IbDownload $url $to3 '' 0 $IbMicrosoftHost } catch { $err = $_.Exception.Message }
-        Check 'download, not from Microsoft over https: refused, nothing kept' ($err -match 'did not come from Microsoft' -and -not (Test-Path -LiteralPath $to3)) $err
+        Check 'download, not from Microsoft over https: refused, nothing kept' ($err -match 'did not lead to Microsoft' -and -not (Test-Path -LiteralPath $to3)) $err
     } finally { try { Stop-Process -Id $srv.Id -Force } catch { } }
 }
 

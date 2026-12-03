@@ -33,7 +33,7 @@ if ($Probe) { Format-HealthReport -Model (Get-HealthModel); return }
 
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-$form = New-IanitorForm -Title 'Ianitor - Drive health' -Width 740 -Height 600
+$form = New-IanitorForm -Title 'Ianitor - Disk health' -Width 740 -Height 600
 $form.Controls.Add((New-HealthPanel -Owner $form))
 
 if ($RenderPng) {

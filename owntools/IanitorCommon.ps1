@@ -337,12 +337,12 @@ function Get-IanitorSavedSessionText {
     param($S)
     if (-not $S -or ($S.State -ne 'session' -and $S.State -ne 'unknown')) { return '' }
     if ($S.State -eq 'unknown') {
-        return 'Could not read hiberfil.sys to see whether this Windows was shut down fully. If it was put to sleep with Fast startup or Hibernate, changes made from this stick can be lost, or damage the disk, when it wakes.'
+        return 'Ianitor could not check whether Windows was shut down completely (hiberfil.sys could not be read). If it was not, and you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. Programs that were open and unsaved work in them are lost.'
     }
     if ($S.FastStartup -eq 0) {
-        return 'This Windows was HIBERNATED with programs open (Fast startup is off). Changes made from this stick can be lost, or damage the disk, when it wakes. Discarding the saved session loses the open programs and any unsaved work in them.'
+        return 'Windows was not shut down completely. If you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. Programs that were open and unsaved work in them are lost.'
     }
-    return 'This Windows was not shut down fully (Fast startup saved a session). Changes made from this stick can be lost, or damage the disk, when it wakes. Discarding the saved session is safe for Fast startup; if it was a real Hibernate, the open programs and unsaved work are lost.'
+    return 'Windows was not shut down completely (Fast startup saved a session). If you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. With Fast startup nothing is lost; if it was a real Hibernate, programs that were open and unsaved work in them are lost.'
 }
 
 function New-IanitorSavedSessionBanner {
@@ -369,18 +369,18 @@ function Confirm-IanitorSavedSession {
     $t = Get-IanitorSavedSessionText $s
     if (-not $t) { $script:IcSessionOk[$key] = $true; return $true }
     if ($Quiet) { return $false }
-    $f = New-IanitorForm -Title 'Ianitor - saved Windows session' -Width 560 -Height 250
-    $f.MinimumSize = New-Object System.Drawing.Size(560, 250)
+    $f = New-IanitorForm -Title 'Ianitor - Saved Windows session' -Width 560 -Height 270
+    $f.MinimumSize = New-Object System.Drawing.Size(560, 270)
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
-    $h = New-IanitorLabel -Text 'This Windows was not shut down fully' -Heading
+    $h = New-IanitorLabel -Text 'Saved Windows session' -Heading
     $h.ForeColor = $IanitorTheme.Bad; $h.Location = New-Object System.Drawing.Point(20, 16); $f.Controls.Add($h)
     $b = New-IanitorLabel -Text $t
     $b.MaximumSize = New-Object System.Drawing.Size(520, 0); $b.Location = New-Object System.Drawing.Point(20, 46); $f.Controls.Add($b)
-    $go = New-IanitorButton -Text 'Discard the saved session and go on' -Width 290 -Height 34
+    $go = New-IanitorButton -Text 'Discard session and continue' -Width 290 -Height 34
     $go.FlatAppearance.BorderColor = $IanitorTheme.Bad
-    $go.Location = New-Object System.Drawing.Point(20, 196); $go.DialogResult = 'OK'; $f.Controls.Add($go)
+    $go.Location = New-Object System.Drawing.Point(20, 216); $go.DialogResult = 'OK'; $f.Controls.Add($go)
     $no = New-IanitorButton -Text 'Cancel' -Width 120 -Height 34
-    $no.Location = New-Object System.Drawing.Point(420, 196); $no.DialogResult = 'Cancel'; $f.Controls.Add($no)
+    $no.Location = New-Object System.Drawing.Point(420, 216); $no.DialogResult = 'Cancel'; $f.Controls.Add($no)
     $f.AcceptButton = $no; $f.CancelButton = $no
     $ans = $(if ($Owner) { $f.ShowDialog($Owner) } else { $f.ShowDialog() })
     $f.Dispose()
@@ -389,7 +389,7 @@ function Confirm-IanitorSavedSession {
         $fi = New-Object System.IO.FileInfo $s.Hiberfil
         if ($fi.Exists) { $fi.Attributes = 'Normal'; $fi.Delete() }
     } catch {
-        [void][System.Windows.Forms.MessageBox]::Show(('Could not delete ' + $s.Hiberfil + ': ' + $_.Exception.Message + "`r`nNothing was changed."), 'Ianitor')
+        [void][System.Windows.Forms.MessageBox]::Show(('Could not delete the saved session on ' + (Split-Path -Path $s.Hiberfil -Qualifier) + ' Nothing was changed.'), 'Ianitor - Saved Windows session')
         return $false
     }
     $script:IcSessionOk[$key] = $true
@@ -424,11 +424,11 @@ function Mount-IanitorHive {
     # 268: reg load HKLM\<Name> from a hive file; a stale mount of the same name is unloaded first. Throws on failure.
     param([string]$Name, [string]$File)
     if (Test-IanitorHiveLoaded $Name) {
-        if (-not (Dismount-IanitorHive $Name)) { throw ('HKLM\' + $Name + ' is still loaded from an earlier run and could not be closed. Restart the PE, then try again.') }
+        if (-not (Dismount-IanitorHive $Name)) { throw 'Ianitor could not close the Windows registry it opened earlier. Restart Ianitor, then try again.' }
     }
     $ErrorActionPreference = 'Continue'
     $out = (& reg.exe load ('HKLM\' + $Name) $File 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) { throw ('reg load failed: ' + $out.Trim()) }
+    if ($LASTEXITCODE -ne 0) { throw ('The Windows registry could not be opened: ' + $out.Trim()) }
 }
 
 function New-IanitorCredit {
@@ -543,7 +543,7 @@ function Select-IanitorFolder {
     # a closure (GetNewClosure) runs in a module of its own and does not see this file's functions: take it along
     $kids = ${function:Add-IanitorPickKids}
     $h = New-IanitorLabel -Text $Title -Heading; $h.Location = New-Object System.Drawing.Point(14, 12); $f.Controls.Add($h)
-    $nl = New-IanitorLabel -Text $(if ($Note) { $Note } else { 'Pick a drive and a folder, or type the path. New folder makes one inside the folder picked.' }) -Dim
+    $nl = New-IanitorLabel -Text $(if ($Note) { $Note } else { 'Choose a drive and a folder, or type the path. Press New folder to make a folder inside the one you chose.' }) -Dim
     $nl.MaximumSize = New-Object System.Drawing.Size(570, 0); $nl.Location = New-Object System.Drawing.Point(14, 36); $f.Controls.Add($nl)
     $il = New-Object System.Windows.Forms.ImageList; $il.ImageSize = New-Object System.Drawing.Size(16, 16); $il.ColorDepth = 'Depth32Bit'
     $il.Images.Add('drive', (New-IanitorPickIcon 'drive')); $il.Images.Add('folder', (New-IanitorPickIcon 'folder'))
@@ -596,7 +596,7 @@ function Select-IanitorFolder {
     }.GetNewClosure())
     $bNew.Add_Click({
         $n = $tv.SelectedNode
-        if (-not $n -or -not $n.Tag) { $msg.Text = 'Pick the drive or folder to make the new folder in.'; return }
+        if (-not $n -or -not $n.Tag) { $msg.Text = 'Choose the drive or folder where the new folder should go.'; return }
         $base = [string]$n.Tag; $name = 'New folder'; $i = 2
         while ([System.IO.Directory]::Exists((Join-Path $base $name))) { $name = 'New folder (' + $i + ')'; $i++ }
         try { [void][System.IO.Directory]::CreateDirectory((Join-Path $base $name)) } catch { $msg.Text = ('Could not make a folder there: ' + $_.Exception.Message); return }
@@ -606,12 +606,12 @@ function Select-IanitorFolder {
     }.GetNewClosure())
     $bOk.Add_Click({
         $p = $tb.Text.Trim().Trim('"')
-        if (-not $p) { $msg.Text = 'Pick a folder, or type its path.'; return }
+        if (-not $p) { $msg.Text = 'Choose a folder, or type its path.'; return }
         if ($p -match '^[A-Za-z]:$') { $p += '\' }
         if (-not [System.IO.Path]::IsPathRooted($p) -or $p -notmatch '^[A-Za-z]:\\') { $msg.Text = 'Type the whole path, with the drive letter (for example E:\Recovered).'; return }
-        if ($NoX -and $p -match '^[Xx]:') { $msg.Text = 'X: is the running Ianitor in memory: it is gone at restart. Pick a real disk.'; return }
+        if ($NoX -and $p -match '^[Xx]:') { $msg.Text = 'Drive X: is erased when you restart. Choose a folder on a disk or the stick.'; return }
         if (-not [System.IO.Directory]::Exists($p)) {
-            $a = [System.Windows.Forms.MessageBox]::Show(('The folder ' + $p + ' is not there. Make it?'), $Title, 'YesNo', 'Question')
+            $a = [System.Windows.Forms.MessageBox]::Show(('The folder ' + $p + ' does not exist. Create it?'), $Title, 'YesNo', 'Question')
             if ($a -ne 'Yes') { return }
             try { [void][System.IO.Directory]::CreateDirectory($p) } catch { $msg.Text = ('Could not make it: ' + $_.Exception.Message); return }
         }

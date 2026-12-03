@@ -39,11 +39,11 @@ try {
     [System.IO.File]::WriteAllBytes($dirty, $d)
     $msg = ''
     try { Open-Hive $dirty } catch { $msg = $_.Exception.Message }
-    Test-That 'dirty hive is refused' ($msg -like '*not closed cleanly*')
+    Test-That 'dirty hive is refused' ($msg -like '*not shut down cleanly*')
     Test-That 'refusal says nothing was changed' ($msg -like '*Nothing was changed*')
     $cli = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'samreset\samreset.ps1') -HivePath $dirty -Rid 1f4 -Enable -Yes 2>&1 | Out-String
     Test-That 'command line refuses the dirty hive (exit 1)' ($LASTEXITCODE -eq 1)
-    Test-That 'command line shows the plain words' ($cli -like '*not closed cleanly*')
+    Test-That 'command line shows the plain words' ($cli -like '*not shut down cleanly*')
     $after = [System.IO.File]::ReadAllBytes($dirty)
     Test-That 'dirty hive left byte-for-byte as it was' ([Convert]::ToBase64String($after) -eq [Convert]::ToBase64String($d))
     Test-That 'no backup written for the dirty hive' (-not (Test-Path -LiteralPath ($dirty + '.samreset.bak')))

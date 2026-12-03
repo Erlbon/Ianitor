@@ -58,7 +58,7 @@ function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Ref
     $certText = ''; if (Test-Path $cert) { $certText = Get-Content -LiteralPath $cert -Raw }
     $certResult = ''; $m = [regex]::Match($certText, 'Result:\s+(.+)'); if ($m.Success) { $certResult = $m.Groups[1].Value.Trim() }
     if ($Full -and $certText -notmatch 'Full: every sector read back exactly as written') { $certResult = 'MISSING FULL CHECK LINE' }
-    if ($certText -notmatch 'SHA-256 of everything above this line: [0-9a-f]{64}') { $certResult = 'MISSING HASH LINE' }
+    if ($certText -notmatch 'Fingerprint \(SHA-256\) of everything above this line: [0-9a-f]{64}') { $certResult = 'MISSING HASH LINE' }
     return [pscustomobject]@{ Case = $Name; Exit = $p.ExitCode; State = $st.State; Result = $certResult; OldLeft = $gone.Found
         LengthOk = ($gone.Length -eq [int64]$size); Secs = [Math]::Round($secs, 1); Message = $st.Message; Err = $err.Trim() }
 }

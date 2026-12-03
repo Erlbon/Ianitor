@@ -58,10 +58,10 @@ try {
     $r = Invoke-Picker @(
         { param($f) (Get-Ctl $f 'TextBox').Text = 'X:\Windows\Temp' },
         { param($f) (Get-Ctl $f 'Button' 'Use this folder').PerformClick() },
-        { param($f) foreach ($c in $f.Controls) { if ($c -is [System.Windows.Forms.Label] -and $c.Text -match 'X: is the running') { $script:Msg = $c.Text } } },
+        { param($f) foreach ($c in $f.Controls) { if ($c -is [System.Windows.Forms.Label] -and $c.Text -match 'X: is erased when you restart') { $script:Msg = $c.Text } } },
         { param($f) (Get-Ctl $f 'Button' 'Cancel').PerformClick() }
     ) @{ Title = 'Pick test 3'; NoX = $true }
-    Check '-NoX: X: refused, with the reason' ($script:Msg -match 'gone at restart') $script:Msg
+    Check '-NoX: X: refused, with the reason' ($script:Msg -match 'erased when you restart') $script:Msg
     Check 'Cancel: $null' ($null -eq $r)
 
     # 4. a relative path is refused

@@ -207,9 +207,9 @@ function Get-Value([uint32]$key, [string]$name) {
 # ---- load / write ----------------------------------------------------------
 function Open-Hive([string]$path) {
     $bytes = [System.IO.File]::ReadAllBytes($path)
-    if ($bytes.Length -lt 0x1000) { throw "file too small to be a hive" }
+    if ($bytes.Length -lt 0x1000) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
     if ($bytes[0] -ne 0x72 -or $bytes[1] -ne 0x65 -or $bytes[2] -ne 0x67 -or $bytes[3] -ne 0x66) {
-        throw "not a registry hive (no 'regf' magic)"
+        throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed."
     }
     # 265: the two sequence numbers in the header (0x04, 0x08) differ when Windows did not close the hive cleanly:
     # its newest changes still wait in SAM.LOG1 / SAM.LOG2. Patching the file then edits old data, and Windows may
@@ -217,11 +217,11 @@ function Open-Hive([string]$path) {
     [uint32]$seq1 = [BitConverter]::ToUInt32($bytes, 0x04)
     [uint32]$seq2 = [BitConverter]::ToUInt32($bytes, 0x08)
     if ($seq1 -ne $seq2) {
-        throw ("This SAM was not closed cleanly by Windows (its newest changes still wait in SAM.LOG1 and SAM.LOG2). " +
-               "Changing it now could be undone or damage it. Start this Windows once and shut it down fully, or repair it, then try again. Nothing was changed.")
+        throw ("This Windows was not shut down cleanly, so its account file is not up to date. A change made now could be lost or could damage it. " +
+               "Start this Windows once and shut it down fully (not Fast startup), then try again. Nothing was changed.")
     }
     $script:H = @{ Bytes = $bytes; Len = $bytes.Length; Root = [BitConverter]::ToUInt32($bytes, 0x24) }
-    if ($null -eq (Get-NkFoff $script:H.Root)) { throw "root key node not found/invalid" }
+    if ($null -eq (Get-NkFoff $script:H.Root)) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
 }
 
 function Save-Hive([string]$path) {
@@ -290,8 +290,8 @@ function Get-Accounts([uint32]$users) {
 
 function Set-BlankPassword($acct) {
     $v = Get-Value $acct.Key 'V'
-    if ($null -eq $v) { throw "V value not found for RID $($acct.Rid)" }
-    if ($v.Len -lt 0xb0) { throw "V value too short ($($v.Len) bytes)" }
+    if ($null -eq $v) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
+    if ($v.Len -lt 0xb0) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
     Wr32 ($v.Foff + $script:V_LM_LEN) 0      # clear LM and NT stored-hash lengths
     Wr32 ($v.Foff + $script:V_NT_LEN) 0      # nothing else is touched
 }
@@ -321,7 +321,7 @@ function Format-Account($a) {
 
 # ---- front end -------------------------------------------------------------
 function Invoke-Main {
-    Write-Host "samreset - Ianitor offline password-reset (blank only)"
+    Write-Host "samreset - Ianitor offline account reset"
     Write-Host "  Clears a local account's stored hash length; does not read, decrypt or"
     Write-Host "  crack any hash. For machines you own. Use on a FULLY shut-down system"
     Write-Host "  (no fast startup/hibernation), BitLocker unlocked first.`n"
@@ -368,8 +368,8 @@ function Invoke-Main {
     }
 
     if ($actions -contains 'blank') {
-        Write-Host "`n  WARNING: blanking the password permanently loses this account's EFS-"
-        Write-Host "  encrypted files and DPAPI secrets (saved browser/Wi-Fi passwords)."
+        Write-Host "`n  WARNING: blanking the password permanently loses this account's"
+        Write-Host "  EFS-encrypted files and DPAPI secrets (saved browser/Wi-Fi passwords)."
         Write-Host "  Microsoft and domain accounts cannot be reset offline - enable a local admin."
         if ($acct.MsLinked) {
             $who = if ($acct.MsName) { $acct.MsName } else { 'linked' }

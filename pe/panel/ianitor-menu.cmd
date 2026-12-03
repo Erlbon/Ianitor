@@ -9,14 +9,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\System32\ianitor-
 :menu
 cls
 echo.
-echo   IanitorPE
+echo   IanitorPE - the normal menu could not start. Choose:
 echo.
-echo     1   Roda desktop
-echo     2   Install Windows from an ISO FILE on the stick  (ISO route test)
-echo     3   W11PPI install from the stick folders  (w11ppi-start)
-echo     4   command prompt
-echo     5   diagnose Dossier (DLL probe + Qt log to the stick)
-echo     9   restart
+echo     1   Start the desktop
+echo     2   Install Windows from an ISO file on the stick
+echo     3   Install Windows from the folders on the stick
+echo     4   Command Prompt
+echo     5   Restart the PC
 echo.
 set C=
 set /p C=  Number, then Enter:
@@ -24,12 +23,11 @@ if "%C%"=="1" goto cairo
 if "%C%"=="2" call X:\Windows\System32\ianitor-isotest.cmd
 if "%C%"=="3" call X:\Windows\System32\w11ppi-start.cmd
 if "%C%"=="4" start "Ianitor prompt" cmd /k
-if "%C%"=="5" powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\System32\ianitor-dllprobe.ps1
-if "%C%"=="9" wpeutil reboot
+if "%C%"=="5" wpeutil reboot
 goto menu
 :cairo
-echo Starting Roda ...
+echo Starting the desktop ...
 start "" "X:\Program Files\Roda\Roda.exe"
-echo Roda started (this menu stays open behind it).
+echo Desktop started. This menu stays open behind it.
 timeout /t 3 >nul
 goto menu

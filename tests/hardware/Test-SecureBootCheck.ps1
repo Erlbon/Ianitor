@@ -68,8 +68,8 @@ $S = ConvertTo-HwSecureBoot -Vars $v -Known $known
 $V2 = Get-HwSbVerdict $S
 Check 'normal: 2011 yes' ($S.Win2011 -eq $true)
 Check 'normal: 2023 yes' ($S.Win2023 -eq $true)
-Check 'normal: Linux yes (UEFI CA 2011)' ($S.Linux -eq $true -and (Get-Row $V2 'Linux (shim)')[1] -like 'Yes - Microsoft UEFI CA 2011 is allowed')
-Check 'normal: builder line says either' ((Get-Row $V2 'Ianitor builder')[1] -like 'Either signing*')
+Check 'normal: Linux yes (UEFI CA 2011)' ($S.Linux -eq $true -and (Get-Row $V2 'Linux stick')[1] -like 'Yes - Microsoft UEFI CA 2011 is allowed')
+Check 'normal: builder line says either' ((Get-Row $V2 'A stick built by Ianitor')[1] -like 'Either signing*')
 Check 'normal: 3 dbx hashes, no SVN' ($S.DbxHashes -eq 3 -and @($S.Svn).Count -eq 0)
 Check 'normal: unknown cert listed by name' (@($S.Db | Where-Object { -not $_.Key -and $_.Name -eq 'Test Maker UEFI CA' }).Count -eq 1)
 Check 'normal: PK by its name' ($S.Pk[0].Name -eq 'Test Maker PK')
@@ -80,23 +80,23 @@ Check 'normal: summary words' ((Get-HwSbShort $S) -eq '2011 + 2023 sticks')
 # 4. PCA 2011 revoked in dbx (KB5025885)
 $v = $base.Clone(); $v.db = Join-Bytes @((CertList $certs['pca2011']), (CertList $certs['win2023']), (CertList $certs['uefi2023'])); $v.dbx = Join-Bytes @((CertList $certs['pca2011']), (New-SigList $sha $hashes))
 $S = ConvertTo-HwSecureBoot -Vars $v -Known $known; $V2 = Get-HwSbVerdict $S
-Check 'revoked: 2011 no, says dbx' ($S.Win2011 -eq $false -and $S.Pca2011Revoked -and (Get-Row $V2 'Windows, signing 2011')[1] -like 'No - revoked in dbx*')
-Check 'revoked: builder says only 2023' ((Get-Row $V2 'Ianitor builder')[1] -like 'Only a stick built with signing 2023*')
-Check 'revoked: Linux only 2023 warns about old shim' ((Get-Row $V2 'Linux (shim)')[1] -like '*older shim (2011) will not start')
+Check 'revoked: 2011 no, says dbx' ($S.Win2011 -eq $false -and $S.Pca2011Revoked -and (Get-Row $V2 'Windows, signing 2011')[1] -like 'No - blocked by Microsoft''s revoked list*')
+Check 'revoked: builder says only 2023' ((Get-Row $V2 'A stick built by Ianitor')[1] -like 'Only a stick built with signing 2023*')
+Check 'revoked: Linux only 2023 warns about old shim' ((Get-Row $V2 'Linux stick')[1] -like '*older shim (2011) will not start')
 Check 'revoked: summary words' ((Get-HwSbShort $S) -eq 'only 2023 sticks')
 
 # 5. an old PC: no 2023 certificate, no third-party CA (Linux off)
 $v = $base.Clone(); $v.db = CertList $certs['pca2011']; $v.dbx = $null
 $S = ConvertTo-HwSecureBoot -Vars $v -Known $known; $V2 = Get-HwSbVerdict $S
 Check 'old PC: 2023 no, says not in db' ($S.Win2023 -eq $false -and (Get-Row $V2 'Windows, signing 2023')[1] -like 'No - Windows UEFI CA 2023 is not in db')
-Check 'old PC: Linux no with the firmware hint' ($S.Linux -eq $false -and (Get-Row $V2 'Linux (shim)')[1] -like '*Allow Microsoft 3rd party UEFI CA*')
-Check 'old PC: builder says only 2011' ((Get-Row $V2 'Ianitor builder')[1] -like 'Only a stick built with signing 2011*')
+Check 'old PC: Linux no with the firmware hint' ($S.Linux -eq $false -and (Get-Row $V2 'Linux stick')[1] -like '*Allow Microsoft 3rd party UEFI CA*')
+Check 'old PC: builder says only 2011' ((Get-Row $V2 'A stick built by Ianitor')[1] -like 'Only a stick built with signing 2011*')
 Check 'old PC: no dbx = 0 hashes' ($S.DbxHashes -eq 0)
 
 # 6. Secure Boot off / Setup Mode / Audit Mode
 $v = $base.Clone(); $v.db = CertList $certs['pca2011']; $v.SecureBoot = $zero
 $S = ConvertTo-HwSecureBoot -Vars $v -Known $known
-Check 'off: everything starts' ($S.Win2011 -and $S.Win2023 -and $S.Linux -and (Get-HwSbShort $S) -eq 'off, every stick')
+Check 'off: everything starts' ($S.Win2011 -and $S.Win2023 -and $S.Linux -and (Get-HwSbShort $S) -eq 'off, any stick')
 Check 'off: mode row' ((Get-HwSbMode $S)[0] -like 'Off*')
 $v = $base.Clone(); $v.PK = $null; $v.SetupMode = $one; $v.SecureBoot = $zero; $v.db = $null
 $S = ConvertTo-HwSecureBoot -Vars $v -Known $known
@@ -125,11 +125,11 @@ Check 'SVN apart: 3 hashes, 1 SVN 12.0' ($S.DbxHashes -eq 3 -and @($S.Svn).Count
 # 9. not readable (host without elevation / BIOS): no claims
 $nr = [pscustomobject]@{ Read = $false; Why = 'test'; On = $true }
 $V2 = Get-HwSbVerdict $nr
-Check 'unread: Not known, no builder line' ((Get-Row $V2 'Windows, signing 2011')[1] -eq 'Not known' -and -not (Get-Row $V2 'Ianitor builder'))
+Check 'unread: Not available, no builder line' ((Get-Row $V2 'Windows, signing 2011')[1] -eq 'Not available' -and -not (Get-Row $V2 'A stick built by Ianitor'))
 Check 'unread: mode does not claim User mode' ((Get-HwSbMode $nr)[0] -notlike '*User mode*')
 Check 'unread: no summary words' ($null -eq (Get-HwSbShort $nr))
 $nr.On = $false
-Check 'unread but registry off: every stick' ((Get-HwSbShort $nr) -eq 'off, every stick')
+Check 'unread but registry off: any stick' ((Get-HwSbShort $nr) -eq 'off, any stick')
 
 # 10. the report part (737A): thumbprints and valid-until
 $v = $base.Clone(); $v.db = Join-Bytes @((CertList $certs['pca2011']), (CertList $certs['win2023'])); $v.dbx = New-SigList $sha $hashes

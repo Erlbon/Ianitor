@@ -9,7 +9,7 @@
   - Build check (56B): exact build = fine; same family, other patch level = warn and allow; other version = refuse.
   - Check and repair Windows (59A): disk check (chkdsk, read-only) -> DISM ScanHealth -> RestoreHealth if the scan found
     damage -> SFC. "Check only" runs the read-only steps. One typed drive letter before the first write.
-    Advanced: every single step, plus Undo pending updates (RevertPendingActions, 57B).
+    Advanced: every single step, plus Cancel unfinished updates (RevertPendingActions, 57B).
   - SFC (54B): the TARGET's own Windows\System32\sfc.exe in offline mode; nothing of Microsoft's is shipped. If it does
     not run inside the PE the tool says so; DISM covers the component store.
   - Runs inside the tool (58B): progress bar read from the tool's output, a plain-words result per step, "Show DISM's
@@ -315,8 +315,8 @@ $btnAdvanced = New-WrButton 'Advanced  v' 110 { Switch-WrAdvanced }
 $btnSource = New-WrButton 'Choose another source...' 190 { Select-WrOtherSource }
 foreach ($b in @($btnRepairAll, $btnCheckAll, $btnAdvanced, $btnSource)) { $script:WrMainRow.Controls.Add($b) }
 
-$advDefs = @(@('Disk check', 'disk'), @('Quick check', 'quick'), @('Full scan', 'scan'), @('Repair...', 'restore'),
-             @('SFC check', 'sfccheck'), @('SFC repair...', 'sfcfix'), @('Undo pending updates...', 'revert'))
+$advDefs = @(@('Disk check', 'disk'), @('Quick DISM check', 'quick'), @('Full DISM check', 'scan'), @('DISM repair...', 'restore'),
+             @('SFC check', 'sfccheck'), @('SFC repair...', 'sfcfix'), @('Cancel unfinished updates...', 'revert'))
 foreach ($d in $advDefs) {
     $b = New-WrButton $d[0] 10 { param($s, $e) Start-WrRun ('single:' + $s.Tag) }
     $b.AutoSize = $true; $b.AutoSizeMode = 'GrowOnly'; $b.MinimumSize = New-Object System.Drawing.Size(96, 30); $b.Tag = $d[1]
@@ -447,7 +447,7 @@ function Show-WrPrompt([string]$Title, [string[]]$Lines, [string]$OkText, [strin
 
 function Confirm-WrType([string]$Title, [string[]]$Lines, [string]$Want, [string]$OkText) {
     if ($TestConfirm) { return $true }
-    $t = Show-WrPrompt $Title ($Lines + @('Type "' + $Want + '" to confirm.')) $OkText ''
+    $t = Show-WrPrompt $Title ($Lines + @('Type the drive letter ' + $Want + ' to confirm.')) $OkText ''
     return ($null -ne $t -and $t.TrimEnd(':').ToUpperInvariant() -eq $Want.ToUpperInvariant())
 }
 
@@ -522,7 +522,8 @@ function Update-WrSource {
         default {
             $have = @($script:WrImages | ForEach-Object { [string]$_.Build } | Select-Object -Unique)
             if ($have.Count -gt 0) {
-                $script:WrSrcLabel.Text = 'No usable repair source: the source(s) found hold build ' + ($have -join ', ') + ', but this Windows is ' + $want +
+                $nsrc = @($script:WrImages | ForEach-Object { [string]$_.Path } | Select-Object -Unique).Count
+                $script:WrSrcLabel.Text = 'No usable repair source: ' + $(if ($nsrc -eq 1) { 'the source found holds' } else { 'the sources found hold' }) + ' build ' + ($have -join ', ') + ', but this Windows is ' + $want +
                     '. Repair needs an installer of the same version: use Choose another source. The checks work without one.'
             } else {
                 $script:WrSrcLabel.Text = 'No repair source found on the stick (win\<name>\sources\install.wim or .esd). Use Choose another source ' +
@@ -538,7 +539,7 @@ function Find-WrSources {
     foreach ($f in @(Get-WrStickSourceFiles)) {
         Set-WrStatus ('Reading the repair source ' + $f + ' ...') ''
         [System.Windows.Forms.Application]::DoEvents()
-        try { $script:WrImages += @(Read-WrSource $f) } catch { Set-WrStatus ('Could not read ' + $f + ': ' + $_.Exception.Message) 'warn' }
+        try { $script:WrImages += @(Read-WrSource $f) } catch { Set-WrStatus ('Could not read ' + $f + '. ' + $_.Exception.Message) 'warn' }
     }
     Set-WrStatus '' ''
 }
@@ -553,9 +554,9 @@ function Mount-WrIso([string]$Iso) {
         $letter = (Get-DiskImage -ImagePath $Iso | Get-Volume -ErrorAction SilentlyContinue).DriveLetter
         if (-not $letter) { Start-Sleep -Milliseconds 500 }
     }
-    if (-not $letter) { throw 'the ISO did not get a drive letter' }
+    if (-not $letter) { throw 'The ISO did not get a drive letter. Try another ISO, or copy install.wim off it first.' }
     foreach ($n in @('install.wim', 'install.esd')) { $p = "$($letter):\sources\$n"; if (Test-Path $p) { return $p } }
-    throw 'no sources\install.wim or install.esd in the ISO'
+    throw 'There is no sources\install.wim or install.esd in the ISO. Try another ISO.'
 }
 
 function Select-WrOtherSource {
@@ -578,12 +579,12 @@ function Select-WrOtherSource {
         if ($path -match '\.iso$') { Set-WrStatus ('Opening ' + $path + ' ...') ''; [System.Windows.Forms.Application]::DoEvents(); $file = Mount-WrIso $path }
         Set-WrStatus ('Reading ' + $file + ' ...') ''; [System.Windows.Forms.Application]::DoEvents()
         $imgs = @(Read-WrSource $file)
-        if ($imgs.Count -eq 0) { throw 'no Windows images in it' }
+        if ($imgs.Count -eq 0) { throw 'There are no Windows images in it. Try another file.' }
         $script:WrImages = $imgs + @($script:WrImages | Where-Object { $_.Path -ne $file })
         $script:WrPreferPath = $file
         Update-WrSource
-        Set-WrStatus ('Read ' + $imgs.Count + ' image(s) from ' + $file + '.') 'good'
-    } catch { Set-WrStatus ('Could not use ' + $path + ': ' + $_.Exception.Message) 'bad' }
+        Set-WrStatus ('Read ' + $imgs.Count + $(if ($imgs.Count -eq 1) { ' image' } else { ' images' }) + ' from ' + $file + '.') 'good'
+    } catch { Set-WrStatus ('Could not read ' + $path + '. ' + $_.Exception.Message) 'bad' }
 }
 
 function Find-WrTargetsUi {
@@ -608,8 +609,8 @@ function Find-WrTargetsUi {
     $script:WrTargetRow.Controls.Add($again)
     if (@($script:WrTargets).Count -eq 0) {
         $script:WrTarget = $null; Set-WrSessionBanner
-        $msg = 'No installed Windows found on the attached disks (looking for <drive>:\Windows\System32\config).'
-        if ($locked.Count) { $msg += ' BitLocker-locked: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + ' - unlock it first (Rescue tab, Unlock BitLocker), then Look again.' }
+        $msg = 'No installed Windows found on the disks.'
+        if ($locked.Count) { $msg += ' Locked by BitLocker: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first: open Unlock BitLocker in the IanitorPE menu. Then press Look again.' }
         $script:WrWhere.Text = $msg; $script:WrWhere.ForeColor = $IanitorTheme.Warn
         $script:WrSrcLabel.Text = ''
         Set-WrButtons
@@ -628,8 +629,8 @@ function Find-WrTargetsUi {
         Set-WrTarget $first
     }
     $notes = @()
-    if ($locked.Count) { $notes += ('Also on this PC, BitLocker-locked: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first to repair a Windows there.') }
-    if ($script:WrHiveStuck) { $notes += 'The registry of this Windows could not be closed. Restart the PE before removing the disk.' }
+    if ($locked.Count) { $notes += ('Also on this PC, locked by BitLocker: ' +(($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first to repair a Windows there.') }
+    if ($script:WrHiveStuck) { $notes += 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.' }
     if ($notes.Count) { Set-WrStatus ($notes -join '  ') $(if ($script:WrHiveStuck) { 'bad' } else { 'warn' }) }
     Set-WrButtons
     Update-WrLayout
@@ -655,7 +656,7 @@ function New-WrStep([string]$Kind) {
         'scan' { return @{ Kind = 'scan'; Title = 'Full scan of the component store (DISM ScanHealth)'; Exe = (Join-Path $Sys 'dism.exe'); Args = { Get-WrDismArgs 'ScanHealth' }; Write = $false } }
         'restore' { return @{ Kind = 'restore'; Title = 'Repair the component store (DISM RestoreHealth)'; Exe = (Join-Path $Sys 'dism.exe'); Write = $true
                               Args = { $s = $script:WrSource; (Get-WrDismArgs 'RestoreHealth') + ' "/Source:' + $s.Kind + ':' + $s.Path + ':' + $s.Index + '" /LimitAccess' } } }
-        'revert' { return @{ Kind = 'revert'; Title = 'Undo pending updates (DISM RevertPendingActions)'; Exe = (Join-Path $Sys 'dism.exe'); Args = { Get-WrDismArgs 'RevertPendingActions' }; Write = $true } }
+        'revert' { return @{ Kind = 'revert'; Title = 'Cancel unfinished updates (DISM RevertPendingActions)'; Exe = (Join-Path $Sys 'dism.exe'); Args = { Get-WrDismArgs 'RevertPendingActions' }; Write = $true } }
         'sfccheck' { return @{ Kind = 'sfccheck'; Title = 'SFC check of the system files (read-only)'; Exe = (Get-WrSfcExe); Unicode = $true; Write = $false
                                Args = { '/verifyonly /offbootdir=' + $script:WrTarget.Root + ' /offwindir=' + $script:WrTarget.Root + 'Windows /offlogfile=' + (Join-Path (Get-WrLogDir) ('ianitor-sfc-' + $script:WrTarget.Letter + '-' + $script:WrStamp + '.txt')) } } }
         'sfcfix' { return @{ Kind = 'sfcfix'; Title = 'SFC repair of the system files'; Exe = (Get-WrSfcExe); Unicode = $true; Write = $true
@@ -695,8 +696,9 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             elseif ($Code -eq 2) { $r.Kind = 'good'; $r.Text = 'No errors; chkdsk suggests a small clean-up (harmless).' }
             else {
                 $r.Kind = 'bad'; $r.Stop = $true; $btnDisks.Visible = $true
-                $r.Text = 'chkdsk found file system errors (exit ' + $Code + '). Repair the disk first: Disks, select ' + $script:WrTarget.Letter +
-                          ':, Repair disk. Then run this again.'
+                Write-WrLog ('chkdsk exit code ' + $Code)
+                $r.Text = 'The disk check found file system errors. Repair the disk first: open Disks, select ' + $script:WrTarget.Letter +
+                          ':, press Repair disk. Then run this again.'
             }
         }
         { $_ -eq 'quick' -or $_ -eq 'scan' } {
@@ -704,7 +706,7 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             elseif ($Text -match 'component store is repairable') { $r.Kind = 'found'; $r.Text = 'The component store is damaged and can be repaired.'; $script:WrNeedRepair = $true }
             elseif ($Text -match 'cannot be repaired') {
                 $r.Kind = 'bad'; $r.Stop = $true; $script:WrStoreBad = $true
-                $r.Text = 'The component store is damaged beyond what DISM can repair. The way on is a repair install (in-place upgrade from inside Windows) or a reinstall; save the data first.'
+                $r.Text = 'The part of Windows that holds clean copies of its files is too damaged for DISM to fix. Next step: a repair install from inside Windows (keeps your files), or a fresh install. Copy your files off first.'
             } elseif ($Code -ne 0) { $r.Kind = 'bad'; $r.Stop = $true; $r.Text = 'DISM stopped with error ' + (Format-WrCode $Code) + '. See DISM''s own output and the log.' }
             else { $r.Kind = 'info'; $r.Text = 'Finished; DISM gave no verdict. See its own output.' }
         }
@@ -713,12 +715,12 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             elseif ((Format-WrCode $Code) -eq '0x800F081F') {
                 $r.Kind = 'bad'; $r.Stop = $true; $script:WrStoreBad = $true
                 $r.Text = 'DISM could not find the files it needs in the source (0x800F081F). Use a source with build ' + $script:WrTarget.Build + '.' +
-                          $script:WrTarget.Ubr + ' (Choose another source) and run Repair again.'
+                          $script:WrTarget.Ubr + ' (Choose another source) and run DISM repair again.'
             } else { $r.Kind = 'bad'; $r.Stop = $true; $script:WrStoreBad = $true; $r.Text = 'The repair failed with error ' + (Format-WrCode $Code) + '. See DISM''s own output and the log.' }
         }
         'revert' {
             if ($Code -eq 0) { $r.Kind = 'good'; $r.Text = 'The unfinished updates were undone. Start Windows normally; Windows Update will offer them again.' }
-            else { $r.Kind = 'bad'; $r.Text = 'Undo failed with error ' + (Format-WrCode $Code) + '. See DISM''s own output and the log.' }
+            else { $r.Kind = 'bad'; $r.Text = 'Cancelling the updates failed with error ' + (Format-WrCode $Code) + '. See DISM''s own output and the log.' }
         }
         { $_ -eq 'sfccheck' -or $_ -eq 'sfcfix' } {
             if ($Text -match 'did not find any integrity violations') { $r.Kind = 'good'; $r.Text = 'The system files are intact.' }
@@ -728,7 +730,8 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             else {
                 # 54B fallback: the target's own sfc.exe did not work inside the PE
                 $r.Kind = 'info'
-                $r.Text = 'SFC from this Windows could not run inside Ianitor (exit ' + $Code + '). DISM covers the component store; run "sfc /scannow" inside Windows later.'
+                Write-WrLog ('SFC could not run here, exit code ' + $Code)
+                $r.Text = 'SFC could not run from this rescue system. Run "sfc /scannow" inside Windows later.'
             }
         }
     }
@@ -836,14 +839,18 @@ function Start-WrRun([string]$Mode) {
 function Confirm-WrWrite([string]$Kind) {
     $t = $script:WrTarget
     $L = $t.Letter
+    $desc = $t.Name + ', build ' + $t.Build + '.' + $t.Ubr
+    if ($null -ne $t.Disk) { $desc += ', disk ' + $t.Disk }
+    # the DISM-only "DISM repair..." step does not run SFC; the full "Check and repair" run does
+    $what = $(if ($script:WrMode -eq 'repair') { 'It replaces damaged system files with clean copies from the repair source. This cannot be undone.' }
+              else { 'DISM repairs the part of Windows that holds clean copies of its files, using the repair source. This cannot be undone.' })
     $lines = switch ($Kind) {
-        'revert' { @(('Undo pending updates on ' + (Format-WrTarget $t) + '.'),
-                     'Use this when Windows is stuck on "Working on updates" or restarts in a loop after an update. It undoes the updates that had not finished installing; Windows Update offers them again later.',
+        'revert' { @(('Cancel unfinished updates on ' + (Format-WrTarget $t) + '.'),
+                     'Use this only when Windows is stuck on "Working on updates" or restarts in a loop after an update. It removes the updates that had not finished installing; Windows Update offers them again later. This cannot be undone.',
                      'Do not use it on a Windows that starts normally.') }
-        'sfcfix' { @(('SFC will replace damaged system files of ' + (Format-WrTarget $t) + '.'), 'Shut Windows down fully first (no Fast startup or hibernation).') }
-        default { @(('Windows repair will now CHANGE ' + (Format-WrTarget $t) + '.'),
-                    ('DISM repairs the component store from the repair source; SFC then replaces damaged system files.'),
-                    'Shut Windows down fully first (no Fast startup or hibernation). If the disk is failing, copy precious files off before repairing.') }
+        'sfcfix' { @(('SFC will replace damaged system files on ' + (Format-WrTarget $t) + '. This cannot be undone.'), 'Shut Windows down fully first (no Fast startup or hibernation).') }
+        default { @(('Windows repair will change the Windows on ' + $L + ': (' + $desc + '). ' + $what),
+                    'Shut Windows down fully first (no Fast startup or hibernation). If the disk is failing, copy your files off before you repair.') }
     }
     $ok = Confirm-WrType 'Confirm the repair' $lines $L 'Repair'
     # 310: a saved session (Fast startup, Hibernate) is discarded or the write is not made; tests with -TestTool never
@@ -884,7 +891,7 @@ function Start-WrNext {
     catch {
         $msg = 'Could not start: ' + $_.Exception.Message
         Write-WrLog $msg
-        if ($step.Kind -like 'sfc*') { Set-WrRow $step.Row ('SFC from this Windows could not start inside Ianitor (' + $_.Exception.Message + '). DISM covers the component store; run "sfc /scannow" inside Windows later.') 'dim'; Start-WrNext }
+        if ($step.Kind -like 'sfc*') { Set-WrRow $step.Row 'SFC could not run from this rescue system. Run "sfc /scannow" inside Windows later.' 'dim'; Start-WrNext }
         else { Set-WrRow $step.Row $msg 'bad'; Stop-WrRun $msg }
         return
     }
@@ -1030,7 +1037,7 @@ function Stop-WrRun([string]$Why) {
 function Open-WrDisks {
     $p = Join-Path $PSScriptRoot 'ianitor-disks-hardware.ps1'
     if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
-    else { Set-WrStatus 'Disks is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
+    else { Set-WrStatus 'Disks is missing from this stick. Open it from the IanitorPE menu, or make the stick again.' 'warn' }
 }
 
 function Open-WrLog {

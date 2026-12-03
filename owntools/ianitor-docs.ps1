@@ -22,11 +22,11 @@ $form.MinimumSize = New-Object System.Drawing.Size(560, 460)
 
 $page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (Erlend, 30 Nov)
 
-$head = New-IanitorHeader -Text 'How to use Ianitor'
+$head = New-IanitorHeader -Text 'Documentation'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text ('Ianitor is a rescue and repair workbench that boots from the stick and runs in memory. ' +
-    'Everything starts from the doorway - the IanitorPE menu.') -Dim
+$intro = New-IanitorLabel -Text ('Ianitor helps you test, repair and rescue a PC. It runs from the stick, not from the ' +
+    'PC''s disk. Everything starts in the IanitorPE menu.') -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, 48)
 $root.Controls.Add($intro)
 
@@ -44,31 +44,33 @@ function Add-DocCard([string]$Title, [string]$Body, $TitleColour) {
     $list.Controls.Add($card)
 }
 
-Add-DocCard 'The doorway (IanitorPE menu)' ('Open it from the desktop icon or the dock. It has three tabs: Rescue (test, ' +
-    'recover and repair a machine), Temp Work (files and remote access while you work) and Install (set Windows up again). ' +
-    'Each tile says in plain words what the tool is for; a key hint sits at the foot.')
+Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pick the tab that fits your problem: ' +
+    'Component and OS testing (find the fault), Data retrieval (copy your files off), Repair (make it start again), ' +
+    'Temp Work (files and remote access) or Install (set Windows up again). Each tile says what its tool is for.')
 
-Add-DocCard 'Save your work - X: is wiped on restart' ('The X: drive is a RAM disk. Everything on it disappears at every ' +
-    'restart. Save anything you make or rescue to the stick or to a network drive, never to X:.')   # plain, not amber (Erlend, 30 Nov: A)
+Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
+    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
-Add-DocCard 'Testing a machine' ('Disks reads the disks and their SMART health; Sensors shows temperatures, fans and ' +
-    'voltages and runs a CPU stress test. CrystalDiskInfo ' +
-    'gives a second SMART view. Memory test restarts the PC into the Windows memory check. Minidump Reader reads crash ' +
-    'dumps from every drive''s \Windows\Minidump.')
+Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disks or CrystalDiskInfo. Is the PC too hot or unstable? ' +
+    'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader.')
 
-Add-DocCard 'Getting data off' ('Dossier browses files and edits text. DMDE, PhotoRec and TestDisk recover files and ' +
-    'partitions from damaged or wiped disks. Rescue Record reads product keys and writes a rescue record to the stick.')
+Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
+    'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
+    'failing, use the Copy to a new disk tile on the Data retrieval tab. Rescue record saves the PC''s keys and program ' +
+    'list to the stick.')
 
-Add-DocCard 'Making it start again' ('Boot repair finds installed Windows copies and rebuilds their boot files. Partition ' +
-    'Expert is a graphical partition manager. Registry Editor and TestDisk are there for deeper work.')
+Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a Windows that will not start. Windows repair ' +
+    'checks and fixes system files. Virus scan checks a Windows for viruses. Startup doctor shows what starts with Windows ' +
+    'and turns it off, with undo. Account unlock blanks or unlocks a local Windows account. Registry Editor and TestDisk ' +
+    'are for deeper work.')
 
-Add-DocCard 'Keyboard and time' ('Pick a keyboard layout from the launcher; the clock and time zone follow the layout you ' +
-    'choose. You can save a layout as the stick''s default so it is set at every boot.')
+Add-DocCard 'Keyboard and time' ('In the IanitorPE menu, open Keyboard and pick your layout. The time zone follows it (not ' +
+    'for the US layout). Press Save as the stick''s default and the stick starts with this layout every time.')
 
-Add-DocCard 'Installing Windows' ('The Install tab starts Windows Setup. Rescue Record and Partition Expert are there too, ' +
-    'to note keys and lay out the disk before you install.')
+Add-DocCard 'Installing Windows' ('Before you install: save the keys with Rescue record, set up the partitions with ' +
+    'Partition Expert, and wipe the disk with Footgun if you want it empty. Then press Install Windows.')
 
-$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'This page lives inside Ianitor and explains the running system. For how Ianitor itself is built, see the developer notes shipped with the project.'
+$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'How to make an Ianitor stick is explained in the README that comes with the builder, not here.'
 
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0

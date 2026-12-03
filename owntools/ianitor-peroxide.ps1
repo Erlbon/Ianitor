@@ -60,7 +60,7 @@ function Find-PxStick {
     return (Find-IanitorStick)
 }
 
-$PxUnloadText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
+$PxUnloadText = 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.'
 
 function Get-PxLogDir {
     if ($LogDir) { return $LogDir }
@@ -625,7 +625,7 @@ foreach ($c in @($script:PxOtherUsers, $script:PxHiveWarn)) { $c.Visible = $fals
 # 2. caches and temporary files (the engine)
 $s2 = New-PxSection 'broom' 'Caches and temporary files'
 $script:PxJunkInfo = New-PxText ('Browser and program caches, temporary files of Windows and of each user, old logs, the Windows Update ' +
-    'download cache, shader caches and the Recycle Bin. Windows and the programs make again what they need.') -Dim
+    'download cache and shader caches. Windows and the programs make again what they need. The Recycle Bin is listed too, but not ticked: it holds files people deleted.') -Dim
 $script:PxJunkRow = New-PxRow
 $btnLook = New-PxButton '&Look for junk (no changes)' { Start-PxPreview } -Primary
 $btnClean = New-PxButton '&Clean the ticked items...' { Start-PxClean }
@@ -642,8 +642,8 @@ foreach ($c in @($script:PxJunkInfo, $script:PxJunkRow, $script:PxJunkStatus, $s
 # 3. Windows.old
 $s3 = New-PxSection 'old' 'Windows.old (the previous Windows)'
 $script:PxOldText = New-PxText 'Measuring...' -Dim
-$script:PxOldNote = New-PxText ('This is the way back to the Windows that was there before the last big update or upgrade (Settings, ' +
-    'Recovery, Go back). Windows deletes it by itself after about ten days. Remove it only if that way back is not needed.') -Dim
+$script:PxOldNote = New-PxText ('Windows.old is the way back to the Windows you had before the last big update (Settings, ' +
+    'Recovery, Go back). Windows usually deletes it by itself after some days. Remove it only if you will not go back.') -Dim
 $script:PxOldRow = New-PxRow
 $btnOld = New-PxButton 'Remove Windows.old...' { Start-PxRemoveOld }
 $script:PxOldRow.Controls.Add($btnOld)
@@ -719,8 +719,8 @@ function Find-PxTargetsUi {
         $b.Enabled = $false; $script:PxTargetRow.Controls.Add($b)
     }
     if ($script:PxTargets.Count -eq 0) {
-        $msg = 'No installed Windows found on the attached disks.'
-        if ($locked.Count -gt 0) { $msg += ' ' + $locked.Count + ' drive(s) are BitLocker-locked: unlock them first (Disks or the IanitorPE menu), then reopen this tool.' }
+        $msg = 'No installed Windows found on the disks.'
+        if ($locked.Count -gt 0) { $msg += ' ' + $(if ($locked.Count -eq 1) { '1 drive is' } else { [string]$locked.Count + ' drives are' }) + ' locked by BitLocker. Unlock ' + $(if ($locked.Count -eq 1) { 'it' } else { 'them' }) + ' first: open Unlock BitLocker in the IanitorPE menu. Then close and open this tool.' }
         Set-PxLabel $script:PxWhere $msg 'warn'
     } elseif ($script:PxTargets.Count -eq 1) {
         Set-PxTarget $script:PxTargets[0]
@@ -746,7 +746,7 @@ function Set-PxTarget($t) {
     else { Set-PxLabel $script:PxUsers ('Users (from the Users folder; this Windows'' own list could not be read): ' + ($names -join ', ')) 'warn' }
     $other = @($t.Hives.OtherDrive)
     if ($other.Count -gt 0) {
-        Set-PxLabel $script:PxOtherUsers ('Profile on another drive: not cleaned: ' + (@($other | ForEach-Object { $_.Name + ' (' + $_.Path + ')' }) -join ', ')) 'warn'
+        Set-PxLabel $script:PxOtherUsers ('Profile on another drive, not cleaned: ' + (@($other | ForEach-Object { $_.Name + ' (' + $_.Path + ')' }) -join ', ')) 'warn'
     } else { Set-PxLabel $script:PxOtherUsers '' 'dim' }
     if ($t.Hives.UnloadFailed) { Set-PxLabel $script:PxHiveWarn $PxUnloadText 'bad'; Write-PxLog ('Hive unload failed: ' + $PxUnloadText) }
     else { Set-PxLabel $script:PxHiveWarn '' 'dim' }
@@ -754,7 +754,7 @@ function Set-PxTarget($t) {
     Write-PxLog ('Target: ' + $txt)
     foreach ($p in $t.Hives.Profiles) { Write-PxLog ('  profile ' + $p.Sid + ' = ' + $p.Path) }
     foreach ($p in $other) { Write-PxLog ('  profile on another drive, not cleaned: ' + $p.Sid + ' = ' + $p.Path) }
-    if (-not $script:PxEngine) { Set-PxJunkStatus 'The PEroxide engine lives on the IanitorPE stick (\ianitorpe\peroxide\engine): put the stick in and open this window again. The other parts work without it.' 'bad' }
+    if (-not $script:PxEngine) { Set-PxJunkStatus 'The cleaning program is not on this stick (\ianitorpe\peroxide). Put in the stick that has it, then open this window again. Windows.old, page files and crash dumps still work.' 'bad' }
     else { Set-PxJunkStatus 'Press "Look for junk" to see what can go and how big it is.' 'dim' }
     Update-PxSwap
     Start-PxMeasure
@@ -848,8 +848,8 @@ function Update-PxTicked {
     if ($script:PxPreview) {
         $tot = [double]$script:PxPreview.total_bytes
         $fail = Get-PxFailedUserText $script:PxPreview 'read'
-        Set-PxJunkStatus ('Found ' + (Format-PxSize $tot) + ' in ' + $script:PxRowChecks.Count + ' items. Ticked: ' + (Format-PxSize $sum) +
-            ' in ' + $n + ' items. Nothing is deleted yet.' + $(if ($fail) { ' ' + $fail } else { '' })) $(if ($fail) { 'warn' } else { 'good' })
+        Set-PxJunkStatus ('Found ' + (Format-PxSize $tot) + ' in ' + $script:PxRowChecks.Count + $(if ($script:PxRowChecks.Count -eq 1) { ' item' } else { ' items' }) + '. Ticked: ' + (Format-PxSize $sum) +
+            ' in ' + $n + $(if ($n -eq 1) { ' item' } else { ' items' }) + '. Nothing is deleted yet.' + $(if ($fail) { ' ' + $fail } else { '' })) $(if ($fail) { 'warn' } else { 'good' })
     }
     Set-PxButtons
 }
@@ -883,8 +883,8 @@ function Show-PxItems($Res) {
     }
     $nb = 0; foreach ($p in $Res.blocked.PSObject.Properties) { $nb += @($p.Value).Count; foreach ($x in @($p.Value)) { Write-PxLog ('  skipped on purpose: ' + $p.Name + ': ' + $x) } }
     if ($nb -gt 0) {
-        Set-PxLabel $script:PxJunkSkipped ('Skipped on purpose: ' + $nb + ' actions that would work on this rescue system instead of on the ' +
-            'Windows being cleaned (registry entries, restarting Explorer). Details in the log.') 'dim'
+        Set-PxLabel $script:PxJunkSkipped ('Skipped for safety: ' + $nb + $(if ($nb -eq 1) { ' cleaning step' } else { ' cleaning steps' }) + ' that could only change this rescue system, not the ' +
+            'Windows you picked. The log lists ' + $(if ($nb -eq 1) { 'it' } else { 'them' }) + '.') 'dim'
     }
 }
 
@@ -897,7 +897,7 @@ function Start-PxPreview {
     Write-PxLog 'Look for junk (preview)'
     Start-PxEngine 'preview' (Get-PxAllowedIds) {
         param($res, $code)
-        if (-not $res) { Set-PxJunkStatus ('The engine stopped with an error (exit ' + $code + '). See the log and ' + (Get-PxWorkDir) + '\child-*.err.') 'bad'; Write-PxLog ('Preview failed, exit ' + $code); return }
+        if (-not $res) { Set-PxJunkStatus ('Cleaning stopped with an error (code ' + $code + '). Open the log for details.') 'bad'; Write-PxLog ('Preview failed, exit ' + $code); return }
         $script:PxPreview = $res
         Write-PxLog ('Preview: ' + (Format-PxSize ([double]$res.total_bytes)) + ' in ' + $res.seconds + ' s, errors ' + $res.errors)
         foreach ($f in @(Get-PxFailedUsers $res)) { Write-PxLog ('  user ' + $f.sid + ' (' + $f.path + ') could not be read: exit ' + $f.code + ', see ' + (Join-Path (Get-PxWorkDir) $f.log)) }
@@ -915,16 +915,16 @@ function Start-PxClean {
     if ($ids.Count -eq 0) { return }
     $sum = [double]0; foreach ($cb in $script:PxRowChecks) { if ($cb.Checked) { $sum += [double]$cb.Tag.Bytes } }
     $where = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
-    if (-not (Confirm-PxType 'Clean caches and temporary files' @(('Delete ' + (Format-PxSize $sum) + ' in ' + $ids.Count + ' ticked items on ' + $where + '?'),
+    if (-not (Confirm-PxType 'Clean caches and temporary files' @(('Delete ' + (Format-PxSize $sum) + ' in ' + $ids.Count + $(if ($ids.Count -eq 1) { ' ticked item' } else { ' ticked items' }) + ' on ' + $where + '?'),
         'They cannot be brought back. Programs and Windows make again what they need.') 'Clean')) { return }
-    if (-not (Test-PxSessionOk)) { Set-PxJunkStatus 'Not cleaned: this Windows still has a saved session. Nothing was deleted.' 'warn'; return }
+    if (-not (Test-PxSessionOk)) { Set-PxJunkStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was deleted.' 'warn'; return }
     $script:PxFree0 = Get-PxFree $script:PxTarget.Root
     $mode = $(if ($DryRun) { 'preview' } else { 'clean' })
     Set-PxJunkStatus $(if ($DryRun) { 'DRY RUN: previewing again instead of cleaning...' } else { 'Cleaning...' }) 'dim'
     Write-PxLog ('Clean: ' + ($ids -join ','))
     Start-PxEngine $mode $ids {
         param($res, $code)
-        if (-not $res) { Set-PxJunkStatus ('The engine stopped with an error (exit ' + $code + '). See the log.') 'bad'; Write-PxLog ('Clean failed, exit ' + $code); return }
+        if (-not $res) { Set-PxJunkStatus ('Cleaning stopped with an error (code ' + $code + '). Open the log for details.') 'bad'; Write-PxLog ('Clean failed, exit ' + $code); return }
         $free1 = Get-PxFree $script:PxTarget.Root
         $txt = $(if ($DryRun) { 'DRY RUN: would free ' } else { 'Cleaned: ' }) + (Format-PxSize ([double]$res.total_bytes))
         if (-not $DryRun -and $script:PxFree0 -ge 0 -and $free1 -ge 0) { $txt += '. Free space now ' + (Format-PxSize $free1) + ' (was ' + (Format-PxSize $script:PxFree0) + ').' }
@@ -932,7 +932,7 @@ function Start-PxClean {
         # 283: worded by cause: items that would not go, and users whose run stopped
         $failed = @(Get-PxFailedUsers $res)
         $itemErr = $(if ($res.PSObject.Properties.Name -contains 'item_errors') { [int]$res.item_errors } else { [int]$res.errors - $failed.Count })
-        if ($itemErr -gt 0) { $txt += ' ' + $itemErr + ' items could not be deleted (see the log).' }
+        if ($itemErr -gt 0) { $txt += ' ' + $itemErr + $(if ($itemErr -eq 1) { ' item' } else { ' items' }) + ' could not be deleted (see the log).' }
         $fail = Get-PxFailedUserText $res 'cleaned'
         if ($fail) { $txt += ' ' + $fail }
         foreach ($f in $failed) { Write-PxLog ('  user ' + $f.sid + ' (' + $f.path + ') could not be cleaned: exit ' + $f.code + ', see ' + (Join-Path (Get-PxWorkDir) $f.log)) }
@@ -995,10 +995,11 @@ function Start-PxRemoveOld {
     $m = $script:PxMeasure
     $sum = [double]0; foreach ($o in @($m.Old)) { $sum += $o.Bytes }
     $names = (@($m.Old | ForEach-Object { $_.Name }) -join ', ')
-    if (-not (Confirm-PxType 'Remove Windows.old' @(('Remove ' + $names + ' (' + (Format-PxSize $sum) + ')?'),
-        'After this, "Go back to the previous version of Windows" is no longer possible. It cannot be undone.',
+    $on = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
+    if (-not (Confirm-PxType 'Remove Windows.old' @(('Remove ' + $names + ' (' + (Format-PxSize $sum) + ') from the Windows on ' + $on + '?'),
+        'After this, "Go back to the previous version of Windows" no longer works. This cannot be undone.',
         'Ownership is given to the Administrators group first, so this can take several minutes.') 'Remove')) { return }
-    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxOldText 'Not removed: this Windows still has a saved session. Nothing was deleted.' 'warn'; Update-PxLayout; return }
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxOldText 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was deleted.' 'warn'; Update-PxLayout; return }
     Set-PxLabel $script:PxOldText $(if ($DryRun) { 'DRY RUN: logging what would be done...' } else { 'Removing... (several minutes for a large Windows.old)' }) 'dim'
     Start-PxRemove 'Remove Windows.old' @($m.Old | ForEach-Object { $_.Path }) {
         param($left, $err)
@@ -1044,13 +1045,13 @@ function Update-PxSwap {
     switch ($st) {
         'session' {
             if (-not $h.SystemOk) {
-                $t = 'hiberfil.sys holds a saved session: Fast startup (safe to delete) or Hibernate (the open programs and unsaved work are lost). This Windows'' settings could not be read to tell which.'
+                $t = 'hiberfil.sys holds a saved session. If it is only Fast startup, deleting it is safe. If Windows was hibernated, the open programs and unsaved work are lost. This Windows'' settings could not be read, so we cannot tell which.'
                 $script:PxHiberKind = 'warn'
             } elseif ($h.HiberbootEnabled -eq 1) {
                 $t = 'hiberfil.sys holds a saved session. With Fast startup on, that is most likely just Fast startup and safe to delete. But if Windows was put to sleep with Hibernate, the open programs and unsaved work are lost.'
                 $script:PxHiberKind = 'warn'
             } else {
-                $t = 'Windows was HIBERNATED with programs open (Fast startup is off). Deleting hiberfil.sys loses that session and any unsaved work in it.'
+                $t = 'This Windows was hibernated with programs open (Fast startup is off). Deleting hiberfil.sys loses that session and any unsaved work in it.'
                 $script:PxHiberKind = 'bad'
             }
         }
@@ -1068,7 +1069,8 @@ function Update-PxSwap {
 function Start-PxRemoveSwap {
     $files = @(Get-PxSwapFiles)
     $sum = [double]0; foreach ($f in $files) { $sum += $f.Bytes }
-    $lines = @(('Delete ' + (@($files | ForEach-Object { $_.Name }) -join ', ') + ' (' + (Format-PxSize $sum) + ')?'),
+    $on = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
+    $lines = @(('Delete ' + (@($files | ForEach-Object { $_.Name }) -join ', ') + ' (' + (Format-PxSize $sum) + ') on ' + $on + '?'),
                'Windows makes them again at its next start.')
     if ($script:PxHiberKind -eq 'bad' -or $script:PxHiberKind -eq 'warn') { $lines += ('Hibernation: ' + $script:PxHiberText.Text) }
     if (-not (Confirm-PxType 'Delete page, hibernation and swap files' $lines 'Delete')) { return }
@@ -1092,10 +1094,12 @@ function Start-PxHibernationOff {
     $cs = $script:PxTarget.Hives.ControlSet
     # each sentence in ( ): a comma binds tighter than +, so 'a', 'b' + $x made separate items (VM 2 Dec 07:22: the
     # registry paths came out as their own paragraphs)
-    if (-not (Confirm-PxType 'Turn hibernation off' @(('Turn hibernation and Fast startup off in this Windows, so hiberfil.sys does not come back at the next start?'),
-        ('This writes two values in its SYSTEM registry hive (' + $cs + '\Control\Power HibernateEnabled = 0, ' + $cs + '\Control\Session Manager\Power HiberbootEnabled = 0).'),
-        ('To turn it back on later, inside Windows as administrator:  powercfg /hibernate on')) 'Turn off')) { return }
-    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxHiberText 'Not changed: this Windows still has a saved session.' 'warn'; Update-PxLayout; return }
+    Write-PxLog ('Hibernation off will set ' + $cs + '\Control\Power HibernateEnabled = 0 and ' + $cs + '\Control\Session Manager\Power HiberbootEnabled = 0 in the SYSTEM registry file')
+    $on = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
+    if (-not (Confirm-PxType 'Turn hibernation off' @(('Turn off hibernation and Fast startup on the Windows on ' + $on + ', so hiberfil.sys is not made again at the next start?'),
+        ('This changes two settings in that Windows (the exact names are in the log).'),
+        ('To turn hibernation on again later, run this inside Windows as administrator:  powercfg /hibernate on')) 'Turn off')) { return }
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxHiberText 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was changed.' 'warn'; Update-PxLayout; return }
     $name = 'IanitorPX_SYS'; $key = 'HKLM\' + $name
     $vals = @(@("$key\$cs\Control\Power", 'HibernateEnabled'), @("$key\$cs\Control\Session Manager\Power", 'HiberbootEnabled'))
     if ($DryRun) {
@@ -1137,17 +1141,18 @@ function Open-PxReader {
     if (Test-Path -LiteralPath $p) {
         Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
         $script:PxReaderOpened = $true; Write-PxLog ('Opened the Minidump reader at ' + $dir)
-    } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is not beside this tool. Open it from the IanitorPE menu.' 'warn' }
+    } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is missing from this stick. Open it from the IanitorPE menu, or make the stick again.' 'warn' }
 }
 
 function Start-PxRemoveDumps {
     $m = $script:PxMeasure
     $sum = [double]0; foreach ($d in @($m.Dumps)) { $sum += $d.Bytes }
-    $lines = @(('Delete ' + @($m.Dumps).Count + ' crash dumps (' + (Format-PxSize $sum) + ')?'))
+    $on = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
+    $lines = @(('Delete the ' + @($m.Dumps).Count + ' crash dumps (' + (Format-PxSize $sum) + ') on ' + $on + '? You cannot get them back.'))
     $hasMini = Test-Path -LiteralPath (Join-Path $script:PxTarget.Root 'Windows\Minidump')
     if (-not $script:PxReaderOpened -and $hasMini) { $lines += 'You have not opened the Minidump reader yet. Once deleted, the reason for the crashes cannot be read any more.' }
     if (-not (Confirm-PxType 'Delete crash dumps' $lines 'Delete')) { return }
-    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxDumpText 'Not deleted: this Windows still has a saved session.' 'warn'; Update-PxLayout; return }
+    if (-not (Test-PxSessionOk)) { Set-PxLabel $script:PxDumpText 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was deleted.' 'warn'; Update-PxLayout; return }
     Set-PxLabel $script:PxDumpText $(if ($DryRun) { 'DRY RUN: logging what would be done...' } else { 'Deleting...' }) 'dim'
     Start-PxRemove 'Delete crash dumps' @($m.Dumps | ForEach-Object { $_.Path }) {
         param($left, $err)

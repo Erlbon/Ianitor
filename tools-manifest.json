@@ -3,7 +3,7 @@
   "note": "Other people's tools, fetched at build time from the maker's own URL and checked against the hash below. A tool with no url/sha256 has no pinned link yet: the builder leaves it out and says so (a required one needs a local build folder). Hashes of GitHub assets are GitHub's own sha256 digests (read 1 Dec 2026). pe = where the build puts it: folder under X:\\Program Files (or system32 for 7-Zip), exe = the program the menus start. stick = a folder on the stick's data partition instead (the build stages it in <output>\\stick and Run-IanitorVm copies it to the VM stick); web = a folder under X:\\Windows\\Web\\Ianitor. sourceOf = this entry is the GPL source of that tool (the builder shows it right under it, named subName). unpack = zip | copy | 7z (a 7-Zip installer, opened with 7zr).",
   "tools": [
     {
-      "id": "rodape", "name": "RodaPE desktop (our Cairo fork)", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
+      "id": "rodape", "name": "RodaPE desktop", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": { "folder": "Roda", "exe": "Roda.exe" },
       "page": "RodaPE's own repo (not published yet)",
@@ -48,17 +48,12 @@
       "note": "MIT: mirrored on Ianitor's own release (29 Nov), with its licence beside it."
     },
     {
-      "id": "dmde", "name": "DMDE (disk editor, data recovery)", "licence": "Free for home use, closed source", "closed": true, "default": false,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "DMDE", "exe": "dmde.exe" }, "page": "https://dmde.com/"
-    },
-    {
       "id": "macrorit", "name": "Macrorit Partition Expert", "licence": "Free for home use, closed source", "closed": true, "default": false,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": { "folder": "Macrorit Partition Expert", "exe": "dm.exe" }, "page": "https://macrorit.com/"
     },
     {
-      "id": "peroxide-engine", "name": "PEroxide dejunker engine (BleachBit 6.0.6 + embeddable Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
+      "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\peroxide\\engine", "page": "https://www.bleachbit.org/",
       "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
@@ -71,26 +66,26 @@
       "note": "Shipped beside the engine on every stick, with the repo's peroxide folder (our patch set) in ianitor\\peroxide\\source\\peroxide."
     },
     {
-      "id": "clamav", "name": "ClamAV 1.4.7 x64 for Virus scan (clamscan, freshclam)", "licence": "GPL-2.0", "closed": false, "default": true,
+      "id": "clamav", "name": "Virus scan (ClamAV 1.4.7)", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\clamav\\bin", "page": "https://www.clamav.net/downloads",
       "note": "212A: the trimmed official zip (about 60 MB) goes to the stick, never boot.wim. Signatures are fetched by the stick's own freshclam (76C), never shipped."
     },
     {
-      "id": "clamav-source", "name": "ClamAV 1.4.7 source tarball (GPL Corresponding Source)", "licence": "GPL-2.0", "closed": false, "default": true,
+      "id": "clamav-source", "name": "ClamAV 1.4.7 source files (GPL Corresponding Source)", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "copy",
       "pe": null, "stick": "ianitorpe\\clamav\\src", "page": "https://www.clamav.net/downloads",
-      "sourceOf": "clamav", "subName": "its source (GPL): ClamAV 1.4.7 tarball",
+      "sourceOf": "clamav", "subName": "its source (GPL): ClamAV 1.4.7 source files",
       "note": "clamav-1.4.7.tar.gz, 46,034,197 bytes, PGP-checked 1 Dec 2026; ships with every stick."
     },
     {
-      "id": "lhm", "name": "LibreHardwareMonitorLib 0.9.6 + PawnIO 2.2.0 installer (detailed sensors)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
+      "id": "lhm", "name": "Hardware sensors (LibreHardwareMonitor and PawnIO)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": null, "web": "lhm", "page": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor",
       "note": "197A: the 24 library DLLs (lib\\*.dll) and PawnIO_setup.exe flat into X:\\Windows\\Web\\Ianitor\\lhm, with lhm\\licenses from this repo. PawnIO installs at run time; the build adds no driver."
     },
     {
-      "id": "effigi-tools", "name": "Effigi's copy tools: GNU ddrescue 1.30, sgdisk64 1.0.10.2, ntfs-3g ntfscat + ntfscluster (rawdev v2)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
+      "id": "effigi-tools", "name": "Copy to a new disk tools (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "copy",
       "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin; build notes, patches and source in ianitor-tools)",
       "pin": {

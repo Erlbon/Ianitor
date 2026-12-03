@@ -110,9 +110,9 @@ try {
     $ml = Resolve-EfiBootEntries $mst $s.Partitions $null
     Check 'entry in BootOrder but gone: missing' ($ml.Count -eq 1 -and $ml[0].Flags -contains 'missing')
     $bst = Get-EfiBootState -Reader { param($Name) @{ Bytes = $null; Error = 1 } } -Numbers @()
-    Check 'BIOS mode: not Ok, says so' (-not $bst.Ok -and $bst.ErrorText -like '*UEFI mode*')
+    Check 'BIOS mode: not Ok, says so' (-not $bst.Ok -and $bst.ErrorText -like '*BIOS (legacy) mode*')
     $pst = Get-EfiBootState -Reader { param($Name) @{ Bytes = $null; Error = 1314 } } -Numbers @()
-    Check 'no privilege: not Ok, says so' (-not $pst.Ok -and $pst.ErrorText -like '*No right*')
+    Check 'no privilege: not Ok, says so' (-not $pst.Ok -and $pst.ErrorText -like '*needs administrator rights*')
 
     # broken blobs never throw
     $bad = ConvertFrom-EfiLoadOption ([byte[]]@(1, 0, 0, 0, 200, 0, 65, 0, 0, 0))

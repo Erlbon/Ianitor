@@ -531,6 +531,12 @@ function Test-IanitorIdForeign {
 # The shared wording (532B, 534A)
 # ---------------------------------------------------------------------------
 
+function Get-IanitorArticle([string]$Word) {
+    # 'a' or 'an' by how the next word is SAID: an NTFS, an exFAT, an Apple, a FAT32, a ReFS
+    if ($Word -match '^(?i)(ntfs|[aeiou])') { return 'an' }
+    return 'a'
+}
+
 function Get-IanitorIdWhat($Id) {
     # 'a Linux file system (ext4, "home")', 'a member of ZFS pool "tank"' ...
     $lab = ''; if ($Id.Label -and $Id.Role -ne 'member') { $lab = ', "' + $Id.Label + '"' }
@@ -551,10 +557,10 @@ function Get-IanitorIdWhat($Id) {
         }
         'swap' { if ($Id.Note -eq 'hibernated') { return 'the swap of a hibernated Linux' }; return 'Linux swap' }
         default {
-            if ($Id.Family -eq 'Windows') { return ('a ' + $Id.Name + ' file system Windows did not open' + $lab) }
+            if ($Id.Family -eq 'Windows') { return ((Get-IanitorArticle ([string]$Id.Name)) + ' ' + $Id.Name + ' file system that Windows did not open' + $lab) }
             if ($Id.Family -eq 'Disc') { return ('a disc image (' + $Id.Name + $lab + ')') }
-            if ($Id.Source -eq 'partition type') { return ('a ' + $Id.FamilyText + ' partition (' + $Id.Name + ')') }
-            return ('a ' + $Id.FamilyText + ' file system (' + $Id.Name + $lab + ')')
+            if ($Id.Source -eq 'partition type') { return ((Get-IanitorArticle ([string]$Id.FamilyText)) + ' ' + $Id.FamilyText + ' partition (' + $Id.Name + ')') }
+            return ((Get-IanitorArticle ([string]$Id.FamilyText)) + ' ' + $Id.FamilyText + ' file system (' + $Id.Name + $lab + ')')
         }
     }
 }
@@ -565,7 +571,7 @@ function Get-IanitorIdReadHint($Id) {
     if ($Id.Family -eq 'Windows') {
         if ($Id.Role -eq 'crypt') { return 'To read it: unlock it with its BitLocker recovery key (manage-bde -unlock).' }
         if ($Id.Role -eq 'member') { return 'To read it: start the Windows that made it, with all its disks attached.' }
-        return 'It may be damaged: copy what matters with DMDE or TestDisk before changing it.'
+        return 'It may be damaged: copy what matters with TestDisk or PhotoRec before changing it.'
     }
     if ($Id.Family -eq 'Disc') { return 'Windows does not open it as a drive.' }
     if ($Id.Read) { return ('To read it: ' + $Id.Read + '.') }
@@ -578,8 +584,8 @@ function Get-IanitorIdInfoLine($Id) {
     $what = $what.Substring(0, 1).ToUpper() + $what.Substring(1)
     $hint = Get-IanitorIdReadHint $Id
     switch ($Id.Role) {
-        'swap'   { return ($what + ' - it holds no files, only memory that Linux paged out, but that Linux expects it to be there.') }
-        'member' { return ($what + ' - one of the disks it is built from. Changing it can break all of it, also on its other disks. ' + $hint).Trim() }
+        'swap'   { return ($what + ': it holds no files, only temporary memory for Linux, but the Linux on this disk expects to find it.') }
+        'member' { return ($what + ' - one of the disks it is built from. Changing it can break the whole set, including the other disks. ' + $hint).Trim() }
         default  { if ($Id.Family -eq 'Windows') { return ($what + ' - it holds data. ' + $hint).Trim() }
                    return ($what + ' - Windows cannot read it, but it holds data. ' + $hint).Trim() }
     }
@@ -591,9 +597,9 @@ function Get-IanitorIdWarnLines($Id) {
     $lines = @()
     switch ($Id.Role) {
         'swap'   { $lines += ('WARNING: this is ' + $what + '. It holds no files, but the Linux it belongs to expects it.') }
-        'member' { $lines += ('WARNING: this is ' + $what + '. Erasing it can break all of it, also on its other disks.') }
-        default  { if ($Id.Family -eq 'Windows') { $lines += ('WARNING: this holds ' + $what + '. It is NOT empty: its files are lost too.') }
-                   else { $lines += ('WARNING: this holds ' + $what + '. Windows cannot read it, but it is NOT empty: its files are lost too.') } }
+        'member' { $lines += ('WARNING: this is ' + $what + '. Erasing it can break the whole set, including the other disks.') }
+        default  { if ($Id.Family -eq 'Windows') { $lines += ('WARNING: this holds ' + $what + '. It is NOT empty: its files will be erased.') }
+                   else { $lines += ('WARNING: this holds ' + $what + '. Windows cannot read it, but it is NOT empty: its files will be erased.') } }
     }
     $hint = Get-IanitorIdReadHint $Id
     if ($hint -like 'To read it: *') { $lines += ('To look first: ' + $hint.Substring(12)) } elseif ($hint) { $lines += $hint }

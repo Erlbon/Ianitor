@@ -34,9 +34,10 @@ function New-IqBatch([string]$TargetRoot) {
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $readme = Join-Path (Get-IqRoot $TargetRoot) 'README.txt'
     if (-not (Test-Path -LiteralPath $readme)) {
-        @('Files moved here by Ianitor (rescue stick) so they cannot run.',
-          'Each .quarantined file has a .json beside it with its original path, checksum and the reason.',
-          'Put them back with the Ianitor tool that moved them (Undo), or delete this folder when you are sure.') |
+        @('Files moved here by Ianitor (the rescue stick) so they cannot run.',
+          'Each .quarantined file has a .json file beside it with the original path, checksum and reason.',
+          'To put a file back, use the same Ianitor tool that moved it (button "Put back" or "Undo").',
+          'If you delete this folder you also lose the Startup doctor''s backups and Undo list.') |
             Out-File -LiteralPath $readme -Encoding ascii
     }
     return $dir
@@ -171,7 +172,8 @@ function Restore-IqItem($Item) {
     $r = @{ Ok = $false; Error = '' }
     try {
         if ($Item.Moved) {
-            $r.Error = ('it was quarantined when this Windows had another drive letter (' + $Item.RecordedPath + '); put it back by hand from ' + $Item.Stored)
+            $rl = [string]$Item.RecordedPath; $rl = $(if ($rl.Length -ge 2 -and $rl[1] -eq ':') { $rl.Substring(0, 2) } else { 'another letter' })
+            $r.Error = ('This Windows had the drive letter ' + $rl + ' when the file was quarantined, so Ianitor cannot be sure where it belongs. Copy it back yourself from ' + $Item.Stored + '.')
             return $r
         }
         if (-not (Test-Path -LiteralPath $Item.Stored)) {
@@ -184,9 +186,9 @@ function Restore-IqItem($Item) {
                 Remove-IqEmptyBatch (Split-Path -Parent $Item.Json)
                 $r.Ok = $true; return $r
             }
-            $r.Error = 'the quarantined file is missing'; return $r
+            $r.Error = 'The quarantined file is not there any more.'; return $r
         }
-        if (Test-Path -LiteralPath $Item.OriginalPath) { $r.Error = 'a file already exists at the original place'; return $r }
+        if (Test-Path -LiteralPath $Item.OriginalPath) { $r.Error = 'There is already a file at the original place. Move or rename it, then try again.'; return $r }
         $dir = Split-Path -Parent $Item.OriginalPath
         if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
         Move-Item -LiteralPath $Item.Stored -Destination $Item.OriginalPath -ErrorAction Stop

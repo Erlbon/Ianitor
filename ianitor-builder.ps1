@@ -7,8 +7,8 @@
   their own ADK, and the builder fetches the other tools from their makers at build time.
 
   One scrolling page (decisions 160-169, 1 Dec 2026):
-    This PC        administrator, Windows ADK + Windows PE add-on (install with winget, or pinget when winget is
-                   missing; Microsoft's page as the fallback), free space.
+    This PC        administrator, Windows ADK + Windows PE add-on (installed with pinget, which the builder
+                   fetches signature-checked when needed; Microsoft's page as the fallback), free space.
     Windows source Windows' own ESD from Microsoft (Media Creation Tool catalog, SHA-1 checked), or the user's ISO /
                    install.esd / install.wim. Ianitor takes the Wi-Fi stack and a few DLLs the PE lacks from it.
     Tools          other people's tools from their makers (tools-manifest.json); closed freeware off by default.
@@ -37,9 +37,8 @@ $script:IbShown = $false
 trap {
     $what = $(if ($script:IbShown) { 'The Ianitor builder stopped with an error.' } else { 'The Ianitor builder could not start.' })
     $msg = $what + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message
-    if ($_.InvocationInfo -and $_.InvocationInfo.ScriptLineNumber) { $msg += [Environment]::NewLine + [Environment]::NewLine + '(ianitor-builder.ps1 line ' + $_.InvocationInfo.ScriptLineNumber + ')' }
     $errFile = Join-Path ([IO.Path]::GetTempPath()) 'ianitor-builder-error.txt'
-    try { [IO.File]::WriteAllText($errFile, $msg); $msg += [Environment]::NewLine + 'A copy is in ' + $errFile } catch { }
+    try { [IO.File]::WriteAllText($errFile, $msg); $msg += [Environment]::NewLine + [Environment]::NewLine + 'A copy of this message is in ' + $errFile + '. If it happens again, send that file when you report the problem.' } catch { }
     if (-not ($RenderPng -or $TestFacts -or $TestTool -or $AutoBuild)) {
         try {
             Add-Type -AssemblyName System.Windows.Forms
@@ -64,7 +63,7 @@ if (-not $ThemeDir) {
     }
     foreach ($c in $cands) { if (Test-Path -LiteralPath (Join-Path $c 'IanitorCommon.ps1')) { $ThemeDir = $c; break } }
 }
-if (-not $ThemeDir) { throw 'IanitorTheme.ps1 and IanitorCommon.ps1 were not found (give -ThemeDir)' }
+if (-not $ThemeDir) { throw 'The builder''s own files are missing (IanitorTheme.ps1, IanitorCommon.ps1). Keep all builder files together in one folder.' }
 . (Join-Path $ThemeDir 'IanitorTheme.ps1')
 . (Join-Path $ThemeDir 'IanitorCommon.ps1')
 $script:IbLib = Join-Path $PSScriptRoot 'IanitorBuild.ps1'
@@ -223,7 +222,7 @@ function Set-IbLineWidth($Line) {
 # inside a group, and a tool's GPL source right under it, indented (manifest "sourceOf")
 $script:IbGroups = @(
     @{ Key = 'pe'; Icon = 'disc'; Title = 'In the PE'; Where = 'X:\Program Files and System32' },
-    @{ Key = 'web'; Icon = 'tools'; Title = 'In the IanitorPE panel'; Where = 'X:\Windows\Web\Ianitor' },
+    @{ Key = 'web'; Icon = 'tools'; Title = 'In the IanitorPE menu'; Where = 'X:\Windows\Web\Ianitor' },
     @{ Key = 'stick'; Icon = 'usb'; Title = 'On the stick'; Where = '<stick>\ianitorpe' })
 
 function Get-IbToolGroup($T) {
@@ -357,7 +356,8 @@ $lnDl = Add-IbLine (New-IbLine 'download' $rbDl @($cbLang, $btnLangs))
 $lnDlNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
 $rbOwn = New-Object System.Windows.Forms.RadioButton; $rbOwn.Text = 'Use my own Windows 11 ISO, install.esd or install.wim'; $rbOwn.AutoSize = $true
 $rbOwn.ForeColor = $IanitorTheme.Text; $rbOwn.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbOwn.UseMnemonic = $false
-$btnOwn = New-IbButton 'Choose...' 'folder' { Select-IbOwnSource }
+$btnOwn = New-IbButton 'Choose file...' 'folder' { Select-IbOwnSource }
+$btnOwn.MinimumSize = New-Object System.Drawing.Size(140, 30)   # a longer label than "Choose...": keep the whole text visible
 $lnOwn = Add-IbLine (New-IbLine 'disc' $rbOwn @($btnOwn))
 $lnOwnNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
 $rbDl.Add_CheckedChanged({ if ($rbDl.Checked) { $script:S.Source.Kind = 'download'; Update-IbState } })
@@ -366,8 +366,8 @@ $cbLang.Add_SelectedIndexChanged({ if ($cbLang.SelectedIndex -ge 0 -and -not $sc
 
 # --- Tools
 Add-IbSection 'tools' 'Tools'
-[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('Fetched from each maker when you build, and checked against a pinned hash. Closed freeware is off until you ' +
-    'tick it: its licence is yours to accept.') 'dim') @()))
+[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('Each tool is downloaded from its maker when you build, and its file is checked with a fingerprint (hash). Closed freeware is off until you ' +
+    'tick it: you must accept its licence yourself.') 'dim') @()))
 $script:ToolBoxes = @{}
 # 223A: the same groups and order as Developer, Local builds (build-time helpers such as 7zr are not listed)
 foreach ($row in @(Get-IbToolRows)) {
@@ -394,8 +394,8 @@ foreach ($row in @(Get-IbToolRows)) {
     $pinned = [bool]($t.url -and $t.sha256)
     # Tools is a plain tick list (Erlend, 1 Dec 2026, "C"): every own-folder choice lives once, under Developer, Local builds
     if (-not $pinned -and $t.required) {
-        $note += ' - no release to fetch yet: choose a local build under Developer, Local builds'
-    } elseif (-not $pinned) { $note += ' - no pinned link yet, left out of the build' }
+        $note += ' - no download yet: choose your own build folder under Developer, Local builds'
+    } elseif (-not $pinned) { $note += ' - no download yet, left out of the build' }
     $nl = New-IbLabel $note $(if (-not $pinned) { 'warn' } else { 'dim' }); $nl.Name = 'note'
     $line = Add-IbLine (New-IbLine $(if ($t.closed) { 'warn' } else { 'package' }) $cb (@($nl) + $more) $(if ($row.Sub) { 26 } else { 0 }) $(if ($t.closed) { $IanitorTheme.Warn } else { $null }))
     $script:ToolBoxes[$t.Id] = @{ Box = $cb; Note = $nl; Tool = $t; BaseNote = $note }
@@ -403,21 +403,21 @@ foreach ($row in @(Get-IbToolRows)) {
 
 # --- Folders
 Add-IbSection 'folder' 'Folders'
-$btnWork = New-IbButton 'Choose...' 'folder' { Select-IbFolder 'WorkDir' }
+$btnWork = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'WorkDir' }
 $lnWork = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnWork))
-$btnOut = New-IbButton 'Choose...' 'folder' { Select-IbFolder 'OutputDir' }
+$btnOut = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'OutputDir' }
 $lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
 
 # --- What to make
 Add-IbSection 'package' 'What to make'
 $lnIso = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @())
-$cbStick = New-Object System.Windows.Forms.CheckBox; $cbStick.Text = 'Also write it to a USB stick'; $cbStick.AutoSize = $true; $cbStick.UseMnemonic = $false
+$cbStick = New-Object System.Windows.Forms.CheckBox; $cbStick.Text = 'Also make a USB stick'; $cbStick.AutoSize = $true; $cbStick.UseMnemonic = $false
 $cbStick.ForeColor = $IanitorTheme.Text; $cbStick.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
 $cbUsb = New-Object System.Windows.Forms.ComboBox; $cbUsb.DropDownStyle = 'DropDownList'; $cbUsb.Width = 300
 $cbUsb.BackColor = $IanitorTheme.SlateRise; $cbUsb.ForeColor = $IanitorTheme.Text; $cbUsb.FlatStyle = 'Flat'; $cbUsb.Margin = New-Object System.Windows.Forms.Padding(2, 3, 6, 2); Set-IbComboTheme $cbUsb
 $btnUsb = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 $lnStick = Add-IbLine (New-IbLine 'usb' $cbStick @($cbUsb, $btnUsb))
-$lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Writing the stick ERASES everything on it. You type its letter to confirm before anything is written.' 'warn') @() 26)
+$lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Writing to the USB stick ERASES everything on it. This cannot be undone. Before anything is written, you must type its letter.' 'warn') @() 26)
 $cbStick.Add_CheckedChanged({ Update-IbState })
 
 function New-IbCombo([int]$Width) {
@@ -458,11 +458,10 @@ $cbSign = New-IbCombo 300
 foreach ($t in @('2011 (older PCs)', '2023 (updated PCs)')) { [void]$cbSign.Items.Add($t) }
 $cbSign.Add_SelectedIndexChanged({ if ($cbSign.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S.Output['BootSigning'] = $(if ($cbSign.SelectedIndex -eq 1) { '2023' } else { '2011' }); Update-IbState } })
 $lnSign = Add-IbLine (New-IbLine 'shield' (New-IbLabel 'Secure Boot signing:' '') @($cbSign))
-[void](Add-IbLine (New-IbLine $null (New-IbLabel ('A PC with Microsoft' + [char]39 + 's 2023 Secure Boot update may refuse a 2011 stick; a PC without the 2023 certificate refuses a 2023 stick. ' +
-    'If a PC will not start the stick, make one with the other signing.') 'dim') @() 26))
+[void](Add-IbLine (New-IbLine $null (New-IbLabel 'Not sure? Keep 2011. If a PC will not start the stick, make a new stick with 2023.' 'dim') @() 26))
 # 308: extra drivers (storage, network) into the PE itself
 $btnDrv = New-IbButton 'Choose folder...' 'folder' { Select-IbDriverFolder }
-$btnDrvNone = New-IbButton 'None' 'stop' { $script:S['ExtraDrivers'] = ''; Update-IbState }
+$btnDrvNone = New-IbButton 'No extra drivers' 'stop' { $script:S['ExtraDrivers'] = ''; Update-IbState }
 $lnDrv = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnDrv, $btnDrvNone))
 # 316: virus signatures fetched on this PC by the stick's own freshclam, so Virus scan works without a network
 $btnSig = New-IbButton 'Get virus signatures now' 'download' { Start-IbSignatures }
@@ -474,7 +473,7 @@ Add-IbSection 'code' 'Developer'
     'their own settings file, so every test round also tests what users get.') 'dim') @()))
 $script:OptBoxes = @{}
 foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
-                 @('CairoShell', 'RodaPE as the PE shell, an experiment (-CairoShell)'),
+                 @('CairoShell', 'RodaPE as the PE shell, an experiment'),
                  # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build
                  @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'))) {
     $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false; $cb.Text = $o[1]; $cb.Tag = $o[0]
@@ -485,7 +484,7 @@ foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero
 }
 $script:LocalLines = @{}
 [void](Add-IbLine (New-IbLine 'folder' (New-IbLabel ('Local builds instead of downloads (your own RodaPE publish, a Dossier build folder, ' +
-    'a tool you are testing). Ianitor' + [char]39 + 's own tools always come from this repo.') '' -Bold) @()))
+    'a tool you are testing). Ianitor' + [char]39 + 's own tools always come from the Ianitor project folder.') '' -Bold) @()))
 # 220A-222A: grouped by where the tool goes, two-line rows, a source right under its tool
 foreach ($row in @(Get-IbToolRows)) {
     $t = $row.Tool
@@ -612,7 +611,7 @@ function Get-IbMissing {
     if (-not $script:F.Adk.Found) { $m += 'the Windows ADK' }
     if (-not $script:F.Adk.PeFound) { $m += 'the Windows PE add-on' }
     if ($script:S.Source.Kind -eq 'file') {
-        if (-not $script:S.Source.Path) { $m += 'your Windows ISO or image' }
+        if (-not $script:S.Source.Path) { $m += 'your Windows file (ISO, install.esd or install.wim)' }
     }
     if ($null -ne $script:F.Free -and $script:F.Free -lt $IbMinFree) { $m += ('free space (' + (Format-IbSize $IbMinFree) + ')') }
     if ($cbStick.Checked -and $cbUsb.SelectedIndex -lt 0) { $m += 'a USB stick' }
@@ -621,7 +620,7 @@ function Get-IbMissing {
         # 251: MakeWinPEMedia erases the letter it is given, so a stick without one is never offered for writing
         if (-not $u.Letter) { $m += ('a drive letter for disk ' + $u.Number + ' (give the stick one in Disk Management, then Look again)') }
         # 252: nothing the build reads or writes may sit on the stick it erases
-        foreach ($p in @(Get-IbStickProblems $script:S ([string]$u.Letter))) { $m += ('another place: ' + $p) }
+        foreach ($p in @(Get-IbStickProblems $script:S ([string]$u.Letter) -WithAdvice)) { $m += $p }
     }
     if ($script:S.Contains('ExtraDrivers') -and $script:S.ExtraDrivers -and -not (Test-Path -LiteralPath ([string]$script:S.ExtraDrivers))) { $m += ('the extra drivers folder (gone: ' + $script:S.ExtraDrivers + ')') }
     foreach ($t in $script:Manifest) {
@@ -640,18 +639,17 @@ function Update-IbStateNow {
     if ($a.Found) {
         $v = $(if ($a.Version) { ' ' + $a.Version } else { '' })
         if ($a.Version -eq $IbAdkTested) { Set-IbLine $lnAdk 'kit' ('Windows ADK' + $v + ', the version Ianitor is tested with.') 'good' }
-        else { Set-IbLine $lnAdk 'kit' ('Windows ADK' + $v + '. Ianitor is tested with ' + $IbAdkTested + '; this one will probably work.') 'warn' }
+        else { Set-IbLine $lnAdk 'kit' ('Windows ADK' + $v + ': not the tested version (' + $IbAdkTested + '). Try it; if the build fails, install the tested version.') 'warn' }
     } else { Set-IbLine $lnAdk 'kit' 'Windows ADK: not found.' 'bad' }
     if ($a.PeFound) {
         $pv = $(if ($a.PeVersion) { ' ' + $a.PeVersion } else { '' })
-        Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + '.') $(if ($a.PeVersion -and $a.PeVersion -ne $IbAdkTested) { 'warn' } else { 'good' })
+        if ($a.PeVersion -and $a.PeVersion -ne $IbAdkTested) { Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + ' (tested version: ' + $IbAdkTested + ').') 'warn' }
+        else { Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + '.') 'good' }
     } else { Set-IbLine $lnPe 'pe' 'Windows PE add-on: not found.' 'bad' }
     $btnAdk.Visible = -not ($a.Found -and $a.PeFound); $btnAdkPage.Visible = $btnAdk.Visible
-    switch ($f.Pkg.Kind) {
-        'winget' { Set-IbLine $lnPkg 'package' ('Install the ADK uses winget (found on this PC) and asks for version ' + $IbAdkTested + '.') 'dim' }
-        'pinget' { Set-IbLine $lnPkg 'package' ('Install the ADK uses pinget ' + $IbPinget.Version + ' (in the work folder) and asks for version ' + $IbAdkTested + '.') 'dim' }
-        default  { Set-IbLine $lnPkg 'package' ('No winget on this PC: Install the ADK first fetches pinget ' + $IbPinget.Version + ' (Devolutions, MIT, ' + (Format-IbSize $IbPinget.Size) + ', signature checked). Or install the ADK and its Windows PE add-on from Microsoft' + [char]39 + 's page.') 'dim' }
-    }
+    # 913B: the builder always uses pinget, never winget
+    if ($f.Pkg.Kind -eq 'pinget') { Set-IbLine $lnPkg 'package' ('Pinget is in the work folder. The button will use it to install ADK ' + $IbAdkTested + '.') 'dim' }
+    else { Set-IbLine $lnPkg 'package' ('The button will download pinget (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked), then install ADK ' + $IbAdkTested + '.') 'dim' }
     if ($null -eq $f.Free) { Set-IbLine $lnFree 'space' 'Free space: could not be read for the work folder.' 'warn' }
     else {
         $drive = [IO.Path]::GetPathRoot($s.WorkDir)
@@ -671,11 +669,11 @@ function Update-IbStateNow {
         Set-IbLine $lnOwnNote $null ($s.Source.Path + $(if ($fs.Note) { ' (' + $fs.Note + ')' } else { '' })) $(if ($okSrc) { 'dim' } else { 'bad' })
     } else { Set-IbLine $lnOwnNote $null 'None chosen. Any Windows 11 x64 ISO from Microsoft works.' 'dim' }
     # folders and outputs
-    Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir + '  (downloads and the build; reused next time)') ''
+    Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir + ' (downloads and the build; reused next time)') ''
     Set-IbLine $lnOut 'disc' ('Output folder: ' + $s.OutputDir) ''
-    Set-IbLine $lnIso 'disc' ('ISO file: ' + (Join-Path $s.OutputDir $s.Output.IsoName) + '  (always made; boot.wim is kept beside it)') ''
+    Set-IbLine $lnIso 'disc' ('ISO file: ' + (Join-Path $s.OutputDir $s.Output.IsoName) + ' (always made; boot.wim is kept beside it)') ''
     $cbUsb.Enabled = $cbStick.Checked; $btnUsb.Enabled = $cbStick.Checked
-    if (-not $cbUsb.Items.Count) { $cbStick.Text = 'Also write it to a USB stick (no USB stick found)' } else { $cbStick.Text = 'Also write it to a USB stick' }
+    if (-not $cbUsb.Items.Count) { $cbStick.Text = 'Also make a USB stick (none found: plug one in, then press Look again)' } else { $cbStick.Text = 'Also make a USB stick' }
     $lnStickNote.Visible = $cbStick.Checked
     $script:Filling = $true
     foreach ($k in $script:OptBoxes.Keys) { $script:OptBoxes[$k].Checked = [bool]$s.Options[$k] }
@@ -834,8 +832,7 @@ function Confirm-IbStick($U) {
     # the stick is named the way the user sees it: its letter, else its disk number
     $want = $(if ($U.Letter) { $U.Letter } else { [string]$U.Number })
     if ($TestConfirm) { return $true }
-    $t = Show-IbPrompt 'Erase the USB stick?' @(('The build will ERASE everything on ' + $(if ($U.Letter) { $U.Letter + ': ' } else { 'disk ' + $U.Number + ': ' }) + $U.Name + ' (' + (Format-IbSize $U.Size) + ').'),
-        'Copy anything you want to keep off it first.', ('Type "' + $want + '" to confirm.')) 'Erase and build'
+    $t = Show-IbPrompt 'Erase the USB stick?' @(('This will erase everything on the USB stick ' + $(if ($U.Letter) { $U.Letter + ': ' } else { 'disk ' + $U.Number + ': ' }) + '(' + $U.Name + ', ' + (Format-IbSize $U.Size) + '). You cannot undo this. If you need anything on it, press Cancel and copy it first. To go on, type "' + $want + '".')) 'Erase and build'
     return ($null -ne $t -and $t.TrimEnd(':').ToUpperInvariant() -eq $want.ToUpperInvariant())
 }
 
@@ -938,7 +935,7 @@ function Start-IbJobsNow([object[]]$Jobs, [string]$What) {
     foreach ($j in $Jobs) { $j.Row = New-IbRow $j.Title; $script:RunCol.Controls.Add($j.Row) }
     $script:Jobs = $Jobs; $script:JobIdx = -1; $script:Running = $true; $script:Stopped = $false
     $script:RunStart = Get-Date; $script:RunWhat = $What; $script:Outputs = @(); $script:Warned = $false
-    Set-IbVerdict ($What + ' is running. You can scroll and read; Stop is offered where stopping is safe.') ''
+    Set-IbVerdict 'Running. You can scroll and read. The Stop button works only when stopping is safe.' ''
     Update-IbState
     Start-IbNext
 }
@@ -1013,10 +1010,10 @@ function Update-IbProgress {
     $j = $script:Jobs[$script:JobIdx]; $bar = $j.Row.Controls['bar']
     $words = $(if ($script:Stage) { 'Step ' + $script:Stage.N + ' of ' + $script:Stage.Of + ': ' + $script:Stage.Text } else { 'Running' })
     $pct = ''
-    if ($null -ne $script:Pct -and $script:Pct -le 100) { Set-IbBar $bar $script:Pct; $pct = '  -  ' + [int]$script:Pct + '%' }
+    if ($null -ne $script:Pct -and $script:Pct -le 100) { Set-IbBar $bar $script:Pct; $pct = ' - ' + [int]$script:Pct + '%' }
     else { Set-IbBar $bar $null }
-    $safe = $(if ($script:SafeNow) { '' } else { '  -  this step changes the image: let it finish' })
-    $text = $words + $pct + '  -  ' + (Format-IbSince $script:JobStart) + $safe
+    $safe = $(if ($script:SafeNow) { '' } else { ' - this step cannot be stopped: let it finish' })
+    $text = $words + $pct + ' - ' + (Format-IbSince $script:JobStart) + $safe
     # only when the words changed (about once a second): re-measuring the row every tick re-laid the whole page
     $res = $j.Row.Controls['res']
     if ($res.Text -ne $text) { $res.Text = $text; Set-IbRowWidth $j.Row }
@@ -1090,11 +1087,11 @@ function Stop-IbJob {
 function Stop-IbRun([string]$Why) {
     $script:Running = $false; $btnStop.Enabled = $false
     $took = Format-IbSince $script:RunStart
-    if ($Why -eq 'Stopped.') { Set-IbVerdict ($script:RunWhat + ': stopped after ' + $took + '. Nothing half-done was kept.') 'warn' }
-    elseif ($Why) { Set-IbVerdict ($script:RunWhat + ' failed after ' + $took + ': ' + $Why + '  Open the log for the details.') 'bad' }
+    if ($Why -eq 'Stopped.') { Set-IbVerdict ('Stopped after ' + $took + '. Downloads that were already finished stay in the work folder.') 'warn' }
+    elseif ($Why) { Set-IbVerdict ('Failed after ' + $took + ': ' + $Why.TrimEnd('.', ' ') + '. Open the log for the details.') 'bad' }
     else {
-        $out = $(if ($script:Outputs.Count) { '  Made: ' + ($script:Outputs -join ', ') } else { '' })
-        Set-IbVerdict ($script:RunWhat + ': finished in ' + $took + $(if ($script:Warned) { ', with a note (amber line).' } else { '.' }) + $out) $(if ($script:Warned) { 'warn' } else { 'good' })
+        $out = $(if ($script:Outputs.Count) { ' Made: ' + ($script:Outputs -join ', ') } else { '' })
+        Set-IbVerdict ('Finished in ' + $took + $(if ($script:Warned) { ', but some parts did not go in. Open the log for the details.' } else { '.' }) + $out) $(if ($script:Warned) { 'warn' } else { 'good' })
     }
     Write-IbLog ''; Write-IbLog ('End: ' + $lnVerdict.Controls['text'].Text)
     if ($script:AfterRun) { $a = $script:AfterRun; $script:AfterRun = $null; & $a }
@@ -1170,12 +1167,12 @@ function Start-IbBuildNow {
     }
     $p = Save-IbRunSettings
     $jobs = @()
-    if ($s.Source.Kind -eq 'download') { $jobs += Get-IbPsJob 'esd' 'Windows from Microsoft' $script:IbLib @('-Do', 'FetchEsd', '-Settings', ('"' + $p + '"')) $true }
-    $jobs += Get-IbPsJob 'tools' 'Tools from their makers' $script:IbLib @('-Do', 'FetchTools', '-Settings', ('"' + $p + '"')) $true
+    if ($s.Source.Kind -eq 'download') { $jobs += Get-IbPsJob 'esd' 'Download Windows from Microsoft' $script:IbLib @('-Do', 'FetchEsd', '-Settings', ('"' + $p + '"')) $true }
+    $jobs += Get-IbPsJob 'tools' 'Download the tools' $script:IbLib @('-Do', 'FetchTools', '-Settings', ('"' + $p + '"')) $true
     if (-not $TestTool -and -not (Test-Path -LiteralPath $Engine)) {
-        $jobs += New-IbJob 'engine' 'Build Ianitor' 'cmd.exe' @('/c', 'echo', ('The build engine is not here: ' + $Engine), '&', 'exit', '1') $true $false
+        $jobs += New-IbJob 'engine' 'Build the PE and the ISO' 'cmd.exe' @('/c', 'echo', ('The build script was not found: ' + $Engine + '. Keep it in the same folder as the builder.'), '&', 'exit', '1') $true $false
     } else {
-        $jobs += Get-IbPsJob 'engine' 'Build Ianitor' $Engine @('-Settings', ('"' + $p + '"')) $false
+        $jobs += Get-IbPsJob 'engine' 'Build the PE and the ISO' $Engine @('-Settings', ('"' + $p + '"')) $false
     }
     Start-IbJobs $jobs 'The build'
 }
@@ -1191,7 +1188,7 @@ $form.Add_FormClosing({
     if ($script:Running -and $script:Proc) {
         if (-not $script:SafeNow) {
             $e.Cancel = $true
-            Set-IbVerdict 'A step that changes the image or the stick is running. Let it finish before closing.' 'bad'
+            Set-IbVerdict 'A step that cannot be stopped is running (it changes the PE file or the stick). Wait until it finishes, then close the window.' 'bad'
             return
         }
         Stop-IbProcTree $script:Proc

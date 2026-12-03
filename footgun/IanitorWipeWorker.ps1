@@ -77,7 +77,7 @@ function Write-Certificate([string]$Result) {
     if (Test-FgFirmwareMethod $J.Method) { $L.Add('  How:           the drive was told to erase itself; Footgun cannot see inside the drive, so the check below is what proves it.') }
     if ($J.Method -like 'ata-secure*') { $L.Add('  Temporary drive password (only needed if the erase did not finish): ' + $J.AtaPassword) }
     $L.Add('  Hidden areas:  ' + $J.HiddenText)
-    $L.Add('  Confirmed by:  typing ' + $(if ($J.CodeFromSerial) { 'the last 6 characters of the serial' } else { 'a made-up code' }) + ' (' + $J.Code + '), then a 10-second countdown')
+    $L.Add('  Confirmed by:  typing ' + $(if ($J.CodeFromSerial) { 'the last 6 characters of the serial' } else { 'a random code shown on screen' }) + ' (' + $J.Code + '), then a 10-second countdown')
     $L.Add('  Started:       ' + $script:Started.ToString('yyyy-MM-dd HH:mm:ss'))
     if ($Result -ne 'RUNNING') {
         $end = Get-Date
@@ -92,12 +92,12 @@ function Write-Certificate([string]$Result) {
     foreach ($logLine in $script:Log) { $L.Add('  ' + $logLine) }   # not $l: PowerShell names ignore case, $l is $L
     $L.Add('')
     $L.Add('Run on:          ' + $script:RunOn)
-    $L.Add('Tool:            Footgun ("Wipe a disk"), Ianitor. Random data came from a key held only in memory; it is gone.')
+    $L.Add('Tool:            Footgun, part of Ianitor. The random data cannot be recreated: its key existed only in memory.')
     if ($J.Fake) { $L.Add('TEST RUN:        the target was a test file, not a disk: ' + $J.Path) }
     $body = ($L -join "`r`n")
     $sha = New-Object System.Security.Cryptography.SHA256Managed
     $hash = ($sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($body)) | ForEach-Object { $_.ToString('x2') }) -join ''
-    $body += "`r`n" + 'SHA-256 of everything above this line: ' + $hash + "`r`n"
+    $body += "`r`n" + 'Fingerprint (SHA-256) of everything above this line: ' + $hash + '. If any text above is changed, the fingerprint no longer matches.' + "`r`n"
     try {
         $dir = Split-Path -Parent $J.CertPath; if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
         [System.IO.File]::WriteAllText($J.CertPath, $body, [System.Text.Encoding]::ASCII)
@@ -329,13 +329,13 @@ function Invoke-Firmware($H, [uint64]$Size) {
     $script:St.State = 'erasing'; $script:St.CanStop = $false; $script:St.Phase = 'The drive is erasing itself'; $script:St.Pct = 10
     Write-Status -Force
     switch ($m) {
-        'nvme-sanitize-crypto' { $r = Start-FgNvmeSanitize -Handle $H -Kind crypto; if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Sanitize (' + (Get-FgErrorText $r.Err) + ', status ' + $r.ReturnStatus + ').' } }; return (Wait-Sanitize $H 'nvme') }
-        'nvme-sanitize-block'  { $r = Start-FgNvmeSanitize -Handle $H -Kind block;  if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Sanitize (' + (Get-FgErrorText $r.Err) + ', status ' + $r.ReturnStatus + ').' } }; return (Wait-Sanitize $H 'nvme') }
+        'nvme-sanitize-crypto' { $r = Start-FgNvmeSanitize -Handle $H -Kind crypto; if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused its own erase (Sanitize): ' + (Get-FgErrorText $r.Err) + ' (status ' + $r.ReturnStatus + '). The disk is NOT wiped.' } }; return (Wait-Sanitize $H 'nvme') }
+        'nvme-sanitize-block'  { $r = Start-FgNvmeSanitize -Handle $H -Kind block;  if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused its own erase (Sanitize): ' + (Get-FgErrorText $r.Err) + ' (status ' + $r.ReturnStatus + '). The disk is NOT wiped.' } }; return (Wait-Sanitize $H 'nvme') }
         'nvme-format-crypto'   { $r = Invoke-FgNvmeFormat -Handle $H -Kind crypto -Flbas ([int]$J.Flbas); if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Format (' + (Get-FgErrorText $r.Err) + ', status ' + $r.ReturnStatus + ').' } }; return @{ Ok = $true } }
         'nvme-format-erase'    { $r = Invoke-FgNvmeFormat -Handle $H -Kind erase -Flbas ([int]$J.Flbas);  if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Format (' + (Get-FgErrorText $r.Err) + ', status ' + $r.ReturnStatus + ').' } }; return @{ Ok = $true } }
         'nvme-reinit'          { $r = Invoke-FgReinitializeMedia -Handle $H; if (-not $r.Ok) { return @{ Ok = $false; Why = 'Windows could not pass the crypto erase on (' + (Get-FgErrorText $r.Err) + ').' } }; return @{ Ok = $true } }
-        'ata-sanitize-crypto'  { $r = Start-FgAtaSanitize -Handle $H -Kind crypto; if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Sanitize (status ' + $r.Status + ', error ' + $r.Error + ').' } }; return (Wait-Sanitize $H 'ata') }
-        'ata-sanitize-block'   { $r = Start-FgAtaSanitize -Handle $H -Kind block;  if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused Sanitize (status ' + $r.Status + ', error ' + $r.Error + ').' } }; return (Wait-Sanitize $H 'ata') }
+        'ata-sanitize-crypto'  { $r = Start-FgAtaSanitize -Handle $H -Kind crypto; if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused its own erase (Sanitize) (status ' + $r.Status + ', error ' + $r.Error + '). The disk is NOT wiped.' } }; return (Wait-Sanitize $H 'ata') }
+        'ata-sanitize-block'   { $r = Start-FgAtaSanitize -Handle $H -Kind block;  if (-not $r.Ok) { return @{ Ok = $false; Why = 'The drive refused its own erase (Sanitize) (status ' + $r.Status + ', error ' + $r.Error + '). The disk is NOT wiped.' } }; return (Wait-Sanitize $H 'ata') }
         { $_ -like 'ata-secure*' } {
             $mins = [int]$J.EraseMinutes; if ($mins -le 0) { $mins = 120 }
             $script:St.Phase = 'The drive is erasing itself (it does not report progress; it said about ' + $mins + ' minutes)'
@@ -345,7 +345,7 @@ function Invoke-Firmware($H, [uint64]$Size) {
                 $why = 'The drive refused Secure Erase at "' + $r.Step + '" (status ' + $r.Status + ').'
                 if ($r.PasswordSet) {
                     if (Unlock-FgAtaPassword -Handle $H -Password $J.AtaPassword) { $why += ' The temporary password was removed again.' }
-                    else { $why += ' The temporary drive password could NOT be removed: it is "' + $J.AtaPassword + '" (also in this certificate).' }
+                    else { $why += ' The drive is now locked with the password "' + $J.AtaPassword + '" (also written in the certificate). You need this password to use the disk again. Keep it.' }
                 }
                 return @{ Ok = $false; Why = $why }
             }

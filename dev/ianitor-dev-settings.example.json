@@ -9,7 +9,6 @@
                    "Esd":  null
                },
     "Tools":  {
-                  "dmde":  true,
                   "macrorit":  true
               },
     "ToolPaths":  {
@@ -17,7 +16,6 @@
                       "dossier":  "<your Dossier dist folder>",
                       "7zip":  "<folder with 7z.exe + 7z.dll>",
                       "macrorit":  "<Macrorit Partition Expert portable x64 folder>",
-                      "dmde":  "<DMDE folder>",
                       "sumatra":  "<SumatraPDF folder>",
                       "testdisk":  "<TestDisk folder>",
                       "crystaldiskinfo":  "<CrystalDiskInfo folder>",

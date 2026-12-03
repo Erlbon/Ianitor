@@ -243,7 +243,7 @@ function Fill-EfCombos([int]$KeepNew = -1) {
         $script:OldCombo.SelectedIndex = $i
         $script:NewChoices = @(Get-EfNewChoices)
         $script:NewCombo.Items.Clear()
-        [void]$script:NewCombo.Items.Add('Pick the new disk (everything on it is replaced)...')
+        [void]$script:NewCombo.Items.Add('Pick the new disk (everything on it will be erased)...')
         foreach ($c in $script:NewChoices) {
             $t = Get-EfDiskText $c.Disk
             if ($c.Why) { $t += ('   - cannot be the new disk: ' + $c.Why) }
@@ -326,7 +326,7 @@ function New-EfDiskCard([bool]$IsOld) {
     $c.Add_Paint({ param($s, $e) $b = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber); $e.Graphics.FillRectangle($b, 0, 0, 3, $s.Height); $b.Dispose() })
     $pic = New-Object System.Windows.Forms.PictureBox; $pic.Size = New-Object System.Drawing.Size(18, 18); $pic.Location = New-Object System.Drawing.Point(14, 10)
     $pic.Image = New-EfIcon $(if ($IsOld) { 'old' } else { 'new' }) 16; $c.Controls.Add($pic)
-    $t = New-IanitorLabel -Text $(if ($IsOld) { 'Old disk: only read' } else { 'New disk: everything on it is replaced' }) -Heading
+    $t = New-IanitorLabel -Text $(if ($IsOld) { 'Old disk: only read' } else { 'New disk: everything on it will be erased' }) -Heading
     $t.Location = New-Object System.Drawing.Point(38, 9); $c.Controls.Add($t)
     $cb = New-Object System.Windows.Forms.ComboBox; $cb.DropDownStyle = 'DropDownList'; $cb.FlatStyle = 'Flat'
     $cb.BackColor = $IanitorTheme.SlateDark; $cb.ForeColor = $IanitorTheme.Text; $cb.Location = New-Object System.Drawing.Point(14, 36)
@@ -353,7 +353,7 @@ function New-EfDiskCard([bool]$IsOld) {
 }
 
 function Set-EfCardInfo($Card, $Disk, [bool]$IsOld) {
-    if (-not $Disk) { $Card.Info.Text = $(if ($IsOld) { 'The failing disk. Effigi reads it once, used space first, and never writes to it.' } else { 'At least as big as the old disk, with the same sector size.' }); $Card.Info.ForeColor = $IanitorTheme.TextDim; return }
+    if (-not $Disk) { $Card.Info.Text = $(if ($IsOld) { 'The failing disk. It is read once and never changed.' } else { 'At least as big as the old disk, with the same sector size.' }); $Card.Info.ForeColor = $IanitorTheme.TextDim; return }
     $lines = @()
     $lines += ((Format-EfSize $Disk.Size) + ', ' + $Disk.SectorSize + '-byte sectors, ' + (Get-EfDiskId $Disk).Short + $(if ($Disk.SerialOk) { ', serial ' + $Disk.Serial } else { ', no usable serial' }))
     $why = $(if ($IsOld) { @(Test-EffigiOldDisk $Disk) } elseif ($script:Ef.Old) { @(Test-EffigiNewDisk -Old $script:Ef.Old -New $Disk) } else { @() })
@@ -361,7 +361,7 @@ function Set-EfCardInfo($Card, $Disk, [bool]$IsOld) {
     else {
         $Card.Info.ForeColor = $IanitorTheme.TextDim
         if ($Disk.TableNote) { $lines += $Disk.TableNote }
-        elseif (-not $IsOld -and @($Disk.Partitions).Count) { $lines += ('It holds ' + @($Disk.Partitions).Count + ' partition(s) now; the copy replaces them.') }
+        elseif (-not $IsOld -and @($Disk.Partitions).Count) { $lines += $(if (@($Disk.Partitions).Count -eq 1) { 'It holds 1 partition now; the copy replaces it.' } else { 'It holds ' + @($Disk.Partitions).Count + ' partitions now; the copy replaces them.' }) }
         elseif (-not $IsOld) { $lines += 'Empty.' }
     }
     $Card.Info.Text = ($lines -join "`r`n")
@@ -396,7 +396,7 @@ function Get-EfPlanPreview {
     $o = $script:Ef.Old; $n = $script:Ef.New
     $rows = @()
     $parts = @(@($o.Partitions) | Sort-Object Offset)
-    if (-not $parts.Count) { return @('The old disk has no partition table Effigi can read: the whole disk is copied, ' + (Format-EfSize $o.Size) + '.') }
+    if (-not $parts.Count) { return @('The old disk has no partition table that can be read: the whole disk is copied, ' + (Format-EfSize $o.Size) + '.') }
     $win = @($parts | Where-Object { $_.Kind -eq 'data' -and $_.IsNtfs } | Sort-Object Size -Descending)
     $order = @(); if ($win.Count) { $order += $win[0] }
     $order += @($parts | Where-Object { $_.Kind -eq 'efi' }); $order += @($parts | Where-Object { $_.Kind -eq 'recovery' })
@@ -432,16 +432,18 @@ function Show-EfBand {
                         foreach ($y in $why) { $c.Controls.Add((New-EfRow -Icon 'bad' -Text $y -Color $IanitorTheme.Bad -Width $W)) }
                     } else {
                         foreach ($r in (Get-EfPlanPreview)) { $c.Controls.Add((New-EfRow -Icon '' -Text $r -Width $W)) }
-                        $c.Controls.Add((New-EfRow -Icon 'info' -Text 'Afterwards: new disk and partition IDs (so Windows does not take the copy offline), C: grown into the new space, boot files written, and a list of any files the unreadable parts hit.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                        $c.Controls.Add((New-EfRow -Icon 'info' -Text 'Afterwards: a new disk ID (so Windows does not hide the copy), the Windows partition made bigger, start files written, and a list of any damaged files.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                         $rs = $script:Ef.Resume
                         if ($rs -and -not $script:Ef.Fresh) {
                             $when = $(if ($rs.Made) { $rs.Made.ToString('d MMM yyyy HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { 'an earlier date' })
-                            if ($rs.Done) { $t = 'These two disks were copied before (started ' + $when + '): ' + (Format-EfSize $rs.Rescued) + ' copied, ' + (Format-EfSize $rs.Bad) + ' unreadable. Next runs only the steps after the copy again; Start fresh copies everything again. Its copy folder: ' + $rs.Folder }
-                            else { $t = 'Going on from the copy started ' + $when + ': ' + $rs.Pct + ' % done, ' + (Format-EfSize $rs.Rescued) + ' copied, ' + (Format-EfSize $rs.Bad) + ' unreadable. Its copy folder: ' + $rs.Folder }
+                            if ($rs.Done) { $t = 'You copied these two disks before (started ' + $when + '): ' + (Format-EfSize $rs.Rescued) + ' copied, ' + (Format-EfSize $rs.Bad) + ' unreadable. The copy will now only finish the last steps. To copy everything again, press Start fresh. Its copy folder: ' + $rs.Folder }
+                            else {
+                                $whenAt = $(if ($rs.Made) { $rs.Made.ToString('d MMM yyyy', [System.Globalization.CultureInfo]::InvariantCulture) + ' at ' + $rs.Made.ToString('HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } else { 'an earlier date' })
+                                $t = 'A copy of these two disks was started on ' + $whenAt + ' and is ' + $rs.Pct + '% done (' + (Format-EfSize $rs.Rescued) + ' copied, ' + (Format-EfSize $rs.Bad) + ' unreadable). It will go on from there. Not the same disks? Press Start fresh. Its copy folder: ' + $rs.Folder
+                            }
                             $c.Controls.Add((New-EfRow -Icon 'warn' -Text $t -Color $IanitorTheme.Warn -Width $W))
-                            $c.Controls.Add((New-EfRow -Icon '' -Text 'If these are not the same two disks as then (two look-alike disks without a serial can match), press Start fresh.' -Color $IanitorTheme.TextDim -Width $W))
                         } elseif ($rs -and $script:Ef.Fresh) {
-                            $c.Controls.Add((New-EfRow -Icon 'fresh' -Text 'Starting fresh: a new copy folder. The earlier one stays on the stick as it is.' -Width $W))
+                            $c.Controls.Add((New-EfRow -Icon 'fresh' -Text 'Starting fresh: a new folder is used. The old progress stays on the stick.' -Width $W))
                         }
                     }
                 }
@@ -460,7 +462,7 @@ function Show-EfBand {
             }
             'confirm' {
                 $c = New-EfBand 'Confirm the new disk' 'key'
-                $c.Controls.Add((New-EfRow -Icon 'warn' -Text ('Everything on disk ' + $n.Number + ' (' + $n.Model + ', ' + (Format-EfSize $n.Size) + ', ' + (Get-EfDiskId $n).Short + ') is replaced by the copy of disk ' + $o.Number + '.') -Color $IanitorTheme.Warn -Width $W))
+                $c.Controls.Add((New-EfRow -Icon 'warn' -Text ('Everything on disk ' + $n.Number + ' (' + $n.Model + ', ' + (Format-EfSize $n.Size) + ', ' + (Get-EfDiskId $n).Short + ') will be erased and overwritten with a copy of disk ' + $o.Number + '. This cannot be undone. Disk ' + $o.Number + ' itself is not changed.') -Color $IanitorTheme.Warn -Width $W))
                 $how = $(if ($script:Ef.CodeFromSerial) { 'Type the last 6 characters of the new disk''s serial number: ' } else { 'This disk has no usable serial number. Type this code: ' })
                 $c.Controls.Add((New-EfRow -Icon 'key' -Text ($how + $script:Ef.Code) -Bold -Width $W))
                 $br = New-EfButtonRow
@@ -505,7 +507,7 @@ function Show-EfBand {
                 $main = New-EfRow -Icon 'copy' -Text ' ' -Width $W; $c.Controls.Add($main)
                 $amt = New-EfRow -Icon 'disk' -Text ' ' -Width $W; $c.Controls.Add($amt)
                 $time = New-EfRow -Icon 'clock' -Text ' ' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W; $c.Controls.Add($time)
-                $c.Controls.Add((New-EfRow -Icon 'info' -Text 'The bar under the old disk shows the copy: green copied, red unreadable, grey still to do. The new disk stays offline until the copy is finished.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                $c.Controls.Add((New-EfRow -Icon 'info' -Text 'The bar under the old disk shows the copy: green copied, red unreadable, grey still to do. While copying, the new disk is hidden from Windows (set offline). It comes back when the copy is finished.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                 $br = New-EfButtonRow
                 $st = New-EfButton 'Stop and keep what is copied' 'stop' -IconColor $IanitorTheme.Bad; $st.Add_Click({ Stop-EfJob })
                 $br.Controls.Add($st); $c.Controls.Add($br)
@@ -521,14 +523,14 @@ function Show-EfBand {
                 $c = New-EfBand $title $icon
                 $col = @{ quiet = $IanitorTheme.Warn; stopped = $IanitorTheme.Text; done = $IanitorTheme.Good; failed = $IanitorTheme.Bad }[$step]
                 if ($s -and $s.Message) { $c.Controls.Add((New-EfRow -Icon '' -Text ([string]$s.Message) -Color $col -Width $W)) }
-                if ($step -eq 'quiet') { $c.Controls.Add((New-EfRow -Icon 'snow' -Text 'Let it cool for a while (some failing disks work again after half an hour in a freezer bag), plug it in again, then press Go on. Nothing that was copied is read twice.' -Width $W)) }
+                if ($step -eq 'quiet') { $c.Controls.Add((New-EfRow -Icon 'snow' -Text 'The old disk has stopped answering. Let it rest for a while, plug it in again, then press Go on. What was already copied is kept.' -Width $W)) }
                 foreach ($x in @($(if ($s) { $s.Steps } else { @() }))) {
                     if (-not $x) { continue }
                     $ok = [bool]$x.Ok
                     $c.Controls.Add((New-EfRow -Icon $(if ($ok) { 'ok' } else { 'bad' }) -Text ([string]$x.Step + $(if (([string]$x.Step).EndsWith(':')) { ' ' } else { ': ' }) + [string]$x.Message) -Color $(if ($ok) { $IanitorTheme.Text } else { $IanitorTheme.Bad }) -IconColor $(if ($ok) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $W))
                 }
                 $folder = $(if ($s -and $s.Folder) { [string]$s.Folder } else { '' })
-                if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ('Copy folder (map, log, table backups): ' + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
+                if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ('Copy folder (progress, log, partition table backups): ' + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 $br = New-EfButtonRow
                 if ($step -in @('quiet', 'stopped')) { $b = New-EfButton 'Go on' 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
@@ -577,7 +579,7 @@ function Update-EfLive {
     $ph = 'Getting ready'; $area = ''; $pct = 0; $dom = [long]0
     if ($s) { if ($s.Phase) { $ph = [string]$s.Phase }; $area = [string]$s.Area; $pct = [int]$s.Pct; $dom = [long]$s.Domain }
     $lv.Frac = $(if ($dom -gt 0) { [Math]::Max(0, [Math]::Min(100, $pct)) / 100.0 } else { -1.0 })
-    $t = $ph; if ($area) { $t += (': ' + $area) }; if ($dom -gt 0) { $t += ('  (' + $pct + ' %)') }
+    $t = $ph; if ($area) { $t += (': ' + $area) }; if ($dom -gt 0) { $t += ('  (' + $pct + '%)') }
     Set-EfRowText $lv.Main $t
     if ($s -and $dom -gt 0) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + ' copied, ' + (Format-EfSize $s.Bad) + ' unreadable') }
     else { Set-EfRowText $lv.Amount 'Reading what is used on the old disk (once; it is kept on the stick)' }
@@ -599,7 +601,7 @@ function Start-EfJob {
     $o = $script:Ef.Old; $n = $script:Ef.New
     if (-not $o -or -not $n) { return }
     $root = Get-EfRoot
-    if (-not $root) { $script:Ef.Note = 'No IanitorPE stick found. The copy keeps its map, log and table backups there, so it cannot start without it.'; $script:Ef.NoteBad = $true; $script:Ef.Step = 'pick'; Show-EfAll; return }
+    if (-not $root) { $script:Ef.Note = 'The Ianitor stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.'; $script:Ef.NoteBad = $true; $script:Ef.Step = 'pick'; Show-EfAll; return }
     $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4)
     # a resumed run: the new disk as it is now (its table is the copied one) is what the worker must find
     $job = [ordered]@{
@@ -622,7 +624,7 @@ function Start-EfJob {
 
 function Stop-EfJob {
     if ($script:Ef.Job) { try { [System.IO.File]::WriteAllText($script:Ef.Job.StopPath, 'stop') } catch { } }
-    $script:Ef.Note = 'Stopping: ddrescue is told to stop; what is copied stays, and the map is kept.'; $script:Ef.NoteBad = $false
+    $script:Ef.Note = 'Stopping the copy. What is already copied is kept.'; $script:Ef.NoteBad = $false
     Show-EfBand
 }
 
@@ -644,9 +646,9 @@ function Update-EfStatus {
     if (-not $s -or $s.State -eq 'running') {
         if (-not $gone) { Update-EfLive; return }
         $code = ''; try { $code = [string]$script:Ef.Proc.ExitCode } catch { }
-        $why = 'The copy stopped without a result: its worker process ended' + $(if ($code) { ' (exit code ' + $code + ')' } else { '' })
-        if ($s -and $s.Phase) { $why += (' during "' + [string]$s.Phase + '"') }
-        $why += '. What was copied is kept in the map; Go on starts again from there.'
+        $bits = @(); if ($code) { $bits += ('error code ' + $code) }; if ($s -and $s.Phase) { $bits += ('while: ' + [string]$s.Phase) }
+        $why = 'The copy stopped unexpectedly' + $(if ($bits.Count) { ' (' + ($bits -join ', ') + ')' } else { '' })
+        $why += '. What was copied is kept. To go on, press Pick other disks, choose the same two disks again and press Next.'
         $s = [pscustomobject]@{ State = 'failed'; Message = $why; Folder = $(if ($s) { $s.Folder } else { '' }); Steps = @(); Map = $(if ($s) { $s.Map } else { '' }) }
         $script:Ef.Status = $s
     }
@@ -666,17 +668,17 @@ function Update-EfStatus {
 # ---------------------------------------------------------------------------
 
 $fw = 1000; $fh = 720; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Copy to a new disk (Effigi)' -Width $fw -Height $fh
+$form = New-IanitorForm -Title 'Ianitor - Copy to a new disk (Effigi)' -Width $fw -Height $fh
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
 $h = New-IanitorHeader 'Copy to a new disk'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
-$sub = New-IanitorLabel -Text 'Effigi copies a failing disk onto a new one, used space first, and makes the copy start. The old disk is only read.' -Dim
+$sub = New-IanitorLabel -Text 'This tool copies a failing disk onto a new disk and makes the new disk ready to start Windows. The old disk is not changed.' -Dim
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 $script:Again = New-EfButton 'Look again' 'refresh'; $root.Controls.Add($script:Again)
 $script:OldCard = New-EfDiskCard $true; $root.Controls.Add($script:OldCard.Card); $script:OldCombo = $script:OldCard.Combo
 $script:NewCard = New-EfDiskCard $false; $root.Controls.Add($script:NewCard.Card); $script:NewCombo = $script:NewCard.Combo
 $script:Band = New-IanitorCardList -Y 246; $script:Band.Location = New-Object System.Drawing.Point(18, 246); $root.Controls.Add($script:Band)
-$credit = 'Effigi is our own code (MIT). It drives GNU ddrescue, GPT fdisk (sgdisk) and ntfs-3g (GPL; their source offer is on the stick). The map, log and table backups of every copy are kept in \ianitorpe\copies on the stick.'
+$credit = 'Effigi is our own code (MIT). It drives GNU ddrescue, GPT fdisk (sgdisk) and ntfs-3g (GPL; their source offer is on the stick). The progress, log and partition table backups of every copy are kept in \ianitorpe\copies on the stick.'
 if ($FakeJson) { $credit = 'TEST DISKS: image files, no real disk is touched. ' + $credit }
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 
@@ -714,7 +716,7 @@ $form.Add_FormClosing({
     if ($RenderPng) { return }
     if ($script:Ef.Step -eq 'countdown') { $script:CountTimer.Stop(); return }
     if ($script:Ef.Step -eq 'copying' -and -not (Test-EfWorkerGone)) {
-        $a = [System.Windows.Forms.MessageBox]::Show(('A copy is running. Stop it and close the window?' + "`r`n`r`n" + 'What is copied is kept; open Copy to a new disk again with the same two disks and it goes on from there.'), 'Copy to a new disk', 'YesNo', 'Question', 'Button2')
+        $a = [System.Windows.Forms.MessageBox]::Show(('A copy is running. Stop it and close the window?' + "`r`n`r`n" + 'What is already copied is kept. Open Copy to a new disk again and choose the same two disks to go on.'), 'Copy to a new disk', 'YesNo', 'Question', 'Button2')
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
         if ($script:Ef.Job) { try { [System.IO.File]::WriteAllText($script:Ef.Job.StopPath, 'stop') } catch { } }
     }
@@ -743,10 +745,10 @@ if ($RenderPng) {
         } elseif ($script:Ef.Old -and $script:Ef.New) {
             $o = $script:Ef.Old; $dom = @(); foreach ($p in @($o.Partitions)) { if ($p.Kind -ne 'msr') { $dom += , @([long]$p.Offset, [long][Math]::Max($script:EfMiB, [long]($p.Size * $(if ($p.IsNtfs) { 0.45 } else { 1 })))) } }
             $tot = [long]0; foreach ($d in $dom) { $tot += $d[1] }
-            $fakeSteps = @(@{ Step = 'New disk and partition GUIDs'; Ok = $true; Message = 'sgdisk -G -e: exit 0' }, @{ Step = 'Recovery partition to the end'; Ok = $true; Message = 'entry 4 now at sector 1953519616 (sgdisk exit 0)' },
-                           @{ Step = 'Partition table check'; Ok = $true; Message = 'sgdisk -v: no problems found' }, @{ Step = 'Disk online'; Ok = $true; Message = 'offline False, read-only False' },
-                           @{ Step = 'Grow C:'; Ok = $true; Message = '237.9 GB -> 930.3 GB' }, @{ Step = 'Boot files'; Ok = $true; Message = 'bcdboot W:\Windows /s S: /f UEFI: exit 0 Boot files successfully created.' },
-                           @{ Step = 'Files hit by unreadable areas'; Ok = $true; Message = '2 file(s), list in unreadable-files.txt' })
+            $fakeSteps = @(@{ Step = 'New disk ID'; Ok = $true; Message = 'done' }, @{ Step = 'Recovery partition moved to the end of the disk'; Ok = $true; Message = 'done' },
+                           @{ Step = 'Partition table check'; Ok = $true; Message = 'no problems found' }, @{ Step = 'Disk switched on'; Ok = $true; Message = 'done' },
+                           @{ Step = 'Windows partition made bigger'; Ok = $true; Message = '237.9 GB to 930.3 GB' }, @{ Step = 'Start files written'; Ok = $true; Message = 'done' },
+                           @{ Step = 'Damaged files'; Ok = $true; Message = '2 files (list in unreadable-files.txt)' })
             $folder = (Get-EfRoot) + '\20261203-1712-WD10EZEX123456-S6PNNX0T401234'
             switch ($RenderState) {
                 'resume' { $script:Ef.Resume = @{ Folder = $folder; Made = (Get-Date).AddHours(-3); Pct = 43; Rescued = [long]($tot * 0.43); Bad = [long]65536; Done = $false } }
@@ -759,7 +761,7 @@ if ($RenderPng) {
                     $script:Ef.Status = [pscustomobject]@{ Phase = 'Copying'; Area = 'Partition 3 (Data, NTFS)'; Pct = 58; Rescued = [long]($tot * 0.57); Bad = [long]1310720; Domain = $tot; Updated = (Get-Date).ToString('o') }
                 }
                 'quiet' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @(, @($dom[0][0], [long]($dom[0][1] * 0.3), '+')); $script:Ef.Step = 'quiet'; $script:Ef.Status = [pscustomobject]@{ State = 'quiet'; Message = 'The old disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.'; Folder = $folder; Steps = @() } }
-                'done' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'; $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ('Done. ' + (Format-EfSize $tot) + ' copied, 64 KB unreadable.'); Folder = $folder; Steps = $fakeSteps } }
+                'done' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'; $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. 64 KB could not be read: press Files hit by unreadable parts to see which files are damaged.'); Folder = $folder; Steps = $fakeSteps } }
                 'failed' { $script:Ef.Step = 'failed'; $script:Ef.Status = [pscustomobject]@{ State = 'failed'; Message = 'Disk 2 changed since it was picked (was a disk plugged in or out?). Nothing was done.'; Folder = ''; Steps = @() } }
             }
         }

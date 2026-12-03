@@ -81,7 +81,7 @@ function Get-SdHive($Ctx, [string]$File) {
     if (Test-Path -LiteralPath $File) {
         try {
             $h = Open-IhHive $File
-            if ($h.Dirty) { [void]$Ctx.Notes.Add(('The registry file ' + (Get-SdRel $Ctx $File) + ' was not closed cleanly (Windows crashed, lost power or used Fast startup). Its newest changes may be missing from this list, and Turn off is blocked for it. Start Windows once and shut it down fully, then look again.')) }
+            if ($h.Dirty) { [void]$Ctx.Notes.Add(('Windows did not close the registry file ' + (Get-SdRel $Ctx $File) + ' properly (crash, power loss or Fast startup). This list may miss its newest changes, and Turn off is blocked for it. Start Windows once, shut it down completely, then press Read again.')) }
         } catch { [void]$Ctx.Notes.Add(('Could not read ' + (Get-SdRel $Ctx $File) + ': ' + $_.Exception.Message)) }
     }
     $Ctx.Hives[$File] = $h
@@ -485,7 +485,7 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
                     elseif ($canU) { Add-SdReason $E 1 ('In ' + $inU + ', where ordinary users can change or replace it.') }
                     else { Add-SdReason $E 1 ('In ' + $inU + ', a shared folder; who may change the file could not be read.') }
                 } else {
-                    Add-SdReason $E 1 'Lives in a user or temporary folder (AppData, Temp, Downloads), where programs can be put without admin rights.'
+                    Add-SdReason $E 1 'In a folder that any program can write to (AppData, Temp, Downloads), without admin rights.'
                 }
             }
             'windows' { Add-SdReason $E 0 'In the Windows folder.' }
@@ -501,7 +501,7 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
             'signed' { Add-SdReason $E -1 ('Signed by ' + $sig.Who + '.') }
             'broken' { Add-SdReason $E 3 'Its signature is broken: the file was changed after it was signed.' }
             'none' {
-                if ($f.Place -eq 'windows') { Add-SdReason $E 0 'No signature inside the file (Windows keeps most of its signatures in a catalog that cannot be checked from here).' }
+                if ($f.Place -eq 'windows') { Add-SdReason $E 0 'Not signed inside the file. Windows keeps most of its signatures in a separate list that this tool cannot read here.' }
                 else { Add-SdReason $E 1 'Not signed: the maker is not proven.' }
             }
             default {
@@ -582,9 +582,9 @@ function Read-SdRunKeys($Ctx, $List) {
                 if ($v.Type -notin 1, 2) { continue }
                 $cmd = ConvertFrom-IhData $v.Type $v.Data
                 $nm = $(if ($v.Name) { $v.Name } else { '(Default)' })
-                $act = @{ Kind = 'regvalue'; Hive = $hv.File; Key = $kp; Value = $v.Name; Text = ('remove this ' + $rk.Label + ' entry (kept for Undo)') }
-                $e = Add-SdCommandEntry $Ctx $List 'Run keys' ($rk.Label + ', ' + $hv.Who) $nm $cmd $hv.User $act
-                if ($nm.StartsWith('!') -or $nm.StartsWith('*')) { Add-SdReason $e 0 'A RunOnce name starting with ! or * also runs in Safe mode or is retried.' }
+                $act = @{ Kind = 'regvalue'; Hive = $hv.File; Key = $kp; Value = $v.Name; Text = ('switch this ' + $rk.Label + ' entry off (a copy is kept so Undo can put it back)') }
+                $e = Add-SdCommandEntry $Ctx $List 'Run keys (programs started at sign-in)' ($rk.Label + ', ' + $hv.Who) $nm $cmd $hv.User $act
+                if ($nm.StartsWith('!') -or $nm.StartsWith('*')) { Add-SdReason $e 0 'The name starts with ! or *, so it also runs in Safe mode.' }
             }
         }
         # RunOnceEx: one subkey per step, values are the commands
@@ -595,8 +595,8 @@ function Read-SdRunKeys($Ctx, $List) {
                 Step-SdTick $Ctx
                 foreach ($v in (Get-IhValues $h $s.Off)) {
                     if ($v.Type -notin 1, 2 -or -not $v.Name) { continue }
-                    $act = @{ Kind = 'regvalue'; Hive = $hv.File; Key = ($kp + '\' + $s.Name); Value = $v.Name; Text = 'remove this RunOnceEx entry (kept for Undo)' }
-                    [void](Add-SdCommandEntry $Ctx $List 'Run keys' ('RunOnceEx ' + $s.Name + ', ' + $hv.Who) $v.Name (ConvertFrom-IhData $v.Type $v.Data) $hv.User $act)
+                    $act = @{ Kind = 'regvalue'; Hive = $hv.File; Key = ($kp + '\' + $s.Name); Value = $v.Name; Text = 'switch this RunOnceEx entry off (a copy is kept so Undo can put it back)' }
+                    [void](Add-SdCommandEntry $Ctx $List 'Run keys (programs started at sign-in)' ('RunOnceEx ' + $s.Name + ', ' + $hv.Who) $v.Name (ConvertFrom-IhData $v.Type $v.Data) $hv.User $act)
                 }
             }
         }
@@ -687,7 +687,7 @@ function Read-SdServices($Ctx, $List, [scriptblock]$Progress) {
         $kt = Get-IhKeyTime $h $s.Off
         if ($kt -and $kt -gt (Get-Date).AddDays(-$SdNewDays) -and (($e.Reasons + $e.Notes) -join ' ') -notmatch 'New:|Made when this Windows was installed') { Add-SdReason $e 0 ('Its settings changed on ' + $kt.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) + '.') }
         $e.Action = @{ Kind = 'service'; Hive = $Ctx.System; Key = ($csName + '\Services\' + $s.Name); Old = $start; Boot = ($start -le 1)
-                       Text = $(if ($start -le 1) { 'set this driver to Disabled (Undo sets it back). Careful: a needed driver off can stop Windows from starting' } else { 'set this service to Disabled (Undo sets it back)' }) }
+                       Text = $(if ($start -le 1) { 'set this driver to Disabled. You can undo it' } else { 'set this service to Disabled. You can undo it' }) }
         Set-SdMark $e; [void]$List.Add($e)
     }
 }
@@ -792,7 +792,7 @@ function Read-SdWinlogon($Ctx, $List) {
                 $val = Get-IhValue $sw $k $n
                 if ($null -eq $val) { continue }
                 $def = $(if ($n -eq 'Shell') { 'explorer.exe' } else { $Ctx.SysLetter + ':\Windows\system32\userinit.exe,' })
-                $e = New-SdEntry 'Sign-in (Winlogon)' ('Winlogon ' + $n + ', all users') $n ([string]$val)
+                $e = New-SdEntry 'Sign-in settings (Winlogon)' ('Winlogon ' + $n + ', all users') $n ([string]$val)
                 if (Test-SdDefaultWinlogon $Ctx $n ([string]$val)) { Add-SdReason $e 0 ('Windows'' normal value (' + $def + ').') }
                 else {
                     Add-SdReason $e 3 ('Not Windows'' normal value. Normal is: ' + $def + '. Anything added here starts at every sign-in.')
@@ -812,8 +812,8 @@ function Read-SdWinlogon($Ctx, $List) {
                 foreach ($s in (Get-IhSubkeys $sw $nk)) {
                     Step-SdTick $Ctx
                     $dll = [string](Get-IhValue $sw $s.Off 'DllName')
-                    $e = New-SdEntry 'Sign-in (Winlogon)' 'Winlogon Notify, all users' $s.Name $dll
-                    Add-SdReason $e 1 'An old-style Winlogon add-in (Notify): Windows 10 and 11 do not use these.'
+                    $e = New-SdEntry 'Sign-in settings (Winlogon)' 'Winlogon Notify, all users' $s.Name $dll
+                    Add-SdReason $e 1 'An old type of sign-in add-on. Windows 10 and 11 ignore it.'
                     if ($dll) { Add-SdFileReasons $Ctx $e (Expand-SdPath $Ctx $dll $null) '' }
                     Set-SdMark $e; [void]$List.Add($e)
                 }
@@ -827,9 +827,9 @@ function Read-SdWinlogon($Ctx, $List) {
         foreach ($n in @('Shell', 'Userinit')) {
             $val = Get-IhValue $h $k $n
             if (-not $val) { continue }
-            $act = @{ Kind = 'regvalue'; Hive = $u.Hive; Key = $kp; Value = $n; Text = ('remove this per-user ' + $n + ' (kept for Undo); the normal all-users value is used again') }
-            $e = Add-SdCommandEntry $Ctx $List 'Sign-in (Winlogon)' ('Winlogon ' + $n + ', ' + $u.Label) $n ([string]$val) $u $act
-            Add-SdReason $e 3 ('A per-user ' + $n + ' replaces Windows'' own at this user''s sign-in; Windows does not set one.')
+            $act = @{ Kind = 'regvalue'; Hive = $u.Hive; Key = $kp; Value = $n; Text = ('switch this per-user ' + $n + ' off (a copy is kept so Undo can put it back); the normal all-users value is used again') }
+            $e = Add-SdCommandEntry $Ctx $List 'Sign-in settings (Winlogon)' ('Winlogon ' + $n + ', ' + $u.Label) $n ([string]$val) $u $act
+            Add-SdReason $e 3 ('A per-user ' + $n + ' replaces Windows'' own ' + $n + ' at this user''s sign-in; Windows does not set one.')
             Set-SdMark $e
         }
     }
@@ -843,8 +843,8 @@ function Read-SdIfeo($Ctx, $List) {
             Step-SdTick $Ctx
             $dbg = Get-IhValue $sw $s.Off 'Debugger'
             if (-not $dbg) { continue }
-            $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($base + '\' + $s.Name); Value = 'Debugger'; Text = 'remove this Debugger value (kept for Undo); the program then starts normally' }
-            $e = Add-SdCommandEntry $Ctx $List 'Program hijacks (IFEO)' ('Starting ' + $s.Name + ' runs this instead') $s.Name ([string]$dbg) $null $act
+            $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($base + '\' + $s.Name); Value = 'Debugger'; Text = 'switch this Debugger value off (a copy is kept so Undo can put it back); the program then starts normally' }
+            $e = Add-SdCommandEntry $Ctx $List 'Program hijacks (IFEO: a program replaced by another)' ('Starting ' + $s.Name + ' runs this instead') $s.Name ([string]$dbg) $null $act
             Add-SdReason $e 2 ('Whenever ' + $s.Name + ' is started, Windows starts this program instead (a "Debugger" setting).')
             if ($s.Name.ToLowerInvariant() -in $SdEaseExe) { Add-SdReason $e 2 ($s.Name + ' is an Ease of Access program that can be started from the sign-in screen, without a password.') }
             Set-SdMark $e
@@ -856,8 +856,8 @@ function Read-SdIfeo($Ctx, $List) {
             Step-SdTick $Ctx
             $mp = Get-IhValue $sw $s.Off 'MonitorProcess'
             if (-not $mp) { continue }
-            $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($SdSilentExit + '\' + $s.Name); Value = 'MonitorProcess'; Text = 'remove this MonitorProcess value (kept for Undo)' }
-            $e = Add-SdCommandEntry $Ctx $List 'Program hijacks (IFEO)' ('When ' + $s.Name + ' closes, this starts') $s.Name ([string]$mp) $null $act
+            $act = @{ Kind = 'regvalue'; Hive = $Ctx.Software; Key = ($SdSilentExit + '\' + $s.Name); Value = 'MonitorProcess'; Text = 'switch this MonitorProcess value off (a copy is kept so Undo can put it back)' }
+            $e = Add-SdCommandEntry $Ctx $List 'Program hijacks (IFEO: a program replaced by another)' ('When ' + $s.Name + ' closes, this starts') $s.Name ([string]$mp) $null $act
             Add-SdReason $e 2 ('Starts this program whenever ' + $s.Name + ' closes (SilentProcessExit).')
             Set-SdMark $e
         }
@@ -871,10 +871,10 @@ function Read-SdAppInit($Ctx, $List) {
         $dlls = [string](Get-IhValue $sw $k 'AppInit_DLLs')
         if (-not $dlls.Trim()) { continue }
         $load = Get-IhValue $sw $k 'LoadAppInit_DLLs'
-        $e = New-SdEntry 'AppInit DLLs' $(if ($kp -like 'Wow*') { 'AppInit_DLLs (32-bit programs)' } else { 'AppInit_DLLs' }) 'AppInit_DLLs' $dlls
+        $e = New-SdEntry 'AppInit DLLs (code loaded into other programs)' $(if ($kp -like 'Wow*') { 'AppInit_DLLs (32-bit programs)' } else { 'AppInit_DLLs' }) 'AppInit_DLLs' $dlls
         if ($load -eq 1) { Add-SdReason $e 2 'Switched on: these DLLs are loaded into every program that shows a window.' }
         else { Add-SdReason $e 1 'Set, but switched off (LoadAppInit_DLLs is 0).' }
-        Add-SdReason $e 0 'On Windows 8 and later, AppInit DLLs are not loaded when Secure Boot is on (MITRE ATT&CK T1546.010).'
+        Add-SdReason $e 0 'Windows 8 and later do not load AppInit DLLs when Secure Boot is on.'
         foreach ($d in @($dlls -split '[ ,]' | Where-Object { $_ })) {
             Step-SdTick $Ctx
             $p = Expand-SdPath $Ctx $d $null
@@ -961,7 +961,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
                     $loc = Get-SdProp $st 'location'
                     if ($loc -in 5, 10) { continue }
                     $name = Get-SdExtName $verDir $man; if (-not $name) { $name = $id }
-                    $e = New-SdEntry 'Browsers' ($who + ', extension') $name ('extension ' + $id)
+                    $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', extension') $name ('extension ' + $id)
                     $e.File = $dir
                     $upd = [string](Get-SdProp $man 'update_url')
                     $store = $false; foreach ($su in $SdStoreUrls) { if ($upd -like ('*' + $su + '*')) { $store = $true } }
@@ -986,7 +986,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
                 $dsp = Get-SdProp (Get-SdProp $prefs 'default_search_provider_data') 'template_url_data'
                 if ($dsp) {
                     $url = [string](Get-SdProp $dsp 'url'); $sn = [string](Get-SdProp $dsp 'short_name')
-                    $e = New-SdEntry 'Browsers' ($who + ', search engine') $(if ($sn) { $sn } else { 'Search engine' }) $url
+                    $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', search engine') $(if ($sn) { $sn } else { 'Search engine' }) $url
                     if (Test-SdKnownSearch $url) { Add-SdReason $e 0 'A well-known search engine.' } else { Add-SdReason $e 2 'Not one of the well-known search engines.' }
                     $e.Advice = 'Change it in the browser: Settings, Search engine (or Settings, Reset settings).'
                     Set-SdMark $e; [void]$List.Add($e)
@@ -996,7 +996,7 @@ function Read-SdChromium($Ctx, $List, $Forced) {
                 if ((Get-SdProp $ses 'restore_on_startup') -eq 4) { $urls = @(Get-SdProp $ses 'startup_urls' | ForEach-Object { [string]$_ }) }
                 if ($hp -and (Get-SdProp $prefs 'homepage_is_newtabpage') -ne $true) { $urls = @($hp) + $urls }
                 foreach ($su in @($urls | Where-Object { $_ } | Select-Object -Unique)) {
-                    $e = New-SdEntry 'Browsers' ($who + ', start page') $su $su
+                    $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', start page') $su $su
                     if (Test-SdKnownSearch $su) { Add-SdReason $e 0 'A well-known search site.' } else { Add-SdReason $e 1 'Opens when the browser starts. Check that you chose it.' }
                     $e.Advice = 'Change it in the browser: Settings, On start-up (or Settings, Reset settings).'
                     Set-SdMark $e; [void]$List.Add($e)
@@ -1029,7 +1029,7 @@ function Read-SdFirefox($Ctx, $List) {
                 if ($loc -like 'app-system*' -or $loc -eq 'app-builtin') { continue }
                 $name = [string](Get-SdProp (Get-SdProp $a 'defaultLocale') 'name'); $id = [string](Get-SdProp $a 'id')
                 if (-not $name) { $name = $id }
-                $e = New-SdEntry 'Browsers' ($who + ', extension') $name ('extension ' + $id)
+                $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', extension') $name ('extension ' + $id)
                 $path = Expand-SdPath $Ctx ([string](Get-SdProp $a 'path')) $u
                 $e.File = $path
                 $src = [string](Get-SdProp $a 'sourceURI')
@@ -1049,7 +1049,7 @@ function Read-SdFirefox($Ctx, $List) {
             $hp = $p['browser.startup.homepage']
             if ($hp -and $hp -notmatch '^(about:|chrome://|moz-extension://)') {
                 foreach ($su in ($hp -split '\|')) {
-                    $e = New-SdEntry 'Browsers' ($who + ', start page') $su $su
+                    $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', start page') $su $su
                     if (Test-SdKnownSearch $su) { Add-SdReason $e 0 'A well-known search site.' } else { Add-SdReason $e 1 'Opens when Firefox starts. Check that you chose it.' }
                     $e.Advice = 'Change it in Firefox: Settings, Home (or Help, More troubleshooting information, Refresh Firefox).'
                     Set-SdMark $e; [void]$List.Add($e)
@@ -1070,7 +1070,7 @@ function Read-SdFirefox($Ctx, $List) {
         if (-not (Test-Path -LiteralPath $f)) { continue }
         $j = Read-SdJson $f
         $names = @(); $pol = Get-SdProp $j 'policies'; if ($pol) { $names = @($pol.PSObject.Properties | ForEach-Object { $_.Name }) }
-        $e = New-SdEntry 'Browsers' 'Firefox policies file, all users' 'policies.json' $f
+        $e = New-SdEntry 'Browsers (add-ons and settings)' 'Firefox policies file, all users' 'policies.json' $f
         Add-SdReason $e 1 ('A policies file sets Firefox settings that cannot be changed in Firefox: ' + $(if ($names.Count) { $names -join ', ' } else { 'not readable' }) + '. Normal in a company, unusual on a home PC.')
         $es = Get-SdProp $pol 'ExtensionSettings'
         if ($es) { foreach ($p in $es.PSObject.Properties) { $iu = [string](Get-SdProp $p.Value 'install_url'); if ($iu -and $iu -notmatch '^https://addons\.mozilla\.org/') { Add-SdReason $e 2 ('Installs an extension from outside addons.mozilla.org: ' + $iu) } } }
@@ -1094,13 +1094,13 @@ function Read-SdPolicies($Ctx, $List) {
             foreach ($v in (Get-IhValues $h $k)) {
                 Step-SdTick $Ctx
                 $val = ConvertFrom-IhData $v.Type $v.Data
-                $e = New-SdEntry 'Browsers' $who $v.Name ([string]$val)
+                $e = New-SdEntry 'Browsers (add-ons and settings)' $who $v.Name ([string]$val)
                 if ($v.Name -match '(?i)^(Proxy|ProxyServer|ProxyPacUrl|ProxyMode|ProxySettings)$') { Add-SdReason $e 2 'A policy sets the browser''s proxy (where web traffic goes).' }
                 elseif ($v.Name -match '(?i)(Homepage|NewTabPage|RestoreOnStartup|DefaultSearchProvider|SearchEngines)') {
                     if ($v.Name -match '(?i)URL$' -and -not (Test-SdKnownSearch ([string]$val))) { Add-SdReason $e 2 'A policy sets the start page or search engine to a site that is not a well-known search engine.' }
                     else { Add-SdReason $e 1 'A policy sets the start page or search engine; it cannot be changed in the browser.' }
                 } else { Add-SdReason $e 1 'A browser policy: normal in a company, unusual on a home PC.' }
-                $e.Action = @{ Kind = 'regvalue'; Hive = $hv.File; Key = $kp; Value = $v.Name; Text = 'remove this policy value (kept for Undo)' }
+                $e.Action = @{ Kind = 'regvalue'; Hive = $hv.File; Key = $kp; Value = $v.Name; Text = 'switch this policy value off (a copy is kept so Undo can put it back)' }
                 Set-SdMark $e; [void]$List.Add($e)
             }
             foreach ($s in (Get-IhSubkeys $h $k)) {
@@ -1108,7 +1108,7 @@ function Read-SdPolicies($Ctx, $List) {
                 foreach ($v in (Get-IhValues $h $s.Off)) {
                     Step-SdTick $Ctx
                     $val = [string](ConvertFrom-IhData $v.Type $v.Data)
-                    $e = New-SdEntry 'Browsers' ($who + ', ' + $s.Name) ($s.Name + ' ' + $v.Name) $val
+                    $e = New-SdEntry 'Browsers (add-ons and settings)' ($who + ', ' + $s.Name) ($s.Name + ' ' + $v.Name) $val
                     if ($s.Name -eq 'ExtensionInstallForcelist') {
                         $parts = $val -split ';', 2; $id = $parts[0].Trim()
                         $e.Name = 'Forced extension ' + $id
@@ -1119,7 +1119,7 @@ function Read-SdPolicies($Ctx, $List) {
                     } elseif (-not $isForce -and $s.Name -match '(?i)(RestoreOnStartupURLs|NewTabPage)') {
                         if (Test-SdKnownSearch $val) { Add-SdReason $e 1 'A policy sets a start page.' } else { Add-SdReason $e 2 'A policy sets a start page that is not a well-known search site.' }
                     } else { Add-SdReason $e 1 'A browser policy list: normal in a company, unusual on a home PC.' }
-                    $e.Action = @{ Kind = 'regvalue'; Hive = $hv.File; Key = ($kp + '\' + $s.Name); Value = $v.Name; Text = 'remove this policy value (kept for Undo)' }
+                    $e.Action = @{ Kind = 'regvalue'; Hive = $hv.File; Key = ($kp + '\' + $s.Name); Value = $v.Name; Text = 'switch this policy value off (a copy is kept so Undo can put it back)' }
                     Set-SdMark $e; [void]$List.Add($e)
                 }
             }
@@ -1145,7 +1145,7 @@ function Read-SdProxyHosts($Ctx, $List) {
         if ($pac) {
             $e = New-SdEntry 'Proxy and hosts' ('Windows proxy script, ' + $u.Label) 'Proxy script (PAC)' $pac
             Add-SdReason $e 2 'A proxy script decides where web traffic goes. Fine in some companies; adware uses this.'
-            $e.Action = @{ Kind = 'regvalue'; Hive = $u.Hive; Key = $kp; Value = 'AutoConfigURL'; Text = 'remove the proxy script setting (kept for Undo)' }
+            $e.Action = @{ Kind = 'regvalue'; Hive = $u.Hive; Key = $kp; Value = 'AutoConfigURL'; Text = 'switch the proxy script setting off (a copy is kept so Undo can put it back)' }
             Set-SdMark $e; [void]$List.Add($e)
         }
     }
@@ -1180,14 +1180,14 @@ function Invoke-SdScan($Ctx, [scriptblock]$Progress) {
         if ($k) { $pf = [string](Get-IhValue $sw $k 'ProgramFilesDir'); if ($pf -match '^([A-Za-z]):') { $Ctx.SysLetter = $Matches[1].ToUpperInvariant() } }
     }
     $steps = @(
-        @{ T = 'Run keys'; S = { Read-SdRunKeys $Ctx $list } }
+        @{ T = 'Run keys (programs started at sign-in)'; S = { Read-SdRunKeys $Ctx $list } }
         @{ T = 'Startup folders'; S = { Read-SdStartupFolders $Ctx $list } }
-        @{ T = 'Sign-in (Winlogon)'; S = { Read-SdWinlogon $Ctx $list } }
-        @{ T = 'Program hijacks (IFEO)'; S = { Read-SdIfeo $Ctx $list } }
-        @{ T = 'AppInit DLLs'; S = { Read-SdAppInit $Ctx $list } }
+        @{ T = 'Sign-in settings (Winlogon)'; S = { Read-SdWinlogon $Ctx $list } }
+        @{ T = 'Program hijacks (IFEO: a program replaced by another)'; S = { Read-SdIfeo $Ctx $list } }
+        @{ T = 'AppInit DLLs (code loaded into other programs)'; S = { Read-SdAppInit $Ctx $list } }
         @{ T = 'Services and drivers'; S = { Read-SdServices $Ctx $list $Progress } }
         @{ T = 'Scheduled tasks'; S = { Read-SdTasks $Ctx $list $Progress } }
-        @{ T = 'Browsers'; S = { $f = Read-SdPolicies $Ctx $list; Read-SdChromium $Ctx $list $f; Read-SdFirefox $Ctx $list } }
+        @{ T = 'Browsers (add-ons and settings)'; S = { $f = Read-SdPolicies $Ctx $list; Read-SdChromium $Ctx $list $f; Read-SdFirefox $Ctx $list } }
         @{ T = 'Proxy and hosts'; S = { Read-SdProxyHosts $Ctx $list } }
     )
     foreach ($st in $steps) {
@@ -1219,7 +1219,7 @@ function Open-SdHiveWrite($Ctx, [string]$HiveFile) {
     # Test mode: a key under HKCU instead (the fake tree's copy of that hive). Backs the hive up once per session first.
     $rel = Get-SdRel $Ctx $HiveFile
     $h = $null; try { $h = Open-IhHive $HiveFile } catch { }
-    if ($h -and $h.Dirty) { throw ('the registry file ' + $rel + ' was not closed cleanly; start Windows once and shut it down fully, then try again') }
+    if ($h -and $h.Dirty) { throw ('Windows did not close the registry file ' + $rel + ' properly (crash, power loss or Fast startup), so Turn off is blocked for it. Start Windows once, shut it down completely, then press Read again.') }
     if (-not $Ctx.Backed.ContainsKey($HiveFile)) {
         $bdir = Join-Path (Get-SdUndoRoot $Ctx.Root) ('hive-backups\' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + ($rel -replace '[\\:]', '_'))
         New-Item -ItemType Directory -Force -Path $bdir | Out-Null
@@ -1238,12 +1238,12 @@ function Open-SdHiveWrite($Ctx, [string]$HiveFile) {
     try { $base = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey($name, $true) } catch { }
     if (-not $base) {
         $null = Dismount-IanitorHive $name
-        throw 'the registry file was loaded but could not be opened for writing'
+        throw 'The registry file could not be opened for changes. Nothing was changed.'
     }
     return @{ Base = $base; Name = $name; Test = $false }
 }
 
-$SdStuckText = 'The registry of this Windows could not be closed. Restart the PE before removing the disk.'
+$SdStuckText = 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.'
 
 function Close-SdHiveWrite($Ctx, $M) {
     # 268: when the unload fails, $Ctx.HiveStuck is set; the caller tells the user and does not report plain success
@@ -1441,7 +1441,7 @@ function Invoke-SdTurnOff($Ctx, $E) {
             'regvalue' {
                 $rec.Hive = Get-SdRel $Ctx $a.Hive
                 $rec.Reg = Invoke-SdRegChange $Ctx $a.Hive @(@{ Op = 'del'; Key = $a.Key; Value = $a.Value })
-                $r.Text = 'removed (kept for Undo)'
+                $r.Text = 'switched off (a copy is kept so Undo can put it back)'
             }
             'setvalues' {
                 $rec.Hive = Get-SdRel $Ctx $a.Hive
