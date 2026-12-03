@@ -59,10 +59,14 @@ if ($st0) {
     try { New-Item -ItemType Directory -Force -Path "$st0\ianitorpe\logs" | Out-Null; $LogFile = "$st0\ianitorpe\logs\$LogName" } catch { }
 }
 
+# lines written before the "What was done" box exists (the firmware card reads first) wait here and go into the box
+# when it is made (VM round 3 Dec: "firmware entries as this PC came in, saved" was only in the file)
+$script:EarlyLog = New-Object System.Collections.Generic.List[string]
+
 function Write-FixLog([string]$Text) {
     $line = (Get-Date -Format 'HH:mm:ss') + ' ' + $Text
     try { Add-Content -Path $LogFile -Value $line -Encoding UTF8 } catch { }
-    if ($script:LogBox) { $script:LogBox.AppendText($line + "`r`n") }
+    if ($script:LogBox) { $script:LogBox.AppendText($line + "`r`n") } else { $script:EarlyLog.Add($line) }
     if ($Probe) { Write-Host $line }
 }
 
@@ -516,7 +520,17 @@ function Update-EbButtons {
     $tip = $script:EbTip
     foreach ($k in @('Up', 'Down', 'Active', 'Delete', 'Next', 'Details')) { $b[$k].Enabled = $false; $tip.SetToolTip($b[$k], '') }
     $b.Active.Text = 'Turn off'; $b.Delete.Text = 'Delete'; $b.Next.Text = 'Boot this next, once'
-    if ($null -eq $sel) { return }
+    # WinForms shows no tooltip on a greyed button (VM round 3 Dec), so the reason is also written under the buttons
+    $whys = New-Object System.Collections.Generic.List[string]
+    try {
+        if ($null -eq $sel) { return }
+        Set-EbButtonsFor $b $sel $tip $whys
+    } finally {
+        if ($script:EbWhy) { $script:EbWhy.Text = $(if ($whys.Count) { ($whys | Select-Object -Unique) -join '  ' } else { '' }) }
+    }
+}
+
+function Set-EbButtonsFor($b, $sel, $tip, $whys) {
     $pl = $script:Eb.Plan; $e = Get-EbEntry $sel
     $del = $pl.Delete.Contains($sel)
     $i = $pl.Order.IndexOf($sel)
@@ -527,17 +541,17 @@ function Update-EbButtons {
         $act = [bool]$pl.Active[$sel]
         $b.Active.Text = $(if ($act) { 'Turn off' } else { 'Turn on' })
         $why = $(if ($act) { Test-EfiGuard $script:Eb.State $sel 'off' } else { '' })
-        $b.Active.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Active, $why) }
+        $b.Active.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Active, $why); $whys.Add($why) }
     }
     if ($del) { $b.Delete.Text = 'Keep'; $b.Delete.Enabled = $true }
     else {
         $why = Test-EfiGuard $script:Eb.State $sel 'delete'
-        $b.Delete.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Delete, $why) }
+        $b.Delete.Enabled = (-not $why); if ($why) { $tip.SetToolTip($b.Delete, $why); $whys.Add($why) }
     }
     if ($pl.Next -eq $sel) { $b.Next.Text = 'Not next'; $b.Next.Enabled = $true }
     else {
         $b.Next.Enabled = ($i -ge 0 -and -not $del)
-        if ($i -lt 0) { $tip.SetToolTip($b.Next, 'Only an entry in the boot order can be picked for the next start.') }
+        if ($i -lt 0) { $t = 'Only an entry in the boot order can be picked for the next start.'; $tip.SetToolTip($b.Next, $t); $whys.Add($t) }
     }
 }
 
@@ -603,7 +617,9 @@ function Invoke-EbApply {
     $want = $pl
     Read-EbFirmware
     $diff = @()
-    if ($script:Eb.State.Ok) { $diff = @(Compare-EfiPlanResult $want $script:Eb.State) }
+    # VM round 3 Dec 16:10: @(...) around it wrapped the returned list as ONE item, so an empty read-back counted as a
+    # difference ("Not everything was taken ... System.Collections.Generic.List`1[System.String]")
+    if ($script:Eb.State.Ok) { $diff = [string[]](Compare-EfiPlanResult $want $script:Eb.State) }
     foreach ($f in $fail) { Write-FixLog ('  failed: ' + $f) }
     Write-EbListToLog 'firmware entries now:'
     if (-not $fail.Count -and -not $diff.Count) { Write-FixLog 'firmware entries: read back, all as asked' }
@@ -615,7 +631,10 @@ function Invoke-EbApply {
 }
 
 function Invoke-EbRestore {
-    $all = @(Get-EfiBackups $script:Eb.BackupDir | Where-Object { $_.Pc -eq $script:Eb.Pc })
+    # VM round 3 Dec 16:21: piped straight on, the returned list went down the pipe as ONE item, so every backup
+    # became one "pick" and the restore read all files' hex joined (ToByte: "Could not find any recognizable digits")
+    $bk = Get-EfiBackups $script:Eb.BackupDir
+    $all = @($bk | Where-Object { $_.Pc -eq $script:Eb.Pc })
     if (-not $all.Count) { [void][System.Windows.Forms.MessageBox]::Show(('No backup of this PC''s firmware entries in ' + $script:Eb.BackupDir + '.'), 'Restore', 'OK', 'Information'); return }
     $dlg = New-IanitorForm -Title 'Restore firmware boot entries' -Width 520 -Height 300
     $dlg.MinimumSize = [System.Drawing.Size]::Empty; $dlg.ClientSize = New-Object System.Drawing.Size(520, 300)
@@ -724,35 +743,80 @@ if ($fwMsg) {
     $script:EbBtn.Apply.Add_Click({ Invoke-EbApply })
     $lv.Add_SelectedIndexChanged({ if (-not $script:EbMute) { Update-EbButtons } })
     $lv.Add_DoubleClick({ Show-EbDetails })
-    $fwCard.Height = 290
+    $script:EbWhy = New-IanitorLabel -Text '' -Dim
+    $script:EbWhy.MaximumSize = New-Object System.Drawing.Size(808, 0)
+    $script:EbWhy.Location = New-Object System.Drawing.Point(14, 284)
+    $fwCard.Controls.Add($script:EbWhy)
+    $fwCard.Height = 312
     if ($Sample -and $RenderPng) { $script:Eb.Plan.Delete.Add(4); $script:Eb.Plan.Active[1] = $false }   # the picture shows two clicks waiting
     Update-EbList
-    if ($Sample -and $lv.Items.Count -gt 1) { $lv.Items[1].Selected = $true }
+    if ($Sample -and $lv.Items.Count -gt 2) { $lv.Items[$(if ($RenderPng) { 2 } else { 1 })].Selected = $true }   # the picture: the start entry, greyed buttons + why
 }
 if ($fwMsg) { $fwCard.Height = 38 + 22 * [Math]::Max(1, [Math]::Ceiling($fwMsg.Length / 95)) + 10 }
 $panel.Controls.Add($fwCard)
 
+# a bar between the cards and the log: drag it to give the log more room (Erlend, VM round 3 Dec: "these log windows
+# are not resizable. They need to be, at least vertically"); a taller window gives the room to the log
+$split = New-Object System.Windows.Forms.Panel
+$split.Cursor = [System.Windows.Forms.Cursors]::HSplit
+$split.BackColor = $IanitorTheme.Slate
+$split.Add_Paint({
+    param($s, $e)
+    $pen = New-Object System.Drawing.Pen($IanitorTheme.LineSoft, 2)
+    $cx = [int]($s.Width / 2); $cy = [int]($s.Height / 2)
+    $e.Graphics.DrawLine($pen, ($cx - 24), $cy, ($cx + 24), $cy)
+    $pen.Dispose()
+})
+$form.Controls.Add($split)
+
 $logHead = New-IanitorLabel -Text 'What was done' -Heading
-$logHead.Location = New-Object System.Drawing.Point(20, 510)
 $form.Controls.Add($logHead)
 
 $script:LogBox = New-Object System.Windows.Forms.TextBox
 $LogBox.Multiline = $true
 $LogBox.ReadOnly = $true
 $LogBox.ScrollBars = 'Vertical'
-$LogBox.Location = New-Object System.Drawing.Point(20, 536)
-$LogBox.Size = New-Object System.Drawing.Size(860, 96)
 $LogBox.BackColor = $IanitorTheme.SlateDark
 $LogBox.ForeColor = $IanitorTheme.Text
 $LogBox.BorderStyle = 'FixedSingle'
 $LogBox.Font = (New-Object System.Drawing.Font('Consolas', 9))
 $form.Controls.Add($LogBox)
+foreach ($l in $script:EarlyLog) { $LogBox.AppendText($l + "`r`n") }
+$script:EarlyLog.Clear()
 Write-FixLog ('found: ' + $(if ($Installs.Count) { ($Installs | ForEach-Object { $_.Name + ' on ' + $_.Letter }) -join ', ' } else { 'no Windows' }))
 
 $credit = New-IanitorCredit -Text "Uses Windows' own bcdboot, chkdsk and bcdedit; firmware entries read as efibootmgr does. UEFI machines in this version; BIOS/MBR and offline system-file repair come later."
-$credit.MaximumSize = New-Object System.Drawing.Size(860, 0)
-$credit.Location = New-Object System.Drawing.Point(22, 642)
 $form.Controls.Add($credit)
+
+# the cards keep the height the bar gives them; the log takes the rest; the credit sits at the bottom in full
+# (at 1024x768 its second line was cut off)
+$script:PanelH = 410
+function Set-BfLayout {
+    $cw = $form.ClientSize.Width; $ch = $form.ClientSize.Height
+    if ($cw -lt 200 -or $ch -lt 200) { return }
+    $credit.MaximumSize = New-Object System.Drawing.Size(($cw - 40), 0)
+    $cy = $ch - $credit.GetPreferredSize((New-Object System.Drawing.Size(($cw - 40), 0))).Height - 8
+    $max = $cy - 92 - 8 - 26 - 60 - 8          # the log box keeps at least 60 px
+    $ph = [Math]::Max(150, [Math]::Min($script:PanelH, $max))
+    $panel.Size = New-Object System.Drawing.Size(($cw - 36), $ph)
+    $split.Location = New-Object System.Drawing.Point(18, (92 + $ph)); $split.Size = New-Object System.Drawing.Size(($cw - 36), 8)
+    $logHead.Location = New-Object System.Drawing.Point(20, (92 + $ph + 8))
+    $ly = 92 + $ph + 8 + 26
+    $LogBox.Location = New-Object System.Drawing.Point(20, $ly)
+    $LogBox.Size = New-Object System.Drawing.Size(($cw - 40), [Math]::Max(40, $cy - 8 - $ly))
+    $credit.Location = New-Object System.Drawing.Point(22, $cy)
+}
+$script:SplitFrom = $null
+$split.Add_MouseDown({ param($s, $e) if ($e.Button -eq 'Left') { $script:SplitFrom = @([System.Windows.Forms.Control]::MousePosition.Y, $panel.Height) } })
+$split.Add_MouseMove({
+    param($s, $e)
+    if ($null -eq $script:SplitFrom -or $e.Button -ne 'Left') { return }
+    $script:PanelH = $script:SplitFrom[1] + ([System.Windows.Forms.Control]::MousePosition.Y - $script:SplitFrom[0])
+    Set-BfLayout
+})
+$split.Add_MouseUp({ $script:SplitFrom = $null; $script:PanelH = $panel.Height })
+$form.Add_Resize({ Set-BfLayout })
+Set-BfLayout
 
 if ($RenderPng) {
     $form.ShowInTaskbar = $false

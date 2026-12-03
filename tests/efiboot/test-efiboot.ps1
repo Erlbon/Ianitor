@@ -36,6 +36,28 @@ try {
     $eb = [IO.File]::ReadAllText((Join-Path $own 'IanitorEfiBoot.ps1'))
     Check 'IanitorUefiVars.ps1 declares no SetFirmwareEnvironmentVariable' ($uv -notmatch '[''"]SetFirmwareEnvironmentVariable')
     Check 'IanitorEfiBoot.ps1 never mentions SetFirmwareEnvironmentVariable' ($eb -notmatch 'SetFirmwareEnvironmentVariable')
+    # a function that returns its list whole ("return , $list") hands it on as ONE object: wrapped in @(...) or piped on
+    # it stays one item (VM round 3 Dec: the false read-back warning and the restore crash). Callers keep it in a variable.
+    $whole = New-Object System.Collections.Generic.List[string]
+    foreach ($f in @('IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1')) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $own $f), [ref]$null, [ref]$null)
+        foreach ($fd in $ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true)) {
+            if ($fd.Body.Extent.Text -match 'return\s*,') { $whole.Add($fd.Name) }
+        }
+    }
+    $bad = New-Object System.Collections.Generic.List[string]
+    foreach ($f in @('owntools\IanitorEfiBoot.ps1', 'owntools\IanitorUefiWrite.ps1', 'owntools\ianitor-bootfix.ps1')) {
+        $n = 0
+        foreach ($line in [IO.File]::ReadAllLines((Join-Path $repo $f))) {
+            $n++
+            if ($line -match '^\s*#') { continue }
+            foreach ($w in $whole) {
+                $q = [regex]::Escape($w)
+                if ($line -match ('@\(\s*' + $q + '\b') -or $line -match ('(^|[^(\w-])' + $q + '\b[^|;)]*\|')) { $bad.Add($f + ':' + $n + ' ' + $w) }
+            }
+        }
+    }
+    Check ('list-returning functions (' + $whole.Count + ') never wrapped in @() or piped on') ($whole.Count -gt 5 -and $bad.Count -eq 0) ($bad -join '; ')
 
     # ---- the made-up PC
     $s = New-EfiSampleState
