@@ -42,6 +42,8 @@ Close-OldConsoles
 $logRoot = $IdLogRoot
 function Save-StickLogs([string]$Tag) {
     $stick = Join-Path $root 'stick.vhdx'
+    # a -BuilderStick round boots the builder's own stick instead (3 Dec 2026: test rounds use the builder's output)
+    if (-not (Test-Path $stick)) { $stick = Join-Path $root 'builder-stick.vhdx' }
     if (-not (Test-Path $stick)) { return $null }
     $to = Join-Path $logRoot ('logs-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + $Tag)
     $disk = Mount-VHD -Path $stick -ReadOnly -Passthru | Get-Disk
