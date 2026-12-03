@@ -24,7 +24,7 @@ look identical and share plumbing.
 | Key-finder + rescue record | NirSoft ProduKey (32B) | `ianitor-keyfinder.ps1` | **BUILT**, tested on this laptop |
 | Minidump reader | NirSoft BlueScreenView (31A) | `ianitor-minidump.ps1` | **BUILT**, parser tested on synthetic dumps |
 | Boot repair | Startup Repair / bootrec (WinRE only, not in plain WinPE) | `ianitor-bootfix.ps1` | **BUILT** 30 Nov: bcdboot rebuild + chkdsk, UEFI only; laptop dry-run tested, VM run needs a test Windows |
-| Disks & hardware (one window, tabs Disks / Health / Sensors) | the "GUI for diskpart" on the Storage API; LHM UI / CDI SMART (33C) | `ianitor-disks-hardware.ps1` + `IanitorDisks.ps1`, `IanitorHealth.ps1`, `IanitorSensors.ps1` (thin launchers `ianitor-diskman.ps1`, `ianitor-health.ps1`, `ianitor-sensors.ps1`) | **BUILT**, not yet wired into the build; sensors beyond ACPI zones wait on the driver test (33C) |
+| Disks & hardware (one window, tabs Disks / Health / Sensors) | the "GUI for diskpart" on the Storage API; LHM UI / CDI SMART (33C) | `ianitor-disks-hardware.ps1` + `IanitorDisks.ps1` (+ `IanitorProbe.ps1`: names ext4, ZFS, LUKS ... read-only, like blkid; also used by Footgun), `IanitorHealth.ps1`, `IanitorSensors.ps1` (thin launchers `ianitor-diskman.ps1`, `ianitor-health.ps1`, `ianitor-sensors.ps1`) | **BUILT**, not yet wired into the build; sensors beyond ACPI zones wait on the driver test (33C) |
 
 ### ianitor-keyfinder.ps1
 

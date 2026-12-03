@@ -43,6 +43,8 @@ foreach ($cand in @('owntools', 'ianitor-owntools')) {
 }
 . (Join-Path $script:FgShared 'IanitorTheme.ps1')
 . (Join-Path $script:FgShared 'IanitorCommon.ps1')
+# 535B: the shared read-only file-system probe (names ext4, ZFS, LUKS ... where Windows says "Unknown")
+if (Test-Path -LiteralPath (Join-Path $script:FgShared 'IanitorProbe.ps1')) { . (Join-Path $script:FgShared 'IanitorProbe.ps1') }
 . "$PSScriptRoot\IanitorWipe.ps1"
 
 $script:FgHere = $PSScriptRoot
@@ -122,6 +124,10 @@ function New-FgIcon {
     if ($script:FgIconCache.ContainsKey($key)) { return $script:FgIconCache[$key] }
     if ($Kind -eq 'wipe') { $b = New-FgLogoBitmap $Size; $script:FgIconCache[$key] = $b; return $b }
     $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g = [System.Drawing.Graphics]::FromImage($bmp)
+    if ($Kind -like 'role-*') {   # 533A: the partition roles, drawn by the shared IanitorCommon.ps1 (same icons as Disks)
+        Invoke-IanitorRoleIcon -G $g -Role $Kind.Substring(5) -X 0 -Y 0 -Size $Size -Color $Color
+        $g.Dispose(); $script:FgIconCache[$key] = $bmp; return $bmp
+    }
     $g.SmoothingMode = 'AntiAlias'
     $k = $Size / 16.0
     $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
@@ -327,12 +333,17 @@ function Build-FgCard($St) {
     $sn = $d.Serial; if (-not $sn) { $sn = '(the disk reports none)' }
     Add-FgToCard $St (New-FgRow -Icon 'serial' -Text ('Serial ' + $sn) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
     $parts = @($d.Partitions)
-    if ($parts.Count -eq 0) { $pt = 'No partitions (the disk is blank, or it is new)' }
+    if ($parts.Count -eq 0) {
+        $pt = 'No partitions (the disk is blank, or it is new)'
+        # 535B: no partition table, but the whole disk can still be a ZFS / LUKS / RAID member
+        if ($d.PSObject.Properties['WholeId'] -and $d.WholeId) { $pt = 'No partitions, but the whole disk is ' + (Get-IanitorIdWhat $d.WholeId) }
+    }
     else {
         $bits = @(); foreach ($p in $parts) {
             $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }
-            $s += (Format-FgSize $p.Size); $nm = $p.FileSystem; if (-not $nm) { $nm = $p.Type }; if ($nm) { $s += ' ' + $nm }
-            if ($p.Label) { $s += ' "' + $p.Label + '"' }
+            $s += (Format-FgSize $p.Size); $nm = Get-FgPartName $p; if ($nm) { $s += ' ' + $nm }
+            $lb = $p.Label; if (-not $lb -and $p.PSObject.Properties['Id'] -and $p.Id -and $p.Id.Role -ne 'member') { $lb = $p.Id.Label }
+            if ($lb) { $s += ' "' + $lb + '"' }
             $bits += $s }
         $pt = $parts.Count.ToString() + ' partition' + $(if ($parts.Count -ne 1) { 's' } else { '' }) + ':  ' + ($bits -join ',  ')
     }
@@ -434,6 +445,10 @@ function Start-FgConfirm([int]$Num) {
 function Add-FgConfirmRows($St, [int]$W) {
     $d = $St.Disk
     Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ('Wipe ' + (Get-FgDiskLine $d) + '?  Everything on it is lost for good. Method: ' + (Get-FgMethodName $St.Method) + '.') -Color $IanitorTheme.Bad -Bold -Width $W)
+    # 535B / 534A: data Windows does not name (ext4, a ZFS pool member, LUKS ...) gets its own amber rows, role icon first
+    foreach ($fl in @(Get-FgForeignLines $d)) {
+        Add-FgToCard $St (New-FgRow -Icon ('role-' + $fl.Role) -Text (@($fl.Lines) -join '  ') -Color $IanitorTheme.Amber -Width $W)
+    }
     if ($d.IdWeak) { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This disk reports no serial number. Footgun knows it by its model, size and partitions. Do not plug disks in or out until the wipe has started.' -Color $IanitorTheme.Warn -Width $W) }
     if (-not (Test-FgCertKept (Get-FgCertDir))) { Add-FgToCard $St (New-FgRow -Icon 'log' -Text $script:FgNoStickText -Color $IanitorTheme.Warn -Width $W) }
     $how = 'To go ahead, type the last 6 characters of its serial (also on the drive''s label):'
@@ -490,7 +505,7 @@ function Start-FgWorker($St) {
     $St.StatusPath = Join-Path $dir ($id + '.status.json'); $St.StopPath = Join-Path $dir ($id + '.stop'); $St.JobFile = Join-Path $dir ($id + '.job.json')
     $model = ($d.Model -replace '[^A-Za-z0-9]+', '-').Trim('-'); if ($model.Length -gt 30) { $model = $model.Substring(0, 30) }
     $St.CertPath = Join-Path (Get-FgCertDir) ('footgun-disk' + $d.Number + '-' + $model + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
-    $parts = @(); foreach ($p in @($d.Partitions)) { $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }; $s += (Format-FgSize $p.Size) + ' ' + $p.FileSystem; if ($p.Label) { $s += ' "' + $p.Label + '"' }; $parts += $s.Trim() }
+    $parts = @(); foreach ($p in @($d.Partitions)) { $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }; $s += (Format-FgSize $p.Size) + ' ' + (Get-FgPartName $p); if ($p.Label) { $s += ' "' + $p.Label + '"' }; $parts += $s.Trim() }
     $ptext = 'no partitions'; if ($parts.Count) { $ptext = [string]$parts.Count + ' partition(s): ' + ($parts -join ', ') }
     $wins = @(); foreach ($win in @($d.Windows)) { $t = $win.Letter + ':'; if ($win.ComputerName) { $t += ' "' + $win.ComputerName + '"' }; $wins += $t }
     $hid = Get-FgHiddenArea $d

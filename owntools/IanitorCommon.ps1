@@ -180,6 +180,36 @@ function New-IanitorCard {
     return $p
 }
 
+function Invoke-IanitorRoleIcon {
+    # 533A: a partition's role, drawn on a 16-unit grid at ($X, $Y), $Size px: fs (a disk cylinder), crypt (a padlock),
+    # swap (two arrows), member (three stacked bars: part of a pool / RAID / LVM). Shared by Disks and Footgun.
+    param($G, [string]$Role, [float]$X, [float]$Y, [float]$Size = 16, $Color = $null)
+    if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
+    $k = $Size / 16.0
+    $old = $G.SmoothingMode; $G.SmoothingMode = 'AntiAlias'
+    $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.1, 1.3 * $k)); $pen.LineJoin = 'Round'
+    switch ($Role) {
+        'crypt' {
+            $G.DrawRectangle($pen, ($X + 3 * $k), ($Y + 7 * $k), (10 * $k), (7.5 * $k))
+            $G.DrawArc($pen, ($X + 5 * $k), ($Y + 1.5 * $k), (6 * $k), (8 * $k), 180, 180)
+            $G.DrawLine($pen, ($X + 5 * $k), ($Y + 5.5 * $k), ($X + 5 * $k), ($Y + 7 * $k)); $G.DrawLine($pen, ($X + 11 * $k), ($Y + 5.5 * $k), ($X + 11 * $k), ($Y + 7 * $k))
+        }
+        'swap' {
+            $G.DrawLine($pen, ($X + 2 * $k), ($Y + 5 * $k), ($X + 13 * $k), ($Y + 5 * $k)); $G.DrawLine($pen, ($X + 13 * $k), ($Y + 5 * $k), ($X + 10 * $k), ($Y + 2 * $k))
+            $G.DrawLine($pen, ($X + 14 * $k), ($Y + 11 * $k), ($X + 3 * $k), ($Y + 11 * $k)); $G.DrawLine($pen, ($X + 3 * $k), ($Y + 11 * $k), ($X + 6 * $k), ($Y + 14 * $k))
+        }
+        'member' {
+            foreach ($yy in @(1.5, 6.5, 11.5)) { $G.DrawRectangle($pen, ($X + 1.5 * $k), ($Y + $yy * $k), (13 * $k), (3 * $k)) }
+        }
+        default {
+            $G.DrawEllipse($pen, ($X + 2 * $k), ($Y + 1.5 * $k), (12 * $k), (4 * $k))
+            $G.DrawLine($pen, ($X + 2 * $k), ($Y + 3.5 * $k), ($X + 2 * $k), ($Y + 12.5 * $k)); $G.DrawLine($pen, ($X + 14 * $k), ($Y + 3.5 * $k), ($X + 14 * $k), ($Y + 12.5 * $k))
+            $G.DrawArc($pen, ($X + 2 * $k), ($Y + 10.5 * $k), (12 * $k), (4 * $k), 0, 180)
+        }
+    }
+    $pen.Dispose(); $G.SmoothingMode = $old
+}
+
 function Set-IanitorClipboard {
     param([string]$Text)
     try { [System.Windows.Forms.Clipboard]::SetText($Text); return $true }
