@@ -3,9 +3,9 @@
   on load and has no window code. PowerShell 5.1, ASCII only. Our own code (MIT); it drives GNU ddrescue, sgdisk64
   (GPT fdisk) and ntfs-3g's ntfscat / ntfscluster (GPL tools, shipped beside it with their source offer).
 
-  Decisions: 510-529 (C:\Temp\Claude\disk-copy\answers.md), 557-567, item 1B (rawdev ntfs build after its read test),
-  item 4B ($Bitmap read with libntfs, read only, the failing volume is never mounted). Plan:
-  C:\Temp\Claude\disk-copy\PLAN.md "Order of work" step 1.
+  Decisions: 510-529 (the disk-copy thread's answers file), 557-567, item 1B (rawdev ntfs build after its read test),
+  item 4B ($Bitmap read with libntfs, read only, the failing volume is never mounted). Plan: the disk-copy thread's
+  PLAN.md, "Order of work" step 1.
 
   What it does for one old disk and one new disk:
     disks       Get-EffigiDisks: every disk with model, serial, size, sector size, its own partition-table reading
