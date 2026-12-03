@@ -1,0 +1,915 @@
+<#
+  IanitorEffigi.ps1 - Effigi ("Copy to a new disk", card 504): the engine. PURE LIBRARY: dot-source it; it runs nothing
+  on load and has no window code. PowerShell 5.1, ASCII only. Our own code (MIT); it drives GNU ddrescue, sgdisk64
+  (GPT fdisk) and ntfs-3g's ntfscat / ntfscluster (GPL tools, shipped beside it with their source offer).
+
+  Decisions: 510-529 (C:\Temp\Claude\disk-copy\answers.md), 557-567, item 1B (rawdev ntfs build after its read test),
+  item 4B ($Bitmap read with libntfs, read only, the failing volume is never mounted). Plan:
+  C:\Temp\Claude\disk-copy\PLAN.md "Order of work" step 1.
+
+  What it does for one old disk and one new disk:
+    disks       Get-EffigiDisks: every disk with model, serial, size, sector size, its own partition-table reading
+                (GPT / MBR, read only) and what each partition holds (IanitorProbe.ps1). Disks without a usable serial
+                get a Footgun-style identity (model + size + layout). Test-EffigiNewDisk says in plain words why a disk
+                cannot be the new disk (the stick, the old disk, smaller (514A), another sector size, ...).
+    device      /dev/sdX from the disk number, CHECKED before every run: the first and last MiB read through /dev/sdX
+                (ddrescue) and through \\.\PhysicalDriveN (native read) must be the same bytes (test 1, 563A). Disk
+                numbers above 25: stop.
+    plan        Get-EffigiPlan: the areas to copy, in order (527A): the table area at the start, the Windows partition,
+                EFI, recovery, the rest. NTFS: used space only (513B), from $Bitmap read ONCE with ntfscat (4B) and
+                kept in the copy folder; anything else (BitLocker, ext4, ZFS, LUKS, ...) whole. A GPT recovery
+                partition that is the last partition is written straight to the END of the new disk (515A), so C:
+                can grow into the space before it.
+    copy        ddrescue -d -f -n, then -r3 (512A), -b = sector size, --timeout (526A), one map file + one domain map
+                in \ianitorpe\copies\<date>-<old serial>-<new serial>\ on the stick; the same pair goes on from the map
+                (517A). The worker (IanitorEffigiWorker.ps1) runs it in its own process.
+    after       Invoke-EffigiAfter: new disk GUIDs (sgdisk -G -e, or a new MBR signature), the moved recovery
+                partition's table entry, sgdisk -v, disk online and writable, C: grown to its maximum, bcdboot onto the
+                copy's EFI partition when it holds a Windows (518A), and the files hit by unreadable areas listed with
+                ntfscluster (528A).
+  Before the copy the old disk's and the new disk's tables are saved with IanitorPartBackup.ps1 into the copy folder.
+
+  TEST MODE (image files): Get-EffigiDisks -FakeJson <file> lists disks from a JSON file; each names an "Image" file
+  that stands for the whole disk. The same code runs; the steps that need Windows' Storage API (online, grow,
+  bcdboot) are skipped and say so, and partitions are read from an extracted copy where ntfs-3g needs a device.
+
+  Main calls: Get-EffigiTools, Get-EffigiDisks, Test-EffigiNewDisk, Test-EffigiDeviceMap, Get-EffigiPlan,
+  Find-EffigiCopyFolder, New-EffigiCopyFolder, Start-EffigiDdrescue, Read-EffigiMap, Get-EffigiProgress,
+  Invoke-EffigiAfter, Get-EffigiBadFiles.
+#>
+
+if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
+if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorProbe.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorProbe.ps1') }
+
+$script:EfMiB = 1048576
+$script:EfTimeoutSec = 300        # 526A: "the disk stopped answering". PROVISIONAL: the time is to be set by a test.
+$script:EfMergeGap = 1048576      # used-space runs closer than this are read as one (fewer seeks on a failing disk)
+$script:EfGptEfi = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
+$script:EfGptMsr = 'E3C9E316-0B5C-4DB8-817D-F92DF00215AE'
+$script:EfGptRec = 'DE94BBA4-06D1-4D40-A16A-BFD50179D6AC'
+$script:EfGptData = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
+$script:EfGptLdm = @('5808C8AA-7E8F-42E0-85D2-E1E90434CFB3', 'AF9B60A0-1431-4F62-BC68-3311714A69AD')
+
+# ---------------------------------------------------------------------------
+# Tools and small helpers
+# ---------------------------------------------------------------------------
+
+function Get-EffigiTools {
+    # where ddrescue, sgdisk64, ntfscat and ntfscluster are. -Bin first, then beside this file (effigi\, disktools\),
+    # then PATH. The ntfs tools may come from their own folder (-NtfsBin: the rawdev build, 1B).
+    param([string]$Bin = '', [string]$NtfsBin = '')
+    $dirs = @()
+    foreach ($d in @($NtfsBin, $Bin, (Join-Path $PSScriptRoot 'effigi'), (Join-Path $PSScriptRoot 'disktools'), $PSScriptRoot)) { if ($d) { $dirs += $d } }
+    $find = {
+        param([string]$Name, [string[]]$In)
+        foreach ($d in $In) { $p = Join-Path $d $Name; if (Test-Path -LiteralPath $p) { return (Get-Item -LiteralPath $p).FullName } }
+        $g = Get-Command $Name -ErrorAction SilentlyContinue; if ($g) { return $g.Source }
+        return ''
+    }
+    $plain = @($dirs | Where-Object { $_ -ne $NtfsBin })
+    $t = [ordered]@{
+        Ddrescue = (& $find 'ddrescue.exe' $plain); Sgdisk = (& $find 'sgdisk64.exe' $plain)
+        NtfsCat = (& $find 'ntfscat.exe' $dirs); NtfsCluster = (& $find 'ntfscluster.exe' $dirs)
+        Missing = @(); Ok = $false
+    }
+    foreach ($k in @('Ddrescue', 'Sgdisk', 'NtfsCat', 'NtfsCluster')) { if (-not $t[$k]) { $t.Missing += $k } }
+    # ddrescue and sgdisk64 are needed; without the ntfs tools NTFS is copied whole and bad files are not listed
+    $t.Ok = (-not ($t.Missing -contains 'Ddrescue') -and -not ($t.Missing -contains 'Sgdisk'))
+    return [pscustomobject]$t
+}
+
+function Invoke-EfNative {
+    # a native tool, output captured; never a terminating error from its stderr. Returns @{ Code; Out (lines); Text }
+    param([string]$Exe, [string[]]$Arguments, [string]$WorkDir = '')
+    $ErrorActionPreference = 'Continue'
+    if ($WorkDir) { Push-Location -LiteralPath $WorkDir }
+    try { $o = @(& $Exe @Arguments 2>&1 | ForEach-Object { [string]$_ }); $c = $LASTEXITCODE }
+    finally { if ($WorkDir) { Pop-Location } }
+    return @{ Code = $c; Out = $o; Text = ($o -join "`n") }
+}
+
+function Invoke-EfToFile {
+    # a native tool whose STDOUT is binary data (ntfscat): straight into a file, never through the PowerShell pipeline
+    param([string]$Exe, [string[]]$Arguments, [string]$OutFile, [string]$ErrFile)
+    $q = @($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+    $p = Start-Process -FilePath $Exe -ArgumentList ($q -join ' ') -NoNewWindow -Wait -PassThru -RedirectStandardOutput $OutFile -RedirectStandardError $ErrFile
+    $err = ''; try { $err = [IO.File]::ReadAllText($ErrFile) } catch { }
+    return @{ Code = $p.ExitCode; Err = $err.Trim() }
+}
+
+function Get-EfDevice([int]$Number) {
+    # disk N = /dev/sd + letter N (a = 0); above 25 the msys runtime names it differently: refused until handled
+    if ($Number -lt 0 -or $Number -gt 25) { return '' }
+    return ('/dev/sd' + [char](97 + $Number))
+}
+
+function Get-EfSerialOk([string]$Serial) {
+    # Footgun's rule (Get-FgConfirmCode, 137C): a real serial has 6+ letters/digits and is not a placeholder
+    $s = ($Serial -replace '[^A-Za-z0-9]', '').ToUpper()
+    if ($s.Length -lt 6) { return $false }
+    return -not ($s -match '^(0+|F+|1234567890.*|123456.*|DEFAULTSTRING|TOBEFILLEDBYOEM|NONE|UNKNOWN)$')
+}
+
+function Get-EfSafeName([string]$s) {
+    $t = ($s -replace '[^A-Za-z0-9_-]', ''); if ($t.Length -gt 24) { $t = $t.Substring($t.Length - 24) }
+    if (-not $t) { return 'noserial' }
+    return $t
+}
+
+function Format-EfSize([double]$Bytes) {
+    if ($Bytes -ge 1TB) { return ('{0:N1} TB' -f ($Bytes / 1TB)) }
+    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
+    if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f ($Bytes / 1MB)) }
+    return ('{0:N0} KB' -f ($Bytes / 1KB))
+}
+
+function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
+    # native read (GENERIC_READ only, IanitorPartBackup.ps1) of a disk or an image file
+    $s = Open-PbStream -Target $Target
+    try { return (Read-PbBytes $s $Offset $Count) } finally { $s.Close() }
+}
+
+function Write-EfBytes([string]$Target, [long]$Offset, [byte[]]$Bytes) {
+    # native WRITE of a few sectors (the new MBR signature); the caller has checked the disk is the new disk
+    $s = Open-PbStream -Target $Target -Write
+    try { $s.Position = $Offset; $s.Write($Bytes, 0, $Bytes.Length); $s.Flush() } finally { $s.Close() }
+}
+
+# ---------------------------------------------------------------------------
+# Partition table, read by ourselves (the same code for disks and image files)
+# ---------------------------------------------------------------------------
+
+function Read-EffigiTable {
+    # @{ Style = GPT|MBR|RAW; DiskGuid; Signature; Partitions; EntryCount; EntrySize; Note }. GPT: the primary header,
+    # else the backup header (a failing disk may have lost LBA 1). MBR: the four primary entries; an extended
+    # partition is one area (copied whole).
+    param([string]$Target, [long]$Size, [int]$Sector = 512)
+    $r = @{ Style = 'RAW'; DiskGuid = ''; Signature = 0; Partitions = @(); EntryCount = 0; EntrySize = 0; Note = '' }
+    $head = Read-EfBytes $Target 0 ([int][math]::Min([long]$script:EfMiB, $Size))
+    if ($head.Length -lt 512 -or $head[510] -ne 0x55 -or $head[511] -ne 0xAA) {
+        if ($head.Length -ge (2 * $Sector) -and [Text.Encoding]::ASCII.GetString($head, $Sector, 8) -ne 'EFI PART') { return $r }
+    }
+    $protective = $false
+    for ($e = 0; $e -lt 4; $e++) { if ($head[446 + 16 * $e + 4] -eq 0xEE) { $protective = $true } }
+    $hdr = $null; $hdrBuf = $null; $hdrOff = 0
+    if ($head.Length -ge (2 * $Sector) -and [Text.Encoding]::ASCII.GetString($head, $Sector, 8) -eq 'EFI PART') { $hdrBuf = $head; $hdrOff = $Sector }
+    elseif ($protective) {
+        $last = Read-EfBytes $Target ($Size - $Sector) $Sector
+        if ([Text.Encoding]::ASCII.GetString($last, 0, 8) -eq 'EFI PART') { $hdrBuf = $last; $hdrOff = 0; $r.Note = 'primary GPT header unreadable: the backup header was used' }
+    }
+    if ($hdrBuf) {
+        $r.Style = 'GPT'
+        $g = New-Object byte[] 16; [Array]::Copy($hdrBuf, $hdrOff + 56, $g, 0, 16); $r.DiskGuid = ([Guid]::new($g)).ToString().ToUpper()
+        $entLba = [BitConverter]::ToUInt64($hdrBuf, $hdrOff + 72)
+        $n = [BitConverter]::ToUInt32($hdrBuf, $hdrOff + 80); $es = [BitConverter]::ToUInt32($hdrBuf, $hdrOff + 84)
+        if ($es -lt 128 -or $n -gt 4096) { throw ('GPT header has odd entry values (' + $n + ' x ' + $es + ')') }
+        $r.EntryCount = [int]$n; $r.EntrySize = [int]$es
+        $ent = Read-EfBytes $Target ([long]$entLba * $Sector) ([int]($n * $es))
+        $parts = @(); $win = 0
+        for ($i = 0; $i -lt $n; $i++) {
+            $o = $i * $es
+            $tg = New-Object byte[] 16; [Array]::Copy($ent, $o, $tg, 0, 16)
+            $type = ([Guid]::new($tg)).ToString().ToUpper()
+            if ($type -eq '00000000-0000-0000-0000-000000000000') { continue }
+            $pg = New-Object byte[] 16; [Array]::Copy($ent, $o + 16, $pg, 0, 16)
+            $first = [BitConverter]::ToUInt64($ent, $o + 32); $lastL = [BitConverter]::ToUInt64($ent, $o + 40)
+            $attr = [BitConverter]::ToUInt64($ent, $o + 48)
+            $name = ([Text.Encoding]::Unicode.GetString($ent, $o + 56, 72)).TrimEnd([char]0)
+            $win++
+            $kind = 'data'
+            if ($type -eq $script:EfGptEfi) { $kind = 'efi' } elseif ($type -eq $script:EfGptMsr) { $kind = 'msr' }
+            elseif ($type -eq $script:EfGptRec) { $kind = 'recovery' } elseif ($script:EfGptLdm -contains $type) { $kind = 'dynamic' }
+            elseif ($type -ne $script:EfGptData) { $kind = 'other' }
+            $parts += [pscustomobject]@{ Index = ($i + 1); WinNumber = $win; Offset = [long]$first * $Sector; Size = [long]($lastL - $first + 1) * $Sector
+                TypeGuid = $type; MbrType = $null; PartGuid = ([Guid]::new($pg)).ToString().ToUpper(); Attributes = $attr.ToString('X16'); Name = $name
+                Kind = $kind; Fs = ''; IsNtfs = $false; Id = $null }
+        }
+        $r.Partitions = @($parts | Sort-Object Offset)
+        return $r
+    }
+    $r.Style = 'MBR'; $r.Signature = [BitConverter]::ToUInt32($head, 440)
+    $parts = @()
+    for ($e = 0; $e -lt 4; $e++) {
+        $o = 446 + 16 * $e; $ty = [int]$head[$o + 4]
+        if ($ty -eq 0) { continue }
+        $lba = [BitConverter]::ToUInt32($head, $o + 8); $cnt = [BitConverter]::ToUInt32($head, $o + 12)
+        if ($cnt -eq 0) { continue }
+        $kind = 'data'
+        if ($ty -eq 0x05 -or $ty -eq 0x0F -or $ty -eq 0x85) { $kind = 'extended' } elseif ($ty -eq 0x27) { $kind = 'recovery' }
+        elseif ($ty -eq 0xEF) { $kind = 'efi' } elseif ($ty -eq 0x42) { $kind = 'dynamic' }
+        elseif (@(0x07, 0x0B, 0x0C, 0x0E, 0x06, 0x17) -notcontains $ty) { $kind = 'other' }
+        $parts += [pscustomobject]@{ Index = ($e + 1); WinNumber = ($e + 1); Offset = [long]$lba * $Sector; Size = [long]$cnt * $Sector
+            TypeGuid = ''; MbrType = $ty; PartGuid = ''; Attributes = ''; Name = ''; Kind = $kind; Fs = ''; IsNtfs = $false; Id = $null
+            Active = ($head[$o] -eq 0x80) }
+    }
+    $r.Partitions = @($parts | Sort-Object Offset)
+    return $r
+}
+
+# ---------------------------------------------------------------------------
+# Disks
+# ---------------------------------------------------------------------------
+
+function Get-EfStickDisks {
+    # the IanitorPE stick(s), the PE's own source drive and X: as disk numbers -> @{ <number> = 'why' }. The rule of
+    # Footgun's Get-FgStickLetters (every drive holding \ianitorpe\stick.id or \w11ppi\stick.id), found by letter.
+    $out = @{}
+    $letters = @()
+    foreach ($ch in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
+        foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) {
+            $hit = $false; try { $hit = [IO.File]::Exists([string]$ch + ':\' + $m) } catch { }
+            if ($hit) { $letters += [string]$ch; break }
+        }
+    }
+    foreach ($l in $letters) { try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { $out[[int]$p.DiskNumber] = 'This is the IanitorPE stick.' } } catch { } }
+    $src = ''
+    try { $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEBootRamdiskSourceDrive' -ErrorAction Stop).PEBootRamdiskSourceDrive; if ($v) { $src = ([string]$v).Substring(0, 1) } } catch { }
+    foreach ($l in @($src, 'X')) {
+        if (-not $l) { continue }
+        try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { if (-not $out.ContainsKey([int]$p.DiskNumber)) { $out[[int]$p.DiskNumber] = 'Ianitor was started from this disk.' } } } catch { }
+    }
+    return $out
+}
+
+function Test-EfIsPe { return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT') }
+
+function Add-EfPartitionIds($Disk) {
+    # what each partition holds (IanitorProbe.ps1, read only); for real disks also Windows' partition number by offset
+    $src = $null
+    if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
+    $winParts = @()
+    if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
+    try {
+        foreach ($p in @($Disk.Partitions)) {
+            $wp = @($winParts | Where-Object { [long]$_.Offset -eq $p.Offset })
+            if ($wp.Count) { $p.WinNumber = [int]$wp[0].PartitionNumber }
+            if ($src) {
+                $gt = ''; if ($p.TypeGuid) { $gt = '{' + $p.TypeGuid + '}' }
+                try { $p.Id = Resolve-IanitorPartitionId -Source $src -Offset $p.Offset -Size ([uint64]$p.Size) -GptType $gt -MbrType $p.MbrType } catch { }
+            }
+            if ($p.Id) { $p.Fs = [string]$p.Id.Name; if ($p.Id.Note) { $p.Fs = [string]$p.Id.Note } }
+            # NTFS also when the type is a system one (a recovery partition is NTFS inside): the boot sector decides
+            $p.IsNtfs = ($p.Fs -eq 'NTFS')
+        }
+    } finally { if ($src) { Close-IanitorProbeSource $src } }
+}
+
+function Get-EfIdentity($Disk, [switch]$NoLayout) {
+    # what tells this disk again: the serial when it is a real one, else model + size + layout (Footgun's way).
+    # -NoLayout: model + size only, for finding the NEW disk of a copy again (its layout changes as it is copied to)
+    if (Get-EfSerialOk $Disk.Serial) { return ('serial:' + $Disk.Serial) }
+    if ($NoLayout) { return ('model:' + $Disk.Model + '|size:' + $Disk.Size) }
+    $bits = @(foreach ($p in @($Disk.Partitions)) { ([string]$p.Offset + '+' + [string]$p.Size) })
+    return ('model:' + $Disk.Model + '|size:' + $Disk.Size + '|layout:' + ($bits -join ';'))
+}
+
+function New-EfDisk([hashtable]$h) {
+    $d = [pscustomobject]$h
+    $tab = $null; $note = ''
+    try { $tab = Read-EffigiTable -Target $d.Target -Size $d.Size -Sector $d.SectorSize } catch { $note = 'Partition table not readable: ' + $_.Exception.Message }
+    if ($tab) { $d.Style = $tab.Style; $d.Partitions = @($tab.Partitions); $d.DiskGuid = $tab.DiskGuid; $d.Signature = $tab.Signature; $d.EntryCount = $tab.EntryCount; $d.EntrySize = $tab.EntrySize; $note = $tab.Note }
+    $d.TableNote = $note
+    if (@($d.Partitions).Count) { Add-EfPartitionIds $d }
+    $d.SerialOk = (Get-EfSerialOk $d.Serial)
+    $d.Identity = Get-EfIdentity $d
+    return $d
+}
+
+function Get-EffigiDisks {
+    # every disk Windows sees (or, with -FakeJson, the test disks of a JSON file). Reads only.
+    param([string]$FakeJson = '')
+    $out = @()
+    $base = @{ Number = -1; Model = ''; Serial = ''; Size = [long]0; SectorSize = 512; PhysSector = 512; Bus = ''; Style = 'RAW'
+               UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
+               IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
+               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false }
+    if ($FakeJson) {
+        $dir = Split-Path -Parent ([IO.Path]::GetFullPath($FakeJson))
+        $list = Get-Content -LiteralPath $FakeJson -Raw | ConvertFrom-Json   # PS 5.1: never @( ... | ConvertFrom-Json) (one item: the array)
+        foreach ($f in $list) {
+            $h = $base.Clone()
+            $img = [IO.Path]::GetFullPath((Join-Path $dir ([string]$f.Image)))
+            $h.Number = [int]$f.Number; $h.Model = [string]$f.Model; $h.Serial = [string]$f.Serial; $h.Bus = 'File'
+            $h.Size = [long](Get-Item -LiteralPath $img).Length; $h.Target = $img; $h.Device = $img; $h.IsImage = $true
+            $h.UniqueId = 'IMAGE-' + $img
+            if ($f.SectorSize) { $h.SectorSize = [int]$f.SectorSize; $h.PhysSector = [int]$f.SectorSize }
+            if ($f.IsStick) { $h.Refuse = @('This is the IanitorPE stick.') }
+            $out += (New-EfDisk $h)
+        }
+        return $out
+    }
+    $sticks = Get-EfStickDisks
+    $isPe = Test-EfIsPe
+    $all = @(); try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { return @() }
+    foreach ($g in $all) {
+        $h = $base.Clone()
+        $h.Number = [int]$g.Number; $h.Model = ([string]$g.FriendlyName).Trim(); $h.Serial = ([string]$g.SerialNumber).Trim()
+        $h.Size = [long]$g.Size; $h.Bus = [string]$g.BusType; $h.UniqueId = [string]$g.UniqueId
+        $ss = [int]$g.LogicalSectorSize; if ($ss -le 0) { $ss = 512 }; $h.SectorSize = $ss
+        $ps = [int]$g.PhysicalSectorSize; if ($ps -le 0) { $ps = $ss }; $h.PhysSector = $ps
+        $h.IsBoot = [bool]$g.IsBoot; $h.IsSystem = [bool]$g.IsSystem; $h.IsOffline = [bool]$g.IsOffline; $h.IsReadOnly = [bool]$g.IsReadOnly
+        $h.Target = '\\.\PhysicalDrive' + $g.Number; $h.Device = Get-EfDevice $g.Number
+        $ref = @()
+        if ($sticks.ContainsKey([int]$g.Number)) { $ref += $sticks[[int]$g.Number] }
+        if ($g.IsBoot -or $g.IsSystem) { $ref += 'This is the disk the running system started from.' }
+        if (-not $h.Device) { $ref += ('Disk number ' + $g.Number + ' is above 25; Effigi cannot name it for the copy tools yet.') }
+        if ([long]$g.Size -lt 1MB) { $ref += 'No media in this drive.' }
+        $h.Refuse = $ref
+        $h.IsPeHost = $isPe
+        $d = $null
+        try { $d = New-EfDisk $h } catch { $h.TableNote = $_.Exception.Message; $d = [pscustomobject]$h }
+        $out += $d
+    }
+    return $out
+}
+
+function Test-EffigiOldDisk($Old) {
+    # @() = can be the old disk (it is only read). Reasons otherwise.
+    return @($Old.Refuse)
+}
+
+function Test-EffigiNewDisk {
+    # @() = this disk can be the new disk for that old disk; else the reasons, in plain words (514A, sector sizes ...)
+    param($Old, $New)
+    $why = @()
+    $why += @($New.Refuse)
+    if ($New.Identity -eq $Old.Identity -or $New.Target -eq $Old.Target -or ($New.Number -eq $Old.Number -and $New.IsImage -eq $Old.IsImage)) { $why += 'This is the old disk.' }
+    if ([long]$New.Size -lt [long]$Old.Size) { $why += ('It is smaller than the old disk (' + (Format-EfSize $New.Size) + ' against ' + (Format-EfSize $Old.Size) + '). The new disk must be at least as big.') }
+    if ([int]$New.SectorSize -ne [int]$Old.SectorSize) { $why += ('It uses ' + $New.SectorSize + '-byte sectors and the old disk ' + $Old.SectorSize + '-byte sectors. A copy would not start.') }
+    if ($New.IsReadOnly) { $why += 'It is write-protected.' }
+    if (-not $New.IsImage -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the new disk.' }
+    return $why
+}
+
+function Test-EffigiStillSame {
+    # right before anything is read for the copy or written: the disk with that number is still the one picked
+    param($Disk, [string]$FakeJson = '')
+    if ($Disk.IsImage) {
+        if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
+        return ''
+    }
+    $stop = 'Disk ' + $Disk.Number + ' changed since it was picked (was a disk plugged in or out?). Nothing was done.'
+    try { $g = Get-Disk -Number $Disk.Number -ErrorAction Stop } catch { return $stop }
+    if ([string]$g.UniqueId -ne [string]$Disk.UniqueId -or [long]$g.Size -ne [long]$Disk.Size -or ([string]$g.FriendlyName).Trim() -ne $Disk.Model -or ([string]$g.SerialNumber).Trim() -ne $Disk.Serial) { return $stop }
+    return ''
+}
+
+# ---------------------------------------------------------------------------
+# /dev/sdX, checked before every run (test 1, 563A)
+# ---------------------------------------------------------------------------
+
+function Test-EffigiDeviceMap {
+    # the first and the last MiB through the copy tool's name for the disk ($Disk.Device, read by ddrescue) and through
+    # Windows ($Disk.Target, native read) must be the same bytes. @{ Ok; Message }. Reads only.
+    param($Disk, $Tools, [string]$WorkDir)
+    if (-not $Disk.Device) { return @{ Ok = $false; Message = ('Disk ' + $Disk.Number + ' has no /dev name (number above 25).') } }
+    $len = [int][math]::Min([long]$script:EfMiB, [long]$Disk.Size)
+    $tailPos = [long]$Disk.Size - $len
+    $tag = 'devcheck-' + $Disk.Number + '-' + (Get-Date -Format 'HHmmssfff')
+    $res = @()
+    foreach ($a in @(@('head', [long]0), @('tail', $tailPos))) {
+        $f = Join-Path $WorkDir ($tag + '-' + $a[0] + '.bin'); $m = $f + '.map'
+        $r = Invoke-EfNative $Tools.Ddrescue @('-q', '-d', '-b', [string]$Disk.SectorSize, '-i', [string]$a[1], '-o', '0', '-s', [string]$len, $Disk.Device, $f, $m)
+        $ok = $false
+        try {
+            if ((Test-Path -LiteralPath $f) -and (Get-Item -LiteralPath $f).Length -eq $len) {
+                $viaTool = [IO.File]::ReadAllBytes($f)
+                $viaWin = Read-EfBytes $Disk.Target $a[1] $len
+                $sha = [Security.Cryptography.SHA256]::Create()
+                $ok = ([BitConverter]::ToString($sha.ComputeHash($viaTool)) -eq [BitConverter]::ToString($sha.ComputeHash($viaWin)))
+            }
+        } catch { $ok = $false }
+        foreach ($x in @($f, $m)) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue } }
+        $res += @{ Part = $a[0]; Ok = $ok; Code = $r.Code }
+    }
+    $bad = @($res | Where-Object { -not $_.Ok })
+    if ($bad.Count) { return @{ Ok = $false; Message = ($Disk.Device + ' does not read the same as disk ' + $Disk.Number + ' (' + (($bad | ForEach-Object { $_.Part + ' MiB, ddrescue exit ' + $_.Code }) -join '; ') + '). Stopped: nothing was copied.') } }
+    return @{ Ok = $true; Message = ($Disk.Device + ' = disk ' + $Disk.Number + ' (first and last MiB identical)') }
+}
+
+# ---------------------------------------------------------------------------
+# Used space (513B, 4B): $Bitmap read once, with ntfscat, read only
+# ---------------------------------------------------------------------------
+
+function Get-EffigiNtfsGeometry {
+    # the NTFS boot sector at -Offset: @{ Ok; BytesPerSector; ClusterSize; TotalSectors; Clusters }
+    param([string]$Target, [long]$Offset, [int]$Sector = 512)
+    $g = @{ Ok = $false; BytesPerSector = 0; ClusterSize = 0; TotalSectors = [long]0; Clusters = [long]0 }
+    $b = Read-EfBytes $Target $Offset ([math]::Max(512, $Sector))
+    if ([Text.Encoding]::ASCII.GetString($b, 3, 8) -ne 'NTFS    ') { return $g }
+    $bps = [int][BitConverter]::ToUInt16($b, 11); $spcRaw = [int]$b[13]
+    if ($spcRaw -gt 128) { $spc = [int][math]::Pow(2, 256 - $spcRaw) } else { $spc = $spcRaw }
+    if ($bps -lt 256 -or $spc -lt 1) { return $g }
+    $g.BytesPerSector = $bps; $g.ClusterSize = $bps * $spc
+    $g.TotalSectors = [long][BitConverter]::ToUInt64($b, 0x28)
+    $g.Clusters = [long][math]::Floor([double]$g.TotalSectors / $spc)
+    $g.Ok = ($g.Clusters -gt 0)
+    return $g
+}
+
+function Get-EfPartitionDevice($Disk, $Part, [string]$WorkDir, $Tools, [switch]$ForNew) {
+    # the name ntfs-3g opens for one partition: /dev/sdXN (Windows' partition number) on a disk. TEST MODE: the
+    # partition copied out of the image into WorkDir (ntfs-3g cannot be given an offset inside a file).
+    if (-not $Disk.IsImage) { return ($Disk.Device + [string]$Part.WinNumber) }
+    $f = Join-Path $WorkDir ('part-' + $(if ($ForNew) { 'new' } else { 'old' }) + '-' + $Part.Index + '.img')
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force }
+    $s = [IO.File]::Open($Disk.Target, 'Open', 'Read', 'ReadWrite'); $o = [IO.File]::Create($f)
+    try {
+        $s.Position = $Part.Offset; $left = [long]$Part.Size; $buf = New-Object byte[] (4MB)
+        while ($left -gt 0) { $n = $s.Read($buf, 0, [int][math]::Min([long]$buf.Length, $left)); if ($n -le 0) { break }; $o.Write($buf, 0, $n); $left -= $n }
+    } finally { $s.Close(); $o.Close() }
+    return $f
+}
+
+function Get-EffigiUsedRuns {
+    # used clusters of one NTFS partition as absolute disk byte ranges (sorted, merged within EfMergeGap), from
+    # $Bitmap (inode 6) read with ntfscat and kept as <Folder>\bitmap-p<n>.bin. A bitmap already in the folder is
+    # used again (never read twice: 513B). @{ Ok; Runs; Used; Message; Geometry }
+    param($Disk, $Part, $Tools, [string]$Folder)
+    $r = @{ Ok = $false; Runs = @(); Used = [long]0; Message = ''; Geometry = $null }
+    if (-not $Tools.NtfsCat) { $r.Message = 'ntfscat.exe is missing: copied whole'; return $r }
+    try { $geo = Get-EffigiNtfsGeometry -Target $Disk.Target -Offset $Part.Offset -Sector $Disk.SectorSize } catch { $r.Message = 'boot sector not readable: copied whole'; return $r }
+    if (-not $geo.Ok) { $r.Message = 'no NTFS boot sector: copied whole'; return $r }
+    $r.Geometry = $geo
+    if ([long]$geo.Clusters * $geo.ClusterSize -gt $Part.Size) { $r.Message = 'the NTFS volume claims more than its partition: copied whole'; return $r }
+    $bmp = Join-Path $Folder ('bitmap-p' + $Part.Index + '.bin')
+    $need = [long][math]::Ceiling($geo.Clusters / 8.0)
+    if (-not (Test-Path -LiteralPath $bmp) -or (Get-Item -LiteralPath $bmp).Length -lt $need) {
+        $tmp = $bmp + '.part'
+        $dev = Get-EfPartitionDevice $Disk $Part $Folder $Tools
+        try { $x = Invoke-EfToFile $Tools.NtfsCat @('-f', '-i', '6', $dev) $tmp ($bmp + '.err.txt') }
+        finally { if ($Disk.IsImage -and (Test-Path -LiteralPath $dev)) { Remove-Item -LiteralPath $dev -Force } }
+        if ($x.Code -ne 0 -or -not (Test-Path -LiteralPath $tmp) -or (Get-Item -LiteralPath $tmp).Length -lt $need) {
+            $r.Message = '$Bitmap not readable (ntfscat exit ' + $x.Code + $(if ($x.Err) { ': ' + ($x.Err -split "`n")[0] } else { '' }) + '): copied whole'
+            if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force }
+            return $r
+        }
+        Move-Item -LiteralPath $tmp -Destination $bmp -Force
+    }
+    $bits = [IO.File]::ReadAllBytes($bmp)
+    $cs = [long]$geo.ClusterSize; $base = [long]$Part.Offset
+    $runs = New-Object System.Collections.Generic.List[object]
+    $start = [long]-1; $used = [long]0
+    $nClu = [long]$geo.Clusters
+    # a 1 TB disk has a 32 MB bitmap: a PowerShell loop per byte is too slow, so whole runs of 0x00 (free) and 0xFF
+    # (used) bytes are skipped with a regex over the bytes as Latin-1 text (one char per byte; the PE has no compiler)
+    $txt = [Text.Encoding]::GetEncoding(28591).GetString($bits, 0, [int]$need)
+    $reNotFree = New-Object Text.RegularExpressions.Regex '[^\x00]'
+    $reNotUsed = New-Object Text.RegularExpressions.Regex '[^\xFF]'
+    $byte = 0
+    while ($byte -lt $need) {
+        if ($start -lt 0) { $m = $reNotFree.Match($txt, $byte) } else { $m = $reNotUsed.Match($txt, $byte) }
+        if (-not $m.Success) { break }
+        $byte = $m.Index
+        $v = $bits[$byte]
+        for ($k = 0; $k -lt 8; $k++) {
+            $c = [long]$byte * 8 + $k
+            if ($c -ge $nClu) { break }
+            $on = (($v -shr $k) -band 1) -eq 1
+            if ($on -and $start -lt 0) { $start = $c }
+            elseif (-not $on -and $start -ge 0) { $runs.Add(@($start, $c)); $used += ($c - $start); $start = -1 }
+        }
+        $byte++
+    }
+    if ($start -ge 0) { $runs.Add(@($start, $nClu)); $used += ($nClu - $start) }
+    # to byte ranges, merged across small gaps; plus the end of the partition past the last cluster (the backup boot
+    # sector lives there)
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($ru in $runs) {
+        $a = $base + $ru[0] * $cs; $b = $base + $ru[1] * $cs
+        if ($out.Count -and ($a - $out[$out.Count - 1][1]) -le $script:EfMergeGap) { $out[$out.Count - 1][1] = $b } else { $out.Add(@($a, $b)) }
+    }
+    $tailA = $base + $nClu * $cs; $tailB = $base + [long]$Part.Size
+    if ($tailB -gt $tailA) { if ($out.Count -and $out[$out.Count - 1][1] -ge $tailA - $script:EfMergeGap) { $out[$out.Count - 1][1] = $tailB } else { $out.Add(@($tailA, $tailB)) } }
+    $r.Runs = $out.ToArray(); $r.Used = $used * $cs; $r.Ok = $true
+    $r.Message = 'used space only: ' + (Format-EfSize $r.Used) + ' of ' + (Format-EfSize $Part.Size)
+    return $r
+}
+
+# ---------------------------------------------------------------------------
+# The plan
+# ---------------------------------------------------------------------------
+
+function Get-EfPartLabel($Part) {
+    $k = @{ efi = 'EFI system'; msr = 'Microsoft reserved'; recovery = 'Recovery'; data = 'Data'; extended = 'Extended (logical partitions)'; dynamic = 'Dynamic disk'; other = 'Partition' }[$Part.Kind]
+    $s = 'Partition ' + $Part.Index + ' (' + $k
+    if ($Part.Fs -and $Part.Fs -ne $k) { $s += ', ' + $Part.Fs }
+    return ($s + ')')
+}
+
+function Get-EffigiPlan {
+    # what gets copied, where to and in which order. Reads $Bitmap of each NTFS partition (once; kept in -Folder).
+    # @{ Ok; Message; Areas; DomainFile; DomainBytes; Windows; RecoveryMove; Notes }
+    param($Old, $New, $Tools, [Parameter(Mandatory = $true)][string]$Folder)
+    $plan = @{ Ok = $false; Message = ''; Areas = @(); DomainFile = (Join-Path $Folder 'domain.map'); DomainBytes = [long]0
+               Windows = $null; RecoveryMove = $null; Notes = @() }
+    $why = @(Test-EffigiNewDisk -Old $Old -New $New)
+    if ($why.Count) { $plan.Message = ($why -join ' '); return $plan }
+    if ($Old.Style -eq 'RAW' -or -not @($Old.Partitions).Count) {
+        $plan.Notes += 'The old disk has no partition table Effigi can read: the whole disk is copied.'
+    }
+    if (@($Old.Partitions | Where-Object { $_.Kind -eq 'dynamic' }).Count) { $plan.Notes += 'Dynamic disk: copied whole, partition by partition as Windows recorded them.' }
+    $ss = [long]$Old.SectorSize
+    $parts = @($Old.Partitions | Sort-Object Offset)
+    $areas = New-Object System.Collections.Generic.List[object]
+    if (-not $parts.Count) {
+        $areas.Add([pscustomobject]@{ Name = 'Whole disk'; Kind = 'whole'; PartIndex = 0; InPos = [long]0; Size = [long]$Old.Size; OutPos = [long]0; UsedOnly = $false; Runs = @(); Used = [long]$Old.Size; Note = '' })
+    } else {
+        $first = [long]$parts[0].Offset
+        if ($first -gt 0) { $areas.Add([pscustomobject]@{ Name = 'Partition table and boot code'; Kind = 'head'; PartIndex = 0; InPos = [long]0; Size = $first; OutPos = [long]0; UsedOnly = $false; Runs = @(); Used = $first; Note = '' }) }
+        # 515A: a GPT recovery partition that is the LAST partition goes straight to the end of the new disk
+        $lastP = $parts[$parts.Count - 1]
+        $moveTo = [long]-1
+        if ($Old.Style -eq 'GPT' -and $lastP.Kind -eq 'recovery' -and [long]$New.Size -gt [long]$Old.Size -and $parts.Count -gt 1) {
+            $entSectors = [long][math]::Ceiling([double]([long]$Old.EntryCount * [long]$Old.EntrySize) / $ss)
+            $lastUsable = ([long]$New.Size / $ss) - $entSectors - 2            # last usable LBA on the new disk
+            $endByte = ($lastUsable + 1) * $ss
+            $moveTo = [long]([math]::Floor([double]($endByte - [long]$lastP.Size) / $script:EfMiB)) * $script:EfMiB
+            if ($moveTo -le [long]$lastP.Offset) { $moveTo = -1 }
+            else { $plan.RecoveryMove = @{ Index = $lastP.Index; From = [long]$lastP.Offset; To = $moveTo; Size = [long]$lastP.Size; TypeGuid = $lastP.TypeGuid; Name = $lastP.Name; Attributes = $lastP.Attributes } }
+        }
+        if ($Old.Style -eq 'MBR' -and $lastP.Kind -eq 'recovery') { $plan.Notes += 'MBR disk: the recovery partition stays where it is (moving it is only built for GPT); C: grows only if it is the last partition.' }
+        $win = @($parts | Where-Object { $_.Kind -eq 'data' -and $_.IsNtfs } | Sort-Object Size -Descending)
+        if ($win.Count) { $plan.Windows = $win[0] }
+        # 527A: the Windows partition first, then EFI, recovery, the rest by place on the disk
+        $order = @()
+        if ($plan.Windows) { $order += $plan.Windows }
+        $order += @($parts | Where-Object { $_.Kind -eq 'efi' })
+        $order += @($parts | Where-Object { $_.Kind -eq 'recovery' })
+        $order += @($parts | Where-Object { $order -notcontains $_ })
+        foreach ($p in $order) {
+            $a = [pscustomobject]@{ Name = (Get-EfPartLabel $p); Kind = 'part'; PartIndex = $p.Index; InPos = [long]$p.Offset; Size = [long]$p.Size
+                OutPos = [long]$p.Offset; UsedOnly = $false; Runs = @(); Used = [long]$p.Size; Note = 'copied whole' }
+            if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.OutPos = $moveTo; $a.Note = 'copied whole, to the end of the new disk' }
+            if ($p.IsNtfs) {
+                $u = Get-EffigiUsedRuns -Disk $Old -Part $p -Tools $Tools -Folder $Folder
+                if ($u.Ok) { $a.UsedOnly = $true; $a.Runs = $u.Runs; $a.Used = $u.Used }
+                $a.Note = $u.Message
+                if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.Note += ', to the end of the new disk' }
+            } elseif ($p.Fs -and $p.Kind -ne 'msr') { $a.Note = $p.Fs + ': copied whole' }
+            $areas.Add($a)
+        }
+    }
+    foreach ($a in $areas) {
+        if ([long]$a.InPos % $ss -or [long]$a.Size % $ss -or [long]$a.OutPos % $ss) { $plan.Message = ($a.Name + ' does not start and end on whole sectors.'); return $plan }
+        if ([long]$a.OutPos + [long]$a.Size -gt [long]$New.Size) { $plan.Message = ($a.Name + ' would not fit on the new disk.'); return $plan }
+    }
+    $plan.Areas = $areas.ToArray()
+    $plan.DomainBytes = Write-EffigiDomain -Areas $plan.Areas -DiskSize $Old.Size -File $plan.DomainFile
+    $plan.Ok = $true
+    $plan.Message = 'Ready: ' + (Format-EfSize $plan.DomainBytes) + ' to copy in ' + $plan.Areas.Count + ' parts.'
+    return $plan
+}
+
+function Write-EffigiDomain {
+    # ddrescue's domain map (-m): every byte of the old disk once, '+' = copy, '?' = leave. Contiguous from 0 (ddrescue
+    # refuses a map with holes, checked 3 Dec). Returns the bytes inside the domain.
+    param($Areas, [long]$DiskSize, [string]$File)
+    $iv = New-Object System.Collections.Generic.List[object]
+    foreach ($a in $Areas) {
+        if ($a.UsedOnly) { foreach ($r in $a.Runs) { $iv.Add(@([long]$r[0], [long]$r[1])) } }
+        else { $iv.Add(@([long]$a.InPos, ([long]$a.InPos + [long]$a.Size))) }
+    }
+    $sorted = @($iv | Sort-Object { $_[0] })
+    $merged = New-Object System.Collections.Generic.List[object]
+    foreach ($x in $sorted) {
+        if ($merged.Count -and $x[0] -le $merged[$merged.Count - 1][1]) { if ($x[1] -gt $merged[$merged.Count - 1][1]) { $merged[$merged.Count - 1][1] = $x[1] } }
+        else { $merged.Add(@($x[0], $x[1])) }
+    }
+    $lines = New-Object System.Collections.Generic.List[string]
+    $lines.Add('# Effigi domain map (ddrescue -m): + = copied, ? = not copied')
+    $lines.Add('0x00000000     ?               1')
+    $pos = [long]0; $total = [long]0
+    foreach ($m in $merged) {
+        if ($m[0] -gt $pos) { $lines.Add(('0x{0:X8}  0x{1:X8}  ?' -f $pos, ($m[0] - $pos))) }
+        $lines.Add(('0x{0:X8}  0x{1:X8}  +' -f $m[0], ($m[1] - $m[0]))); $total += ($m[1] - $m[0]); $pos = $m[1]
+    }
+    if ($pos -lt $DiskSize) { $lines.Add(('0x{0:X8}  0x{1:X8}  ?' -f $pos, ($DiskSize - $pos))) }
+    [IO.File]::WriteAllLines($File, $lines.ToArray(), (New-Object Text.ASCIIEncoding))
+    return $total
+}
+
+# ---------------------------------------------------------------------------
+# The copy folder (517A)
+# ---------------------------------------------------------------------------
+
+function Get-EffigiCopiesRoot {
+    # <stick>\ianitorpe\copies (the stick found as Disks finds it); '' when there is no stick
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) { try { $s = Find-IanitorStick; if ($s) { return (Join-Path (([string]$s).Substring(0, 2) + '\') 'ianitorpe\copies') } } catch { } }
+    return ''
+}
+
+function Find-EffigiCopyFolder {
+    # the newest copy folder of exactly this pair (517A: go on from its map), or ''
+    param([string]$Root, $Old, $New)
+    if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return '' }
+    foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name -Descending)) {
+        $j = Join-Path $d.FullName 'pair.json'
+        if (-not (Test-Path -LiteralPath $j)) { continue }
+        try { $p = Get-Content -LiteralPath $j -Raw | ConvertFrom-Json } catch { continue }
+        if ([string]$p.Old.Identity -eq $Old.Identity -and [string]$p.New.Key -eq (Get-EfIdentity $New -NoLayout)) { return $d.FullName }
+    }
+    return ''
+}
+
+function New-EffigiCopyFolder {
+    param([string]$Root, $Old, $New)
+    $name = (Get-Date -Format 'yyyyMMdd-HHmm') + '-' + (Get-EfSafeName $Old.Serial) + '-' + (Get-EfSafeName $New.Serial)
+    $f = Join-Path $Root $name; $i = 2
+    while (Test-Path -LiteralPath $f) { $f = Join-Path $Root ($name + '-' + $i); $i++ }
+    New-Item -ItemType Directory -Force -Path $f | Out-Null
+    $pair = [ordered]@{
+        Made = (Get-Date).ToString('s')
+        Old = [ordered]@{ Identity = $Old.Identity; Model = $Old.Model; Serial = $Old.Serial; Size = $Old.Size; Number = $Old.Number; Style = $Old.Style }
+        New = [ordered]@{ Key = (Get-EfIdentity $New -NoLayout); Identity = $New.Identity; IdentityBefore = $New.Identity; Model = $New.Model; Serial = $New.Serial; Size = $New.Size; Number = $New.Number }
+    }
+    [IO.File]::WriteAllText((Join-Path $f 'pair.json'), ($pair | ConvertTo-Json -Depth 4), (New-Object Text.ASCIIEncoding))
+    return $f
+}
+
+function Set-EffigiPairNewIdentity([string]$Folder, $New) {
+    # after the copy the new disk holds partitions: its identity (when it has no serial) changes; keep both
+    $j = Join-Path $Folder 'pair.json'
+    try { $p = Get-Content -LiteralPath $j -Raw | ConvertFrom-Json; $p.New.Identity = $New.Identity; [IO.File]::WriteAllText($j, ($p | ConvertTo-Json -Depth 4), (New-Object Text.ASCIIEncoding)) } catch { }
+}
+
+# ---------------------------------------------------------------------------
+# ddrescue
+# ---------------------------------------------------------------------------
+
+function Get-EffigiDdrescueArgs {
+    # one run of one area. -Pass Fast (-n: no scraping) or Retry (-r3) (512A). -d always (test 2b). The map file
+    # positions are the OLD disk's; -o puts the area where it belongs on the new disk.
+    param($Old, $New, $Area, [ValidateSet('Fast', 'Retry')][string]$Pass, [string]$Map, [string]$Domain, [string]$EventLog,
+          [int]$TimeoutSec = $script:EfTimeoutSec, [string]$TestBadMap = '', [string]$MaxRate = '')
+    $a = @('-q', '-d', '-f', '-b', [string]$Old.SectorSize, '--mapfile-interval=5')
+    if ($Pass -eq 'Fast') { $a += '-n' } else { $a += '-r3' }
+    if ($TimeoutSec -gt 0) { $a += ('--timeout=' + $TimeoutSec + 's') }
+    $a += @('-i', [string]$Area.InPos, '-s', [string]$Area.Size, '-o', [string]$Area.OutPos)
+    if ($Domain) { $a += @('-m', $Domain) }
+    if ($EventLog) { $a += ('--log-events=' + $EventLog) }
+    if ($TestBadMap) { $a += @('-H', $TestBadMap) }   # TEST ONLY: ddrescue's test mode, these areas fail to read
+    if ($MaxRate) { $a += ('--max-read-rate=' + $MaxRate) }   # TEST ONLY: slow it down to test Stop
+    $a += @($Old.Device, $New.Device, $Map)
+    return $a
+}
+
+function Start-EffigiDdrescue {
+    # starts ddrescue hidden; returns the Process (the worker polls it, Stop kills it: the map survives a hard kill,
+    # test 2a). Output to <OutBase>.out.txt / .err.txt.
+    param($Tools, [string[]]$Arguments, [string]$OutBase)
+    $q = @($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+    $p = Start-Process -FilePath $Tools.Ddrescue -ArgumentList ($q -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput ($OutBase + '.out.txt') -RedirectStandardError ($OutBase + '.err.txt')
+    $null = $p.Handle   # PS 5.1: without the handle taken now, ExitCode is empty once the process has ended (3 Dec)
+    return $p
+}
+
+function Read-EffigiMap {
+    # a ddrescue map file -> @{ Ok; Pos; Status; Pass; Blocks = @( @(pos, size, char) ) }
+    param([string]$File)
+    $r = @{ Ok = $false; Blocks = @() }
+    if (-not (Test-Path -LiteralPath $File)) { return $r }
+    $lines = @(Get-Content -LiteralPath $File | Where-Object { $_ -and $_ -notmatch '^\s*#' })
+    if (-not $lines.Count) { return $r }
+    $bl = New-Object System.Collections.Generic.List[object]
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $f = -split $lines[$i]
+        if ($f.Count -ge 3) { $bl.Add(@([Convert]::ToInt64($f[0], 16), [Convert]::ToInt64($f[1], 16), [string]$f[2])) }
+    }
+    $r.Blocks = $bl.ToArray(); $r.Ok = $true
+    return $r
+}
+
+function Get-EffigiProgress {
+    # how much of the domain is copied, bad or still to do, from the map (and per area). @{ Domain; Rescued; Bad; Todo;
+    # Pct; Areas = @(@{ Name; Domain; Rescued; Bad; Todo }) }. '-' bad sector, '/' '*' failed block not yet split,
+    # '?' not tried; outside the map = not tried.
+    param([string]$Map, [string]$DomainFile, $Areas)
+    $dom = @((Read-EffigiMap $DomainFile).Blocks | Where-Object { $_[2] -eq '+' })
+    $mp = @((Read-EffigiMap $Map).Blocks)
+    $sum = @{ Domain = [long]0; Rescued = [long]0; Bad = [long]0; Todo = [long]0; Pct = 0; Areas = @() }
+    $countIn = {
+        param([long]$A, [long]$B)
+        $c = @{ Domain = [long]0; Rescued = [long]0; Bad = [long]0 }
+        foreach ($d in $dom) {
+            $da = [math]::Max($A, $d[0]); $db = [math]::Min($B, $d[0] + $d[1]); if ($db -le $da) { continue }
+            $c.Domain += ($db - $da)
+            foreach ($m in $mp) {
+                $ma = [math]::Max($da, $m[0]); $mb = [math]::Min($db, $m[0] + $m[1]); if ($mb -le $ma) { continue }
+                if ($m[2] -eq '+') { $c.Rescued += ($mb - $ma) } elseif ($m[2] -eq '-' -or $m[2] -eq '/' -or $m[2] -eq '*') { $c.Bad += ($mb - $ma) }
+            }
+        }
+        return $c
+    }
+    foreach ($a in @($Areas)) {
+        $c = & $countIn ([long]$a.InPos) ([long]$a.InPos + [long]$a.Size)
+        $sum.Areas += @{ Name = $a.Name; Domain = $c.Domain; Rescued = $c.Rescued; Bad = $c.Bad; Todo = ($c.Domain - $c.Rescued - $c.Bad) }
+        $sum.Domain += $c.Domain; $sum.Rescued += $c.Rescued; $sum.Bad += $c.Bad
+    }
+    $sum.Todo = $sum.Domain - $sum.Rescued - $sum.Bad
+    if ($sum.Domain -gt 0) { $sum.Pct = [int][math]::Floor(100.0 * ($sum.Rescued + $sum.Bad) / $sum.Domain) }
+    return $sum
+}
+
+function Get-EffigiBadRuns {
+    # the unreadable blocks of the map inside the domain: @( @(pos, end) ), old-disk positions
+    param([string]$Map, [string]$DomainFile)
+    $dom = @((Read-EffigiMap $DomainFile).Blocks | Where-Object { $_[2] -eq '+' })
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($m in @((Read-EffigiMap $Map).Blocks)) {
+        if ($m[2] -ne '-' -and $m[2] -ne '/' -and $m[2] -ne '*') { continue }
+        foreach ($d in $dom) {
+            $a = [math]::Max($m[0], $d[0]); $b = [math]::Min($m[0] + $m[1], $d[0] + $d[1])
+            if ($b -gt $a) { $out.Add(@([long]$a, [long]$b)) }
+        }
+    }
+    return $out.ToArray()
+}
+
+# ---------------------------------------------------------------------------
+# After the copy
+# ---------------------------------------------------------------------------
+
+function Invoke-EfSgdisk($Tools, [string[]]$Opts, $Disk, [string]$WorkDir) {
+    # sgdisk64 reads any "C:\..." argument as disk C: (and exits 0): an image goes by its path relative to WorkDir,
+    # which must be on the same drive (IanitorPartBackup's rule)
+    $arg = $Disk.Target
+    if ($Disk.IsImage) {
+        Push-Location -LiteralPath $WorkDir
+        try { $arg = Resolve-Path -LiteralPath $Disk.Target -Relative } finally { Pop-Location }
+        if ($arg -match '^[A-Za-z]:') { return @{ Code = -1; Out = @('the image is on another drive than the copy folder'); Text = 'the image is on another drive than the copy folder' } }
+    }
+    return (Invoke-EfNative $Tools.Sgdisk ($Opts + @($arg)) $WorkDir)
+}
+
+function Get-EffigiBadFiles {
+    # 528A: the files on the COPY that sit on areas the old disk could not give, per NTFS partition, with ntfscluster
+    # (read only). @{ Lines; Count; Note }
+    param($Old, $New, $Plan, $Tools, [string]$Map, [string]$Folder)
+    $r = @{ Lines = @(); Count = 0; Note = '' }
+    $bad = @(Get-EffigiBadRuns -Map $Map -DomainFile $Plan.DomainFile)
+    if (-not $bad.Count) { $r.Note = 'Every byte that was to be copied was read.'; return $r }
+    if (-not $Tools.NtfsCluster) { $r.Note = 'ntfscluster.exe is missing: the files hit are not listed.'; return $r }
+    $ss = [long]$Old.SectorSize
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($a in @($Plan.Areas | Where-Object { $_.Kind -eq 'part' })) {
+        $p = @($Old.Partitions | Where-Object { $_.Index -eq $a.PartIndex })[0]
+        $mine = @($bad | Where-Object { $_[1] -gt $a.InPos -and $_[0] -lt ($a.InPos + $a.Size) })
+        if (-not $mine.Count) { continue }
+        $lost = [long]0; foreach ($b in $mine) { $lost += ($b[1] - $b[0]) }
+        $lines.Add($a.Name + ': ' + (Format-EfSize $lost) + ' could not be read.')
+        if (-not $p.IsNtfs) { $lines.Add('    not NTFS: the files hit cannot be named.'); continue }
+        $np = $New.Partitions | Where-Object { [long]$_.Offset -eq [long]$a.OutPos } | Select-Object -First 1
+        if (-not $np) { $lines.Add('    the partition was not found on the copy.'); continue }
+        $dev = Get-EfPartitionDevice $New $np $Folder $Tools -ForNew
+        try {
+            $files = New-Object System.Collections.Generic.List[string]
+            # @( ): with ONE bad run a bare ( pipeline ) gives the run itself and foreach would walk its two numbers
+            foreach ($b in @($mine | Select-Object -First 200)) {
+                # [double]: an exact long / long stays a long in PowerShell, and [math]::Ceiling(long) throws
+                $s0 = [long][math]::Floor([double]([math]::Max([long]$b[0], [long]$a.InPos) - [long]$a.InPos) / $ss)
+                $s1 = [long][math]::Ceiling([double]([math]::Min([long]$b[1], [long]$a.InPos + [long]$a.Size) - [long]$a.InPos) / $ss) - 1
+                $x = Invoke-EfNative $Tools.NtfsCluster @('-f', '-s', ([string]$s0 + '-' + [string]$s1), $dev)
+                foreach ($l in $x.Out) { if ($l -match '^Inode\s+\d+\s+(.+)$') { $f = $Matches[1].Trim(); if (-not $files.Contains($f)) { $files.Add($f) } } }
+            }
+            if ($mine.Count -gt 200) { $lines.Add('    (only the first 200 unreadable areas were looked up)') }
+            if ($files.Count) { foreach ($f in $files) { $lines.Add('    ' + $f) } } else { $lines.Add('    no file sits there (free space or metadata only).') }
+            $r.Count += $files.Count
+        } finally { if ($New.IsImage -and (Test-Path -LiteralPath $dev)) { Remove-Item -LiteralPath $dev -Force } }
+    }
+    $r.Lines = $lines.ToArray()
+    return $r
+}
+
+function Get-EfFreeLetter {
+    $used = @([IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() })
+    foreach ($c in [char[]]'STUVWRQPONMLKJIHG') { if ($used -notcontains [string]$c) { return [string]$c } }
+    return ''
+}
+
+function Invoke-EfDiskpart([string[]]$Lines, [string]$Folder) {
+    $f = Join-Path $Folder ('diskpart-' + (Get-Date -Format 'HHmmssfff') + '.txt')
+    [IO.File]::WriteAllLines($f, $Lines, (New-Object Text.ASCIIEncoding))
+    $exe = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+    return (Invoke-EfNative $exe @('/s', $f))
+}
+
+function Invoke-EffigiAfter {
+    # everything after the copy, on the NEW disk only. -Steps limits it (tests). Returns @( @{ Step; Ok; Message } ).
+    # A step that fails stops the ones that need it (no grow without a disk online).
+    param($Old, $New, $Plan, $Tools, [string]$Folder, [string]$Map, [scriptblock]$Log = { param($s) })
+    $res = New-Object System.Collections.Generic.List[object]
+    $add = { param($s, $ok, $m) $res.Add(@{ Step = $s; Ok = [bool]$ok; Message = $m }); & $Log ($s + ': ' + $(if ($ok) { 'OK' } else { 'FAILED' }) + ' - ' + $m) }
+    $why = Test-EffigiStillSame $New
+    if ($why) { & $add 'Check new disk' $false $why; return $res.ToArray() }
+
+    # 1. the copy's own identity (Windows takes a disk with the old disk's GUID offline: "Collision", test 1)
+    $idOk = $false
+    if ($Old.Style -eq 'GPT') {
+        $x = Invoke-EfSgdisk $Tools @('-G', '-e') $New $Folder
+        $idOk = ($x.Code -eq 0)
+        & $add 'New disk and partition GUIDs' $idOk ('sgdisk -G -e: exit ' + $x.Code)
+        if ($idOk -and $Plan.RecoveryMove) {
+            $m = $Plan.RecoveryMove; $ss = [long]$Old.SectorSize
+            $s0 = [long]($m.To / $ss); $s1 = [long](($m.To + $m.Size) / $ss) - 1
+            $o = @('-d', [string]$m.Index, '-n', ([string]$m.Index + ':' + $s0 + ':' + $s1), '-t', ([string]$m.Index + ':' + $m.TypeGuid))
+            if ($m.Name) { $o += @('-c', ([string]$m.Index + ':' + $m.Name)) }
+            if ($m.Attributes -and $m.Attributes -ne '0000000000000000') { $o += @('-A', ([string]$m.Index + ':=:' + $m.Attributes)) }
+            $x = Invoke-EfSgdisk $Tools $o $New $Folder
+            & $add 'Recovery partition to the end' ($x.Code -eq 0) ('entry ' + $m.Index + ' now at sector ' + $s0 + ' (sgdisk exit ' + $x.Code + ')')
+            if ($x.Code -ne 0) { $idOk = $false }
+        }
+        $x = Invoke-EfSgdisk $Tools @('-v') $New $Folder
+        $vOk = ($x.Text -match 'No problems found')
+        & $add 'Partition table check' $vOk $(if ($vOk) { 'sgdisk -v: no problems found' } else { 'sgdisk -v: ' + (($x.Out | Where-Object { $_ -match '\S' } | Select-Object -First 3) -join ' / ') })
+        if (-not $vOk) { $idOk = $false }
+    } elseif ($Old.Style -eq 'MBR') {
+        $rng = New-Object Security.Cryptography.RNGCryptoServiceProvider; $sig = New-Object byte[] 4
+        do { $rng.GetBytes($sig) } while ([BitConverter]::ToUInt32($sig, 0) -eq 0 -or [BitConverter]::ToUInt32($sig, 0) -eq [uint32]$Old.Signature)
+        try { Write-EfBytes $New.Target 440 $sig; $idOk = $true; & $add 'New disk signature' $true ('MBR signature ' + ([BitConverter]::ToUInt32($sig, 0)).ToString('X8')) }
+        catch { & $add 'New disk signature' $false $_.Exception.Message }
+    } else { $idOk = $true; & $add 'New disk identity' $true 'no partition table: nothing to change' }
+
+    # 2. Windows sees the copy as it now is: online and writable
+    $online = $false
+    if ($New.IsImage) { & $add 'Disk online' $true 'skipped (image file)' }
+    elseif ($idOk) {
+        try {
+            [void](Invoke-EfDiskpart @('rescan') $Folder); Update-HostStorageCache -ErrorAction SilentlyContinue; Start-Sleep -Seconds 3
+            $g = Get-Disk -Number $New.Number
+            if ($g.IsOffline) { Set-Disk -Number $New.Number -IsOffline $false; $g = Get-Disk -Number $New.Number }
+            if ($g.IsReadOnly) { Set-Disk -Number $New.Number -IsReadOnly $false; $g = Get-Disk -Number $New.Number }
+            $online = (-not $g.IsOffline -and -not $g.IsReadOnly)
+            & $add 'Disk online' $online ('offline ' + $g.IsOffline + ', read-only ' + $g.IsReadOnly + $(if ($g.OfflineReason) { ', reason ' + $g.OfflineReason } else { '' }))
+        } catch { & $add 'Disk online' $false $_.Exception.Message }
+    }
+
+    # 3. C: grows into the new space (Resize-Partition to its supported maximum)
+    if ($New.IsImage) { & $add 'Grow C:' $true 'skipped (image file)' }
+    elseif ($online -and $Plan.Windows) {
+        try {
+            $wp = @(Get-Partition -DiskNumber $New.Number | Where-Object { [long]$_.Offset -eq [long]$Plan.Windows.Offset })[0]
+            $sup = Get-PartitionSupportedSize -DiskNumber $New.Number -PartitionNumber $wp.PartitionNumber
+            if ([long]$sup.SizeMax -gt [long]$wp.Size + 1MB) {
+                Resize-Partition -DiskNumber $New.Number -PartitionNumber $wp.PartitionNumber -Size $sup.SizeMax -ErrorAction Stop
+                $after = (Get-Partition -DiskNumber $New.Number -PartitionNumber $wp.PartitionNumber).Size
+                & $add 'Grow C:' ([long]$after -gt [long]$wp.Size) ((Format-EfSize $wp.Size) + ' -> ' + (Format-EfSize $after))
+            } else { & $add 'Grow C:' $true 'no room to grow' }
+        } catch { & $add 'Grow C:' $false $_.Exception.Message }
+    } elseif ($Plan.Windows) { & $add 'Grow C:' $false 'not done: the disk is not online' }
+
+    # 4. 518A: bcdboot onto the copy's EFI partition when the copy holds a Windows
+    if ($New.IsImage) { & $add 'Boot files' $true 'skipped (image file)' }
+    elseif ($online -and $Plan.Windows) { Invoke-EfBcdboot -Old $Old -New $New -Plan $Plan -Folder $Folder -Add $add }
+
+    # 5. 528A: the files hit by unreadable areas
+    try {
+        $bf = Get-EffigiBadFiles -Old $Old -New (Get-EfFreshNew $New) -Plan $Plan -Tools $Tools -Map $Map -Folder $Folder
+        $txt = @($bf.Note) + @($bf.Lines)
+        [IO.File]::WriteAllLines((Join-Path $Folder 'unreadable-files.txt'), [string[]]@($txt | Where-Object { $_ }), (New-Object Text.ASCIIEncoding))
+        & $add 'Files hit by unreadable areas' $true $(if ($bf.Note) { $bf.Note } else { [string]$bf.Count + ' file(s), list in unreadable-files.txt' })
+    } catch { & $add 'Files hit by unreadable areas' $false $_.Exception.Message }
+    return $res.ToArray()
+}
+
+function Get-EfFreshNew($New) {
+    # the new disk read again (its table is the copied one now)
+    $h = @{}; foreach ($p in $New.PSObject.Properties) { $h[$p.Name] = $p.Value }
+    $h.Partitions = @(); $h.Style = 'RAW'
+    if (-not $New.IsImage) { try { $g = Get-Disk -Number $New.Number; $h.IsOffline = [bool]$g.IsOffline } catch { } }
+    return (New-EfDisk $h)
+}
+
+function Invoke-EfBcdboot {
+    param($Old, $New, $Plan, [string]$Folder, [scriptblock]$Add)
+    $wl = ''; $sl = ''; $added = @()
+    try {
+        $parts = @(Get-Partition -DiskNumber $New.Number)
+        $wp = @($parts | Where-Object { [long]$_.Offset -eq [long]$Plan.Windows.Offset })[0]
+        if ($Old.Style -eq 'GPT') { $sp = @($parts | Where-Object { ([string]$_.GptType).Trim('{}').ToUpper() -eq $script:EfGptEfi })[0] }
+        else { $sp = @($parts | Where-Object { $_.IsActive })[0]; if (-not $sp) { $sp = $wp } }
+        if (-not $wp -or -not $sp) { & $Add 'Boot files' $false 'Windows or system partition not found on the copy'; return }
+        foreach ($pair in @(@($wp, 'W'), @($sp, 'S'))) {
+            $p = $pair[0]
+            if ($p.DriveLetter -and [int][char]$p.DriveLetter -ne 0) { $l = [string]$p.DriveLetter }
+            else {
+                $l = Get-EfFreeLetter; if (-not $l) { throw 'no free drive letter' }
+                $x = Invoke-EfDiskpart @(('select disk ' + $New.Number), ('select partition ' + $p.PartitionNumber), ('assign letter=' + $l)) $Folder
+                if ($x.Code -ne 0) { throw ('diskpart could not give partition ' + $p.PartitionNumber + ' a letter') }
+                $added += @{ Part = $p.PartitionNumber; Letter = $l }
+            }
+            if ($pair[1] -eq 'W') { $wl = $l } else { $sl = $l }
+            if ($p.PartitionNumber -eq $wp.PartitionNumber -and $pair[1] -eq 'S') { $sl = $wl }
+        }
+        if (-not (Test-Path -LiteralPath ($wl + ':\Windows\System32\config\SYSTEM'))) { & $Add 'Boot files' $true 'no Windows on the copy: nothing to do'; return }
+        $fw = 'UEFI'; if ($Old.Style -ne 'GPT') { $fw = 'BIOS' }
+        $exe = Join-Path $env:SystemRoot 'System32\bcdboot.exe'
+        $x = Invoke-EfNative $exe @(($wl + ':\Windows'), '/s', ($sl + ':'), '/f', $fw)
+        & $Add 'Boot files' ($x.Code -eq 0) ('bcdboot ' + $wl + ':\Windows /s ' + $sl + ': /f ' + $fw + ': exit ' + $x.Code + ' ' + (($x.Out | Select-Object -Last 1) -join ''))
+    } catch { & $Add 'Boot files' $false $_.Exception.Message }
+    finally {
+        foreach ($a in $added) { [void](Invoke-EfDiskpart @(('select disk ' + $New.Number), ('select partition ' + $a.Part), ('remove letter=' + $a.Letter)) $Folder) }
+    }
+}
+
+# End of IanitorEffigi.ps1 library.
