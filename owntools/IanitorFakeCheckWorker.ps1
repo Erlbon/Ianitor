@@ -4,9 +4,11 @@
 
   Started by ianitor-fakecheck.ps1 with -Job <file.json>. Job: Mode (probe | fill | fix | restore), Drive (the card:
   Number, Serial, Size, UniqueId, Model, Bus, Letter), Fake (a test-file drive, or null), StatusPath, StopPath,
-  ReportDir, JournalPath, Probe (the earlier probe result, for the report and for fix), FileBytes.
-  Talks back through StatusPath (JSON, rewritten about twice a second: State running|done|failed|stopped, Phase, Pct,
-  Message, WriteMBs, ReadMBs, Result, Report) and stops a fill test when StopPath appears.
+  ReportDir, JournalPath, Probe (the earlier probe result, for the report and for fix), FileBytes, WorkerLog (a log
+  line per step; on the stick beside the journals), RunOn (the PC's maker and model, asked by the window).
+  Talks back through StatusPath (JSON, rewritten about twice a second, and at once on every change of step: State
+  running|done|failed|stopped, Phase, Pct, Done / Of (probe places), Message, WriteMBs, ReadMBs, Result, Report, Pid)
+  and stops a fill test when StopPath appears. An error nobody caught still ends in State 'failed' (the trap).
 
   Safety again, right before anything is written (a real drive only): the disk with that number must still be the
   same drive (serial, size, unique id), must pass Footgun's refusals (not the IanitorPE stick, not the running system,
@@ -25,8 +27,24 @@ if (-not (Test-Path -LiteralPath $wipe)) { $wipe = Join-Path (Split-Path -Parent
 # (Progress) would find THAT one first - status went to a file named ".tmp" in the current folder (3 Dec test)
 $script:Wj = Get-Content -LiteralPath $Job -Raw | ConvertFrom-Json
 $script:St = [ordered]@{ State = 'running'; Phase = 'Getting ready'; Pct = 0; Message = ''; WriteMBs = 0; ReadMBs = 0
-                         Result = $null; Report = ''; Mode = [string]$script:Wj.Mode; Updated = '' }
+                         Done = 0; Of = 0; Result = $null; Report = ''; Mode = [string]$script:Wj.Mode; Updated = ''; Pid = $PID }
 $script:LastStatus = [DateTime]::MinValue
+
+function Write-Log([string]$Text) {
+    # finding 3 (3 Dec round): a log line per step, written at once, so a worker that hangs or dies says where
+    if (-not $script:Wj.WorkerLog) { return }
+    try { [System.IO.File]::AppendAllText([string]$script:Wj.WorkerLog, ((Get-Date -Format 'HH:mm:ss.fff') + '  ' + $Text + "`r`n"), [System.Text.Encoding]::ASCII) } catch { }
+}
+
+# any error nobody caught: say so in the status file (the window would otherwise wait for ever) and in the log
+trap {
+    Write-Log ('ERROR: ' + $_.Exception.Message + ' | ' + $_.InvocationInfo.PositionMessage + ' | ' + $_.ScriptStackTrace)
+    $script:St.State = 'failed'; $script:St.Pct = 100
+    $script:St.Message = ('The check stopped on an error: ' + $_.Exception.Message)
+    if ($script:Wj.WorkerLog) { $script:St.Message += (' (log: ' + [string]$script:Wj.WorkerLog + ')') }
+    Write-Status -Force
+    exit 1
+}
 
 function Write-Status([switch]$Force) {
     $now = Get-Date
@@ -40,21 +58,26 @@ function Write-Status([switch]$Force) {
 }
 
 function Get-RunOn {
-    try { $cs = Get-CimInstance Win32_ComputerSystem -ErrorAction Stop; return ([string]$cs.Manufacturer + ' ' + [string]$cs.Model).Trim() } catch { return '' }
+    # the window passes it in the job (it asked WMI once, before the drive was touched); WMI here only as a fall-back,
+    # with a time limit: a hanging WMI call was one suspect of the probe that never finished (finding 3)
+    if ($script:Wj.RunOn) { return [string]$script:Wj.RunOn }
+    try { $cs = Get-CimInstance Win32_ComputerSystem -OperationTimeoutSec 10 -ErrorAction Stop; return ([string]$cs.Manufacturer + ' ' + [string]$cs.Model).Trim() } catch { return '' }
 }
 
 function Save-Report($Probe, $Fill, $Fix) {
     # 807B: always, by itself
+    $script:St.Phase = 'Saving the report'; Write-Status -Force; Write-Log 'saving the report'
     try {
         if (-not (Test-Path -LiteralPath $script:Wj.ReportDir)) { [void](New-Item -ItemType Directory -Path $script:Wj.ReportDir -Force) }
         $p = Join-Path $script:Wj.ReportDir (Get-FcReportName $script:Wj.Drive)
         [System.IO.File]::WriteAllText($p, (Format-FcReport -Drive $script:Wj.Drive -Probe $Probe -Fill $Fill -Fix $Fix -RunOn (Get-RunOn)), [System.Text.Encoding]::ASCII)
-        $script:St.Report = $p
-    } catch { $script:St.Message += (' The report could not be saved: ' + $_.Exception.Message) }
+        $script:St.Report = $p; Write-Log ('report saved: ' + $p)
+    } catch { $script:St.Message += (' The report could not be saved: ' + $_.Exception.Message); Write-Log ('report NOT saved: ' + $_.Exception.Message) }
 }
 
 function Stop-Job([string]$State, [string]$Message) {
     $script:St.State = $State; $script:St.Message = $Message; $script:St.Pct = 100; Write-Status -Force
+    Write-Log ('end: ' + $State + ': ' + $Message)
     exit 0
 }
 
@@ -76,9 +99,12 @@ function Open-Target {
     return (Open-FcRawDevice -Path ('\\.\PhysicalDrive' + [int]$script:Wj.Drive.Number))
 }
 
+Write-Log ('start: ' + [string]$script:Wj.Mode + ' on disk ' + $script:Wj.Drive.Number + ' (' + [string]$script:Wj.Drive.Model + '), worker process ' + $PID)
+Write-Status -Force
 $fake = [bool]$script:Wj.Fake
 if ($script:Wj.FakeMode -and -not ($fake -and $script:Wj.Fake.File)) { Stop-Job 'failed' 'Nothing was written: a test job without a test file never goes to a real disk.' }
 if (-not $fake) {
+    $script:St.Phase = 'Checking it is the same drive'; Write-Status -Force; Write-Log 'checking it is the same drive'
     $why = Test-SameDrive
     if ($why) { Stop-Job 'failed' ('Nothing was written. ' + $why) }
 }
@@ -89,14 +115,23 @@ switch ([string]$script:Wj.Mode) {
         $script:St.Phase = 'Probing the real size'; Write-Status -Force
         $lock = @{ Handles = @() }
         if (-not $fake) {
+            Write-Log 'locking the volumes'
             $lock = Lock-FcVolumes (Get-FcVolumePaths ([int]$script:Wj.Drive.Number))
             if ($lock.Failed) { Stop-Job 'failed' ('Nothing was written. ' + $lock.Failed) }
+            Write-Log ('locked ' + @($lock.Handles).Count + ' volume(s)')
         }
         $dev = $null; $r = $null
         try {
-            $dev = Open-Target
-            $r = Invoke-FcProbe -Dev $dev -JournalPath ([string]$script:Wj.JournalPath) -Progress { param($t) $script:St.Message = $t; Write-Status }
-        } finally { Close-FcDevice $dev; Unlock-FcVolumes $lock }
+            $dev = Open-Target; Write-Log ('opened, ' + $dev.Length + ' bytes')
+            $r = Invoke-FcProbe -Dev $dev -JournalPath ([string]$script:Wj.JournalPath) `
+                -Progress { param($t) $script:St.Message = $t; Write-Status -Force; Write-Log $t } `
+                -OnTest { param($n, $of) $script:St.Done = $n; $script:St.Of = $of; $script:St.Pct = [int](100 * $n / [Math]::Max(1, $of)); Write-Status }
+            Write-Log ('probe returned: ' + $r.Verdict + ', ' + $r.Tests + ' places; ' + $r.RestoreNote)
+        } finally {
+            $script:St.Phase = 'Letting go of the drive'; Write-Status -Force
+            Write-Log 'closing the drive'; Close-FcDevice $dev
+            Write-Log 'unlocking the volumes'; Unlock-FcVolumes $lock; Write-Log 'unlocked'
+        }
         $script:St.Result = $r
         Save-Report $r $null $null
         $state = 'done'; if ($r.Verdict -eq 'error') { $state = 'failed' }
@@ -117,8 +152,13 @@ switch ([string]$script:Wj.Mode) {
                 Write-Status
             }
             $fb = [int64]1GB; if ($script:Wj.FileBytes) { $fb = [int64]$script:Wj.FileBytes }
+            Write-Log ('fill: files of ' + $fb + ' bytes')
             $r = Invoke-FcFill -Store $store -FileBytes $fb -Progress $prog -StopCheck { Test-Path -LiteralPath $script:Wj.StopPath }
-        } finally { if ($store) { Close-FcStore $store }; Close-FcDevice $dev }
+            Write-Log ('fill returned: ' + $r.Verdict + ', ' + $r.Written + ' bytes written')
+        } finally {
+            $script:St.Phase = 'Removing the test files'; Write-Status -Force; Write-Log 'removing the test files'
+            if ($store) { Close-FcStore $store }; Close-FcDevice $dev; Write-Log 'test files removed'
+        }
         $script:St.Result = $r
         Save-Report $script:Wj.Probe $r $null
         $state = 'done'; if ($r.Verdict -eq 'stopped') { $state = 'stopped' } elseif ($r.Verdict -eq 'error') { $state = 'failed' }
@@ -136,7 +176,9 @@ switch ([string]$script:Wj.Mode) {
         }
         $sp = Join-Path (Split-Path -Parent $script:Wj.StatusPath) 'fix-diskpart.txt'
         [System.IO.File]::WriteAllText($sp, $plan.Script, [System.Text.Encoding]::ASCII)
+        Write-Log 'running diskpart'
         $out = & diskpart.exe /s $sp 2>&1 | Out-String
+        Write-Log ('diskpart exit ' + $LASTEXITCODE)
         $ok = ($LASTEXITCODE -eq 0 -and $out -match 'successfully formatted')
         $text = $(if ($ok) { ('One ' + $plan.FileSystem + ' partition of ' + $plan.SizeMB + ' MB, label ' + $plan.Label + '. The drive still says its false size; only the partition is the real size.') }
                   else { ('diskpart did not finish (exit ' + $LASTEXITCODE + '): ' + (($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' ')) })
@@ -155,7 +197,12 @@ switch ([string]$script:Wj.Mode) {
             if ($lock.Failed) { Stop-Job 'failed' ('Nothing was written. ' + $lock.Failed) }
         }
         $dev = $null
-        try { $dev = Open-Target; $rr = Restore-FcJournal -Dev $dev -Items $jr.Items } finally { Close-FcDevice $dev; Unlock-FcVolumes $lock }
+        Write-Log ('restore: ' + $jr.Items.Count + ' saved blocks')
+        try { $dev = Open-Target; $rr = Restore-FcJournal -Dev $dev -Items $jr.Items }
+        finally {
+            $script:St.Phase = 'Letting go of the drive'; Write-Status -Force
+            Write-Log 'closing the drive'; Close-FcDevice $dev; Write-Log 'unlocking the volumes'; Unlock-FcVolumes $lock; Write-Log 'unlocked'
+        }
         $txt = ('Put back ' + $rr.Written + ' saved blocks from ' + [string]$script:Wj.JournalPath + '.')
         if ($jr.Torn) { $txt += ' The last record was cut off and was left out.' }
         try { Rename-Item -LiteralPath $script:Wj.JournalPath -NewName ((Split-Path -Leaf $script:Wj.JournalPath) + '.done') -Force } catch { }

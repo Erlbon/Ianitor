@@ -566,9 +566,8 @@ function Select-VsFolder {
     $start = $(if ($script:VsTarget) { $script:VsTarget.Root } else { '' })
     $picked = $null
     try {
-        $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-        $dlg.Description = 'Pick the folder to scan'; $dlg.SelectedPath = $start
-        if ($dlg.ShowDialog($form) -eq 'OK') { $picked = $dlg.SelectedPath }
+        # finding 6 (3 Dec round): Ianitor's own picker (IanitorCommon.ps1); the Windows one is empty in WinPE
+        $picked = Select-IanitorFolder -Owner $form -Title 'Pick the folder to scan' -Note 'Every file in it and below it is scanned.' -Start $start
     } catch {
         Set-VsStatus ('The folder picker did not open here (' + $_.Exception.Message + ').') 'warn'
     }

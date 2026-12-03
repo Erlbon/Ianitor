@@ -90,6 +90,11 @@ function Select-IanitorDriverFolder {
     # a folder picker; WinPE's shell may not offer one, so a file picker for an .inf (its folder is used) is the fallback
     param($Owner)
     Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
+    # finding 6 (3 Dec 2026 round): the Windows folder picker is EMPTY in WinPE (and Cancel there skipped the .inf
+    # fall-back). Ianitor's own picker (IanitorCommon.ps1) when it is loaded; the old pair only without it.
+    if (Get-Command Select-IanitorFolder -ErrorAction SilentlyContinue) {
+        return (Select-IanitorFolder -Owner $Owner -Title 'Choose the folder with the storage driver' -Note 'Intel RST VMD, or the PC maker''s storage driver. Every .inf in the folder and below it is loaded.')
+    }
     try {
         $fb = New-Object System.Windows.Forms.FolderBrowserDialog
         $fb.Description = 'Choose the folder with the storage driver (Intel RST VMD, or the PC maker''s). Every .inf in it and below it is loaded.'

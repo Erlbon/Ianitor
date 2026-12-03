@@ -58,7 +58,11 @@ function Test-FgAdmin {
 }
 
 function Get-FgAllDisks {
+    # finding 5 (3 Dec 2026 round): each disk's own ID (GPT GUID / MBR signature) for its card, read with the list;
+    # test disks get none (the host's IDs must not show on them)
+    $script:FgIds = @{}
     if ($script:FgFake) { return @(Get-FgFakeDisks -Path $FakeDisks) }
+    if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { try { $script:FgIds = Get-IanitorDiskIds } catch { } }
     return @(Get-FgDisks)
 }
 
@@ -329,7 +333,9 @@ function Build-FgCard($St) {
     # --- what the disk is (always shown) ---
     $kind = $d.Bus; if ($d.Media -and $d.Media -ne 'Unspecified') { $kind = $kind + ' ' + $d.Media }
     $titleCol = $IanitorTheme.Amber; if ($refused) { $titleCol = $IanitorTheme.TextDim }
-    Add-FgToCard $St (New-FgRow -Icon 'disk' -Text ('Disk {0}    {1}    {2}    {3}' -f $d.Number, $d.Model, (Format-FgSize $d.Size), $kind) -Color $titleCol -IconColor $titleCol -Bold -Width $W)
+    # finding 5: the disk's own ID right after its number, so two look-alike disks (same model, size, no serial) differ
+    $sid = ''; if ($script:FgIds -and $script:FgIds.ContainsKey([int]$d.Number)) { $sid = '    ' + $script:FgIds[[int]$d.Number].Short }
+    Add-FgToCard $St (New-FgRow -Icon 'disk' -Text ('Disk {0}{4}    {1}    {2}    {3}' -f $d.Number, $d.Model, (Format-FgSize $d.Size), $kind, $sid) -Color $titleCol -IconColor $titleCol -Bold -Width $W)
     $sn = $d.Serial; if (-not $sn) { $sn = '(the disk reports none)' }
     Add-FgToCard $St (New-FgRow -Icon 'serial' -Text ('Serial ' + $sn) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
     $parts = @($d.Partitions)
