@@ -472,6 +472,9 @@ $Tools = @{
     # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Install tab: wiping comes before a reinstall
     # or handing a PC on, so it stays away from the data-retrieval tools. Beta until the VM wipes a scratch disk.
     'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    # Fake drive check (3 Dec, 800A-807B): is this stick or card really as big as it says? 805A: on Data retrieval
+    # (where rescued files are copied out) and on Install (before an installer is written). Beta until a real fake stick.
+    'fakecheck'  = (& { $h = New-OwnTool 'Fake drive check' 'ianitor-fakecheck.ps1' 'Is this stick or card really as big as it says?'; $h.Status = 'beta'; $h.Missing = 'a real fake stick to test'; $h })
     'wifi'       = (& { $h = New-OwnTool 'Wi-Fi' 'ianitor-wifi.ps1' 'Connect to a wireless network'; $h.Status = 'beta'; $h.Missing = 'a real PC with Wi-Fi'; $h })   # Wi-Fi (1 Dec)
     'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's desktop (FreeRDP)" }
     'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another machine over SSH' }
@@ -492,7 +495,7 @@ $Tabs = @(
            # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
            Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') },
         @{ Title = 'Data retrieval'; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'dmde', 'photorec', 'record', 'pluteus') },
+           Tools = @('bitlocker', 'dossier', 'dmde', 'photorec', 'record', 'fakecheck', 'pluteus') },
         # Repair (42A, Erlend 30 Nov); boot repair and samreset shown as planned
         @{ Title = 'Repair'; Sub = 'Make it start again'
            Tools = @('testdisk', 'regedit', 'bootfix', 'winrepair', 'peroxide', 'virusscan', 'startupdoc', 'samreset') }) },
@@ -504,7 +507,7 @@ $Tabs = @(
         @{ Title = 'Remote'; Sub = 'Reach another machine'; Tools = @('rdp', 'putty', 'vnc') },
         @{ Title = 'Internet'; Sub = 'Get online'; Tools = @('wifi', 'browser', 'tailscale') }) },   # Wi-Fi (1 Dec): 'wifi' first
     @{ Name = 'Install'; Groups = @(
-        @{ Title = ''; Sub = ''; Tools = @('install', 'record', 'partexp', 'footgun', 'diskshw', 'w11di') }) }
+        @{ Title = ''; Sub = ''; Tools = @('install', 'record', 'partexp', 'footgun', 'fakecheck', 'diskshw', 'w11di') }) }
 )
 
 # ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt

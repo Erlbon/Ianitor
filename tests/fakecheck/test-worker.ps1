@@ -1,0 +1,84 @@
+# test-worker.ps1 - runs IanitorFakeCheckWorker.ps1 end to end on test-FILE drives (never a real disk): probe, fill,
+# fix (diskpart is not run for a test drive), restore from a journal, and the guard that a test job without a test
+# file is refused. Everything is in a new folder under the system temp folder, removed at the end. Exit 0 = all passed.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$worker = Join-Path $repo 'owntools\IanitorFakeCheckWorker.ps1'
+. (Join-Path $repo 'owntools\IanitorFakeCheck.ps1')
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-fakecheck-worker-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+[void](New-Item -ItemType Directory -Path $tmp)
+$script:fail = 0; $script:ok = 0
+function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
+    if ($Pass) { $script:ok++; '{0,-4} {1}' -f 'OK', $Name } else { $script:fail++; '{0,-4} {1}  {2}' -f 'FAIL', $Name, $Detail }
+}
+function New-TestFile([string]$Name, [int64]$Bytes) {
+    $p = Join-Path $tmp $Name; $b = New-Object byte[] $Bytes; (New-Object System.Random 3).NextBytes($b); [System.IO.File]::WriteAllBytes($p, $b); return $p
+}
+function Invoke-Job($Job) {
+    $n = [guid]::NewGuid().ToString('N').Substring(0, 6)
+    $Job.StatusPath = Join-Path $tmp ('status-' + $n + '.json'); $Job.StopPath = Join-Path $tmp ('stop-' + $n + '.flag')
+    $Job.ReportDir = Join-Path $tmp 'reports'
+    $jp = Join-Path $tmp ('job-' + $n + '.json'); ($Job | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
+    return (Get-Content -LiteralPath $Job.StatusPath -Raw | ConvertFrom-Json)
+}
+
+try {
+    # probe a "2 TB" stick that wraps at 64 MB
+    $f = New-TestFile 'wrap.bin' 64MB; $h0 = (Get-FileHash $f).Hash
+    $drive = @{ Number = 3; Serial = '4C5300012309'; Size = [int64]2000398934016; UniqueId = ''; Model = 'test'; Bus = 'USB'; Letter = 'F' }
+    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f; Real = 64MB; Module = 64MB; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-wrap.bin') }
+    Check 'worker probe: done, FAKE, 64 MB real' ($s.State -eq 'done' -and $s.Result.Verdict -eq 'fake' -and [int64]$s.Result.Real -eq 64MB) ($s.State + ' ' + $s.Message)
+    Check 'worker probe: test file unchanged' ((Get-FileHash $f).Hash -eq $h0)
+    Check 'worker probe: report saved by itself (807B)' ($s.Report -and (Test-Path -LiteralPath $s.Report)) $s.Report
+    if ($s.Report) { $t = Get-Content -LiteralPath $s.Report -Raw; Check 'worker probe: report says FAKE and wraps' ($t -match 'VERDICT:\s+FAKE' -and $t -match 'Wraps at') }
+    Check 'worker probe: journal removed' (-not (Test-Path -LiteralPath (Join-Path $tmp 'j-wrap.bin')))
+    $probe = $s.Result
+
+    # fill a small real stick
+    $f2 = New-TestFile 'real.bin' 48MB
+    $d2 = @{ Number = 5; Serial = 'SMALL'; Size = [int64]48MB; UniqueId = ''; Model = 'test'; Bus = 'USB'; Letter = 'T' }
+    $s = Invoke-Job @{ Mode = 'fill'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; FileBytes = 4MB; Probe = @{ Verdict = 'real'; Claimed = 48MB; Real = 48MB } }
+    Check 'worker fill: done, GOOD, full read-back' ($s.State -eq 'done' -and $s.Result.Verdict -eq 'good' -and $s.Result.FullRead) ($s.State + ' ' + $s.Message)
+    Check 'worker fill: speeds in the result' ([double]$s.Result.WriteMBs -gt 0 -and [double]$s.Result.ReadMBs -gt 0)
+
+    # stop a fill: the stop file is there before it starts
+    $j = @{ Mode = 'fill'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; FileBytes = 4MB; Probe = @{ Verdict = 'real' } }
+    $n = 'stoptest'; $j.StatusPath = Join-Path $tmp 'status-stop.json'; $j.StopPath = Join-Path $tmp 'stop-stop.flag'; $j.ReportDir = Join-Path $tmp 'reports'
+    Set-Content -LiteralPath $j.StopPath -Value 'stop'
+    $jp = Join-Path $tmp 'job-stop.json'; ($j | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
+    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
+    $s = Get-Content -LiteralPath $j.StatusPath -Raw | ConvertFrom-Json
+    Check 'worker fill: Stop gives "stopped"' ($s.State -eq 'stopped') $s.State
+
+    # fix on a test drive: diskpart is not run, the plan is reported
+    $s = Invoke-Job @{ Mode = 'fix'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f; Real = 64MB; Module = 64MB; Cache = 0 }; Probe = $probe }
+    Check 'worker fix (test drive): plan only, no diskpart' ($s.State -eq 'done' -and $s.Message -match 'diskpart was not run' -and $s.Message -match 'create partition primary size=62') $s.Message
+
+    # restore from an interrupted probe's journal
+    $f3 = New-TestFile 'restore.bin' 8MB; $h3 = (Get-FileHash $f3).Hash
+    $dev = New-FcFakeDevice -Path $f3 -Claimed 8MB -Real 8MB
+    $jpath = Join-Path $tmp 'j-crash.bin'; $J = New-FcJournal -Path $jpath -Claimed 8MB
+    Add-FcJournal $J 65536 (Read-FcDevice $dev 65536 4096); Write-FcDevice $dev 65536 (New-Object byte[] 4096)
+    Close-FcJournal $J; Close-FcDevice $dev
+    $d3 = @{ Number = 7; Serial = 'R'; Size = [int64]8MB; UniqueId = ''; Model = 'test'; Bus = 'USB'; Letter = '' }
+    $s = Invoke-Job @{ Mode = 'restore'; Drive = $d3; FakeMode = $true; Fake = @{ File = $f3; Real = 8MB; Module = 0; Cache = 0 }; JournalPath = $jpath }
+    Check 'worker restore: done, bytes as before' ($s.State -eq 'done' -and (Get-FileHash $f3).Hash -eq $h3) ($s.State + ' ' + $s.Message)
+    Check 'worker restore: journal renamed .done' ((Test-Path -LiteralPath ($jpath + '.done')) -and -not (Test-Path -LiteralPath $jpath))
+
+    # guard: a test job with no test file never reaches a real disk
+    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = $null; JournalPath = (Join-Path $tmp 'j-none.bin') }
+    Check 'worker guard: test job without a test file is refused' ($s.State -eq 'failed' -and $s.Message -match 'never goes to a real disk') $s.Message
+
+    Check 'worker: no stray ".tmp" status file in the current folder' (-not (Test-Path -LiteralPath (Join-Path (Get-Location).Path '.tmp')))
+    foreach ($p in @('owntools\IanitorFakeCheckWorker.ps1', 'owntools\ianitor-fakecheck.ps1')) {
+        $src = [System.IO.File]::ReadAllText((Join-Path $repo $p)); $e = $null
+        [void][System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$e)
+        Check ($p + ': parses, ASCII only') ($e.Count -eq 0 -and -not ($src.ToCharArray() | Where-Object { [int]$_ -gt 126 }))
+    }
+} finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+''
+('{0} OK, {1} failures' -f $script:ok, $script:fail)
+if ($script:fail) { exit 1 } else { exit 0 }

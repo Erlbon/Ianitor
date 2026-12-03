@@ -26,6 +26,28 @@ look identical and share plumbing.
 | Boot repair | Startup Repair / bootrec (WinRE only, not in plain WinPE) | `ianitor-bootfix.ps1` | **BUILT** 30 Nov: bcdboot rebuild + chkdsk, UEFI only; laptop dry-run tested, VM run needs a test Windows |
 | Disks & hardware (one window, tabs Disks / Health / Sensors) | the "GUI for diskpart" on the Storage API; LHM UI / CDI SMART (33C) | `ianitor-disks-hardware.ps1` + `IanitorDisks.ps1` (+ `IanitorProbe.ps1`: names ext4, ZFS, LUKS ... read-only, like blkid; also used by Footgun), `IanitorHealth.ps1`, `IanitorSensors.ps1` (thin launchers `ianitor-diskman.ps1`, `ianitor-health.ps1`, `ianitor-sensors.ps1`) | **BUILT**, not yet wired into the build; sensors beyond ACPI zones wait on the driver test (33C) |
 
+| Fake drive check (3 Dec, 800A-807B) | Linux f3 (f3probe, f3write/f3read, f3fix); H2testw / ValiDrive are closed | `ianitor-fakecheck.ps1` + `IanitorFakeCheck.ps1` (engine) + `IanitorFakeCheckWorker.ps1` (one job, hidden process); uses Footgun's `IanitorWipe.ps1` for the disk list and refusals | **BUILT**, host-tested on test-file fake sticks (`tests\fakecheck\`); VM round next |
+
+### ianitor-fakecheck.ps1
+
+Is this USB stick or SD card really as big as it says? The method of f3 (Digirati, GPL-3), our own code (MIT).
+- **Quick probe** (seconds): marker blocks at base + 2^k, then a binary search, then 16 spread checks; finds a drive
+  that wraps round (writes past the real size land on the start) or drops what is written. Every block is read and
+  saved first and put back afterwards, last saved first (801A), with a journal on the stick
+  (`\ianitorpe\logs\fakecheck-journal-<serial>.bin`) until it is back; an interrupted probe offers "Put the saved
+  blocks back". Volumes are locked and dismounted while it runs (removable sticks cannot go offline).
+- **Fill test** (hours, only after the probe found the size real): 1 GiB test files whose every 4 KiB sector names
+  its own place; each new file (16 chunks) and every earlier file (one chunk) is sampled as it goes (802A); stops at
+  the first fault; else a full read-back: good / overwritten / changed, real write and read speeds. Test files
+  removed at the end (802B).
+- **Make it usable at the real size** (806B, fakes only): one MBR partition of the real size, FAT32 up to 32 GB, else
+  exFAT (diskpart), after typing the confirm code (Footgun's rule: last 6 of the serial, else a made-up code).
+- USB, SD and MMC only (803A; internal disks are not listed), plus virtual test disks. Footgun's refusals: never the
+  IanitorPE stick, never the running system's disk, outside Ianitor only VHD/VHDX. The report goes to
+  `<stick>\ianitorpe\reports\fakecheck-<serial>-<time>.txt` by itself after every job (807B), plus Save as.
+- Test hooks: `-FakeDrives tests\fakecheck\fake-drives.json` (test files in the temp folder), `-RenderPng` with
+  `-RenderState`, `-AutoJob probe|fill|fix` (runs a real job through the window), `-DryRun`, `-Probe`.
+
 ### ianitor-keyfinder.ps1
 
 Reads your own machine's own Windows licence for a clean reinstall:

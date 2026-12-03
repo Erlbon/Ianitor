@@ -596,7 +596,8 @@ try {
                      'ianitor-startupdoctor.ps1', 'IanitorStartupScan.ps1', 'IanitorHive.ps1',
                      'ianitor-hardware.ps1', 'IanitorHardware.ps1',      # + the Hardware tool (201A, 2 Dec 2026)
                      'IanitorUefiVars.ps1',      # read-only UEFI variables: Hardware's Secure Boot check (730A)
-                     'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1')) {   # Boot repair's firmware boot entries (550C)
+                     'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1',      # Boot repair's firmware boot entries (550C)
+                     'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1')) {   # Fake drive check (800A)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -621,7 +622,10 @@ try {
         virusscan = [bool]($newIn['ianitor-virusscan.ps1'] -and $newIn['IanitorQuarantine.ps1'])
         startupdoctor = [bool]($newIn['ianitor-startupdoctor.ps1'] -and $newIn['IanitorStartupScan.ps1'] -and $newIn['IanitorHive.ps1'] -and $newIn['IanitorQuarantine.ps1'])
         hardware = [bool]($newIn['ianitor-hardware.ps1'] -and $newIn['IanitorHardware.ps1'] -and $newIn['IanitorLhm.ps1'])
+        # Fake drive check (800A): window + engine + worker; it also needs Footgun's IanitorWipe.ps1 (copied above)
+        fakecheck = [bool]($newIn['ianitor-fakecheck.ps1'] -and $newIn['IanitorFakeCheck.ps1'] -and $newIn['IanitorFakeCheckWorker.ps1'])
     }
+    if (-not $newTool.fakecheck -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-fakecheck.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.hardware -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-hardware.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
@@ -707,7 +711,9 @@ try {
                                (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
-                               (Own 'Rescue Record' 'ianitor-keyfinder.ps1'))
+                               (Own 'Rescue Record' 'ianitor-keyfinder.ps1'),
+                               # 805A: the Fake drive check where the copying happens (and on Install, beside Footgun)
+                               $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
         'Rescue: Repair' = @((Prog 'testdisk' 'TestDisk' ''), @('Registry Editor', 'X:\Windows\regedit.exe'),
                                (Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
                                # 212A: PEroxide dejunker after Windows repair (PEroxide wiring note); Virus scan and Startup
@@ -720,7 +726,8 @@ try {
         # Dossier's OWN notepad (29 Nov): `dossier edit <file>`; a file that does not exist opens empty
         'Temp Work: Files' = @((Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'), (Prog 'sumatra' 'Sumatra PDF' ''))
         'Temp Work: Internet' = @()
-        'Install' = @(@('IanitorPE menu', $menuLnk), (Prog 'macrorit' 'Partition Expert' ''), (Own 'Footgun (wipe a disk)' 'ianitor-footgun.ps1'))
+        'Install' = @(@('IanitorPE menu', $menuLnk), (Prog 'macrorit' 'Partition Expert' ''), (Own 'Footgun (wipe a disk)' 'ianitor-footgun.ps1'),
+                      $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
     if (-not $noWifi) { $apps['Temp Work: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
