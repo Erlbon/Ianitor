@@ -90,7 +90,22 @@ Check '540A: another disk (other serial) sees none of them' (@(Get-DmRestoreList
 
 # source checks: Format gets no backup (537B), the four table changes do
 $src = Get-Content -LiteralPath (Join-Path $own 'IanitorDisks.ps1') -Raw
-Check '537B: four table changes + restore go through Invoke-DmTableChange' (([regex]::Matches($src, 'Invoke-DmTableChange -Action')).Count -eq 6) ([string]([regex]::Matches($src, 'Invoke-DmTableChange -Action')).Count)
+Check '537B: the four table changes (Initialise x2) go through Invoke-DmTableChange' (([regex]::Matches($src, 'Invoke-DmTableChange -Action')).Count -eq 5) ([string]([regex]::Matches($src, 'Invoke-DmTableChange -Action')).Count)
+
+# 560A: a disk with no serial: only the newest backup of its model and size, confirmed by typing the size
+$ns = [pscustomobject]@{ Number = 4; Name = 'image file disk9.img'; Size = [uint64](64 * 1048576); Serial = ''; BusType = 'USB'; Partitions = @(); ImagePath = '' }
+$nl = @(Get-DmRestoreList $ns)
+Check '560A: no serial -> the newest backup only' ($nl.Count -eq 1 -and $nl[0].Reason -eq 'Disks: Resize partition 1') ([string]$nl.Count)
+$ns2 = [pscustomobject]@{ Number = 4; Name = 'Another model'; Size = [uint64](64 * 1048576); Serial = ''; Partitions = @(); ImagePath = '' }
+Check '557A: another model sees none' (@(Get-DmRestoreList $ns2).Count -eq 0) ''
+$script:DmIsAdmin = $true; $script:StatusSeen = ''
+function Set-DmStatus { param([string]$Text, [switch]$Bad, [switch]$Good) $script:StatusSeen = $Text }
+$script:DmConfirmPng = (Join-Path $tmp 'ns.png')   # the pick dialog is drawn and answers the newest
+Invoke-DmRestoreTable $ns
+$script:DmConfirmPng = $null
+$a = $script:Asked[-1]
+Check '560A: no-serial restore confirm asks for the size' ($a.Title -eq 'Restore partition table' -and @($a.Lines | Where-Object { $_ -like 'This disk reports no serial.*64 MB*' -or $_ -like 'This disk reports no serial.*0.06 GB*' }).Count -eq 1) ($a.Lines -join ' | ')
+Check '560A: no Disks backup line before a restore (the helper saves it)' (@($a.Lines | Where-Object { $_ -like 'The partition table is saved first*' }).Count -eq 0 -and @($a.Lines | Where-Object { $_ -like 'The table as it is now is saved first*' }).Count -eq 1) ($a.Lines -join ' | ')
 $fmt = $src.Substring($src.IndexOf("-Text 'Format...'"), 2600); $fmt = $fmt.Substring(0, $fmt.IndexOf("-Text 'Resize...'"))
 Check '537B: Format has no backup' ($fmt -notmatch 'Get-DmBackupLine|Invoke-DmTableChange') ''
 $e = $null; $null = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $own 'IanitorDisks.ps1'), [ref]$null, [ref]$e)
@@ -107,7 +122,7 @@ foreach ($c in @(@('delete', '9:1', 'Delete...'), @('format', '9:1', 'Format...'
     $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -RenderPng $png -Select $c[1] -RenderConfirm $cpng -Click $c[2] -BackupDir $bak 2>&1
     $lines = @(); if (Test-Path -LiteralPath ($cpng + '.txt')) { $lines = @(Get-Content -LiteralPath ($cpng + '.txt')); Remove-Item -LiteralPath ($cpng + '.txt') }
     Check ('render ' + $c[0] + ' confirm') (Test-Path -LiteralPath $cpng) ($o -join ' ')
-    $has = @($lines | Where-Object { $_ -like 'The partition table is saved first, to *' }).Count -gt 0
+    $has = @($lines | Where-Object { $_ -like 'The partition table is saved first, to *' -or $_ -like 'The table as it is now is saved first*' }).Count -gt 0
     if ($c[0] -eq 'format') { Check '537B: the Format confirm has no backup line' (-not $has) ($lines -join ' | ') }
     else { Check ('536A: the ' + $c[0] + ' confirm has the backup line') $has ($lines -join ' | ') }
     if ($c[0] -eq 'restore') {

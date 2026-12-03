@@ -342,17 +342,20 @@ function Invoke-DmTableChange {
 }
 
 function Get-DmRestoreList($Disk) {
-    # 540A: this disk's backups (same serial and size; a test disk: same image file), newest first
+    # 540A: this disk's backups (same serial, model and size, 557A; a test disk: same image file), newest first.
+    # 560A: a disk with no serial gets only the newest backup of its model and size (the helper allows no other).
     if (-not (Get-Command Get-IanitorPartBackups -ErrorAction SilentlyContinue)) { return @() }
     $all = @()
     foreach ($d in @(Get-DmBackupDirs)) {
         foreach ($b in @(Get-IanitorPartBackups -OutDir $d)) {
             if ($Disk.ImagePath) { if ([string]$b.Model -ne ('image file ' + (Split-Path -Leaf $Disk.ImagePath))) { continue } }
-            elseif (-not $Disk.Serial -or [string]$b.Serial -ne [string]$Disk.Serial -or [uint64]$b.Size -ne [uint64]$Disk.Size) { continue }
+            elseif ([string]$b.Serial -ne [string]$Disk.Serial -or ([string]$b.Model).Trim() -ne ([string]$Disk.Name).Trim() -or [uint64]$b.Size -ne [uint64]$Disk.Size) { continue }
             $all += $b
         }
     }
-    return @($all | Sort-Object { [string]$_.Made } -Descending)
+    $all = @($all | Sort-Object { [string]$_.Made } -Descending)
+    if (-not $Disk.ImagePath -and -not $Disk.Serial) { return @($all | Select-Object -First 1) }
+    return $all
 }
 
 function Format-DmBackupItem($B) {
@@ -408,12 +411,14 @@ function Show-DmRestorePick($Disk, $List) {
 }
 
 function Invoke-DmRestoreTable($Disk) {
-    # 540A: put a saved table back. The helper refuses unless serial, size and checksums match; Disks refuses the stick.
+    # 540A: put a saved table back. The helper checks serial, model, size, sector size and checksums, refuses the boot
+    # disk, a read-only disk and the disk holding the backups, and saves the current table itself first; Disks refuses
+    # the stick. 560A: a disk with no serial: only the newest backup of its model and size, after typing the size.
     if (-not (Confirm-DmAdmin)) { return }
     $sw = Get-DmStickWarning $Disk
     if ($sw -like '*this disk is the IanitorPE stick*') { Set-DmStatus 'Not restored: this disk is the IanitorPE stick.' -Bad; return }
     if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'The backup helper (IanitorPartBackup.ps1) is not on this stick.' -Bad; return }
-    if (-not $Disk.ImagePath -and -not $Disk.Serial) { Set-DmStatus ('Disk ' + $Disk.Number + ' reports no serial number, so no backup can be matched to it safely.') -Bad; return }
+    $noSerial = (-not $Disk.ImagePath -and -not $Disk.Serial)
     $list = @(Get-DmRestoreList $Disk)
     if (-not $list.Count) {
         $where = @(Get-DmBackupDirs) -join ', '; if (-not $where) { $where = 'no folder (no IanitorPE stick found)' }
@@ -424,11 +429,26 @@ function Invoke-DmRestoreTable($Disk) {
     $item = Format-DmBackupItem $pick
     $lines = @(('The partition table of disk ' + $Disk.Number + ' will be put back as it was: ' + $item + '.'), (Get-DmDiskLine $Disk),
                'WARNING: this writes the partition table only. Partitions made since that backup disappear from the table (their files stay on the disk until overwritten).',
-               (Get-DmBackupLine), 'Type the disk number to confirm.')
-    if (-not (Show-DmConfirm -Title 'Restore partition table' -Lines $lines -TypeToConfirm ([string]$Disk.Number) -OkText 'Restore')) { return }
-    $folder = [string]$pick.Folder; $dn = [int]$Disk.Number
-    $r = Invoke-DmTableChange -Action { $x = Restore-IanitorPartTable -Folder $folder -DiskNumber $dn; if (-not $x.Ok) { throw $x.Message } } -OkMsg ('Partition table of disk ' + $Disk.Number + ' restored from ' + (Split-Path -Leaf $folder) + '.') -Disk $Disk -Reason 'Disks: Restore table'
-    if ($r.Ok) { $script:DmSelPart = $null; Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
+               'The disk goes offline while it is written, then comes back.',
+               'The table as it is now is saved first, next to that backup.')
+    if ($noSerial) {
+        # 560A: the size typed as shown, instead of the disk number
+        $confirm = ([double]$Disk.Size / 1GB).ToString('0.00', [System.Globalization.CultureInfo]::InvariantCulture)
+        $lines += @(('This disk reports no serial. The backup is of a ' + [string]$pick.Model + ', ' + $confirm + ' GB. Only the newest backup of that model and size can be used.'),
+                    'To restore its table onto disk ' + $Disk.Number + ', type its size in GB as shown.')
+    } else { $confirm = [string]$Disk.Number; $lines += 'Type the disk number to confirm.' }
+    if (-not (Show-DmConfirm -Title 'Restore partition table' -Lines $lines -TypeToConfirm $confirm -OkText 'Restore')) { return }
+    $folder = [string]$pick.Folder; $dn = [int]$Disk.Number; $script:DmRestoreMsg = ''
+    # no Disks backup first: Restore-IanitorPartTable saves the current table itself (and names it in its message)
+    $r = Invoke-DiskAction {
+        if ($noSerial) { $x = Restore-IanitorPartTable -Folder $folder -DiskNumber $dn -NoSerialConfirmed } else { $x = Restore-IanitorPartTable -Folder $folder -DiskNumber $dn }
+        if (-not $x.Ok) { throw $x.Message }
+        $script:DmRestoreMsg = [string]$x.Message
+    } ('Partition table of disk ' + $Disk.Number + ' restored from ' + (Split-Path -Leaf $folder) + '.') -Disk $Disk
+    if ($r.Ok) {
+        if ($script:DmRestoreMsg) { $r.Msg = $script:DmRestoreMsg }
+        $script:DmSelPart = $null; Set-DmStatus $r.Msg -Good; Update-DmModel
+    } else { Set-DmStatus ($r.Msg -replace '^Failed: ', '') -Bad }
 }
 
 # ---------------------------------------------------------------------------
@@ -473,7 +493,7 @@ function Show-DmConfirm {
     foreach ($ln in $Lines) {
         $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(428, 0)
         if ($ln -like 'WARNING:*' -or $ln -like 'Partition *: WARNING:*' -or $ln -like 'To look first:*') { $l.ForeColor = $IanitorTheme.Amber }   # 534A
-        elseif ($ln -like 'The partition table is saved first*') { $l.ForeColor = $IanitorTheme.TextDim }   # 536A
+        elseif ($ln -like 'The partition table is saved first*' -or $ln -like 'The table as it is now is saved first*') { $l.ForeColor = $IanitorTheme.TextDim }   # 536A
         $l.Location = New-Object System.Drawing.Point(18, $y); $dlg.Controls.Add($l); $y += $l.PreferredSize.Height + 4
     }
     $okBtn = New-IanitorButton -Text $OkText -Width 120 -Height 30
