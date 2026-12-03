@@ -607,6 +607,7 @@ function Get-HwBarColor($B) {
         'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Good }
         'mem'   { if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Good }
         'fan'   { if ($B.Warn) { return $IanitorTheme.Warn }; return $IanitorTheme.Text }   # words, no bar
+        'rate'  { return $IanitorTheme.Text }   # network down/up, words, no bar
         'note'  { return $IanitorTheme.TextDim }
         default { return $IanitorTheme.Amber }
     }
@@ -618,14 +619,15 @@ function Update-HwSummaryBars {
     if ($script:HwSample) {
         $mem = @{ Used = 11.4GB; Total = 32GB }
         $drv = @([pscustomobject]@{ Letter = 'C:'; Total = 1e12; Free = 1.1e11; IsStick = $false }, [pscustomobject]@{ Letter = 'E:'; Total = 64e9; Free = 38e9; IsStick = $true })
-        $script:HwBars = Get-HwSummaryBars $script:HwSnap ([pscustomobject]@{ LoadPct = 97 }) (Get-HwHottest $script:HwSnap $script:HwModel.Storage) $mem $drv 76
+        $script:HwBars = Get-HwSummaryBars $script:HwSnap ([pscustomobject]@{ LoadPct = 97 }) (Get-HwHottest $script:HwSnap $script:HwModel.Storage) $mem $drv 76 -Net @{ Down = 2.9e6; Up = 1.6e5 }
         return $script:HwBars
     }
     if (((Get-Date) - $script:HwSlowAt).TotalSeconds -ge 30) {
         $script:HwDrives = @(Get-HwDriveUse); $script:HwBattery = Get-HwBatteryPct; $script:HwSlowAt = Get-Date
     }
     $hot = Get-HwHottest $script:HwSnap $script:HwModel.Storage
-    $script:HwBars = Get-HwSummaryBars $script:HwSnap $script:HwPerf $hot (Get-HwMemUse) $script:HwDrives $script:HwBattery
+    $net = Get-HwNetRates $script:HwModel.Network   # live down/up, every pass (Erlend 3 Dec, option 1)
+    $script:HwBars = Get-HwSummaryBars $script:HwSnap $script:HwPerf $hot (Get-HwMemUse) $script:HwDrives $script:HwBattery -Net $net
     return $script:HwBars
 }
 

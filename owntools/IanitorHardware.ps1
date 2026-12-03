@@ -576,10 +576,51 @@ function Get-HwBatteryPct {
     return $null
 }
 
+$script:HwNetLast = $null
+function Get-HwNetRates {
+    # live traffic (Erlend 3 Dec, option 1): @{ Down; Up } in bytes per second, summed over the connected adapters in
+    # $Network (matched by MAC), or $null. Uses the interface byte counters (iphlpapi through .NET), not the performance
+    # counters, which WinPE often lacks. The first call only takes the starting sample and returns $null.
+    param($Network)
+    $macs = @{}
+    foreach ($n in @($Network)) { if ($n.Connected -and $n.Mac) { $macs[(([string]$n.Mac) -replace '[^0-9A-Fa-f]', '').ToUpperInvariant()] = $true } }
+    if (-not $macs.Count) { $script:HwNetLast = $null; return $null }
+    $rx = [double]0; $tx = [double]0; $seen = 0
+    try {
+        foreach ($i in [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+            $m = $i.GetPhysicalAddress().ToString().ToUpperInvariant()
+            if (-not $macs.ContainsKey($m)) { continue }
+            $st = $null
+            try { $st = $i.GetIPStatistics() } catch { try { $st = $i.GetIPv4Statistics() } catch {} }
+            if (-not $st) { continue }
+            $rx += [double]$st.BytesReceived; $tx += [double]$st.BytesSent; $seen++
+        }
+    } catch { return $null }
+    if (-not $seen) { $script:HwNetLast = $null; return $null }
+    $now = [Diagnostics.Stopwatch]::GetTimestamp()
+    $last = $script:HwNetLast
+    $script:HwNetLast = @{ Rx = $rx; Tx = $tx; At = $now; Seen = $seen }
+    if (-not $last -or $last.Seen -ne $seen) { return $null }
+    $sec = ($now - $last.At) / [double][Diagnostics.Stopwatch]::Frequency
+    if ($sec -le 0.2 -or $sec -gt 10) { return $null }   # too short to mean anything, or the Summary was not showing
+    $d = ($rx - $last.Rx) / $sec; $u = ($tx - $last.Tx) / $sec
+    if ($d -lt 0 -or $u -lt 0) { return $null }   # a counter was reset or wrapped: skip this pass
+    return @{ Down = $d; Up = $u }
+}
+
+function Format-HwRate([double]$BytesPerSec) {
+    # bytes per second as bits per second, the way line speeds are given
+    $b = $BytesPerSec * 8
+    $ic = [Globalization.CultureInfo]::InvariantCulture
+    if ($b -ge 1e9) { return [string]::Format($ic, '{0:0.0} Gbit/s', $b / 1e9) }
+    if ($b -ge 1e6) { return [string]::Format($ic, '{0:0.0} Mbit/s', $b / 1e6) }
+    return [string]::Format($ic, '{0:0} kbit/s', $b / 1e3)
+}
+
 function Get-HwSummaryBars {
-    # @{ key = @( @{ L (label); P (0-100); T (words); Kind ('load' | 'temp' | 'space' | 'mem' | 'charge'); Part } ) }
-    # for the Summary rows: cpu, memory, board (battery), gpu, storage. Only values that were read; never invented.
-    param($Snap, $Perf, $Hot, $Mem, $Drives, $Battery, [int]$MaxDrives = 4)
+    # @{ key = @( @{ L (label); P (0-100); T (words); Kind ('load' | 'temp' | 'space' | 'mem' | 'charge' | 'rate'); Part } ) }
+    # for the Summary rows: cpu, memory, board (battery), gpu, storage, network. Only values that were read; never invented.
+    param($Snap, $Perf, $Hot, $Mem, $Drives, $Battery, [int]$MaxDrives = 4, $Net = $null)
     $o = @{}
     $add = { param($k, $b) if (-not $o.ContainsKey($k)) { $o[$k] = @() }; $o[$k] += , $b }
     $ic = [Globalization.CultureInfo]::InvariantCulture
@@ -630,6 +671,11 @@ function Get-HwSummaryBars {
     }
     if (@($Drives).Count -gt $MaxDrives) { & $add 'storage' @{ L = ''; P = $null; T = ('and ' + (@($Drives).Count - $MaxDrives) + ' more on Storage'); Kind = 'note' } }
     if ($Hot -and $Hot.ContainsKey('storage')) { & $add 'storage' @{ L = 'Temp'; P = $Hot['storage']; T = (Format-HwTemp $Hot['storage']); Kind = 'temp'; Part = 'storage' } }
+    # network traffic as words, no bar (a bar against the link speed would sit near empty)
+    if ($Net) {
+        & $add 'network' @{ L = 'Down'; P = $null; T = (Format-HwRate $Net.Down); Kind = 'rate' }
+        & $add 'network' @{ L = 'Up'; P = $null; T = (Format-HwRate $Net.Up); Kind = 'rate' }
+    }
     return $o
 }
 
