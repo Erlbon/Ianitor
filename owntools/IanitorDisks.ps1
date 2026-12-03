@@ -21,6 +21,11 @@
 
 # 307: the "disk controller needs a driver" check and Load driver (a pure library too; it ships beside this file)
 if (-not (Get-Command Get-IanitorStorageProblem -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorStorage.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorStorage.ps1') }
+# 530B-535B: what is really on a partition Windows calls "Unknown" (ext4, ZFS, LUKS ...), read-only, beside this file
+if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorProbe.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorProbe.ps1') }
+# 536A-540A: the partition-table backup before every change to the table, and Restore table... (the Copy to a new disk
+# session's shared helper, a pure library beside this file). Without it a change asks "go on without a backup?" (538A).
+if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 
 # ---------------------------------------------------------------------------
 # Data layer
@@ -41,26 +46,53 @@ function Get-DmVolumeForPartition {
     return $null
 }
 
+function Get-DmPartId($Source, [uint64]$Offset, [uint64]$Size, [string]$GptType, $MbrType, [string]$Fs) {
+    # 530B: the partition's real file system or role (IanitorProbe.ps1, read-only); Foreign = it holds data Windows
+    # did not name, so the bar marks it and every destructive confirm warns (531B, 534A)
+    $r = @{ Id = $null; Foreign = $false }
+    if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue)) { return $r }
+    try {
+        $r.Id = Resolve-IanitorPartitionId -Source $Source -Offset ([long]$Offset) -Size $Size -GptType $GptType -MbrType $MbrType
+        $r.Foreign = [bool](Test-IanitorIdForeign -Id $r.Id -WindowsFs $Fs)
+    } catch { }
+    return $r
+}
+
+function Get-DmWholeDiskId($Source, [uint64]$Size) {
+    # a RAW disk with no partition table can still be a whole-disk ZFS, LUKS or RAID member: "Initialise" would end it
+    if (-not $Source -or -not (Get-Command Get-IanitorFsId -ErrorAction SilentlyContinue)) { return $null }
+    try { return (Get-IanitorFsId -Source $Source -Offset 0 -Size $Size) } catch { return $null }
+}
+
 function Get-DiskModel {
+    if ($script:DmFake) { return @(Get-DmFakeModel $script:DmFake) }   # test disks: never a real disk
     $disks = @()
     try { $disks = @(Get-Disk -ErrorAction Stop) } catch { return @() }
     $out = @()
     foreach ($d in ($disks | Sort-Object Number)) {
         $parts = @()
         try { $parts = @(Get-Partition -DiskNumber $d.Number -ErrorAction Stop | Sort-Object Offset) } catch {}
+        # read-only probe source for this disk ($null when not elevated: then only the partition type names it)
+        $src = $null
+        if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { $src = Open-IanitorProbeSource -Path ('\\.\PhysicalDrive' + $d.Number) -Size ([uint64]$d.Size) }
         $pOut = @()
-        foreach ($p in $parts) {
-            $vol = Get-DmVolumeForPartition $p
-            $fs = ''; $label = ''; $free = $null
-            if ($vol) { $fs = [string]$vol.FileSystem; $label = [string]$vol.FileSystemLabel; $free = $vol.SizeRemaining }
-            $letter = ''
-            if ($p.DriveLetter -and [int][char]$p.DriveLetter -ne 0) { $letter = [string]$p.DriveLetter }
-            $pOut += [pscustomobject]@{
-                Number = [int]$p.PartitionNumber; Letter = $letter; Offset = [uint64]$p.Offset
-                Size = [uint64]$p.Size; Type = [string]$p.Type; IsActive = [bool]$p.IsActive
-                FileSystem = $fs; Label = $label; FreeSpace = $free
+        try {
+            foreach ($p in $parts) {
+                $vol = Get-DmVolumeForPartition $p
+                $fs = ''; $label = ''; $free = $null
+                if ($vol) { $fs = [string]$vol.FileSystem; $label = [string]$vol.FileSystemLabel; $free = $vol.SizeRemaining }
+                $letter = ''
+                if ($p.DriveLetter -and [int][char]$p.DriveLetter -ne 0) { $letter = [string]$p.DriveLetter }
+                $pinfo = Get-DmPartId $src ([uint64]$p.Offset) ([uint64]$p.Size) ([string]$p.GptType) $p.MbrType $fs
+                $pOut += [pscustomobject]@{
+                    Number = [int]$p.PartitionNumber; Letter = $letter; Offset = [uint64]$p.Offset
+                    Size = [uint64]$p.Size; Type = [string]$p.Type; IsActive = [bool]$p.IsActive
+                    FileSystem = $fs; Label = $label; FreeSpace = $free
+                    GptType = [string]$p.GptType; MbrType = $p.MbrType; Id = $pinfo.Id; Foreign = $pinfo.Foreign
+                }
             }
-        }
+            $wid = $null; if ($parts.Count -eq 0) { $wid = Get-DmWholeDiskId $src ([uint64]$d.Size) }
+        } finally { if ($src) { Close-IanitorProbeSource $src } }
         $largestFree = 0
         try { if ($null -ne $d.LargestFreeExtent) { $largestFree = [uint64]$d.LargestFreeExtent } } catch {}
         $out += [pscustomobject]@{
@@ -68,11 +100,73 @@ function Get-DiskModel {
             Style = [string]$d.PartitionStyle; OpStatus = [string]$d.OperationalStatus; Health = [string]$d.HealthStatus
             BusType = [string]$d.BusType; IsBoot = [bool]$d.IsBoot; IsSystem = [bool]$d.IsSystem
             IsReadOnly = [bool]$d.IsReadOnly; IsOffline = ($d.OperationalStatus -match 'Offline')
-            LargestFree = $largestFree; Partitions = $pOut
+            LargestFree = $largestFree; Partitions = $pOut; Id = $wid
             UniqueId = [string]$d.UniqueId; Serial = ([string]$d.SerialNumber).Trim()   # 255: to see that the disk is still the same
         }
     }
     return $out
+}
+
+function Get-DmFakeModel([string]$Path) {
+    # TEST ONLY (ianitor-diskman.ps1 -FakeDisks <json>): disks from a JSON file. A partition (or a RAW disk) may name an
+    # "Image" file, relative to the JSON: the probe reads that file as the partition's contents. No real disk is read,
+    # and Invoke-DiskAction refuses every change while test disks are shown.
+    $raw = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json
+    $dir = Split-Path -Parent ([System.IO.Path]::GetFullPath($Path))
+    $out = @()
+    foreach ($f in @($raw)) {
+        $pOut = @()
+        foreach ($p in @($f.Partitions)) {
+            if (-not $p) { continue }
+            $src = $null
+            if ($p.Image) { $src = Open-IanitorProbeSource -Path (Join-Path $dir ([string]$p.Image)) }
+            try {
+                $sz = [uint64]$p.Size; if ($src -and $src.Size -lt $sz) { $probeSize = $src.Size } else { $probeSize = $sz }
+                $pinfo = Get-DmPartId $src ([uint64]0) ([uint64]$probeSize) ([string]$p.GptType) $p.MbrType ([string]$p.FileSystem)
+            } finally { if ($src) { Close-IanitorProbeSource $src } }
+            $pOut += [pscustomobject]@{
+                Number = [int]$p.Number; Letter = [string]$p.Letter; Offset = [uint64]$p.Offset; Size = [uint64]$p.Size
+                Type = [string]$p.Type; IsActive = [bool]$p.IsActive; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label
+                FreeSpace = $null; GptType = [string]$p.GptType; MbrType = $p.MbrType; Id = $pinfo.Id; Foreign = $pinfo.Foreign
+            }
+        }
+        $wid = $null
+        if ($f.Image -and $pOut.Count -eq 0) {
+            $src = Open-IanitorProbeSource -Path (Join-Path $dir ([string]$f.Image))
+            try { if ($src) { $wid = Get-DmWholeDiskId $src $src.Size } } finally { if ($src) { Close-IanitorProbeSource $src } }
+        }
+        $out += [pscustomobject]@{
+            Number = [int]$f.Number; Name = [string]$f.Name; Size = [uint64]$f.Size; Style = [string]$f.Style
+            OpStatus = 'Online'; Health = 'Healthy'; BusType = [string]$f.BusType; IsBoot = $false; IsSystem = $false
+            IsReadOnly = $false; IsOffline = $false; LargestFree = [uint64]$f.LargestFree; Partitions = $pOut; Id = $wid
+            UniqueId = ('FAKE-' + $f.Number); Serial = 'FAKE'
+            ImagePath = $(if ($f.DiskImage) { [System.IO.Path]::GetFullPath((Join-Path $dir ([string]$f.DiskImage))) } else { '' })   # the table backup reads this file
+        }
+    }
+    return $out
+}
+
+function Get-DmFsText($Part) {
+    # what the bar and the lines call the file system: Windows' own name, else the probe's ('ext4 (Linux)'), else the type
+    if ($Part.FileSystem) { return $Part.FileSystem }
+    if ($Part.Id) { return $Part.Id.Display }
+    return $Part.Type
+}
+
+function Get-DmIdLabel($Part) {
+    # Windows' label, else the one the probe read from the file system itself
+    if ($Part.Label) { return $Part.Label }
+    if ($Part.Id -and $Part.Id.Label -and $Part.Id.Role -ne 'member') { return $Part.Id.Label }
+    return ''
+}
+
+function Get-DmForeignLines($Disk, $Part = $null) {
+    # 534A: the amber lines for a confirm, when the target holds data Windows does not name; @() otherwise
+    if ($Part) { if ($Part.Foreign -and $Part.Id) { return (Get-IanitorIdWarnLines $Part.Id) }; return @() }
+    $lines = @()
+    if ($Disk.Id) { $lines += (Get-IanitorIdWarnLines $Disk.Id) }
+    foreach ($p in @($Disk.Partitions)) { if ($p.Foreign -and $p.Id) { $lines += ('Partition ' + $p.Number + ': ' + (Get-IanitorIdWarnLines $p.Id)[0]) } }
+    return $lines
 }
 
 function Test-DmAdmin {
@@ -95,17 +189,22 @@ function Format-DiskReport {
         if ($d.IsOffline) { $flags += 'OFFLINE' }; if ($d.IsReadOnly) { $flags += 'READ-ONLY' }
         $fl = ''; if ($flags.Count) { $fl = '  [' + ($flags -join ', ') + ']' }
         [void]$sb.AppendLine(('Disk {0}  {1}  {2}  {3}  health={4}{5}' -f $d.Number, $d.Name, (Format-DmSize $d.Size), $d.Style, $d.Health, $fl))
-        if (@($d.Partitions).Count -eq 0) { [void]$sb.AppendLine('   (no partitions)') }
+        if (@($d.Partitions).Count -eq 0) {
+            if ($d.Id) { [void]$sb.AppendLine('   (no partitions) whole disk: ' + (Get-IanitorIdInfoLine $d.Id)); if ($d.Id.Uuid) { [void]$sb.AppendLine('      UUID ' + $d.Id.Uuid) } }
+            else { [void]$sb.AppendLine('   (no partitions)') }
+        }
         foreach ($p in $d.Partitions) {
             $lt = '-'; if ($p.Letter) { $lt = $p.Letter + ':' }
             $act = ''; if ($p.IsActive) { $act = ' active' }
-            $lab = ''; if ($p.Label) { $lab = ' "' + $p.Label + '"' }
-            $fs = $p.FileSystem; if (-not $fs) { $fs = $p.Type }
+            $lv = Get-DmIdLabel $p; $lab = ''; if ($lv) { $lab = ' "' + $lv + '"' }
+            $fs = Get-DmFsText $p
             [void]$sb.AppendLine(('   Part {0}  {1}  {2}  {3}{4}{5}' -f $p.Number, $lt, (Format-DmSize $p.Size), $fs, $lab, $act))
+            if ($p.Foreign -and $p.Id) { [void]$sb.AppendLine('      ' + (Get-IanitorIdInfoLine $p.Id)) }
+            if ($p.Id -and $p.Id.Uuid) { [void]$sb.AppendLine('      UUID ' + $p.Id.Uuid) }
         }
         [void]$sb.AppendLine('')
     }
-    [void]$sb.AppendLine('Read through the Windows Storage API (Get-Disk / Get-Partition / Get-Volume). Read-only report.')
+    [void]$sb.AppendLine('Read through the Windows Storage API (Get-Disk / Get-Partition / Get-Volume); file systems Windows does not name are read from their own first sectors (read-only). Read-only report.')
     return $sb.ToString()
 }
 
@@ -127,6 +226,7 @@ function Test-DmStillSame {
 function Invoke-DiskAction {
     # -Disk (and -Part): checked again just before the action runs (255)
     param([scriptblock]$Action, [string]$OkMsg, $Disk = $null, $Part = $null)
+    if ($script:DmFake) { return @{ Ok = $false; Msg = 'Test disks: nothing was changed.' } }   # -FakeDisks never touches a real disk
     if ($Disk) { $why = Test-DmStillSame -Disk $Disk -Part $Part; if ($why) { return @{ Ok = $false; Msg = $why } } }
     try { & $Action; return @{ Ok = $true; Msg = $OkMsg } }
     catch { return @{ Ok = $false; Msg = ('Failed: ' + $_.Exception.Message) } }
@@ -143,8 +243,9 @@ function Get-DmDiskLine($Disk) {
 function Get-DmPartLine($Part) {
     $s = 'Partition ' + $Part.Number + ':  '
     if ($Part.Letter) { $s += $Part.Letter + ':  ' }
-    if ($Part.Label) { $s += '"' + $Part.Label + '"  ' } else { $s += '(no label)  ' }
-    $fs = $Part.FileSystem; if (-not $fs) { $fs = $Part.Type }
+    $lv = Get-DmIdLabel $Part
+    if ($lv) { $s += '"' + $lv + '"  ' } else { $s += '(no label)  ' }
+    $fs = Get-DmFsText $Part
     $s += (Format-DmSize $Part.Size); if ($fs) { $s += '  ' + $fs }
     return $s
 }
@@ -163,6 +264,171 @@ function Get-DmStickWarning($Disk, $Part = $null) {
     if ($Part -and $Part.Letter -eq $sl) { return ('WARNING: this is the IanitorPE stick''s own drive (' + $sl + ':). Changing it removes the rescue tools, the logs and the certificates on it.') }
     foreach ($p in @($Disk.Partitions)) { if ($p.Letter -eq $sl) { return ('WARNING: this disk is the IanitorPE stick (its drive ' + $sl + ':). Changing it can stop the stick from starting.') } }
     return ''
+}
+
+# ---------------------------------------------------------------------------
+# 536A-540A: a partition-table backup before Create, Delete, Resize and Initialise (not Format: it changes no table),
+# and Restore table... The helper (IanitorPartBackup.ps1) only reads the disk when it backs up.
+# ---------------------------------------------------------------------------
+
+$script:DmBackupDir = ''   # 539A: the folder picked once per run when there is no stick (ianitor-diskman.ps1 -BackupDir in tests)
+
+function Get-DmBackupDirs {
+    # where the backups are kept: the stick's \ianitorpe\partbackups, then this run's own folder if one was picked
+    $out = @()
+    $sl = Get-DmStickLetter
+    if ($sl -and (Get-Command Get-IanitorPartBackupDir -ErrorAction SilentlyContinue)) { $out += (Get-IanitorPartBackupDir -StickRoot ($sl + ':\')) }
+    if ($script:DmBackupDir -and $out -notcontains $script:DmBackupDir) { $out += $script:DmBackupDir }
+    return $out   # callers wrap it in @()
+}
+
+function Get-DmBackupLine {
+    # 536A: the dim line in the confirm
+    $d = @(Get-DmBackupDirs)
+    if ($d.Count) { return ('The partition table is saved first, to ' + $d[0] + '.') }
+    return 'The partition table is saved first, to a folder you pick (no IanitorPE stick found).'
+}
+
+function Select-DmBackupDir($Disk) {
+    # 539A: no stick: ask once per run for a folder on any drive but the one being changed. '' = none chosen.
+    if ($script:DmBackupDir) { return $script:DmBackupDir }
+    if ($script:DmConfirmPng) { return '' }   # TEST ONLY: never a modal picker
+    $mine = @($Disk.Partitions | ForEach-Object { ([string]$_.Letter).ToUpper() } | Where-Object { $_ })
+    while ($true) {
+        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
+        $fb.Description = 'No IanitorPE stick found. Pick a folder for the partition-table backups, on a drive that is not on disk ' + $Disk.Number + '.'
+        $fb.ShowNewFolderButton = $true
+        $res = $fb.ShowDialog($script:DmOwner); $p = [string]$fb.SelectedPath; $fb.Dispose()
+        if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $p) { return '' }
+        if ($p -match '^[A-Za-z]:' -and $mine -contains $p.Substring(0, 1).ToUpper()) {
+            [void](Show-DmConfirm -Title 'Pick another drive' -Lines @(('That folder is on ' + $p.Substring(0, 1).ToUpper() + ':, which is on disk ' + $Disk.Number + ', the disk being changed. Pick a folder on another drive.')) -OkText 'OK')
+            continue
+        }
+        $script:DmBackupDir = $p; return $p
+    }
+}
+
+function Invoke-DmTableBackup($Disk, [string]$Reason) {
+    # 536A / 538A: @{ Go = go ahead or not; Note = for the status line }
+    $msg = ''
+    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { $msg = 'The backup helper (IanitorPartBackup.ps1) is not on this stick.' }
+    else {
+        $dirs = @(Get-DmBackupDirs)
+        if ($dirs.Count) { $dir = [string]$dirs[0] } else { $dir = Select-DmBackupDir $Disk }
+        if (-not $dir) { $msg = 'No folder was chosen for it.' }
+        else {
+            try { if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { }
+            if ($Disk.ImagePath) { $r = Backup-IanitorPartTable -Path $Disk.ImagePath -OutDir $dir -Reason $Reason }   # TEST ONLY: a fake disk's image file
+            else { $r = Backup-IanitorPartTable -DiskNumber $Disk.Number -OutDir $dir -Reason $Reason }
+            if ($r.Ok) { return @{ Go = $true; Note = ('Table saved (' + (Split-Path -Leaf $r.Folder) + ').') } }
+            $msg = ([string]$r.Message) -replace '^Partition table NOT saved:\s*', ''
+        }
+    }
+    $lines = @(('WARNING: the partition table of disk ' + $Disk.Number + ' could not be saved: ' + $msg),
+               'Without it, a mistake here cannot be undone by putting the old table back.')
+    if (Show-DmConfirm -Title 'No backup of the partition table' -Lines $lines -OkText 'Go on without a backup' -CancelDefault) { return @{ Go = $true; Note = 'No table backup.' } }
+    return @{ Go = $false; Note = '' }
+}
+
+function Invoke-DmTableChange {
+    # 536A / 537B: Create, Delete, Resize, Initialise, Restore: the same-disk check (255), the backup, then the change
+    param([scriptblock]$Action, [string]$OkMsg, $Disk, $Part = $null, [string]$Reason)
+    if (-not $script:DmFake) { $why = Test-DmStillSame -Disk $Disk -Part $Part; if ($why) { return @{ Ok = $false; Msg = $why } } }
+    $b = Invoke-DmTableBackup $Disk $Reason
+    if (-not $b.Go) { return @{ Ok = $false; Msg = 'Cancelled: nothing was changed.' } }
+    $r = Invoke-DiskAction $Action $OkMsg -Disk $Disk -Part $Part
+    $r.Msg = ($b.Note + ' ' + $r.Msg).Trim()
+    return $r
+}
+
+function Get-DmRestoreList($Disk) {
+    # 540A: this disk's backups (same serial and size; a test disk: same image file), newest first
+    if (-not (Get-Command Get-IanitorPartBackups -ErrorAction SilentlyContinue)) { return @() }
+    $all = @()
+    foreach ($d in @(Get-DmBackupDirs)) {
+        foreach ($b in @(Get-IanitorPartBackups -OutDir $d)) {
+            if ($Disk.ImagePath) { if ([string]$b.Model -ne ('image file ' + (Split-Path -Leaf $Disk.ImagePath))) { continue } }
+            elseif (-not $Disk.Serial -or [string]$b.Serial -ne [string]$Disk.Serial -or [uint64]$b.Size -ne [uint64]$Disk.Size) { continue }
+            $all += $b
+        }
+    }
+    return @($all | Sort-Object { [string]$_.Made } -Descending)
+}
+
+function Format-DmBackupItem($B) {
+    # '3 Dec 09:12  before "Delete partition 3"  GPT, 4 partitions'
+    $when = [string]$B.Made
+    try { $when = ([datetime]::Parse([string]$B.Made, [System.Globalization.CultureInfo]::InvariantCulture)).ToString('d MMM HH:mm', [System.Globalization.CultureInfo]::InvariantCulture) } catch { }
+    $s = $when
+    $why = ([string]$B.Reason) -replace '^Disks:\s*', ''
+    if ($why) { $s += '  before "' + $why + '"' }
+    $s += '  ' + [string]$B.Style
+    $pt = Join-Path ([string]$B.Folder) 'partitions.txt'
+    if (Test-Path -LiteralPath $pt) { $n = @(Get-Content -LiteralPath $pt | Where-Object { $_ -like 'partition *' }).Count; $s += ', ' + $n + ' partition' + $(if ($n -ne 1) { 's' } else { '' }) }
+    return $s
+}
+
+function Show-DmRestorePick($Disk, $List) {
+    # 540A: pick one backup (newest first, ticked). Returns the backup or $null.
+    $dlg = New-Object System.Windows.Forms.Form
+    $dlg.Text = 'Restore the partition table'; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
+    $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
+    $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
+    $h = New-IanitorHeader -Text ('Restore the partition table of disk ' + $Disk.Number); $h.Font = $IanitorTheme.UiFontBold
+    $h.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($h)
+    $l = New-IanitorLabel -Text ((Get-DmDiskLine $Disk) + '. Backups of this disk, newest first:') -Dim
+    $l.MaximumSize = New-Object System.Drawing.Size(500, 0); $l.Location = New-Object System.Drawing.Point(18, 44); $dlg.Controls.Add($l)
+    $y = 48 + $l.PreferredSize.Height + 6; $radios = @(); $shown = @($List | Select-Object -First 12)
+    foreach ($b in $shown) {
+        $rb = New-Object System.Windows.Forms.RadioButton
+        $rb.Text = Format-DmBackupItem $b; $rb.AutoSize = $true; $rb.ForeColor = $IanitorTheme.Text
+        $rb.Location = New-Object System.Drawing.Point(20, $y); $dlg.Controls.Add($rb); $radios += $rb; $y += 26
+    }
+    if ($radios.Count) { $radios[0].Checked = $true }
+    if (@($List).Count -gt $shown.Count) { $m = New-IanitorLabel -Text ('(' + (@($List).Count - $shown.Count) + ' older ones not shown)') -Dim; $m.Location = New-Object System.Drawing.Point(20, $y); $dlg.Controls.Add($m); $y += 24 }
+    $okBtn = New-IanitorButton -Text 'Next' -Width 120 -Height 30; $cancelBtn = New-IanitorButton -Text 'Cancel' -Width 100 -Height 30
+    $okBtn.Location = New-Object System.Drawing.Point(282, ($y + 12)); $cancelBtn.Location = New-Object System.Drawing.Point(410, ($y + 12))
+    $okBtn.DialogResult = [System.Windows.Forms.DialogResult]::OK; $cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
+    $dlg.Controls.Add($okBtn); $dlg.Controls.Add($cancelBtn); $dlg.AcceptButton = $okBtn; $dlg.CancelButton = $cancelBtn
+    $dlg.ClientSize = New-Object System.Drawing.Size(530, ($y + 60))
+    if ($script:DmConfirmPng) {
+        # TEST ONLY (-RenderConfirm): draw it next to the confirm's PNG and take the newest, so the confirm after it is drawn
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-3000, -3000); $dlg.ShowInTaskbar = $false
+        $dlg.Show(); [System.Windows.Forms.Application]::DoEvents()
+        $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+        $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+        $bmp.Save(($script:DmConfirmPng -replace '\.png$', '-pick.png'), [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        $script:DmPickLines = @($radios | ForEach-Object { $_.Text })
+        $dlg.Close(); $dlg.Dispose(); return $shown[0]
+    }
+    $res = $dlg.ShowDialog($script:DmOwner); $pick = $null
+    if ($res -eq [System.Windows.Forms.DialogResult]::OK) { for ($i = 0; $i -lt $radios.Count; $i++) { if ($radios[$i].Checked) { $pick = $shown[$i] } } }
+    $dlg.Dispose()
+    return $pick
+}
+
+function Invoke-DmRestoreTable($Disk) {
+    # 540A: put a saved table back. The helper refuses unless serial, size and checksums match; Disks refuses the stick.
+    if (-not (Confirm-DmAdmin)) { return }
+    $sw = Get-DmStickWarning $Disk
+    if ($sw -like '*this disk is the IanitorPE stick*') { Set-DmStatus 'Not restored: this disk is the IanitorPE stick.' -Bad; return }
+    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'The backup helper (IanitorPartBackup.ps1) is not on this stick.' -Bad; return }
+    if (-not $Disk.ImagePath -and -not $Disk.Serial) { Set-DmStatus ('Disk ' + $Disk.Number + ' reports no serial number, so no backup can be matched to it safely.') -Bad; return }
+    $list = @(Get-DmRestoreList $Disk)
+    if (-not $list.Count) {
+        $where = @(Get-DmBackupDirs) -join ', '; if (-not $where) { $where = 'no folder (no IanitorPE stick found)' }
+        Set-DmStatus ('No table backups of disk ' + $Disk.Number + ' in ' + $where + '.') -Bad; return
+    }
+    $pick = Show-DmRestorePick $Disk $list
+    if (-not $pick) { return }
+    $item = Format-DmBackupItem $pick
+    $lines = @(('The partition table of disk ' + $Disk.Number + ' will be put back as it was: ' + $item + '.'), (Get-DmDiskLine $Disk),
+               'WARNING: this writes the partition table only. Partitions made since that backup disappear from the table (their files stay on the disk until overwritten).',
+               (Get-DmBackupLine), 'Type the disk number to confirm.')
+    if (-not (Show-DmConfirm -Title 'Restore partition table' -Lines $lines -TypeToConfirm ([string]$Disk.Number) -OkText 'Restore')) { return }
+    $folder = [string]$pick.Folder; $dn = [int]$Disk.Number
+    $r = Invoke-DmTableChange -Action { $x = Restore-IanitorPartTable -Folder $folder -DiskNumber $dn; if (-not $x.Ok) { throw $x.Message } } -OkMsg ('Partition table of disk ' + $Disk.Number + ' restored from ' + (Split-Path -Leaf $folder) + '.') -Disk $Disk -Reason 'Disks: Restore table'
+    if ($r.Ok) { $script:DmSelPart = $null; Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
 }
 
 # ---------------------------------------------------------------------------
@@ -195,7 +461,7 @@ function Get-DmSelectedPartition {
 }
 
 function Show-DmConfirm {
-    param([string]$Title, [string[]]$Lines, [string]$TypeToConfirm, [string]$OkText = 'Proceed')
+    param([string]$Title, [string[]]$Lines, [string]$TypeToConfirm, [string]$OkText = 'Proceed', [switch]$CancelDefault)
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
@@ -206,6 +472,8 @@ function Show-DmConfirm {
     $y = 44
     foreach ($ln in $Lines) {
         $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(428, 0)
+        if ($ln -like 'WARNING:*' -or $ln -like 'Partition *: WARNING:*' -or $ln -like 'To look first:*') { $l.ForeColor = $IanitorTheme.Amber }   # 534A
+        elseif ($ln -like 'The partition table is saved first*') { $l.ForeColor = $IanitorTheme.TextDim }   # 536A
         $l.Location = New-Object System.Drawing.Point(18, $y); $dlg.Controls.Add($l); $y += $l.PreferredSize.Height + 4
     }
     $okBtn = New-IanitorButton -Text $OkText -Width 120 -Height 30
@@ -231,13 +499,25 @@ function Show-DmConfirm {
     $cancelBtn.DialogResult = [System.Windows.Forms.DialogResult]::Cancel
     $dlg.Controls.Add($okBtn); $dlg.Controls.Add($cancelBtn)
     $dlg.AcceptButton = $okBtn; $dlg.CancelButton = $cancelBtn
+    if ($CancelDefault) { $dlg.AcceptButton = $cancelBtn; $dlg.ActiveControl = $cancelBtn }   # 538A: Enter = Cancel
     $dlg.ClientSize = New-Object System.Drawing.Size(460, ($btnY + 48))
+    if ($script:DmConfirmPng) {
+        # TEST ONLY (ianitor-diskman.ps1 -RenderConfirm): draw the dialog to a PNG and answer Cancel, so nothing runs
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-3000, -3000); $dlg.ShowInTaskbar = $false
+        $dlg.Show(); [System.Windows.Forms.Application]::DoEvents()
+        $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
+        $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
+        $bmp.Save($script:DmConfirmPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+        $script:DmConfirmLines = $Lines
+        $dlg.Close(); $dlg.Dispose(); return $false
+    }
     $res = $dlg.ShowDialog($script:DmOwner); $dlg.Dispose()
     return ($res -eq [System.Windows.Forms.DialogResult]::OK)
 }
 
 function Show-DmInput {
     param([string]$Title, [string]$Prompt, [string]$Default = '')
+    if ($script:DmConfirmPng) { return $Default }   # TEST ONLY (-RenderConfirm): take the default, so the confirm after it is drawn
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
@@ -305,16 +585,25 @@ function New-DmDiskMap {
                 $segs += [pscustomobject]@{ Free = $true; Offset = $cursor; Size = ($p.Offset - $cursor); Num = $null; Label = ('free ' + (Format-DmSize ($p.Offset - $cursor))) }
             }
             $lab = $p.Letter; if ($lab) { $lab = $lab + ':' }
-            $nm = $p.Label; if (-not $nm) { $nm = $p.FileSystem }; if (-not $nm) { $nm = $p.Type }
+            $nm = $p.Label
+            if (-not $nm -and $p.Foreign) { $nm = Get-IanitorIdShort $p.Id }   # 531B: 'home (ext4)', 'tank (ZFS)'
+            if (-not $nm) { $nm = $p.FileSystem }
+            if (-not $nm -and $p.Id) { $nm = Get-IanitorIdShort $p.Id }
+            if (-not $nm) { $nm = $p.Type }
             if ($nm) { $lab = ($lab + ' ' + $nm).Trim() }
             if (-not $lab) { $lab = 'partition ' + $p.Number }
-            $segs += [pscustomobject]@{ Free = $false; Offset = $p.Offset; Size = $p.Size; Num = $p.Number; Label = $lab }
+            $role = ''; if ($p.Foreign) { $role = $p.Id.Role }
+            $segs += [pscustomobject]@{ Free = $false; Offset = $p.Offset; Size = $p.Size; Num = $p.Number; Label = $lab; Role = $role }
             $cursor = [uint64]$p.Offset + [uint64]$p.Size
         }
-        if (($disk.Size - $cursor) -gt 1MB -and $cursor -lt $disk.Size) {
-            $segs += [pscustomobject]@{ Free = $true; Offset = $cursor; Size = ($disk.Size - $cursor); Num = $null; Label = ('free ' + (Format-DmSize ($disk.Size - $cursor))) }
+        if (($disk.Size - $cursor) -gt 1MB -and $cursor -lt $disk.Size -and -not ($disk.Id -and @($disk.Partitions).Count -eq 0)) {
+            $segs += [pscustomobject]@{ Free = $true; Offset = $cursor; Size = ($disk.Size - $cursor); Num = $null; Label = ('free ' + (Format-DmSize ($disk.Size - $cursor))); Role = '' }
         }
-        if ($segs.Count -eq 0) { $segs += [pscustomobject]@{ Free = $true; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = 'unallocated' } }
+        if ($segs.Count -eq 0) {
+            if ($disk.Id) {   # a RAW disk that is a whole-disk ZFS / LUKS / RAID member: one solid, marked block, not "unallocated"
+                $segs += [pscustomobject]@{ Free = $false; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = ('whole disk: ' + (Get-IanitorIdShort $disk.Id)); Role = $disk.Id.Role }
+            } else { $segs += [pscustomobject]@{ Free = $true; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = 'unallocated'; Role = '' } }
+        }
         # the disk spine
         $spine = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $g.DrawLine($spine, 0, $spineY, ($panelW - 1), $spineY); $spine.Dispose()
         $font = New-Object System.Drawing.Font('Calibri', 8); $lastRight = -1
@@ -323,11 +612,16 @@ function New-DmDiskMap {
             $w = [int]([Math]::Max(3, [Math]::Floor($seg.Size * $scale))); if ($x + $w -gt $panelW) { $w = $panelW - $x }
             $isSel = ($null -ne $seg.Num -and $script:DmSelDisk -eq $dn -and $script:DmSelPart -eq $seg.Num)
             if (-not $seg.Free) {
-                $rects[[string]$seg.Num] = New-Object System.Drawing.Rectangle($x, 0, $w, $H)   # whole column is clickable
+                if ($null -ne $seg.Num) { $rects[[string]$seg.Num] = New-Object System.Drawing.Rectangle($x, 0, $w, $H) }   # whole column is clickable
                 $fillCol = $IanitorTheme.SlateRise; if ($isSel) { $fillCol = $IanitorTheme.SlateSel }
                 $fb = New-Object System.Drawing.SolidBrush($fillCol); $g.FillRectangle($fb, $x, $trackTop, $w, $trackH); $fb.Dispose()
                 $penCol = $IanitorTheme.Line; $penW = 1; if ($isSel) { $penCol = $IanitorTheme.Amber; $penW = 2 }
                 $pen = New-Object System.Drawing.Pen($penCol, $penW); $g.DrawRectangle($pen, $x, $trackTop, [Math]::Max(1, $w - 1), $trackH - 1); $pen.Dispose()
+                if ($seg.Role) {
+                    # 531B: data Windows does not name - an amber left edge, and the role icon (533A) when the block has room
+                    $eb = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber); $g.FillRectangle($eb, $x, $trackTop, [Math]::Min(3, $w), $trackH); $eb.Dispose()
+                    if ($w -ge 26) { Invoke-IanitorRoleIcon -G $g -Role $seg.Role -X ($x + 7) -Y ($trackTop + 2) -Size 14 -Color $IanitorTheme.Amber }
+                }
             } else {
                 $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $pen.DashStyle = 'Dash'
                 $g.DrawRectangle($pen, $x, $trackTop, [Math]::Max(1, $w - 1), $trackH - 1); $pen.Dispose()
@@ -429,20 +723,37 @@ function Update-DmSelection {
     foreach ($mp in $script:DmMapPanels.Values) { $mp.Invalidate() }
     $script:DmActions.Controls.Clear()
     $d = Get-DmSelectedDisk; $p = Get-DmSelectedPartition
+    Set-DmInfo $null
     if ($null -eq $d) { $script:DmDetail.Text = 'Nothing selected. Click a partition, or a disk bar for whole-disk actions.'; Update-DmActionsLayout; return }
     if ($null -ne $p) {
         $lt = '(no letter)'; if ($p.Letter) { $lt = $p.Letter + ':' }
-        $fs = $p.FileSystem; if (-not $fs) { $fs = $p.Type }
-        $lab = ''; if ($p.Label) { $lab = ' "' + $p.Label + '"' }
+        $fs = Get-DmFsText $p
+        $lv = Get-DmIdLabel $p; $lab = ''; if ($lv) { $lab = ' "' + $lv + '"' }
         $act = ''; if ($p.IsActive) { $act = '  active' }
         $script:DmDetail.Text = ('Disk {0}, partition {1}:  {2}  {3}  {4}{5}{6}' -f $d.Number, $p.Number, $lt, (Format-DmSize $p.Size), $fs, $lab, $act)
+        if ($p.Foreign) { Set-DmInfo $p.Id } elseif ($p.Id -and $p.Id.Uuid) { Set-DmInfo $p.Id -UuidOnly }
         Add-DmPartitionActions -Disk $d -Part $p
     } else {
         $freeTxt = ''; if ($d.LargestFree -gt 1MB) { $freeTxt = '   free: ' + (Format-DmSize $d.LargestFree) }
         $script:DmDetail.Text = ('Disk {0} selected (whole disk).  {1}  {2}{3}' -f $d.Number, (Format-DmSize $d.Size), $d.Style, $freeTxt)
+        if ($d.Id) { Set-DmInfo $d.Id }
         Add-DmDiskActions -Disk $d
     }
     Update-DmActionsLayout
+}
+
+function Set-DmInfo($Id, [switch]$UuidOnly) {
+    # 532B: under the selection line, an amber line with the role icon (what it is, that it holds data, what to boot to
+    # read it), then the UUID dim on its own line. -UuidOnly: a partition Windows names itself shows just its UUID.
+    if (-not $script:DmInfo) { return }
+    $script:DmInfo.Visible = $false; $script:DmUuid.Visible = $false
+    if (-not $Id) { return }
+    if (-not $UuidOnly) {
+        $script:DmInfoText.Text = Get-IanitorIdInfoLine $Id
+        $script:DmInfoIcon.Tag = $Id.Role; $script:DmInfoIcon.Invalidate()
+        $script:DmInfo.Visible = $true
+    }
+    if ($Id.Uuid) { $script:DmUuid.Text = 'UUID ' + $Id.Uuid; $script:DmUuid.Visible = $true }
 }
 
 function Get-DmH($Ctl, [int]$W) { return $Ctl.GetPreferredSize((New-Object System.Drawing.Size($W, 0))).Height }
@@ -460,6 +771,16 @@ function Update-DmActionsLayout {
         $y = 8
         $script:DmDetail.MaximumSize = New-Object System.Drawing.Size($w, 0)
         $script:DmDetail.Location = New-Object System.Drawing.Point(22, $y); $y += (Get-DmH $script:DmDetail $w) + 6
+        if ($script:DmInfo -and $script:DmInfo.Visible) {
+            $tw = $w - 24
+            $script:DmInfoText.MaximumSize = New-Object System.Drawing.Size($tw, 0)
+            $th = Get-DmH $script:DmInfoText $tw
+            $script:DmInfo.Size = New-Object System.Drawing.Size($w, ([Math]::Max(18, $th)))
+            $script:DmInfo.Location = New-Object System.Drawing.Point(22, $y); $y += $script:DmInfo.Height + 4
+        }
+        if ($script:DmUuid -and $script:DmUuid.Visible) {
+            $script:DmUuid.Location = New-Object System.Drawing.Point(46, $y); $y += (Get-DmH $script:DmUuid $w) + 4
+        }
         $a.Width = $w + 8
         $h = [Math]::Max(36, $a.GetPreferredSize((New-Object System.Drawing.Size($a.Width, 0))).Height)
         $a.Height = $h; $a.Location = New-Object System.Drawing.Point(18, $y); $y += $h + 4
@@ -549,14 +870,14 @@ function Add-DmDiskActions {
     if ($raw) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise GPT' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            if (-not (Show-DmConfirm -Title 'Initialise disk (GPT)' -Lines @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as GPT.'), 'Only do this to a blank or wiped disk. Type the disk number to confirm.') -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
-            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle GPT } ('Disk ' + $Disk.Number + ' initialised as GPT.') -Disk $Disk
+            if (-not (Show-DmConfirm -Title 'Initialise disk (GPT)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as GPT.'), 'Only do this to a blank or wiped disk.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
+            $r = Invoke-DmTableChange -Action { Initialize-Disk -Number $Disk.Number -PartitionStyle GPT } -OkMsg ('Disk ' + $Disk.Number + ' initialised as GPT.') -Disk $Disk -Reason 'Disks: Initialise GPT'
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise MBR' -OnClick ({
             if (-not (Confirm-DmAdmin)) { return }
-            if (-not (Show-DmConfirm -Title 'Initialise disk (MBR)' -Lines @(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as MBR.'), 'Only do this to a blank or wiped disk. Type the disk number to confirm.') -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
-            $r = Invoke-DiskAction { Initialize-Disk -Number $Disk.Number -PartitionStyle MBR } ('Disk ' + $Disk.Number + ' initialised as MBR.') -Disk $Disk
+            if (-not (Show-DmConfirm -Title 'Initialise disk (MBR)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-DmSize $Disk.Size) + ') will be initialised as MBR.'), 'Only do this to a blank or wiped disk.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
+            $r = Invoke-DmTableChange -Action { Initialize-Disk -Number $Disk.Number -PartitionStyle MBR } -OkMsg ('Disk ' + $Disk.Number + ' initialised as MBR.') -Disk $Disk -Reason 'Disks: Initialise MBR'
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
     }
@@ -565,14 +886,16 @@ function Add-DmDiskActions {
         if (-not (Confirm-DmAdmin)) { return }
         $lines = @(('A new partition will fill the largest free space on disk ' + $Disk.Number + ' (' + (Format-DmSize $Disk.LargestFree) + ').'), (Get-DmDiskLine $Disk), 'It will be formatted NTFS and given the next free drive letter.')
         $sw = Get-DmStickWarning $Disk; if ($sw) { $lines += $sw }
-        $lines += 'Type the disk number to confirm.'
+        $lines += @((Get-DmBackupLine), 'Type the disk number to confirm.')
         if (-not (Show-DmConfirm -Title 'New partition' -Lines $lines -TypeToConfirm ([string]$Disk.Number) -OkText 'Create')) { return }
-        $r = Invoke-DiskAction {
+        $r = Invoke-DmTableChange -Action {
             $np = New-Partition -DiskNumber $Disk.Number -UseMaximumSize -AssignDriveLetter
             Format-Volume -Partition $np -FileSystem NTFS -Confirm:$false | Out-Null
-        } ('New partition created on disk ' + $Disk.Number + '.') -Disk $Disk
+        } -OkMsg ('New partition created on disk ' + $Disk.Number + '.') -Disk $Disk -Reason 'Disks: New partition'
         if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
+    # 540A: put a saved partition table back (backups of this disk only; never the stick)
+    $script:DmActions.Controls.Add((New-DmActionButton -Text 'Restore table...' -OnClick ({ Invoke-DmRestoreTable $Disk }.GetNewClosure())))
 }
 
 function Get-DmLogDir {
@@ -590,6 +913,7 @@ function Start-DmChkdsk {
     # "< nul" answers any question chkdsk might ask (dismount, schedule) with nothing, so it can never hang on a prompt.
     param([string]$Letter, [switch]$Repair)
     if ($script:DmChk) { Set-DmStatus 'A disk check is already running. Wait for it to finish.' -Bad; return $null }
+    if ($script:DmFake -and -not $script:DmChkExe) { Set-DmStatus 'Test disks: nothing was checked.' -Bad; return $null }   # -FakeDisks: never a real volume
     $dir = Get-DmLogDir
     try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
     $log = Join-Path $dir ('ianitor-chkdsk-' + $Letter + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
@@ -793,6 +1117,7 @@ function Add-DmPartitionActions {
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
         $lines = @(('Format ' + $what + ' on disk ' + $Disk.Number + ' as ' + $fs + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'ALL DATA on this partition will be erased.')
         $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
+        $lines += @(Get-DmForeignLines $Disk $Part)   # 534A: it holds data Windows does not name
         $lines += ('Type "' + $confTarget + '" to confirm.')
         if (-not (Show-DmConfirm -Title 'Format partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Format')) { return }
         $r = Invoke-DiskAction {
@@ -830,9 +1155,10 @@ function Add-DmPartitionActions {
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
         $lines = @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be resized to about ' + ('{0:N0} GB' -f $gb) + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'Shrinking cannot go below the data already stored. Back up first.')
         $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
-        $lines += ('Type "' + $confTarget + '" to confirm.')
+        $lines += @(Get-DmForeignLines $Disk $Part)   # 534A: it holds data Windows does not name
+        $lines += @((Get-DmBackupLine), ('Type "' + $confTarget + '" to confirm.'))
         if (-not (Show-DmConfirm -Title 'Resize partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Resize')) { return }
-        $r = Invoke-DiskAction { Resize-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Size $bytes } ('Partition ' + $Part.Number + ' resized.') -Disk $Disk -Part $Part
+        $r = Invoke-DmTableChange -Action { Resize-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Size $bytes } -OkMsg ('Partition ' + $Part.Number + ' resized.') -Disk $Disk -Part $Part -Reason ('Disks: Resize partition ' + $Part.Number)
         if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
     if ($Disk.Style -eq 'MBR' -and -not $Part.IsActive) {
@@ -852,9 +1178,10 @@ function Add-DmPartitionActions {
         $sysType = ($Part.Type -match 'System|Reserved|Recovery')
         if ($Disk.IsBoot -or $Disk.IsSystem -or $Part.IsActive -or $sysType) { $lines += 'WARNING: this is a system / boot / recovery partition - deleting it can stop the machine booting.' }
         $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
-        $lines += ('Type "' + $confTarget + '" to confirm.')
+        $lines += @(Get-DmForeignLines $Disk $Part)   # 534A: it holds data Windows does not name
+        $lines += @((Get-DmBackupLine), ('Type "' + $confTarget + '" to confirm.'))
         if (-not (Show-DmConfirm -Title 'Delete partition' -Lines $lines -TypeToConfirm $confTarget -OkText 'Delete')) { return }
-        $r = Invoke-DiskAction { Remove-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Confirm:$false } ('Partition ' + $Part.Number + ' deleted.') -Disk $Disk -Part $Part
+        $r = Invoke-DmTableChange -Action { Remove-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -Confirm:$false } -OkMsg ('Partition ' + $Part.Number + ' deleted.') -Disk $Disk -Part $Part -Reason ('Disks: Delete partition ' + $Part.Number)
         if ($r.Ok) { $script:DmSelPart = $null; Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
     }.GetNewClosure())))
 }
@@ -942,6 +1269,18 @@ function New-DiskPanel {
     $script:DmDetail = New-IanitorLabel -Text 'Nothing selected.' -Dim
     $script:DmDetail.MaximumSize = New-Object System.Drawing.Size(700, 0); $script:DmDetail.Location = New-Object System.Drawing.Point(22, 8)
     $bottom.Controls.Add($script:DmDetail)
+
+    # 532B: the line that says what a partition Windows cannot read really is, with its role icon (533A), and its UUID
+    $script:DmInfo = New-Object System.Windows.Forms.Panel; $script:DmInfo.BackColor = $IanitorTheme.Slate; $script:DmInfo.Visible = $false
+    $script:DmInfoIcon = New-Object System.Windows.Forms.Panel; $script:DmInfoIcon.Size = New-Object System.Drawing.Size(18, 18)
+    $script:DmInfoIcon.Location = New-Object System.Drawing.Point(0, 0); $script:DmInfoIcon.BackColor = $IanitorTheme.Slate
+    $script:DmInfoIcon.Add_Paint({ param($s, $e) Invoke-IanitorRoleIcon -G $e.Graphics -Role ([string]$s.Tag) -X 1 -Y 1 -Size 16 -Color $IanitorTheme.Amber })
+    $script:DmInfoText = New-IanitorLabel -Text ''; $script:DmInfoText.ForeColor = $IanitorTheme.Amber
+    $script:DmInfoText.Location = New-Object System.Drawing.Point(24, 0)
+    $script:DmInfo.Controls.Add($script:DmInfoIcon); $script:DmInfo.Controls.Add($script:DmInfoText)
+    $bottom.Controls.Add($script:DmInfo)
+    $script:DmUuid = New-IanitorLabel -Text '' -Dim; $script:DmUuid.Visible = $false
+    $bottom.Controls.Add($script:DmUuid)
 
     $script:DmActions = New-Object System.Windows.Forms.FlowLayoutPanel
     $script:DmActions.Location = New-Object System.Drawing.Point(18, 34); $script:DmActions.Size = New-Object System.Drawing.Size(718, 76)

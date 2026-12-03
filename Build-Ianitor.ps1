@@ -572,7 +572,7 @@ try {
     $banner = Join-Path $src.OwnTools 'ianitor_train_pusher.png'
     if ((Test-Path -LiteralPath $banner) -and -not $Plan) { Copy-Item -LiteralPath $banner -Destination $web -Force }
     $own = @('IanitorTheme.ps1', 'IanitorCommon.ps1', 'ianitor-keyfinder.ps1', 'ianitor-minidump.ps1',
-             'ianitor-disks-hardware.ps1', 'IanitorDisks.ps1', 'IanitorHealth.ps1', 'IanitorSensors.ps1',
+             'ianitor-disks-hardware.ps1', 'IanitorDisks.ps1', 'IanitorProbe.ps1', 'IanitorHealth.ps1', 'IanitorSensors.ps1',
              'ianitor-diskman.ps1', 'ianitor-health.ps1', 'ianitor-sensors.ps1', 'ianitor-bootfix.ps1', 'ianitor-aboutpe.ps1',
              'ianitor-docs.ps1', 'ianitor-changelog.ps1', 'ianitor-contact.ps1', 'ianitor-accountunlock.ps1',
              'ianitor-winrepair.ps1', 'ianitor-logs.ps1')
@@ -582,7 +582,7 @@ try {
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
-    foreach ($f in @('IanitorStorage.ps1')) {
+    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1')) {   # + Disks' partition-table backup (536A)
         $p = Join-Path $src.OwnTools $f
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }

@@ -603,12 +603,54 @@ function Get-FgDisks {
             PartsFailed = [bool]$partsFailed; Layout = ''; IdWeak = (-not $sn -and -not ([string]$d.UniqueId).Trim())
         }
         $disk.Layout = Get-FgLayoutKey $disk
+        Add-FgPartIds $disk
         if (-not $NoProbe -and $refuse.Count -eq 0) {
             $pr = Get-FgProbe $disk; $disk.Ata = $pr.Ata; $disk.Nvme = $pr.Nvme; $disk.ProbeNote = $pr.ProbeNote
         }
         $out += $disk
     }
     return $out
+}
+
+function Add-FgPartIds($Disk) {
+    # 535B: what each partition really holds (IanitorProbe.ps1, read-only: ext4, ZFS, LUKS ... where Windows says
+    # "Unknown"), so the card names it and the confirm warns. Adds Id + Foreign to every partition, WholeId to the disk.
+    $Disk | Add-Member -NotePropertyName WholeId -NotePropertyValue $null -Force
+    foreach ($p in @($Disk.Partitions)) { $p | Add-Member -NotePropertyName Id -NotePropertyValue $null -Force; $p | Add-Member -NotePropertyName Foreign -NotePropertyValue $false -Force }
+    if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -or -not $Disk.Path) { return }
+    $src = $null
+    try {
+        $src = Open-IanitorProbeSource -Path $Disk.Path -Size $(if ($Disk.Fake) { [uint64]0 } else { [uint64]$Disk.Size })
+        $gpt = @{}; $mbr = @{}
+        if (-not $Disk.Fake) { try { foreach ($q in @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop)) { $gpt[[int]$q.PartitionNumber] = [string]$q.GptType; $mbr[[int]$q.PartitionNumber] = $q.MbrType } } catch { } }
+        foreach ($p in @($Disk.Partitions)) {
+            $gt = [string]$gpt[[int]$p.Number]; $mt = $mbr[[int]$p.Number]
+            if ($Disk.Fake -and $p.PSObject.Properties['GptType']) { $gt = [string]$p.GptType }
+            $id = Resolve-IanitorPartitionId -Source $src -Offset ([long]$p.Offset) -Size ([uint64]$p.Size) -GptType $gt -MbrType $mt
+            $p.Id = $id; $p.Foreign = [bool](Test-IanitorIdForeign -Id $id -WindowsFs ([string]$p.FileSystem))
+        }
+        if (@($Disk.Partitions).Count -eq 0 -and $src) { $Disk.WholeId = Get-IanitorFsId -Source $src -Offset 0 -Size $src.Size }
+    } catch { } finally { if ($src) { Close-IanitorProbeSource $src } }
+}
+
+function Get-FgForeignLines($Disk) {
+    # the confirm's amber rows: one per partition (or the whole disk) that holds data Windows does not name
+    $out = @()
+    if ($Disk.PSObject.Properties['WholeId'] -and $Disk.WholeId) { $out += [pscustomobject]@{ Role = $Disk.WholeId.Role; Lines = (Get-IanitorIdWarnLines $Disk.WholeId) } }
+    foreach ($p in @($Disk.Partitions)) {
+        if ($p.PSObject.Properties['Foreign'] -and $p.Foreign -and $p.Id) {
+            $l = @(Get-IanitorIdWarnLines $p.Id); $l[0] = 'Partition ' + $p.Number + ': ' + $l[0]
+            $out += [pscustomobject]@{ Role = $p.Id.Role; Lines = $l }
+        }
+    }
+    return $out
+}
+
+function Get-FgPartName($P) {
+    # the card's name for a partition: Windows' file system, else what the probe found ('ext4 (Linux)'), else the type
+    if ($P.FileSystem) { return [string]$P.FileSystem }
+    if ($P.PSObject.Properties['Id'] -and $P.Id) { return $P.Id.Display }
+    return [string]$P.Type
 }
 
 function Get-FgFakeDisks {
@@ -619,7 +661,7 @@ function Get-FgFakeDisks {
     $out = @()
     foreach ($f in @($raw)) {
         $blocked = @{}; if ($f.Blocked) { foreach ($p in $f.Blocked.PSObject.Properties) { $blocked[$p.Name] = [string]$p.Value } }
-        $parts = @(); foreach ($p in @($f.Partitions)) { if ($p) { $parts += [pscustomobject]@{ Number = [int]$p.Number; Letter = [string]$p.Letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label } } }
+        $parts = @(); foreach ($p in @($f.Partitions)) { if ($p) { $parts += [pscustomobject]@{ Number = [int]$p.Number; Letter = [string]$p.Letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label; GptType = [string]$p.GptType } } }
         # a relative test target is beside the JSON file (tests\footgun\out\...), so the tests need no fixed path
         $target = [string]$f.Target
         if ($target -and -not [System.IO.Path]::IsPathRooted($target)) { $target = Join-Path $jsonDir $target }
@@ -636,6 +678,7 @@ function Get-FgFakeDisks {
             FakeRefuse = [bool]$f.FakeRefuse; PartsFailed = $false; Layout = ''; IdWeak = (-not ([string]$f.Serial).Trim())
         }
         $out[-1].Layout = Get-FgLayoutKey $out[-1]
+        Add-FgPartIds $out[-1]   # a test target file is probed the same way, at the partitions' offsets
     }
     return $out
 }
