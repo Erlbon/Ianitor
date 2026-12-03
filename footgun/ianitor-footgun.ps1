@@ -623,6 +623,8 @@ function Open-FgCert([int]$Num) {
     $viewer = Join-Path $script:FgHere 'ianitor-logs.ps1'
     try {
         if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
+        # Dossier's notepad when the viewer is not beside this tool (3 Dec); Microsoft Notepad only off the PE
+        elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $p + '"')) | Out-Null }
         else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }
     } catch { Set-FgStatus ('Could not open the certificate: ' + $_.Exception.Message) -Bad }
 }

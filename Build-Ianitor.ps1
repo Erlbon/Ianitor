@@ -806,6 +806,79 @@ try {
         }
     }
     Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, IanitorPE menu')
+    # Files open in Dossier (Erlend, 3 Dec 2026, B): WinPE's own handlers are Microsoft Notepad and nothing for pictures.
+    # Dossier writes its own keys (Dossier decisions 98A-105A, build 2026-12-03#01 on): the build runs the dossier.exe it
+    # copies in, on this PC, as `dossier register <groups> --machine --default --exe <its X: path> --reg-file ... --root
+    # HKEY_LOCAL_MACHINE\IANITOR_ASSOC` and imports that file into the image's SOFTWARE hive. Its groups: pictures
+    # (`dossier view`), text incl. .inf and .ps1 (`dossier edit`), documents and spreadsheets (`dossier view`, the F3
+    # viewer alone), and PDF only when Sumatra is not in the build: PDFs open in Sumatra (Erlend, 3 Dec 2026, B). A Dossier
+    # older than 2026-12-03#01 has no `register` (on it the word would start the window), so its build number is asked first;
+    # an older one gets the pictures and text groups written here, as before. NEW, so NON-FATAL: without it the PE keeps its
+    # own handlers.
+    if ($placed['dossier'] -or $placed['sumatra']) {
+        try {
+            $q = [string][char]34
+            $regEsc = { param($v) $v.Replace($bs, $bs + $bs).Replace($q, $bs + $q) }
+            $peExe = { param($id) $t = Get-IbTool $id; 'X:\Program Files\' + $t.pe.folder + $bs + $t.pe.exe }
+            $assoc = @()                        # groups written by hand below: Sumatra's PDF, and an older Dossier's two
+            $checked = @()                      # ProgIDs whose open command must be there after the import
+            $dossierReg = $null
+            if ($placed['dossier']) {
+                $dExe = & $peExe 'dossier'
+                $hostExe = Join-Path $tools['dossier'] (Get-IbTool 'dossier').pe.exe
+                $dVer = ''
+                if (-not $Plan) {
+                    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'      # a native program's stderr is no error here
+                    $dVer = (& $hostExe --version 2>$null | Out-String).Trim()
+                    $ErrorActionPreference = $eap
+                }
+                if ($dVer -match 'build (\d{4}-\d\d-\d\d#\d\d)' -and [string]::CompareOrdinal($Matches[1], '2026-12-03#01') -ge 0) {
+                    $groups = @('picture', 'text', 'document', 'sheet')
+                    if (-not $placed['sumatra']) { $groups += 'pdf' }
+                    $dossierReg = Join-Path $work 'cache\dossier-register.reg'
+                    New-Item -ItemType Directory -Force -Path (Split-Path $dossierReg) | Out-Null
+                    Remove-Item -LiteralPath $dossierReg -Force -ErrorAction SilentlyContinue
+                    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                    $said = (& $hostExe register @groups --machine --default --exe $dExe --reg-file $dossierReg --root ('HKEY_LOCAL_MACHINE' + $bs + 'IANITOR_ASSOC') 2>&1 | Out-String)
+                    $dRc = $LASTEXITCODE; $ErrorActionPreference = $eap
+                    if ($dRc -ne 0 -or -not (Test-Path -LiteralPath $dossierReg)) { throw ('dossier register failed (' + $dRc + '): ' + $said.Trim()) }
+                    $ids = @{ picture = 'Dossier.Picture'; text = 'Dossier.Text'; document = 'Dossier.Document'; sheet = 'Dossier.Sheet'; pdf = 'Dossier.PDF' }
+                    $checked += @($groups | ForEach-Object { $ids[$_] })
+                    foreach ($l in ($said.Trim() -split "`r?`n")) { if ($l) { Write-Log ('   ' + $l.Trim()) } }
+                } elseif (-not $Plan) {
+                    Write-Log ('   Dossier ' + $(if ($dVer) { $dVer } else { '(no version)' }) + ' is older than 2026-12-03#01 (no dossier register): its pictures and text written here')
+                    $assoc += @{ Id = 'Dossier.Picture'; Name = 'Dossier Picture Viewer'; Exe = $dExe; Verb = 'view '
+                                 Ext = @('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.heic', '.svg') }
+                    $assoc += @{ Id = 'Dossier.Text'; Name = 'Dossier Notepad'; Exe = $dExe; Verb = 'edit '
+                                 Ext = @('.txt', '.md', '.log', '.ini', '.cfg', '.json', '.xml', '.yaml', '.yml', '.csv', '.inf', '.ps1') }
+                }
+            }
+            if ($placed['sumatra']) { $assoc += @{ Id = 'Ianitor.Pdf'; Name = 'PDF (Sumatra PDF)'; Exe = (& $peExe 'sumatra'); Verb = ''; Ext = @('.pdf') } }
+            $checked += @($assoc | ForEach-Object { $_.Id })
+            $root = 'HKEY_LOCAL_MACHINE' + $bs + 'IANITOR_ASSOC' + $bs + 'Classes'
+            $rl = @('Windows Registry Editor Version 5.00', '')
+            foreach ($g in $assoc) {
+                $k = $root + $bs + $g.Id
+                $rl += ('[' + $k + ']'), ('@="' + $g.Name + '"'), ('"FriendlyTypeName"="' + $g.Name + '"'), ''
+                $rl += ('[' + $k + $bs + 'DefaultIcon]'), ('@="' + (& $regEsc ($q + $g.Exe + $q + ',0')) + '"'), ''
+                $rl += ('[' + $k + $bs + 'shell]'), '@="open"', ''
+                $rl += ('[' + $k + $bs + 'shell' + $bs + 'open' + $bs + 'command]'), ('@="' + (& $regEsc ($q + $g.Exe + $q + ' ' + $g.Verb + $q + '%1' + $q)) + '"'), ''
+                foreach ($e in $g.Ext) { $rl += ('[' + $root + $bs + $e + ']'), ('@="' + $g.Id + '"'), '' }
+            }
+            $assocReg = Join-Path $work 'cache\dossier-assoc.reg'
+            New-Item -ItemType Directory -Force -Path (Split-Path $assocReg) | Out-Null
+            [IO.File]::WriteAllText($assocReg, (($rl -join "`r`n") + "`r`n"), (New-Object System.Text.UnicodeEncoding($false, $true)))
+            Use-IbHive 'IANITOR_ASSOC' (Join-Path $sys32 'config\SOFTWARE') {
+                foreach ($f in @($dossierReg, $(if ($assoc.Count) { $assocReg })) | Where-Object { $_ }) {
+                    if ((Invoke-IbReg @('import', $f)) -ne 0) { throw ('importing ' + $f + ' failed') }
+                }
+                foreach ($id in $checked) {
+                    if ((Invoke-IbReg @('query', ('HKLM' + $bs + 'IANITOR_ASSOC\Classes\' + $id + '\shell\open\command'), '/ve')) -ne 0) { throw ('the ' + $id + ' open command is missing after the import') }
+                }
+            }
+            foreach ($g in $assoc) { Write-Log ('   ' + $g.Name + ': ' + ($g.Ext -join ' ')) }
+        } catch { Add-IbNote ('FILES STILL OPEN IN THE PE''S OWN PROGRAMS (MICROSOFT NOTEPAD), NOT DOSSIER: ' + $_.Exception.Message) }
+    }
 
     Step $false 'Adding the start scripts (winpeshl.ini, scratch space, time zone)'
     # 256: ianitor-override.ps1 replaces PE scripts from any drive's \ianitorpe\override at boot. That is the developer
