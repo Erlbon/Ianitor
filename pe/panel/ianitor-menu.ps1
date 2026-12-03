@@ -419,6 +419,10 @@ function New-OwnTool([string]$Name, [string]$Script, [string]$Desc) {
 $Tools = @{
     'dossier'    = @{ Name = 'Dossier'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Act = 'dossier'
                       Desc = 'Browse, open and copy files on any disk or the stick' }
+    # Find files (821A, built 3 Dec 2026): RodaFind, Roda's file search window, on the Data retrieval tab. Its tile
+    # shows only when the build carries RodaFind.exe beside Roda.exe.
+    'findfiles'  = @{ Name = 'Find files'; Path = (Join-Path $Pf 'Roda\RodaFind.exe')
+                      Desc = 'Search every disk for a file by its name' }
     'notepad'    = @{ Name = 'Notepad (Dossier)'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Args = @('edit', (Join-Path $env:SystemDrive 'untitled.txt'))
                       Desc = 'Write or edit a plain text file' }
     'sumatra'    = @{ Name = 'Sumatra PDF'; Path = (Join-Path $Pf 'SumatraPDF\SumatraPDF.exe')
@@ -506,7 +510,7 @@ $Tabs = @(
            Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') }) },
     @{ Name = 'Data retrieval'; Groups = @(
         @{ Title = ''; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
+           Tools = @('bitlocker', 'dossier', 'findfiles', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
     # Repair (42A, Erlend 30 Nov)
     @{ Name = 'Repair'; Groups = @(
         @{ Title = ''; Sub = 'Make it start again'

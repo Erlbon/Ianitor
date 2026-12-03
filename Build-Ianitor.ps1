@@ -752,6 +752,8 @@ try {
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''),
+                               # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
+                               $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
                                $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
                                $(if ($newTool.effigi) { (Own 'Copy to a new disk' 'ianitor-effigi.ps1') }),   # 860
