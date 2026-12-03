@@ -103,7 +103,7 @@ function New-IanitorRoundPath([float]$X, [float]$Y, [float]$W, [float]$H, [float
 
 function Show-IanitorGreyedButton($Button, $G) {
     # WinForms paints a greyed flat button's text in a dark shade of its own (nearly invisible on slate, Erlend 2 Dec,
-    # A). Paint it again on top: the face in its back colour, the icon greyed, the text in TextOff.
+    # A). Paint it again on top: the face in its back colour, the icon grey and faint, the text in TextFaint, no edge.
     $face = $Button.BackColor
     if ($face.A -eq 0 -and $Button.Parent) { $face = $Button.Parent.BackColor }
     $br = New-Object System.Drawing.SolidBrush($face); $G.FillRectangle($br, $Button.ClientRectangle); $br.Dispose()
@@ -112,12 +112,19 @@ function Show-IanitorGreyedButton($Button, $G) {
     $img = $Button.Image
     if ($img) {
         $iy = $r.Top + [int](($r.Height - $img.Height) / 2)
-        if ([string]$Button.TextImageRelation -eq 'ImageBeforeText' -or [string]$Button.ImageAlign -like '*Left') {
-            [System.Windows.Forms.ControlPaint]::DrawImageDisabled($G, $img, $r.Left, $iy, $face)
+        $ix = $r.Left + [int](($r.Width - $img.Width) / 2)
+        $left = ([string]$Button.TextImageRelation -eq 'ImageBeforeText' -or [string]$Button.ImageAlign -like '*Left')
+        if ($left) { $ix = $r.Left }
+        # the icon grey and faint (3 Dec, Erlend A: a greyed button must look clearly off; DrawImageDisabled stayed bright)
+        $cm = New-Object System.Drawing.Imaging.ColorMatrix
+        foreach ($i in 0..2) { foreach ($j in 0..2) { $cm[$i, $j] = 0.33 } }
+        $cm[3, 3] = 0.35
+        $ia = New-Object System.Drawing.Imaging.ImageAttributes; $ia.SetColorMatrix($cm)
+        $G.DrawImage($img, (New-Object System.Drawing.Rectangle($ix, $iy, $img.Width, $img.Height)), 0, 0, $img.Width, $img.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
+        $ia.Dispose()
+        if ($left) {
             $shift = $img.Width + 4
             $r = New-Object System.Drawing.Rectangle(($r.Left + $shift), $r.Top, ($r.Width - $shift), $r.Height)
-        } else {
-            [System.Windows.Forms.ControlPaint]::DrawImageDisabled($G, $img, ($r.Left + [int](($r.Width - $img.Width) / 2)), $iy, $face)
         }
     }
     if (-not $Button.Text) { return }
@@ -128,8 +135,10 @@ function Show-IanitorGreyedButton($Button, $G) {
     elseif ($a -like '*Right') { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::Right }
     else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::HorizontalCenter }
     if ($Button.Text.Contains("`n")) { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::WordBreak } else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::SingleLine }
-    $off = $IanitorTheme.TextOff
-    if (-not $off) { $off = [System.Drawing.Color]::FromArgb(165, 172, 186) }   # a tool with an older theme file
+    # 3 Dec, Erlend A: TextOff (165,172,186) was too close to live text on slate; a greyed button's text is TextFaint now.
+    # TextOff itself stays (lists use it for rows that cannot be picked).
+    $off = $IanitorTheme.TextFaint
+    if (-not $off) { $off = [System.Drawing.Color]::FromArgb(90, 102, 120) }   # a tool with an older theme file
     [System.Windows.Forms.TextRenderer]::DrawText($G, $Button.Text, $Button.Font, $r, $off, $flags)
 }
 
@@ -150,7 +159,7 @@ function Set-IanitorRounded($Button) {
         if (-not $snd.Enabled) { Show-IanitorGreyedButton $snd $ev.Graphics }
         $c = $snd.FlatAppearance.BorderColor
         if ($c.IsEmpty -or $c.A -eq 0) { return }
-        if (-not $snd.Enabled -and $IanitorTheme -and $IanitorTheme.Line) { $c = $IanitorTheme.Line }   # a greyed button never keeps its amber edge
+        if (-not $snd.Enabled) { return }   # a greyed button has no edge at all (3 Dec, Erlend A; before: Line, never amber)
         $ev.Graphics.SmoothingMode = 'AntiAlias'
         $pen = New-Object System.Drawing.Pen($c, 1)
         $path = New-IanitorRoundPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonRadius
