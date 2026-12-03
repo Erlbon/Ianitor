@@ -1,0 +1,1256 @@
+<#
+  ianitor-unformat.ps1 - Recover formatted disk: get the files back from a disk that was formatted by mistake.
+  Decisions 808A-819A (Erlend, 3 Dec 2026). One window, steps top to bottom (810A): 1 Patient, 2 Scan, 3 What was
+  found, 4 Restore to, 5 Second try: PhotoRec.
+
+  - The engine is RecuperaBit (GPL-3, pure Python, unchanged), driven by our worker <stick>\ianitorpe\recuperabit\
+    ianitor_unformat.py on the stick's PEroxide Python (809A). The worker only ever READS the patient.
+  - 811B: SMART first (Windows Storage API, IanitorHealth.ps1); warning signs = plain words + "Copy it first" /
+    "Scan it anyway". 812A: an SSD is warned about, then scanned. 813B: a patient with no NTFS says what it is, with
+    a PhotoRec button.
+  - 814C: a tree with tick boxes, everything ticked at the start, a filter row All / Pictures / Documents / Video /
+    Other with counts. 815A: folders whose names were lost are "Lost folder 1, 2 ..." with a hint of what is inside.
+  - 816A: restored to a new folder on the stick (<stick>\ianitorpe\recovered\<Disk>-<ddMM-HHmm>) when it has room;
+    Change = another disk; the patient itself is refused. Files the engine could not restore get NO empty file; they are
+    named in red, and a report goes beside the files. Open in Dossier.
+  - 817A: "Try PhotoRec for the rest": PhotoRec on the right partition, with the common file types only, waited for
+    until it has really finished (its Windows build returns before its files are written), listed by kind.
+  - 819A: progress, time left, Stop; the scan is saved on the stick as it goes; after a restart the window offers to
+    go on from where it was.
+
+  Modes:
+    ianitor-unformat.ps1                         the window
+    ianitor-unformat.ps1 -Probe                  no window: the patients and what is on them (read only)
+    Test only (never a real disk):
+    -Images <json>        patients whose "disk" is an image file: [{Number, Model, Bus, Media, Serial, Health,
+                          ReadUnc, Wear, Image}]
+    -RenderPng <png> [-RenderState ...] [-RenderTree <tree file>] [-RenderPatient N] [-TestWidth W] [-TestHeight H]
+                          draw one made-up state and exit
+    -RenderAll <folder>   draw every state to <folder>\unformat-<state>.png in ONE process (needs -Images, -RenderTree)
+    -AutoJob scan|restore|photorec|all  (with -Images -RenderPng) runs the real worker / PhotoRec through the window,
+                          waits for it and draws the result
+    -Python <exe> -Worker <py> -PhotoRec <exe> -WorkDir <dir> -TargetDir <dir>
+
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorHealth.ps1 and IanitorWipe.ps1
+  (Footgun's disk list). ASCII only.
+#>
+[CmdletBinding()]
+param(
+    [switch]$Probe,
+    [string]$Images,
+    [string]$RenderPng,
+    [ValidateSet('list', 'smartwarn', 'ssd', 'nonntfs', 'resume', 'scanning', 'found', 'filtered', 'restoring', 'restored', 'photorec', 'photorecdone', 'auto')]
+    [string]$RenderState = 'list',
+    [string]$RenderTree,
+    [string]$RenderAll,
+    [int]$RenderPatient = -1,
+    [int]$TestWidth = 0,
+    [int]$TestHeight = 0,
+    [ValidateSet('', 'scan', 'restore', 'photorec', 'all')]
+    [string]$AutoJob = '',
+    [string]$Python,
+    [string]$Worker,
+    [string]$PhotoRec,
+    [string]$WorkDir,
+    [string]$TargetDir
+)
+if (($AutoJob -or $RenderAll) -and -not $Images) { throw '-AutoJob and -RenderAll are for tests: they need -Images.' }
+if ($AutoJob -and -not $RenderPng) { throw '-AutoJob needs -RenderPng.' }
+
+$ErrorActionPreference = 'Stop'
+$script:UfShared = $PSScriptRoot
+if (-not (Test-Path (Join-Path $script:UfShared 'IanitorTheme.ps1'))) { $script:UfShared = Join-Path (Split-Path -Parent $PSScriptRoot) 'owntools' }
+. (Join-Path $script:UfShared 'IanitorTheme.ps1')
+. (Join-Path $script:UfShared 'IanitorCommon.ps1')
+$hl = Join-Path $script:UfShared 'IanitorHealth.ps1'; if (Test-Path -LiteralPath $hl) { . $hl }
+$wipeLib = Join-Path $PSScriptRoot 'IanitorWipe.ps1'
+if (-not (Test-Path -LiteralPath $wipeLib)) { $wipeLib = Join-Path (Split-Path -Parent $PSScriptRoot) 'footgun\IanitorWipe.ps1' }
+. $wipeLib
+
+$script:Test = [bool]$Images
+if ($Images) { $Images = (Resolve-Path -LiteralPath $Images).Path }
+$script:IsPe = Test-FgIsPe
+if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-unformat' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-unformat' }) }
+$script:Work = $WorkDir
+if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
+$script:Inv = [System.Globalization.CultureInfo]::InvariantCulture
+
+# ---------------------------------------------------------------------------
+# Where things are
+# ---------------------------------------------------------------------------
+
+function Get-UfStick { $s = $null; try { $s = Find-IanitorStick } catch { }; return $s }
+
+function Get-UfPython {
+    if ($Python) { return $Python }
+    $s = Get-UfStick
+    if ($s) { $p = $s + '\ianitorpe\peroxide\engine\python.exe'; if (Test-Path -LiteralPath $p) { return $p } }
+    $c = Get-Command python.exe -ErrorAction SilentlyContinue
+    if ($c) { return $c.Source }
+    return ''
+}
+
+function Get-UfWorker {
+    if ($Worker) { return $Worker }
+    $s = Get-UfStick
+    if ($s) { $p = $s + '\ianitorpe\recuperabit\ianitor_unformat.py'; if (Test-Path -LiteralPath $p) { return $p } }
+    $p = Join-Path (Split-Path -Parent $PSScriptRoot) 'recuperabit\ianitor_unformat.py'
+    if (Test-Path -LiteralPath $p) { return $p }
+    return ''
+}
+
+function Get-UfPhotoRec {
+    if ($PhotoRec) { return $PhotoRec }
+    foreach ($p in @('X:\Program Files\TestDisk\photorec_win.exe')) { if (Test-Path -LiteralPath $p) { return $p } }
+    return ''
+}
+
+function Get-UfScanDir {
+    # 819A: the scan's save file lives on the stick, so it survives a restart
+    if ($script:Test) { $d = Join-Path $script:Work 'scans' }
+    else { $s = Get-UfStick; $d = $(if ($s) { $s + '\ianitorpe\recovered\scans' } else { Join-Path $script:Work 'scans' }) }
+    if (-not (Test-Path -LiteralPath $d)) { try { [void](New-Item -ItemType Directory -Path $d -Force) } catch { } }
+    return $d
+}
+
+function Get-UfRecoveredRoot {
+    if ($TargetDir) { return $TargetDir }
+    if ($script:Test) { return (Join-Path $script:Work 'recovered') }
+    $s = Get-UfStick
+    if ($s) { return ($s + '\ianitorpe\recovered') }
+    return ''
+}
+
+function Format-UfSize([double]$B) {
+    if ($B -ge 1TB) { return ($B / 1TB).ToString('0.0', $script:Inv) + ' TB' }
+    if ($B -ge 1GB) { return ($B / 1GB).ToString('0.0', $script:Inv) + ' GB' }
+    if ($B -ge 1MB) { return ($B / 1MB).ToString('0.0', $script:Inv) + ' MB' }
+    if ($B -ge 1KB) { return ([Math]::Round($B / 1KB)).ToString($script:Inv) + ' kB' }
+    return ([int64]$B).ToString($script:Inv) + ' bytes'
+}
+
+function Format-UfLeft($Sec) {
+    if ($null -eq $Sec) { return 'working out the time left' }
+    $s = [double]$Sec
+    if ($s -lt 60) { return 'less than a minute left' }
+    if ($s -lt 3600) { return ('about ' + [Math]::Ceiling($s / 60) + ' min left') }
+    return ('about ' + [Math]::Floor($s / 3600) + ' h ' + [Math]::Round(($s % 3600) / 60) + ' min left')
+}
+
+function Get-UfSafeId([string]$T) { return (($T -replace '[^A-Za-z0-9._-]', '_') -replace '_+', '_').Trim('_') }
+
+# ---------------------------------------------------------------------------
+# Patients
+# ---------------------------------------------------------------------------
+
+$script:UfExtra = New-Object System.Collections.Generic.List[object]   # image files added with "Scan an image file"
+
+function New-UfImagePatient([string]$Path, [int]$Number, [string]$Model, [string]$Bus = 'Image', [string]$Media = '', [string]$Serial = '', [string]$Health = '', $ReadUnc = $null, $Wear = $null) {
+    $len = [int64](Get-Item -LiteralPath $Path).Length
+    return [pscustomobject]@{ Number = $Number; Model = $Model; Size = $len; Bus = $Bus; Media = $Media; Serial = $Serial
+        Source = $Path; Kind = 'image'; Refuse = @(); Health = $Health; ReadUnc = $ReadUnc; Wear = $Wear; CountersOk = ($null -ne $ReadUnc)
+        Id = ('image-' + (Get-UfSafeId ([System.IO.Path]::GetFileName($Path) + $(if ($Serial) { '-' + $Serial } else { '' }))) + '-' + $len); Probe = $null }
+}
+
+function Get-UfPatients {
+    $out = New-Object System.Collections.Generic.List[object]
+    if ($script:Test) {
+        $entries = Get-Content -LiteralPath $Images -Raw | ConvertFrom-Json
+        foreach ($e in $entries) {
+            $p = New-UfImagePatient -Path ([string]$e.Image) -Number ([int]$e.Number) -Model ([string]$e.Model) -Bus ([string]$e.Bus) -Media ([string]$e.Media) -Serial ([string]$e.Serial) -Health ([string]$e.Health) -ReadUnc $e.ReadUnc -Wear $e.Wear
+            if ($e.Size) { $p.Size = [int64]$e.Size }   # a picture can claim a real-looking size
+            $out.Add($p)
+        }
+    } else {
+        $health = @{}
+        if (Get-Command Get-HealthModel -ErrorAction SilentlyContinue) { try { foreach ($h in @(Get-HealthModel)) { $health[[string]$h.Number] = $h } } catch { } }
+        foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
+            # Footgun's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
+            $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } |
+                     ForEach-Object { $_ -replace 'It cannot be wiped from here\.', 'It cannot be the patient.' -replace ', so Footgun cannot tell', ', so this tool cannot tell' })
+            if (-not $script:IsPe) { $ref += 'Outside Ianitor only image files can be scanned here: use "Scan an image file".' }
+            $h = $health[[string]$d.Number]
+            $sid = $(if ([string]$d.Serial) { [string]$d.Serial } else { [string]$d.Model })
+            $out.Add([pscustomobject]@{ Number = [int]$d.Number; Model = [string]$d.Model; Size = [int64]$d.Size; Bus = [string]$d.Bus
+                Media = [string]$d.Media; Serial = [string]$d.Serial; Source = ('\\.\PhysicalDrive' + [int]$d.Number); Kind = 'disk'
+                Refuse = $ref; Health = $(if ($h) { [string]$h.Health } else { '' }); ReadUnc = $(if ($h) { $h.ReadUnc } else { $null })
+                Wear = $(if ($h) { $h.Wear } else { $null }); CountersOk = $(if ($h) { [bool]$h.CountersOk } else { $false })
+                Id = ('disk-' + (Get-UfSafeId $sid) + '-' + [int64]$d.Size); Probe = $null })
+        }
+    }
+    foreach ($x in $script:UfExtra) { $out.Add($x) }
+    return $out.ToArray()
+}
+
+function Get-UfHealth($P) {
+    # 811B: plain words from SMART (Windows Storage API). Level ok | warn | unknown
+    $lines = @()
+    if ($P.Health -and $P.Health -notin @('Healthy', 'OK')) { $lines += ('Windows reports this disk''s health as "' + $P.Health + '".') }
+    if ($null -ne $P.ReadUnc -and [int]$P.ReadUnc -gt 0) { $lines += ([string]$P.ReadUnc + ' read errors the disk could not correct (SMART).') }
+    if ($null -ne $P.Wear -and [int]$P.Wear -ge 90) { $lines += ([string]$P.Wear + ' % of its life is used (SMART).') }
+    if ($lines.Count) { return @{ Level = 'warn'; Lines = $lines } }
+    if ($P.Kind -eq 'image' -and -not $P.Health) { return @{ Level = 'image'; Lines = @('An image file: reading it cannot harm a disk.') } }
+    if (-not $P.Health) { return @{ Level = 'unknown'; Lines = @('Its health (SMART) could not be read. A scan reads the whole disk once.') } }
+    $t = 'Health (SMART): no warning signs.'; if (-not $P.CountersOk) { $t = 'Health: Windows says healthy (the detailed SMART counters could not be read).' }
+    return @{ Level = 'ok'; Lines = @($t) }
+}
+
+# ---------------------------------------------------------------------------
+# The worker
+# ---------------------------------------------------------------------------
+
+function Get-UfSizeArgs($P) { if ($P.Kind -eq 'disk') { return @('--size', [string][int64]$P.Size) }; return @() }
+
+function Join-UfArgs([string[]]$A) {
+    # one command line for ProcessStartInfo; quotes round every argument (a trailing backslash is doubled before it)
+    return (($A | ForEach-Object { '"' + ($_ -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+}
+
+function Start-UfProcess([string]$Exe, [string[]]$A, [string]$Dir = '') {
+    $si = New-Object System.Diagnostics.ProcessStartInfo
+    $si.FileName = $Exe; $si.Arguments = (Join-UfArgs $A); $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    if ($Dir) { $si.WorkingDirectory = $Dir }
+    return [System.Diagnostics.Process]::Start($si)
+}
+
+function Invoke-UfProbe($P) {
+    # the partition table and file systems: a few sectors, a second or two. Result cached on the patient.
+    if ($P.Probe) { return $P.Probe }
+    $py = Get-UfPython; $wk = Get-UfWorker
+    if (-not $py -or -not $wk) { return [pscustomobject]@{ Error = 'The scan engine is not on this stick (peroxide\engine and recuperabit).'; partitions = @() } }
+    $st = Join-Path $script:Work ('probe-' + [guid]::NewGuid().ToString('N').Substring(0, 8) + '.json')
+    $pr = Start-UfProcess $py (@('-I', $wk, 'probe', [string]$P.Source) + (Get-UfSizeArgs $P) + @('--status', $st))
+    if (-not $pr.WaitForExit(30000)) { try { $pr.Kill() } catch { }; return [pscustomobject]@{ Error = 'Reading the partition table took too long.'; partitions = @() } }
+    $r = $null; try { $r = (Get-Content -LiteralPath $st -Raw | ConvertFrom-Json) } catch { }
+    Remove-Item -LiteralPath $st -Force -ErrorAction SilentlyContinue
+    if (-not $r -or $r.state -ne 'done') { $m = 'unknown'; if ($r) { $m = [string]$r.message }; return [pscustomobject]@{ Error = ('The disk could not be read: ' + $m); partitions = @() } }
+    $P.Probe = $r.result
+    return $P.Probe
+}
+
+function Get-UfNtfsParts($Pr) { return @(@($Pr.partitions) | Where-Object { [string]$_.fs -eq 'NTFS' }) }
+
+function Get-UfMainPart($Pr) {
+    # the partition PhotoRec should dig in: the NTFS one, else the biggest with a file system or data on it
+    $n = @(Get-UfNtfsParts $Pr | Sort-Object { [int64]$_.size } -Descending)
+    if ($n.Count) { return $n[0] }
+    $c = @(@($Pr.partitions) | Where-Object { [string]$_.fs -ne 'empty' -and [string]$_.type -notmatch 'reserved|EFI system' } | Sort-Object { [int64]$_.size } -Descending)
+    if ($c.Count) { return $c[0] }
+    return $null
+}
+
+function Get-UfStatePaths($P) {
+    $d = Get-UfScanDir
+    return @{ State = (Join-Path $d ($P.Id + '.state')); Side = (Join-Path $d ($P.Id + '.state.json')); Tree = (Join-Path $d ($P.Id + '.tree')) }
+}
+
+function Get-UfSaved($P) {
+    # 819A: a scan of this patient saved earlier (stopped or finished), or $null
+    $sp = Get-UfStatePaths $P
+    if (-not (Test-Path -LiteralPath $sp.Side) -or -not (Test-Path -LiteralPath $sp.State)) { return $null }
+    try { $j = Get-Content -LiteralPath $sp.Side -Raw | ConvertFrom-Json } catch { return $null }
+    if ([int64]$j.size -ne [int64]$P.Size) { return $null }
+    return [pscustomobject]@{ Done = [bool]$j.done; Pct = [double]$j.pct; Saved = [string]$j.saved; HasTree = (Test-Path -LiteralPath $sp.Tree) }
+}
+
+# ---------------------------------------------------------------------------
+# Icons (16-unit grid; an icon beside every section and button)
+# ---------------------------------------------------------------------------
+
+$script:UfIcons = @{}
+function New-UfIcon {
+    param([string]$Kind, [int]$Size = 16, $Color = $null)
+    if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
+    $key = $Kind + ':' + $Size + ':' + $Color.ToArgb()
+    if ($script:UfIcons.ContainsKey($key)) { return $script:UfIcons[$key] }
+    $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $k = $Size / 16.0
+    $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
+    $br = New-Object System.Drawing.SolidBrush($Color)
+    function P([double]$v) { return [float]($v * $k) }
+    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return [System.Drawing.PointF[]]$pts }
+    switch ($Kind) {
+        'disk' { $g.DrawRectangle($pen, (P 1.5), (P 3.5), (P 13), (P 9)); $g.DrawLine($pen, (P 1.5), (P 9.5), (P 14.5), (P 9.5)); $g.FillEllipse($br, (P 11), (P 10.4), (P 1.8), (P 1.8)) }
+        'image' { $g.DrawPolygon($pen, (Poly @(3, 1.5, 10, 1.5, 13, 4.5, 13, 14.5, 3, 14.5))); $g.DrawEllipse($pen, (P 5.5), (P 7), (P 5), (P 5)) }
+        'heart' { $g.DrawPolygon($pen, (Poly @(8, 14, 2, 8, 2, 4.5, 4.5, 2.5, 8, 5, 11.5, 2.5, 14, 4.5, 14, 8))) }
+        'search' { $g.DrawEllipse($pen, (P 2), (P 2), (P 8.5), (P 8.5)); $g.DrawLine($pen, (P 9.5), (P 9.5), (P 14), (P 14)) }
+        'folder' { $g.DrawPolygon($pen, (Poly @(1.5, 3.5, 6, 3.5, 7.5, 5, 14.5, 5, 14.5, 13.5, 1.5, 13.5))) }
+        'lost' { $g.DrawPolygon($pen, (Poly @(1.5, 3.5, 6, 3.5, 7.5, 5, 14.5, 5, 14.5, 13.5, 1.5, 13.5))); $g.DrawArc($pen, (P 6), (P 6.5), (P 4), (P 3.5), 180, 220); $g.FillEllipse($br, (P 7.4), (P 11.2), (P 1.4), (P 1.4)) }
+        'file' { $g.DrawPolygon($pen, (Poly @(3.5, 1.5, 9.5, 1.5, 12.5, 4.5, 12.5, 14.5, 3.5, 14.5))); $g.DrawLine($pen, (P 5.5), (P 8), (P 10.5), (P 8)); $g.DrawLine($pen, (P 5.5), (P 11), (P 10.5), (P 11)) }
+        'picture' { $g.DrawRectangle($pen, (P 1.5), (P 2.5), (P 13), (P 11)); $g.DrawLines($pen, (Poly @(2, 12.5, 6, 7.5, 9, 10.5, 11, 8.5, 14, 12))); $g.FillEllipse($br, (P 10), (P 4.5), (P 2.2), (P 2.2)) }
+        'video' { $g.DrawRectangle($pen, (P 1.5), (P 4), (P 9.5), (P 8)); $g.DrawPolygon($pen, (Poly @(11, 7, 14.5, 5, 14.5, 11, 11, 9))) }
+        'other' { $g.DrawRectangle($pen, (P 2), (P 5), (P 12), (P 9)); $g.DrawPolygon($pen, (Poly @(2, 5, 5, 2, 11, 2, 14, 5))); $g.DrawLine($pen, (P 8), (P 2), (P 8), (P 5)) }
+        'all' { foreach ($y in 3, 7.5, 12) { $g.FillEllipse($br, (P 1.5), (P ($y - 1)), (P 2.2), (P 2.2)); $g.DrawLine($pen, (P 5.5), (P $y), (P 14.5), (P $y)) } }
+        'carve' { $g.DrawLine($pen, (P 3), (P 13), (P 10), (P 6)); $g.DrawArc($pen, (P 6), (P 1.5), (P 9), (P 9), 200, 140) }
+        'save' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)); $g.DrawRectangle($pen, (P 5), (P 2), (P 6), (P 4)); $g.DrawRectangle($pen, (P 4.5), (P 9), (P 7), (P 5)) }
+        'ok' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 4.5), (P 8.5), (P 7), (P 11)); $g.DrawLine($pen, (P 7), (P 11), (P 11.5), (P 5)) }
+        'bad' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 5), (P 5), (P 11), (P 11)); $g.DrawLine($pen, (P 11), (P 5), (P 5), (P 11)) }
+        'warn' { $g.DrawPolygon($pen, (Poly @(8, 1.5, 15, 14.5, 1, 14.5))); $g.DrawLine($pen, (P 8), (P 6), (P 8), (P 10)); $g.FillEllipse($br, (P 7.2), (P 11.4), (P 1.6), (P 1.6)) }
+        'info' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 8), (P 7), (P 8), (P 12)); $g.FillEllipse($br, (P 7.2), (P 3.8), (P 1.6), (P 1.6)) }
+        'clock' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 8), (P 4), (P 8), (P 8)); $g.DrawLine($pen, (P 8), (P 8), (P 11), (P 10)) }
+        'refresh' { $g.DrawArc($pen, (P 2.5), (P 2.5), (P 11), (P 11), 30, 290); $g.DrawLine($pen, (P 13.5), (P 2.5), (P 13.5), (P 6.5)); $g.DrawLine($pen, (P 13.5), (P 6.5), (P 9.5), (P 6.5)) }
+        'stop' { $g.FillRectangle($br, (P 3), (P 3), (P 10), (P 10)) }
+        'play' { $g.FillPolygon($br, (Poly @(4, 2.5, 13, 8, 4, 13.5))) }
+        'tick' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)); $g.DrawLine($pen, (P 4.5), (P 8.5), (P 7), (P 11)); $g.DrawLine($pen, (P 7), (P 11), (P 11.5), (P 5)) }
+        'untick' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)) }
+        'copy' { $g.DrawRectangle($pen, (P 1.5), (P 4.5), (P 9), (P 10)); $g.DrawLines($pen, (Poly @(5, 4.5, 5, 1.5, 14.5, 1.5, 14.5, 11.5, 10.5, 11.5))) }
+        'close' { $g.DrawLine($pen, (P 3), (P 3), (P 13), (P 13)); $g.DrawLine($pen, (P 13), (P 3), (P 3), (P 13)) }
+    }
+    $pen.Dispose(); $br.Dispose(); $g.Dispose()
+    $script:UfIcons[$key] = $bmp
+    return $bmp
+}
+
+# ---------------------------------------------------------------------------
+# Building blocks (as the Fake drive check)
+# ---------------------------------------------------------------------------
+
+function Get-UfCardWidth { return [Math]::Max(420, $script:Page.Root.ClientSize.Width - 40) }
+
+function New-UfRow {
+    param([string]$Icon, [string]$Text, $Color = $null, $IconColor = $null, [switch]$Bold, [int]$Width = 0)
+    if ($Width -le 0) { $Width = (Get-UfCardWidth) - 28 }
+    $row = New-Object System.Windows.Forms.Panel; $row.BackColor = $IanitorTheme.SlateRise
+    $row.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 2)
+    $pic = New-Object System.Windows.Forms.PictureBox; $pic.Size = New-Object System.Drawing.Size(18, 18); $pic.Location = New-Object System.Drawing.Point(0, 1)
+    if ($Icon) { if ($null -eq $IconColor) { $IconColor = $Color }; $pic.Image = New-UfIcon $Icon 16 $IconColor }
+    $lab = New-IanitorLabel -Text $Text
+    if ($Bold) { $lab.Font = $IanitorTheme.UiFontBold }
+    if ($Color) { $lab.ForeColor = $Color }
+    $lab.MaximumSize = New-Object System.Drawing.Size(($Width - 26), 0); $lab.Location = New-Object System.Drawing.Point(26, 0)
+    $h = $lab.GetPreferredSize((New-Object System.Drawing.Size(($Width - 26), 0))).Height
+    $row.Size = New-Object System.Drawing.Size($Width, [Math]::Max(20, $h + 2))
+    $row.Controls.Add($pic); $row.Controls.Add($lab)
+    return $row
+}
+
+function New-UfButton {
+    param([string]$Text, [string]$Icon, $IconColor = $null, [int]$Height = 32)
+    $w = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $IanitorTheme.UiFont).Width + 52
+    $b = New-IanitorButton -Text $Text -Width $w -Height $Height
+    if ($Icon) { $b.Image = New-UfIcon $Icon 16 $IconColor; $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText' }
+    $b.Padding = New-Object System.Windows.Forms.Padding(6, 0, 6, 0)
+    $b.Margin = New-Object System.Windows.Forms.Padding(0, 4, 8, 4)
+    return $b
+}
+
+function New-UfButtonRow {
+    $f = New-Object System.Windows.Forms.FlowLayoutPanel
+    $f.FlowDirection = 'LeftToRight'; $f.WrapContents = $true; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
+    $f.BackColor = $IanitorTheme.SlateRise; $f.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 2)
+    $f.MaximumSize = New-Object System.Drawing.Size(((Get-UfCardWidth) - 28), 0)
+    return $f
+}
+
+function New-UfCard {
+    param([string]$Title, [string]$Icon, [switch]$Off)
+    $c = New-Object System.Windows.Forms.FlowLayoutPanel
+    $c.FlowDirection = 'TopDown'; $c.WrapContents = $false; $c.AutoSize = $true; $c.AutoSizeMode = 'GrowAndShrink'
+    $c.BackColor = $IanitorTheme.SlateRise; $c.Padding = New-Object System.Windows.Forms.Padding(14, 8, 12, 10)
+    $c.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
+    $c.MinimumSize = New-Object System.Drawing.Size((Get-UfCardWidth), 0)
+    $bar = $(if ($Off) { $IanitorTheme.Line } else { $IanitorTheme.Amber })
+    $c.Tag = $bar
+    $c.Add_Paint({ param($s, $e) $b = New-Object System.Drawing.SolidBrush($s.Tag); $e.Graphics.FillRectangle($b, 0, 0, 3, $s.Height); $b.Dispose() })
+    $tc = $(if ($Off) { $IanitorTheme.TextDim } else { $IanitorTheme.WhiteWarm }); $ic = $(if ($Off) { $IanitorTheme.TextDim } else { $IanitorTheme.Amber })
+    $c.Controls.Add((New-UfRow -Icon $Icon -Text $Title -Bold -Color $tc -IconColor $ic))
+    return $c
+}
+
+function New-UfBar([int]$Pct, [int]$W) {
+    # a bar in the palette (the system ProgressBar is white and green)
+    $bw = [Math]::Min(560, $W - 26)
+    $pb = New-Object System.Windows.Forms.Panel; $pb.Size = New-Object System.Drawing.Size($bw, 12); $pb.BackColor = $IanitorTheme.SlateDark
+    $pb.Margin = New-Object System.Windows.Forms.Padding(26, 6, 0, 4)
+    $fb = New-Object System.Windows.Forms.Panel; $fb.BackColor = $IanitorTheme.Amber; $fb.Location = New-Object System.Drawing.Point(0, 0)
+    $fb.Size = New-Object System.Drawing.Size([int]($bw * [Math]::Max(0, [Math]::Min(100, $Pct)) / 100), 12); $pb.Controls.Add($fb)
+    return $pb
+}
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
+
+$script:Uf = @{ Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Status = $null; Note = ''; NoteBad = $false
+                SmartOk = $false; ScanAnyway = $false; ScanResult = $null; Tree = $false; Filter = 'all'
+                Target = ''; TargetWhy = ''; Restore = $null; Pr = $null; PrJob = $null; FindAt = -1; Copy = $false }
+
+function Reset-UfPatient {
+    $script:Uf.Step = 'idle'; $script:Uf.Status = $null; $script:Uf.Note = ''; $script:Uf.NoteBad = $false
+    $script:Uf.SmartOk = $false; $script:Uf.ScanAnyway = $false; $script:Uf.ScanResult = $null; $script:Uf.Tree = $false
+    $script:Uf.Filter = 'all'; $script:Uf.Target = ''; $script:Uf.TargetWhy = ''; $script:Uf.Restore = $null; $script:Uf.Pr = $null
+    $script:Uf.FindAt = -1; $script:Uf.Copy = $false
+    $script:M = @{}; if ($script:TreeView) { $script:TreeView.Nodes.Clear() }
+    $p = $script:Uf.Cur
+    if ($p -and -not @($p.Refuse).Count -and -not $RenderPng) { [void](Invoke-UfProbe $p) }
+}
+
+function Update-UfPatients {
+    $cur = $null; if ($script:Uf.Cur) { $cur = $script:Uf.Cur.Id }
+    $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+    $err = ''
+    try { $script:Uf.Patients = @(Get-UfPatients) } catch { $script:Uf.Patients = @(); $err = ('Could not list the disks: ' + $_.Exception.Message) }
+    finally { [System.Windows.Forms.Cursor]::Current = $old }
+    $script:Combo.Items.Clear()
+    foreach ($p in $script:Uf.Patients) {
+        $t = $(if ($p.Kind -eq 'image') { 'Image ' + [System.IO.Path]::GetFileName($p.Source) } else { 'Disk ' + $p.Number + '  "' + $p.Model + '"' })
+        $t += ('  ' + (Format-UfSize $p.Size)); if ($p.Bus -and $p.Kind -ne 'image') { $t += ('  ' + $p.Bus) }
+        if (@($p.Refuse).Count) { $t += '  (cannot be the patient)' }
+        [void]$script:Combo.Items.Add($t)
+    }
+    $pick = -1
+    for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if ($cur -and $script:Uf.Patients[$i].Id -eq $cur) { $pick = $i } }
+    if ($pick -lt 0) { for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if (-not @($script:Uf.Patients[$i].Refuse).Count) { $pick = $i; break } } }
+    if ($pick -lt 0 -and $script:Uf.Patients.Count) { $pick = 0 }
+    $script:Muted = $true
+    if ($pick -ge 0) { $script:Combo.SelectedIndex = $pick; $script:Uf.Cur = $script:Uf.Patients[$pick] } else { $script:Uf.Cur = $null }
+    $script:Muted = $false
+    Reset-UfPatient
+    if ($err) { $script:Uf.Note = $err; $script:Uf.NoteBad = $true }
+}
+
+function Get-UfScanGate {
+    # '' when the scan may start, else why not
+    $p = $script:Uf.Cur
+    if (-not $p -or @($p.Refuse).Count) { return 'This disk cannot be the patient.' }
+    if (-not (Get-UfPython) -or -not (Get-UfWorker)) { return 'The scan engine is not on this stick (ianitorpe\peroxide\engine and ianitorpe\recuperabit). Make the stick again with the builder.' }
+    $h = Get-UfHealth $p
+    if ($h.Level -eq 'warn' -and -not $script:Uf.SmartOk) { return 'Choose "Copy it first" or "Scan it anyway" above.' }
+    $pr = $p.Probe
+    if ($pr -and -not $pr.Error -and -not @(Get-UfNtfsParts $pr).Count -and -not $script:Uf.ScanAnyway) { return 'No NTFS on this disk: use PhotoRec below, or "Scan it anyway" above.' }
+    return ''
+}
+
+# ---------------------------------------------------------------------------
+# The tree model (814C, 815A): every node in $script:M by key "<partition>|<id>"; counts per kind kept on every folder
+# ---------------------------------------------------------------------------
+
+$script:Kinds = @('pictures', 'documents', 'video', 'other')
+$script:M = @{}
+
+function New-UfNode([string]$K, [string]$Par, [bool]$Dir, [int64]$Size, [string]$Time, [string]$Kind, [string]$Flags, [string]$Hint, [string]$Name, [string]$Pk, [string]$Id) {
+    return @{ K = $K; Par = $Par; Dir = $Dir; Size = $Size; Time = $Time; Kind = $Kind; Flags = $Flags; Hint = $Hint; Name = $Name
+              Pk = $Pk; Id = $Id; Kids = (New-Object System.Collections.Generic.List[string]); Tick = $true
+              Cnt = @{ pictures = 0; documents = 0; video = 0; other = 0 }; Tck = @{ pictures = 0; documents = 0; video = 0; other = 0 }
+              Byt = @{ pictures = [int64]0; documents = [int64]0; video = [int64]0; other = [int64]0 }; TByt = @{ pictures = [int64]0; documents = [int64]0; video = [int64]0; other = [int64]0 } }
+}
+
+function Import-UfTree([string]$Path) {
+    $script:M = @{}
+    $script:M['ROOT'] = New-UfNode 'ROOT' '' $true 0 '' '' '' '' '' '' ''
+    $lines = [System.IO.File]::ReadAllLines($Path, [System.Text.Encoding]::UTF8)
+    $parts = @($lines | Where-Object { $_.StartsWith("P`t") })
+    $multi = ($parts.Count -gt 1)
+    foreach ($l in $parts) {
+        $f = $l.Split("`t")
+        if ($multi) {
+            $k = 'P|' + $f[1]
+            $n = New-UfNode $k 'ROOT' $true 0 '' '' 'P' ([string]$f[6] + ' files') ([string]$f[2]) $f[1] ''
+            $script:M[$k] = $n; $script:M['ROOT'].Kids.Add($k)
+        }
+    }
+    foreach ($l in $lines) {
+        if (-not $l.StartsWith("N`t")) { continue }
+        $f = $l.Split("`t")
+        if ($f.Count -lt 11) { continue }
+        $pk = $f[1]; $k = $pk + '|' + $f[2]
+        $par = $(if ($f[3] -eq '') { $(if ($multi) { 'P|' + $pk } else { 'ROOT' }) } else { $pk + '|' + $f[3] })
+        if (-not $script:M.ContainsKey($par)) { $par = $(if ($multi) { 'P|' + $pk } else { 'ROOT' }) }
+        $isDir = ($f[4] -eq 'd'); $sz = [int64]0; if ($f[5]) { $sz = [int64]$f[5] }
+        $n = New-UfNode $k $par $isDir $sz $f[6] $f[7] $f[8] $f[9] $f[10] $pk $f[2]
+        if (-not $script:M.ContainsKey($k)) { $script:M[$k] = $n; $script:M[$par].Kids.Add($k) }
+    }
+    # counts, everything ticked at the start (814C)
+    foreach ($n in @($script:M.Values)) {
+        if ($n.Dir) { continue }
+        $kd = $n.Kind; if ($script:Kinds -notcontains $kd) { $kd = 'other'; $n.Kind = 'other' }
+        $a = $n.Par; $guard = 0
+        while ($a -and $script:M.ContainsKey($a) -and $guard -lt 4096) {
+            $m = $script:M[$a]; $m.Cnt[$kd]++; $m.Tck[$kd]++; $m.Byt[$kd] += $n.Size; $m.TByt[$kd] += $n.Size
+            $a = $m.Par; $guard++
+        }
+    }
+    $script:Uf.Tree = $true
+}
+
+function Get-UfCount($N, [string]$Which, [switch]$Ticked, [switch]$Bytes) {
+    $src = $(if ($Bytes) { $(if ($Ticked) { $N.TByt } else { $N.Byt }) } else { $(if ($Ticked) { $N.Tck } else { $N.Cnt }) })
+    if ($Which -eq 'all') { $s = 0; foreach ($k in $script:Kinds) { $s += $src[$k] }; return $s }
+    return $src[$Which]
+}
+
+function Test-UfShown($N) {
+    if ($N.Dir) { return ((Get-UfCount $N $script:Uf.Filter) -gt 0) }
+    return ($script:Uf.Filter -eq 'all' -or $N.Kind -eq $script:Uf.Filter)
+}
+
+function Set-UfFileTick($N, [bool]$V) {
+    if ($N.Tick -eq $V) { return }
+    $N.Tick = $V; $d = $(if ($V) { 1 } else { -1 })
+    $a = $N.Par; $guard = 0
+    while ($a -and $script:M.ContainsKey($a) -and $guard -lt 4096) {
+        $m = $script:M[$a]; $m.Tck[$N.Kind] += $d; $m.TByt[$N.Kind] += ($d * $N.Size); $a = $m.Par; $guard++
+    }
+}
+
+function Set-UfTick([string]$K, [bool]$V) {
+    # a file, or every shown file under a folder
+    $n = $script:M[$K]; if (-not $n) { return }
+    if (-not $n.Dir) { Set-UfFileTick $n $V; return }
+    $st = New-Object System.Collections.Generic.Stack[string]; $st.Push($K)
+    while ($st.Count) {
+        $x = $script:M[$st.Pop()]
+        foreach ($c in $x.Kids) { $cn = $script:M[$c]; if ($cn.Dir) { $st.Push($c) } elseif (Test-UfShown $cn) { Set-UfFileTick $cn $V } }
+    }
+}
+
+function Test-UfChecked($N) {
+    if (-not $N.Dir) { return [bool]$N.Tick }
+    $all = Get-UfCount $N $script:Uf.Filter; return ($all -gt 0 -and (Get-UfCount $N $script:Uf.Filter -Ticked) -eq $all)
+}
+
+function Get-UfSortedKids([string]$K) {
+    $n = $script:M[$K]
+    $kids = @(foreach ($c in $n.Kids) { $script:M[$c] })
+    $rank = { param($x) if (-not $x.Dir) { 3 } elseif ($x.Flags -match 'L') { 2 } elseif ($x.Flags -eq 'P') { 0 } else { 1 } }
+    return @($kids | Sort-Object @{ Expression = { & $rank $_ } }, @{ Expression = { if ($_.Flags -match 'L') { $num = 0; [void][int]::TryParse(($_.Name -replace '\D', ''), [ref]$num); $num } else { 0 } } }, @{ Expression = { $_.Name } })
+}
+
+function Get-UfNodeText($N) {
+    if ($N.Flags -eq 'P') { return ($N.Name + '  (' + $N.Hint + ')') }
+    if ($N.Flags -match 'L') {
+        $t = $N.Name; if ($N.Hint) { $t += ('  (its name was lost; ' + $N.Hint + ')') }; return $t
+    }
+    if ($N.Dir) { return ($N.Name + '  (' + (Get-UfCount $N $script:Uf.Filter) + ')') }
+    return $N.Name
+}
+
+function Add-UfTreeKids($Nodes, [string]$K) {
+    foreach ($c in @(Get-UfSortedKids $K)) {
+        if (-not (Test-UfShown $c)) { continue }
+        $tn = New-Object System.Windows.Forms.TreeNode((Get-UfNodeText $c))
+        $tn.Name = $c.K; $tn.Tag = $c.K; $tn.Checked = (Test-UfChecked $c)
+        if ($c.Dir) { [void]$tn.Nodes.Add((New-Object System.Windows.Forms.TreeNode('...'))) }
+        [void]$Nodes.Add($tn)
+    }
+}
+
+function Show-UfTree {
+    $tv = $script:TreeView
+    $script:Muted = $true
+    $tv.BeginUpdate(); $tv.Nodes.Clear()
+    if ($script:Uf.Tree) {
+        Add-UfTreeKids $tv.Nodes 'ROOT'
+        if ($tv.Nodes.Count -le 3) { foreach ($n in $tv.Nodes) { $n.Expand() } }
+    }
+    $tv.EndUpdate()
+    $script:Muted = $false
+}
+
+function Update-UfTreeChecks($Nodes) {
+    foreach ($tn in $Nodes) {
+        if (-not $tn.Tag) { continue }
+        $n = $script:M[[string]$tn.Tag]
+        $c = Test-UfChecked $n; if ($tn.Checked -ne $c) { $tn.Checked = $c }
+        if ($n.Dir) { $tn.Text = (Get-UfNodeText $n) }
+        if ($tn.Nodes.Count) { Update-UfTreeChecks $tn.Nodes }
+    }
+}
+
+function Get-UfTickedLine {
+    $r = $script:M['ROOT']; $f = $script:Uf.Filter
+    $n = Get-UfCount $r $f -Ticked; $all = Get-UfCount $r $f; $b = Get-UfCount $r $f -Ticked -Bytes
+    $t = ([string]$n + ' of ' + $all + ' files ticked, ' + (Format-UfSize $b))
+    if ($f -ne 'all') { $t += ('  (' + $f + ' only; Restore ticked takes only what is shown)') }
+    return $t
+}
+
+function Get-UfShownFiles {
+    # every shown file in tree order (Find a name), and the ticked ones (Restore ticked)
+    $out = New-Object System.Collections.Generic.List[object]
+    $st = New-Object System.Collections.Generic.Stack[string]; $st.Push('ROOT')
+    while ($st.Count) {
+        $k = $st.Pop()
+        $kids = @(Get-UfSortedKids $k); [array]::Reverse($kids)
+        foreach ($c in $kids) { if (-not (Test-UfShown $c)) { continue }; if ($c.Dir) { $st.Push($c.K) } else { $out.Add($c) } }
+    }
+    return $out
+}
+
+function Find-UfName {
+    $q = $script:FindBox.Text.Trim()
+    if (-not $q -or -not $script:Uf.Tree) { return }
+    $files = Get-UfShownFiles
+    $hit = $null
+    for ($i = 1; $i -le $files.Count; $i++) {
+        $j = ($script:Uf.FindAt + $i) % $files.Count
+        if ($files[$j].Name.IndexOf($q, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $hit = $files[$j]; $script:Uf.FindAt = $j; break }
+    }
+    if (-not $hit) { $script:FindNote.Text = 'No file with "' + $q + '" in its name.'; return }
+    $chain = New-Object System.Collections.Generic.List[string]; $a = $hit.K
+    while ($a -and $a -ne 'ROOT') { $chain.Insert(0, $a); $a = $script:M[$a].Par }
+    $nodes = $script:TreeView.Nodes; $tn = $null
+    foreach ($k in $chain) {
+        $found = @($nodes.Find($k, $false)); if (-not $found.Count) { break }
+        $tn = $found[0]; if ($k -ne $hit.K) { $tn.Expand(); $nodes = $tn.Nodes }
+    }
+    if ($tn) { $script:TreeView.SelectedNode = $tn; $tn.EnsureVisible(); $script:TreeView.Focus() | Out-Null }
+    $script:FindNote.Text = ('Found: ' + $hit.Name + '  (Find again for the next one)')
+}
+
+# ---------------------------------------------------------------------------
+# The page
+# ---------------------------------------------------------------------------
+
+function Add-UfFilterRow($Card, [int]$W) {
+    $br = New-UfButtonRow
+    $r = $script:M['ROOT']
+    foreach ($f in @(@('all', 'All', 'all'), @('pictures', 'Pictures', 'picture'), @('documents', 'Documents', 'file'), @('video', 'Video', 'video'), @('other', 'Other', 'other'))) {
+        $b = New-UfButton ($f[1] + '  ' + (Get-UfCount $r $f[0])) $f[2]
+        if ($script:Uf.Filter -eq $f[0]) { $b.BackColor = $IanitorTheme.SlateSel; $b.FlatAppearance.BorderColor = $IanitorTheme.Amber; $b.Font = $IanitorTheme.UiFontBold }
+        $b.Tag = $f[0]
+        $b.Add_Click({ param($s, $e) $script:Uf.Filter = [string]$s.Tag; $script:Uf.FindAt = -1; Show-UfTree; Show-UfView })
+        $br.Controls.Add($b)
+    }
+    $Card.Controls.Add($br)
+}
+
+function Show-UfView {
+    $list = $script:List
+    $list.SuspendLayout()
+    $list.Controls.Clear()
+    $w = (Get-UfCardWidth) - 28
+    $p = $script:Uf.Cur
+    $busy = ($script:Uf.Step -in @('scanning', 'restoring', 'photorec'))
+    if ($script:Uf.Note) {
+        $n = New-UfRow -Icon $(if ($script:Uf.NoteBad) { 'warn' } else { 'info' }) -Text $script:Uf.Note -Color $(if ($script:Uf.NoteBad) { $IanitorTheme.Bad } else { $IanitorTheme.Text }) -Width (Get-UfCardWidth)
+        $n.BackColor = $IanitorTheme.Slate; $n.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8); $list.Controls.Add($n)
+    }
+    if (-not $p) {
+        $c = New-UfCard -Title '1  Patient: no disk found' -Icon 'disk'
+        $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Connect the disk that was formatted, wait a few seconds, then press "Look again". Or scan an image file of it.' -Width $w))
+        $list.Controls.Add($c); $list.ResumeLayout(); return
+    }
+    $pr = $p.Probe
+    $ntfs = @(); if ($pr -and -not $pr.Error) { $ntfs = @(Get-UfNtfsParts $pr) }
+
+    # --- 1 patient ---
+    $title = $(if ($p.Kind -eq 'image') { '1  Patient: image ' + [System.IO.Path]::GetFileName($p.Source) } else { '1  Patient: disk ' + $p.Number + ', ' + $p.Model })
+    $c = New-UfCard -Title $title -Icon $(if ($p.Kind -eq 'image') { 'image' } else { 'disk' })
+    $t = (Format-UfSize $p.Size) + $(if ($p.Kind -eq 'disk') { ', connected by ' + $p.Bus } else { ', ' + $p.Source })
+    if ($p.Media -and $p.Media -ne 'Unspecified') { $t += (', ' + $p.Media) }
+    $c.Controls.Add((New-UfRow -Icon 'info' -Text $t -Width $w))
+    foreach ($r in @($p.Refuse)) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text $r -Color $IanitorTheme.Bad -Width $w)) }
+    if (-not @($p.Refuse).Count) {
+        # 811B SMART
+        $h = Get-UfHealth $p
+        if ($h.Level -eq 'warn') {
+            foreach ($l in $h.Lines) { $c.Controls.Add((New-UfRow -Icon 'heart' -Text $l -Color $IanitorTheme.Warn -Width $w)) }
+            if (-not $script:Uf.SmartOk) {
+                $c.Controls.Add((New-UfRow -Icon 'warn' -Text 'This disk may be dying. A scan reads all of it, and every read can be its last. Copy it to another disk first and scan the copy.' -Bold -Color $IanitorTheme.Warn -Width $w))
+                if ($script:Uf.Copy) {
+                    $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Ianitor''s own "Copy to a new disk" tool is not finished yet. Until it is: restart into the Linux menu, start SystemRescue and copy the disk with ddrescue to an image file on another disk. Then come back here and press "Scan an image file".' -Width $w))
+                }
+                $br = New-UfButtonRow
+                $b = New-UfButton 'Copy it first' 'copy'; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.Copy = $true; Show-UfView }); $br.Controls.Add($b)
+                $b = New-UfButton 'Scan it anyway' 'play' $IanitorTheme.Warn; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.SmartOk = $true; Show-UfView }); $br.Controls.Add($b)
+                $c.Controls.Add($br)
+            } else { $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Scanning it anyway, as you chose.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        } else {
+            $c.Controls.Add((New-UfRow -Icon 'heart' -Text ($h.Lines -join ' ') -Color $(if ($h.Level -eq 'ok') { $IanitorTheme.Good } else { $IanitorTheme.Text }) -IconColor $(if ($h.Level -eq 'ok') { $IanitorTheme.Good } else { $null }) -Width $w))
+        }
+        # 812A SSD
+        if ($p.Media -eq 'SSD') {
+            $c.Controls.Add((New-UfRow -Icon 'warn' -Text 'This is an SSD. When an SSD is formatted, Windows tells it the whole disk is free, and it usually wipes it within seconds. The scan may find nothing: that is the SSD, not the tool.' -Color $IanitorTheme.Warn -Width $w))
+        }
+        # what is on it (813B)
+        if ($pr -and $pr.Error) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text $pr.Error -Color $IanitorTheme.Bad -Width $w)) }
+        elseif ($pr) {
+            foreach ($q in @($pr.partitions)) {
+                $fs = [string]$q.fs; if (-not $fs) { $fs = 'no file system this tool knows' } elseif ($fs -eq 'empty') { $fs = 'empty' }
+                $desc = ('Partition ' + $q.number + ': ' + $fs + ', ' + (Format-UfSize ([int64]$q.size)))
+                if ($q.type -and [string]$q.type -notmatch '^0x|data$|whole disk') { $desc += (' (' + $q.type + ')') }
+                $c.Controls.Add((New-UfRow -Icon $(if ($fs -eq 'NTFS') { 'ok' } else { 'disk' }) -Text $desc -Color $(if ($fs -eq 'NTFS') { $IanitorTheme.Text } else { $IanitorTheme.TextDim }) -IconColor $(if ($fs -eq 'NTFS') { $IanitorTheme.Good } else { $IanitorTheme.TextDim }) -Width $w))
+            }
+            if (-not @($pr.partitions).Count) { $c.Controls.Add((New-UfRow -Icon 'disk' -Text 'No partitions and no file system that this tool knows.' -Color $IanitorTheme.TextDim -Width $w)) }
+            if (-not $ntfs.Count) {
+                $mp = Get-UfMainPart $pr
+                $what = $(if ($mp -and $mp.fs -and $mp.fs -ne 'empty') { 'This is ' + $mp.fs + '. This tool reads NTFS only.' } else { 'No NTFS found on this disk. This tool reads NTFS only.' })
+                $c.Controls.Add((New-UfRow -Icon 'warn' -Text $what -Bold -Color $IanitorTheme.Warn -Width $w))
+                $c.Controls.Add((New-UfRow -Icon 'info' -Text 'PhotoRec (below) finds pictures and documents by their content, without names or folders. If the disk was NTFS before it was formatted, a scan may still find the old files.' -Width $w))
+                if (-not $script:Uf.ScanAnyway) {
+                    $br = New-UfButtonRow
+                    $b = New-UfButton 'Try PhotoRec' 'carve'; $b.Enabled = (-not $busy -and [bool](Get-UfPhotoRec)); $b.Add_Click({ Start-UfPhotoRec }); $br.Controls.Add($b)
+                    $b = New-UfButton 'Scan it anyway (it was NTFS before)' 'play'; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.ScanAnyway = $true; Show-UfView }); $br.Controls.Add($b)
+                    $c.Controls.Add($br)
+                }
+            }
+        }
+    }
+    $list.Controls.Add($c)
+    if (@($p.Refuse).Count) { $list.ResumeLayout(); return }
+
+    # --- 2 scan ---
+    $gate = Get-UfScanGate
+    $c = New-UfCard -Title '2  Scan: look for the old files (reads only)' -Icon 'search' -Off:([bool]$gate -and -not $script:Uf.Tree)
+    $saved = $null; if (-not $busy -and -not $script:Uf.Tree) { $saved = Get-UfSaved $p }
+    if ($script:Uf.Step -eq 'scanning') {
+        $s = $script:Uf.Status; $pct = 0; if ($s) { $pct = [int]$s.pct }
+        $c.Controls.Add((New-UfBar $pct $w))
+        $msg = 'Starting'; if ($s) { $msg = [string]$s.message; if ($s.phase -eq 'scan') { $msg = ([string]$pct + ' %, ' + (Format-UfLeft $s.eta_s) + '. ' + $msg) } }
+        $c.Controls.Add((New-UfRow -Icon 'clock' -Text $msg -Width $w))
+        if ($s -and $s.bad_blocks -and [int]$s.bad_blocks -gt 0) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$s.bad_blocks + ' blocks could not be read (they count as empty). The disk is failing: stop and copy it first if you can.') -Color $IanitorTheme.Warn -Width $w)) }
+        $c.Controls.Add((New-UfRow -Icon 'save' -Text 'Saved on the stick as it goes: if the PC stops, pick this disk again and the scan goes on from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+        $br = New-UfButtonRow; $b = New-UfButton 'Stop (keeps what was read)' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfJob }); $br.Controls.Add($b); $c.Controls.Add($br)
+    } elseif ($script:Uf.Tree) {
+        $r = $script:Uf.ScanResult
+        $t = 'Scan finished.'
+        if ($r) { $t = ('Found ' + $r.files + ' files in ' + @($r.partitions).Count + ' NTFS partition(s)' + $(if ($r.seconds) { ', in ' + (Format-FgDuration ([double]$r.seconds)) } else { '' }) + '.') }
+        $c.Controls.Add((New-UfRow -Icon 'ok' -Text $t -Color $IanitorTheme.Good -Width $w))
+        $br = New-UfButtonRow; $b = New-UfButton 'Scan again' 'refresh'; $b.Enabled = (-not $busy); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b); $c.Controls.Add($br)
+    } else {
+        if ($saved -and -not $saved.Done) {
+            $c.Controls.Add((New-UfRow -Icon 'save' -Text ('A scan of this disk was stopped at ' + $saved.Pct.ToString('0.#', $script:Inv) + ' % (saved ' + $saved.Saved + ').') -Bold -Width $w))
+            $br = New-UfButtonRow
+            $b = New-UfButton 'Go on from there' 'play'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Resume }); $br.Controls.Add($b)
+            $b = New-UfButton 'Start again' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b)
+            $c.Controls.Add($br)
+        } elseif ($saved -and $saved.Done -and $saved.HasTree) {
+            $c.Controls.Add((New-UfRow -Icon 'save' -Text ('A finished scan of this disk is saved (' + $saved.Saved + ').') -Bold -Width $w))
+            $br = New-UfButtonRow
+            $b = New-UfButton 'Show what it found' 'folder'; $b.Add_Click({ Open-UfSavedTree }); $br.Controls.Add($b)
+            $b = New-UfButton 'Scan again' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b)
+            $c.Controls.Add($br)
+        } else {
+            $c.Controls.Add((New-UfRow -Icon 'info' -Text ('Reads all ' + (Format-UfSize $p.Size) + ' once and rebuilds the folders from what the format left. Nothing is written to the patient. The time left shows once it runs.') -Width $w))
+            if ($gate) { $c.Controls.Add((New-UfRow -Icon 'info' -Text $gate -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+            $br = New-UfButtonRow; $b = New-UfButton 'Scan the disk' 'search'; $b.Enabled = (-not $gate -and -not $busy); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b); $c.Controls.Add($br)
+        }
+    }
+    $list.Controls.Add($c)
+
+    # --- 3 what was found ---
+    $c = New-UfCard -Title '3  What was found' -Icon 'folder' -Off:(-not $script:Uf.Tree)
+    if (-not $script:Uf.Tree) {
+        $c.Controls.Add((New-UfRow -Icon 'info' -Text 'The files and folders show here after the scan, all ticked.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+    } else {
+        Add-UfFilterRow $c $w
+        $script:TreeView.Width = $w; $script:TreeView.Height = 330
+        $c.Controls.Add($script:TreeView)
+        $lostN = @($script:M.Values | Where-Object { $_.Flags -match 'L' }).Count
+        if ($lostN) { $c.Controls.Add((New-UfRow -Icon 'lost' -Text 'A "Lost folder" held files whose folder name the format wiped. They stay together and are restored under that name; rename it afterwards.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        $script:TickLine = New-UfRow -Icon 'tick' -Text (Get-UfTickedLine) -Bold -Width $w
+        $c.Controls.Add($script:TickLine)
+        $br = New-UfButtonRow
+        $b = New-UfButton 'Restore ticked' 'save'; $b.Enabled = (-not $busy -and [bool]$script:Uf.Target -and (Get-UfCount $script:M['ROOT'] $script:Uf.Filter -Ticked) -gt 0); $b.Add_Click({ Start-UfRestore }); $br.Controls.Add($b)
+        $b = New-UfButton 'Tick all' 'tick'; $b.Enabled = (-not $busy); $b.Add_Click({ Set-UfTick 'ROOT' $true; Update-UfAfterTick }); $br.Controls.Add($b)
+        $b = New-UfButton 'Untick all' 'untick'; $b.Enabled = (-not $busy); $b.Add_Click({ Set-UfTick 'ROOT' $false; Update-UfAfterTick }); $br.Controls.Add($b)
+        $script:FindBox.Margin = New-Object System.Windows.Forms.Padding(8, 8, 4, 4); $br.Controls.Add($script:FindBox)
+        $b = New-UfButton 'Find a name' 'search'; $b.Add_Click({ Find-UfName }); $br.Controls.Add($b)
+        $c.Controls.Add($br)
+        $script:FindNote.MaximumSize = New-Object System.Drawing.Size($w, 0); $c.Controls.Add($script:FindNote)
+    }
+    $list.Controls.Add($c)
+
+    # --- 4 restore to ---
+    $c = New-UfCard -Title '4  Restore to' -Icon 'save' -Off:(-not $script:Uf.Tree)
+    if ($script:Uf.Step -eq 'restoring') {
+        $s = $script:Uf.Status; $pct = 0; if ($s) { $pct = [int]$s.pct }
+        $c.Controls.Add((New-UfBar $pct $w))
+        $c.Controls.Add((New-UfRow -Icon 'clock' -Text $(if ($s) { [string]$pct + ' %: ' + [string]$s.message } else { 'Starting' }) -Width $w))
+        $br = New-UfButtonRow; $b = New-UfButton 'Stop' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfJob }); $br.Controls.Add($b); $c.Controls.Add($br)
+    } else {
+        if ($script:Uf.Target) {
+            $free = ''; try { $di = New-Object System.IO.DriveInfo($script:Uf.Target.Substring(0, 1)); if ($di.IsReady) { $free = ' (' + (Format-UfSize $di.AvailableFreeSpace) + ' free)' } } catch { }
+            $c.Controls.Add((New-UfRow -Icon 'folder' -Text ($script:Uf.Target + $free) -Bold -Width $w))
+        } else {
+            $c.Controls.Add((New-UfRow -Icon 'warn' -Text $(if ($script:Uf.TargetWhy) { $script:Uf.TargetWhy } else { 'Choose where the files go: press Change.' }) -Color $IanitorTheme.Warn -Width $w))
+        }
+        $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Never onto the patient itself: that would overwrite the very files being saved.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+        $br = New-UfButtonRow; $b = New-UfButton 'Change...' 'folder'; $b.Enabled = (-not $busy); $b.Add_Click({ Select-UfTarget }); $br.Controls.Add($b); $c.Controls.Add($br)
+        $rs = $script:Uf.Restore
+        if ($rs) {
+            $ok = ($rs.restored -gt 0)
+            $c.Controls.Add((New-UfRow -Icon $(if ($ok) { 'ok' } else { 'bad' }) -Text ([string]$rs.restored + ' files restored, ' + (Format-UfSize ([double]$rs.bytes)) + $(if ($rs.stopped) { '. Stopped before the end.' } else { '.' })) -Bold -Color $(if ($ok) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w))
+            $fl = @($rs.failed)
+            if ($fl.Count) {
+                $c.Controls.Add((New-UfRow -Icon 'bad' -Text ([string]$fl.Count + ' could not be restored (no empty file was left for them):') -Bold -Color $IanitorTheme.Bad -Width $w))
+                foreach ($f in @($fl | Select-Object -First 8)) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text ([string]$f.path + ': ' + [string]$f.why) -Color $IanitorTheme.Bad -Width $w)) }
+                if ($fl.Count -gt 8) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text ('and ' + ($fl.Count - 8) + ' more: see the report.') -Color $IanitorTheme.Bad -Width $w)) }
+            }
+            $dm = @($rs.damaged)
+            if ($dm.Count) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$dm.Count + ' restored but may be damaged (parts could not be read): see the report.') -Color $IanitorTheme.Warn -Width $w)) }
+            if ($rs.report) { $c.Controls.Add((New-UfRow -Icon 'save' -Text ('Report beside the files: ' + [string]$rs.report) -Width $w)) }
+            $br = New-UfButtonRow
+            $b = New-UfButton 'Open in Dossier' 'folder'; $b.Add_Click({ Open-UfFolder ([string]$script:Uf.Restore.out) }); $br.Controls.Add($b)
+            $c.Controls.Add($br)
+        }
+    }
+    $list.Controls.Add($c)
+
+    # --- 5 PhotoRec (817A) ---
+    $c = New-UfCard -Title '5  Second try: PhotoRec' -Icon 'carve'
+    $prx = Get-UfPhotoRec
+    if ($script:Uf.Step -eq 'photorec') {
+        $j = $script:Uf.PrJob
+        $c.Controls.Add((New-UfRow -Icon 'clock' -Text ('PhotoRec is digging in partition ' + $j.Part + ': ' + $j.Found + ' files so far' + $(if ($j.Waiting) { '. It has stopped; waiting until its last files are written.' } else { '.' })) -Width $w))
+        $br = New-UfButtonRow; $b = New-UfButton 'Stop PhotoRec' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfPhotoRec }); $br.Controls.Add($b); $c.Controls.Add($br)
+    } else {
+        $c.Controls.Add((New-UfRow -Icon 'info' -Text 'For what the scan could not bring back: PhotoRec finds pictures, documents, PDF, video and zip files by their content. Names and folders are not kept. It digs in the partition, not the whole disk (that finds far more).' -Width $w))
+        $res = $script:Uf.Pr
+        if ($res) {
+            if ($res.Error) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text $res.Error -Color $IanitorTheme.Bad -Width $w)) }
+            else {
+                $c.Controls.Add((New-UfRow -Icon $(if ($res.Total) { 'ok' } else { 'bad' }) -Text ('PhotoRec found ' + $res.Total + ' files, ' + (Format-UfSize $res.Bytes) + $(if ($res.Stopped) { ' (stopped before the end)' } else { '' }) + '.') -Bold -Color $(if ($res.Total) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w))
+                $c.Controls.Add((New-UfRow -Icon 'picture' -Text ('Pictures ' + $res.Kinds.pictures + ',  documents ' + $res.Kinds.documents + ',  video ' + $res.Kinds.video + ',  other ' + $res.Kinds.other) -Width $w))
+                $c.Controls.Add((New-UfRow -Icon 'folder' -Text ([string]$res.Out) -Width $w))
+                $br = New-UfButtonRow; $b = New-UfButton 'Open in Dossier' 'folder'; $b.Add_Click({ Open-UfFolder ([string]$script:Uf.Pr.Out) }); $br.Controls.Add($b); $c.Controls.Add($br)
+            }
+        }
+        if (-not $prx) { $c.Controls.Add((New-UfRow -Icon 'info' -Text 'PhotoRec is not in this build.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        $br = New-UfButtonRow; $b = New-UfButton 'Try PhotoRec for the rest' 'carve'
+        $b.Enabled = (-not $busy -and [bool]$prx -and $pr -and -not $pr.Error -and [bool](Get-UfMainPart $pr)); $b.Add_Click({ Start-UfPhotoRec }); $br.Controls.Add($b); $c.Controls.Add($br)
+    }
+    $list.Controls.Add($c)
+    $list.ResumeLayout()
+}
+
+function Update-UfAfterTick {
+    $script:Muted = $true
+    Update-UfTreeChecks $script:TreeView.Nodes
+    $script:Muted = $false
+    Show-UfView
+}
+
+# ---------------------------------------------------------------------------
+# Jobs: scan, restore
+# ---------------------------------------------------------------------------
+
+function Start-UfWorkerJob([string]$Mode, [string[]]$Rest) {
+    $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4)
+    $job = @{ Mode = $Mode; Status = (Join-Path $script:Work ('status-' + $stamp + '.json')); Stop = (Join-Path $script:Work ('stop-' + $stamp + '.flag'))
+              Log = (Join-Path $script:Work ('worker-' + $stamp + '.log')); Proc = $null; Started = Get-Date }
+    $p = $script:Uf.Cur
+    $a = @('-I', (Get-UfWorker), $Mode, [string]$p.Source) + (Get-UfSizeArgs $p) + $Rest + @('--status', $job.Status, '--stop', $job.Stop, '--log', $job.Log)
+    $job.Proc = Start-UfProcess (Get-UfPython) $a $script:Work
+    $script:Uf.Job = $job; $script:Uf.Status = $null; $script:Uf.Note = ''
+    $script:Timer.Start()
+}
+
+function Start-UfScan([switch]$Resume, [switch]$Fresh) {
+    $p = $script:Uf.Cur; if (-not $p -or (Get-UfScanGate)) { return }
+    $sp = Get-UfStatePaths $p
+    if ($Fresh) { foreach ($f in @($sp.State, $sp.Side, $sp.Tree)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+    $rest = @('--state', $sp.State, '--tree', $sp.Tree); if ($Resume) { $rest += '--resume' }
+    $script:Uf.Tree = $false; $script:Uf.Restore = $null; $script:M = @{}; $script:TreeView.Nodes.Clear()
+    $script:Uf.Step = 'scanning'
+    if (-not $script:Test -and -not (Get-UfStick)) { $script:Uf.Note = 'No IanitorPE stick found: the scan is saved on X:, which is gone at restart.'; $script:Uf.NoteBad = $true }
+    Start-UfWorkerJob 'scan' $rest
+    Show-UfView
+}
+
+function Open-UfSavedTree {
+    $p = $script:Uf.Cur; $sp = Get-UfStatePaths $p
+    try { Import-UfTree $sp.Tree } catch { $script:Uf.Note = ('The saved list could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true; Show-UfView; return }
+    $script:Uf.ScanResult = $null; Set-UfDefaultTarget; Show-UfTree; Show-UfView
+}
+
+function Set-UfDefaultTarget {
+    # 816A: a new folder on the stick, if it has room for the ticked files
+    $script:Uf.Target = ''; $script:Uf.TargetWhy = ''
+    $root = Get-UfRecoveredRoot
+    if (-not $root) { $script:Uf.TargetWhy = 'No IanitorPE stick found to restore to: press Change and pick another disk (not the patient).'; return }
+    $p = $script:Uf.Cur
+    $name = $(if ($p.Kind -eq 'image') { [System.IO.Path]::GetFileNameWithoutExtension($p.Source) } else { 'Disk' + $p.Number })
+    $t = Join-Path $root ((Get-UfSafeId $name) + '-' + (Get-Date -Format 'ddMM-HHmm'))
+    $need = [int64]0; if ($script:M['ROOT']) { $need = Get-UfCount $script:M['ROOT'] 'all' -Ticked -Bytes }
+    try {
+        $di = New-Object System.IO.DriveInfo($t.Substring(0, 1))
+        if ($di.IsReady -and $di.AvailableFreeSpace -lt ($need + 64MB)) {
+            $script:Uf.TargetWhy = ('The stick has ' + (Format-UfSize $di.AvailableFreeSpace) + ' free; the ticked files need ' + (Format-UfSize $need) + '. Press Change and pick another disk (not the patient).'); return
+        }
+    } catch { }
+    $script:Uf.Target = $t
+}
+
+function Get-UfDiskOfPath([string]$Path) {
+    try { $l = $Path.Substring(0, 1); return [int](@(Get-Partition -DriveLetter $l -ErrorAction Stop)[0].DiskNumber) } catch { return -1 }
+}
+
+function Select-UfTarget {
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Where should the recovered files go? Not the patient disk.'
+    if ($dlg.ShowDialog() -ne 'OK') { return }
+    $f = $dlg.SelectedPath; $p = $script:Uf.Cur
+    $why = ''
+    if ($f -match '^[Xx]:') { $why = 'X: is the running Ianitor in memory: it is gone at restart. Pick a real disk.' }
+    elseif ($p.Kind -eq 'disk' -and (Get-UfDiskOfPath $f) -eq [int]$p.Number) { $why = 'That folder is on the patient itself. Restoring there would overwrite the files being saved. Pick another disk.' }
+    if ($why) { $script:Uf.Note = $why; $script:Uf.NoteBad = $true; Show-UfView; return }
+    $name = $(if ($p.Kind -eq 'image') { [System.IO.Path]::GetFileNameWithoutExtension($p.Source) } else { 'Disk' + $p.Number })
+    $script:Uf.Target = Join-Path $f ('Recovered-' + (Get-UfSafeId $name) + '-' + (Get-Date -Format 'ddMM-HHmm')); $script:Uf.TargetWhy = ''
+    $script:Uf.Note = ''; Show-UfView
+}
+
+function Start-UfRestore {
+    if (-not $script:Uf.Target -or -not $script:Uf.Tree) { return }
+    $files = @(Get-UfShownFiles | Where-Object { $_.Tick })
+    if (-not $files.Count) { return }
+    if (Test-Path -LiteralPath $script:Uf.Target) { $script:Uf.Target = $script:Uf.Target + '-' + (Get-Date -Format 'ss') }
+    $sel = Join-Path $script:Work ('select-' + (Get-Date -Format 'HHmmss') + '.txt')
+    $lines = New-Object System.Collections.Generic.List[string]
+    foreach ($f in $files) { $lines.Add($f.Pk + "`t" + $f.Id) }
+    [System.IO.File]::WriteAllLines($sel, $lines, (New-Object System.Text.UTF8Encoding($false)))
+    $sp = Get-UfStatePaths $script:Uf.Cur
+    $script:Uf.Step = 'restoring'; $script:Uf.Restore = $null
+    Start-UfWorkerJob 'restore' @('--state', $sp.State, '--select', $sel, '--out', $script:Uf.Target, '--report', (Join-Path $script:Uf.Target 'recovery-report.txt'))
+    Show-UfView
+}
+
+function Stop-UfJob {
+    $j = $script:Uf.Job
+    if ($j) { try { [System.IO.File]::WriteAllText($j.Stop, 'stop') } catch { } }
+    $script:Uf.Note = 'Stopping...'; $script:Uf.NoteBad = $false; Show-UfView
+}
+
+function Update-UfStatus {
+    if ($script:Uf.Step -eq 'photorec') { Update-UfPhotoRec; return }
+    $j = $script:Uf.Job
+    if (-not $j) { $script:Timer.Stop(); return }
+    $s = $null
+    if (Test-Path -LiteralPath $j.Status) { try { $s = Get-Content -LiteralPath $j.Status -Raw | ConvertFrom-Json } catch { } }
+    if ($s) { $script:Uf.Status = $s }
+    $gone = $false; try { $gone = $j.Proc.HasExited } catch { $gone = $true }
+    if ((-not $s -or $s.state -eq 'running') -and -not $gone) { Show-UfView; return }
+    if ((-not $s -or $s.state -eq 'running') -and $gone) {
+        $s = [pscustomobject]@{ state = 'failed'; message = ('The worker stopped without an answer. Its log: ' + $j.Log); result = $null }
+    }
+    $script:Timer.Stop()
+    $script:Uf.Job = $null; $script:Uf.Step = 'idle'
+    if ($j.Mode -eq 'scan') {
+        if ($s.state -eq 'done') {
+            $script:Uf.ScanResult = $s.result; $script:Uf.Note = ''
+            try { Import-UfTree (Get-UfStatePaths $script:Uf.Cur).Tree; Set-UfDefaultTarget; Show-UfTree } catch { $script:Uf.Note = ('The list of files could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true }
+            if ($s.result -and [int]$s.result.files -eq 0) { $script:Uf.Note = 'The scan found no NTFS files on this disk. Try PhotoRec (step 5).'; $script:Uf.NoteBad = $true }
+        } elseif ($s.state -eq 'stopped') { $script:Uf.Note = [string]$s.message; $script:Uf.NoteBad = $false }
+        else { $script:Uf.Note = ('The scan failed: ' + [string]$s.message); $script:Uf.NoteBad = $true }
+    } elseif ($j.Mode -eq 'restore') {
+        if ($s.result) { $script:Uf.Restore = $s.result; $script:Uf.Note = '' }
+        if ($s.state -eq 'failed') { $script:Uf.Note = ('The restore failed: ' + [string]$s.message); $script:Uf.NoteBad = $true }
+    }
+    Show-UfView
+}
+
+function Open-UfFolder([string]$Dir) {
+    $dossier = 'X:\Program Files\Dossier\dossier.exe'
+    try {
+        if (Test-Path -LiteralPath $dossier) { Start-Process -FilePath $dossier -ArgumentList ('"' + $Dir.TrimEnd('\') + '\."') | Out-Null; return }
+        if ($script:Test -and (Test-Path (Join-Path $env:SystemRoot 'explorer.exe'))) { Start-Process -FilePath (Join-Path $env:SystemRoot 'explorer.exe') -ArgumentList ('"' + $Dir + '"') | Out-Null; return }
+    } catch { }
+    $script:Uf.Note = ('No file manager here. The files are in ' + $Dir); $script:Uf.NoteBad = $false; Show-UfView
+}
+
+# ---------------------------------------------------------------------------
+# PhotoRec (817A): the right partition, the common types, wait until it has really finished
+# ---------------------------------------------------------------------------
+
+# PhotoRec's own names for the file families (checked against photorec 7.2: a name it does not know stops it with
+# "Syntax error in command line"; 'heic' is one). doc = old Office, zip = new Office/odt/zip, mov = mp4/mov/3gp,
+# riff = avi, asf = wmv, tif = most camera raw files.
+$script:PrTypes = @('jpg', 'png', 'gif', 'bmp', 'tif', 'psd', 'pdf', 'doc', 'zip', 'txt', 'mov', 'mkv', 'riff', 'asf', 'mpg')
+
+function Get-UfPrOptions([int]$Part) {
+    $o = @([string]$Part, 'options', 'keep_corrupted_file_no', 'fileopt', 'everything', 'disable')
+    foreach ($t in $script:PrTypes) { $o += @($t, 'enable') }
+    $o += @('wholespace', 'search')
+    return ($o -join ',')
+}
+
+function Get-UfKindOfExt([string]$Ext) {
+    $e = $Ext.TrimStart('.').ToLower()
+    if ($e -in @('jpg', 'jpeg', 'png', 'gif', 'bmp', 'tif', 'tiff', 'psd', 'cr2', 'nef', 'arw', 'dng', 'orf', 'rw2', 'heic')) { return 'pictures' }
+    if ($e -in @('doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'pdf', 'txt', 'rtf', 'csv', 'html', 'xml')) { return 'documents' }
+    if ($e -in @('mov', 'mp4', 'm4v', '3gp', 'avi', 'mkv', 'wmv', 'asf', 'mpg', 'mpeg', 'webm')) { return 'video' }
+    return 'other'
+}
+
+function Start-UfPhotoRec {
+    $p = $script:Uf.Cur; $pr = $p.Probe
+    $exe = Get-UfPhotoRec
+    if (-not $exe -or -not $pr -or $pr.Error) { return }
+    $mp = Get-UfMainPart $pr
+    if (-not $mp) { $script:Uf.Note = 'No partition with data found for PhotoRec.'; $script:Uf.NoteBad = $true; Show-UfView; return }
+    $base = $script:Uf.Target
+    if (-not $base) { Set-UfDefaultTarget; $base = $script:Uf.Target }
+    if (-not $base) { $script:Uf.Note = 'Choose where the files go first (step 4, Change).'; $script:Uf.NoteBad = $true; Show-UfView; return }
+    if ($script:Uf.Restore -and $script:Uf.Restore.out) { $base = [string]$script:Uf.Restore.out }
+    $out = Join-Path $base 'PhotoRec'
+    if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'HHmmss') }
+    [void](New-Item -ItemType Directory -Path $out -Force)
+    $dev = $(if ($p.Kind -eq 'disk') { '\\.\PhysicalDrive' + $p.Number } else { [string]$p.Source })
+    $opts = Get-UfPrOptions ([int]$mp.number)
+    $j = @{ Out = $out; Part = [int]$mp.number; Started = Get-Date; Found = 0; Last = ''; Same = 0; Waiting = $false; Proc = $null; Stopped = $false }
+    # it runs in its output folder, so photorec.log lands beside the files
+    $j.Proc = Start-UfProcess $exe @('/log', '/d', (Join-Path $out 'rec'), '/cmd', $dev, $opts) $out
+    $script:Uf.PrJob = $j; $script:Uf.Pr = $null; $script:Uf.Step = 'photorec'; $script:Uf.Note = ''
+    $script:PrTick = 0
+    $script:Timer.Start()
+    Show-UfView
+}
+
+function Get-UfPrRunning {
+    # every photorec_win started since our job began (the Cygwin build can hand over to a second process)
+    $j = $script:Uf.PrJob
+    return @(Get-Process photorec_win -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $j.Started.AddSeconds(-2) } catch { $true } })
+}
+
+function Update-UfPhotoRec {
+    $j = $script:Uf.PrJob; if (-not $j) { return }
+    $script:PrTick++
+    if ($script:PrTick % 2) { return }   # every second, not every half second: counting files costs
+    $files = @(Get-ChildItem -LiteralPath $j.Out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('photorec.log', 'report.xml') })
+    $j.Found = $files.Count
+    $running = @(Get-UfPrRunning).Count
+    $now = ('{0}/{1}/{2}' -f $files.Count, ($files | Measure-Object Length -Sum).Sum, $running)
+    # 817A: done only when no photorec_win runs AND the folder has not changed for 3 s (it returns before its files are written)
+    if ($running -eq 0) { $j.Waiting = $true; if ($now -eq $j.Last) { $j.Same++ } else { $j.Same = 0 } } else { $j.Same = 0 }
+    $j.Last = $now
+    if ($running -eq 0 -and $j.Same -ge 3) {
+        $script:Timer.Stop()
+        $kinds = @{ pictures = 0; documents = 0; video = 0; other = 0 }
+        foreach ($f in $files) { $kinds[(Get-UfKindOfExt $f.Extension)]++ }
+        $res = @{ Total = $files.Count; Bytes = [double](($files | Measure-Object Length -Sum).Sum); Kinds = $kinds; Out = $j.Out; Stopped = $j.Stopped; Error = '' }
+        $log = Join-Path $j.Out 'photorec.log'
+        if (Test-Path -LiteralPath $log) {
+            $lt = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
+            if ($lt -match 'Syntax error in command line') { $res.Error = ('PhotoRec did not accept its settings (see ' + $log + '). Nothing was searched.') }
+            elseif ($lt -match 'Unable to open|No harddisk found') { $res.Error = ('PhotoRec could not open the disk (see ' + $log + ').') }
+        }
+        $script:Uf.Pr = $res; $script:Uf.PrJob = $null; $script:Uf.Step = 'idle'
+    }
+    Show-UfView
+}
+
+function Stop-UfPhotoRec {
+    $j = $script:Uf.PrJob; if (-not $j) { return }
+    $j.Stopped = $true
+    foreach ($pp in @(Get-UfPrRunning)) { try { $pp.Kill() } catch { } }
+    $script:Uf.Note = 'PhotoRec stopped; the files it had found stay.'; $script:Uf.NoteBad = $false; Show-UfView
+}
+
+# ---------------------------------------------------------------------------
+# -Probe: no window
+# ---------------------------------------------------------------------------
+
+if ($Probe) {
+    foreach ($p in @(Get-UfPatients)) {
+        $t = $(if ($p.Kind -eq 'image') { 'image ' + $p.Source } else { 'disk ' + $p.Number + '  ' + $p.Model + '  ' + $p.Bus }) + '  ' + (Format-UfSize $p.Size)
+        $t
+        foreach ($r in @($p.Refuse)) { '    refused: ' + $r }
+        if (-not @($p.Refuse).Count) {
+            $h = Get-UfHealth $p; '    health: ' + $h.Level + ': ' + ($h.Lines -join ' ')
+            $pr = Invoke-UfProbe $p
+            if ($pr.Error) { '    ' + $pr.Error } else { foreach ($q in @($pr.partitions)) { '    partition ' + $q.number + ': ' + $q.fs + ', ' + (Format-UfSize ([int64]$q.size)) + ', ' + $q.type } }
+        }
+    }
+    return
+}
+
+# ---------------------------------------------------------------------------
+# The window
+# ---------------------------------------------------------------------------
+
+$fw = 820; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
+$form = New-IanitorForm -Title 'Recover formatted disk' -Width $fw -Height $fh
+$script:Page = New-IanitorScrollPage $form
+$root = $script:Page.Root
+$h = New-IanitorHeader 'Recover formatted disk'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
+$sub = New-IanitorLabel -Text 'Get the files back from a disk that was formatted by mistake. The disk is only read, never written.' -Dim
+$sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
+$pick = New-Object System.Windows.Forms.PictureBox; $pick.Size = New-Object System.Drawing.Size(18, 18); $pick.Image = New-UfIcon 'disk' 16
+$pick.Location = New-Object System.Drawing.Point(20, 82); $root.Controls.Add($pick)
+$script:Combo = New-Object System.Windows.Forms.ComboBox; $script:Combo.DropDownStyle = 'DropDownList'; $script:Combo.Width = 400
+$script:Combo.BackColor = $IanitorTheme.SlateDark; $script:Combo.ForeColor = $IanitorTheme.Text; $script:Combo.FlatStyle = 'Flat'
+$script:Combo.Location = New-Object System.Drawing.Point(44, 79); $root.Controls.Add($script:Combo)
+$script:Combo.DrawMode = 'OwnerDrawFixed'; $script:Combo.ItemHeight = 22
+$script:Combo.Add_DrawItem({
+    param($s, $e)
+    if ($e.Index -lt 0) { return }
+    $sel = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
+    $bg = $(if ($sel) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })
+    $b = New-Object System.Drawing.SolidBrush($bg); $e.Graphics.FillRectangle($b, $e.Bounds); $b.Dispose()
+    $fg = $IanitorTheme.Text; if ([string]$s.Items[$e.Index] -match 'cannot be the patient') { $fg = $IanitorTheme.TextOff }
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$s.Items[$e.Index], $IanitorTheme.UiFont, $e.Bounds, $fg, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis'))
+})
+$again = New-UfButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(454, 74); $root.Controls.Add($again)
+$imgBtn = New-UfButton 'Scan an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
+$script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
+$credit = 'Engine: RecuperaBit by Andrea Lazzarotto (GPL-3; its source is on the stick in ianitorpe\recuperabit). PhotoRec by Christophe Grenier (GPL). The window and worker are Ianitor''s own.'
+[void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
+
+# the tree: one control, kept across redraws (Show-UfView puts it back in card 3)
+$script:TreeView = New-Object System.Windows.Forms.TreeView
+$script:TreeView.CheckBoxes = $true; $script:TreeView.BackColor = $IanitorTheme.SlateDark; $script:TreeView.ForeColor = $IanitorTheme.Text
+$script:TreeView.BorderStyle = 'None'; $script:TreeView.Font = $IanitorTheme.UiFont; $script:TreeView.ItemHeight = 22; $script:TreeView.HideSelection = $false
+$script:TreeView.Margin = New-Object System.Windows.Forms.Padding(0, 4, 0, 4); $script:TreeView.LineColor = $IanitorTheme.LineSoft
+$script:TreeView.DrawMode = 'OwnerDrawText'
+$script:TreeView.Add_DrawNode({
+    param($s, $e)
+    $tn = $e.Node; if (-not $tn.Tag) { $e.DrawDefault = $true; return }
+    $n = $script:M[[string]$tn.Tag]; if (-not $n) { $e.DrawDefault = $true; return }
+    $g = $e.Graphics; $bd = $e.Bounds
+    if ($bd.Width -le 0) { return }
+    $sel = (($e.State -band [System.Windows.Forms.TreeNodeStates]::Selected) -ne 0)
+    $wid = $s.ClientSize.Width
+    $bg = $(if ($sel) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })
+    $b = New-Object System.Drawing.SolidBrush($bg); $g.FillRectangle($b, $bd.X, $bd.Y, ($wid - $bd.X), $bd.Height); $b.Dispose()
+    $ico = $(if ($n.Flags -eq 'P') { 'disk' } elseif ($n.Flags -match 'L') { 'lost' } elseif ($n.Dir) { 'folder' } else { @{ pictures = 'picture'; documents = 'file'; video = 'video'; other = 'other' }[$n.Kind] })
+    $icol = $(if ($n.Flags -match 'G') { $IanitorTheme.Bad } elseif ($n.Dir) { $IanitorTheme.Amber } else { $IanitorTheme.TextDim })
+    $g.DrawImage((New-UfIcon $ico 16 $icol), ($bd.X + 1), ($bd.Y + 3))
+    $fg = $(if ($n.Flags -match 'G') { $IanitorTheme.Bad } elseif ($n.Flags -match 'L') { $IanitorTheme.Gold } else { $IanitorTheme.Text })
+    $nameW = [Math]::Max(40, $wid - $bd.X - 250)
+    [System.Windows.Forms.TextRenderer]::DrawText($g, $tn.Text, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(($bd.X + 20), $bd.Y, $nameW, $bd.Height)), $fg, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, NoPrefix'))
+    $sz = $(if ($n.Dir) { Get-UfCount $n $script:Uf.Filter -Bytes } else { $n.Size })
+    [System.Windows.Forms.TextRenderer]::DrawText($g, (Format-UfSize $sz), $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(($wid - 235), $bd.Y, 85, $bd.Height)), $IanitorTheme.TextDim, ([System.Windows.Forms.TextFormatFlags]'Right, VerticalCenter, NoPrefix'))
+    if ($n.Time) { [System.Windows.Forms.TextRenderer]::DrawText($g, $n.Time, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(($wid - 140), $bd.Y, 136, $bd.Height)), $IanitorTheme.TextDim, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, NoPrefix')) }
+})
+$script:TreeView.Add_BeforeExpand({
+    param($s, $e)
+    $tn = $e.Node
+    if ($tn.Nodes.Count -eq 1 -and -not $tn.Nodes[0].Tag) {
+        $script:Muted = $true; $s.BeginUpdate(); $tn.Nodes.Clear(); Add-UfTreeKids $tn.Nodes ([string]$tn.Tag); $s.EndUpdate(); $script:Muted = $false
+    }
+})
+$script:TreeView.Add_AfterCheck({
+    param($s, $e)
+    if ($script:Muted -or -not $e.Node.Tag) { return }
+    Set-UfTick ([string]$e.Node.Tag) $e.Node.Checked
+    $script:Muted = $true; Update-UfTreeChecks $s.Nodes; $script:Muted = $false
+    if ($script:TickLine) { $script:TickLine.Controls[1].Text = (Get-UfTickedLine) }
+})
+$script:FindBox = New-Object System.Windows.Forms.TextBox; $script:FindBox.Width = 170; $script:FindBox.BackColor = $IanitorTheme.SlateDark; $script:FindBox.ForeColor = $IanitorTheme.Text
+$script:FindBox.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; Find-UfName } })
+$script:FindBox.Add_TextChanged({ $script:Uf.FindAt = -1 })
+$script:FindNote = New-IanitorLabel -Text '' -Dim
+$script:TickLine = $null
+
+$script:Muted = $false
+$script:Combo.Add_SelectedIndexChanged({
+    if ($script:Muted) { return }
+    if ($script:Uf.Step -in @('scanning', 'restoring', 'photorec')) { return }
+    $i = $script:Combo.SelectedIndex
+    if ($i -ge 0 -and $i -lt $script:Uf.Patients.Count) { $script:Uf.Cur = $script:Uf.Patients[$i]; Reset-UfPatient; Show-UfView }
+})
+$again.Add_Click({ if ($script:Uf.Step -in @('scanning', 'restoring', 'photorec')) { return }; Update-UfPatients; Show-UfView })
+$imgBtn.Add_Click({
+    if ($script:Uf.Step -in @('scanning', 'restoring', 'photorec')) { return }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Filter = 'Disk images (*.img;*.dd;*.raw;*.bin;*.vhd;*.001)|*.img;*.dd;*.raw;*.bin;*.vhd;*.001|All files (*.*)|*.*'
+    $dlg.Title = 'An image (a sector-by-sector copy) of the formatted disk'
+    if ($dlg.ShowDialog() -ne 'OK') { return }
+    if ($dlg.FileName -match '\.vhdx$') { $script:Uf.Note = 'A .vhdx is not a plain image. Attach it in Disk Management first; it then shows as a disk here.'; $script:Uf.NoteBad = $true; Show-UfView; return }
+    $x = New-UfImagePatient -Path $dlg.FileName -Number (100 + $script:UfExtra.Count) -Model ([System.IO.Path]::GetFileName($dlg.FileName))
+    $script:UfExtra.Add($x); $script:Uf.Cur = $x; Update-UfPatients; Show-UfView
+})
+$script:Timer = New-Object System.Windows.Forms.Timer; $script:Timer.Interval = 500
+$script:Timer.Add_Tick({ Update-UfStatus })
+$script:LastW = 0
+$form.Add_Resize({ $w = $script:Page.Root.ClientSize.Width; if ([Math]::Abs($w - $script:LastW) -gt 8) { $script:LastW = $w; Show-UfView } })
+$form.Add_FormClosing({
+    param($s, $e)
+    if ($RenderPng -or $RenderAll) { return }
+    if ($script:Uf.Step -eq 'scanning') {
+        $a = [System.Windows.Forms.MessageBox]::Show('A scan is running. Stop it? What it has read so far is saved; next time it can go on from there.', 'Recover formatted disk', 'YesNo', 'Question')
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
+        Stop-UfJob
+    } elseif ($script:Uf.Step -eq 'restoring') {
+        $a = [System.Windows.Forms.MessageBox]::Show('Files are being restored. Stop? The files already restored stay.', 'Recover formatted disk', 'YesNo', 'Question')
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
+        Stop-UfJob
+    } elseif ($script:Uf.Step -eq 'photorec') {
+        $a = [System.Windows.Forms.MessageBox]::Show('PhotoRec is running. Stop it? The files it found so far stay.', 'Recover formatted disk', 'YesNo', 'Question')
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
+        Stop-UfPhotoRec
+    }
+    $script:Timer.Stop()
+})
+
+Update-UfPatients
+Show-UfView
+
+# ---------------------------------------------------------------------------
+# Renders (tests only): one made-up state, or all of them in one process
+# ---------------------------------------------------------------------------
+
+function Set-UfRenderState([string]$State) {
+    # resets to the chosen patient and dresses the window for one state
+    if ($RenderPatient -ge 0) { for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if ($script:Uf.Patients[$i].Number -eq $RenderPatient) { $script:Muted = $true; $script:Combo.SelectedIndex = $i; $script:Uf.Cur = $script:Uf.Patients[$i]; $script:Muted = $false } } }
+    $want = @{ smartwarn = 'smart'; ssd = 'ssd'; nonntfs = 'exfat' }[$State]
+    if ($want) { for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if ([string]$script:Uf.Patients[$i].Serial -eq $want) { $script:Muted = $true; $script:Combo.SelectedIndex = $i; $script:Uf.Cur = $script:Uf.Patients[$i]; $script:Muted = $false } } }
+    Reset-UfPatient
+    $p = $script:Uf.Cur
+    if (-not $p.Probe) { [void](Invoke-UfProbe $p) }
+    $fakeTree = { if ($RenderTree) { Import-UfTree $RenderTree; $script:Uf.ScanResult = [pscustomobject]@{ files = (Get-UfCount $script:M['ROOT'] 'all'); partitions = @(1); seconds = 2.1 }; Set-UfDefaultTarget; Show-UfTree } }
+    switch ($State) {
+        'resume'    { $script:Uf.Note = '' ; $sp = Get-UfStatePaths $p; [System.IO.File]::WriteAllText($sp.Side, ('{"source":"x","size":' + [int64]$p.Size + ',"next_sector":1,"done":false,"started":"","elapsed":0,"saved":"2026-12-03 10:12:44","bad_blocks":0,"total":2,"pct":42.3}')); if (-not (Test-Path -LiteralPath $sp.State)) { [System.IO.File]::WriteAllText($sp.State, 'render') } }
+        'scanning'  { $script:Uf.Step = 'scanning'; $script:Uf.Status = [pscustomobject]@{ phase = 'scan'; pct = 42; eta_s = 2110; message = '215 040 of 512 000 MB read'; bad_blocks = 0 } }
+        'found'     { & $fakeTree }
+        'filtered'  { & $fakeTree; $script:Uf.Filter = 'pictures'; Show-UfTree; foreach ($tn in $script:TreeView.Nodes) { $tn.Expand() } }
+        'restoring' { & $fakeTree; $script:Uf.Step = 'restoring'; $script:Uf.Status = [pscustomobject]@{ phase = 'restore'; pct = 63; message = '351 of 559 files: Photos\Holiday 2025\IMG_1004.jpg' } }
+        'restored'  { & $fakeTree; $script:Uf.Restore = [pscustomobject]@{ restored = 559; bytes = 93068918; stopped = $false; out = $script:Uf.Target; report = (Join-Path $script:Uf.Target 'recovery-report.txt')
+                          failed = @([pscustomobject]@{ path = 'Lost folder 7\compressed-notes.txt'; why = 'NTFS-compressed (the engine cannot unpack it yet)' }); damaged = @() } }
+        'photorec'  { & $fakeTree; $script:Uf.Step = 'photorec'; $script:Uf.PrJob = @{ Part = 2; Found = 37; Waiting = $false } }
+        'photorecdone' { $script:Uf.Pr = @{ Total = 55; Bytes = 9.4MB; Kinds = @{ pictures = 31; documents = 23; video = 0; other = 1 }; Out = 'E:\ianitorpe\recovered\Disk1-0312-1412\PhotoRec'; Stopped = $false; Error = '' } }
+    }
+    Show-UfView
+}
+
+function Save-UfRender([string]$Png) {
+    [System.Windows.Forms.Application]::DoEvents()
+    $wd = $form.Width; $ht = $form.Height
+    $bmp = New-Object System.Drawing.Bitmap($wd, $ht)
+    $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $wd, $ht)))
+    $bmp.Save($Png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+}
+
+function Invoke-UfScrollTo([string]$Which) {
+    # renders show the step that matters: scroll the page so that card is in view
+    $i = @{ found = 2; filtered = 2; restoring = 3; restored = 3; photorec = 4; photorecdone = 4; auto = 2 }[$Which]
+    if ($null -eq $i) { return }
+    $cards = @($script:List.Controls | Where-Object { $_ -is [System.Windows.Forms.FlowLayoutPanel] })
+    if ($cards.Count -gt $i) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $script:List.Top + $cards[$i].Top - 10)) }
+}
+
+if ($RenderPng -or $RenderAll) {
+    $form.ShowInTaskbar = $false
+    $form.Add_Shown({
+      try {
+        if ($RenderAll) {
+            foreach ($st in @('list', 'smartwarn', 'ssd', 'nonntfs', 'resume', 'scanning', 'found', 'filtered', 'restoring', 'restored', 'photorec', 'photorecdone')) {
+                $root.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+                Set-UfRenderState $st; [System.Windows.Forms.Application]::DoEvents(); Invoke-UfScrollTo $st
+                Save-UfRender (Join-Path $RenderAll ('unformat-' + $st + '.png'))
+                if ($st -eq 'resume') { $sp = Get-UfStatePaths $script:Uf.Cur; Remove-Item -LiteralPath $sp.Side, $sp.State -Force -ErrorAction SilentlyContinue }
+            }
+        } elseif ($AutoJob) {
+            Set-UfRenderState 'list'
+            $wait = { param($sec) $until = (Get-Date).AddSeconds($sec); while ($script:Uf.Step -ne 'idle' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents() } }
+            if ($AutoJob -in @('scan', 'restore', 'all')) { Start-UfScan -Fresh; & $wait 300 }
+            if ($AutoJob -in @('restore', 'all')) { Start-UfRestore; & $wait 300 }
+            if ($AutoJob -in @('photorec', 'all')) { Start-UfPhotoRec; & $wait 300 }
+            $sum = [ordered]@{ Scan = $script:Uf.ScanResult; Restore = $script:Uf.Restore; PhotoRec = $script:Uf.Pr; Target = $script:Uf.Target; Note = $script:Uf.Note }
+            [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 6))
+            Show-UfView; [System.Windows.Forms.Application]::DoEvents()
+            Invoke-UfScrollTo $(if ($AutoJob -eq 'photorec') { 'photorecdone' } elseif ($AutoJob -eq 'scan') { 'found' } else { 'restored' })
+            Save-UfRender $RenderPng
+        } else {
+            Set-UfRenderState $RenderState; [System.Windows.Forms.Application]::DoEvents(); Invoke-UfScrollTo $RenderState
+            Save-UfRender $RenderPng
+        }
+      } catch { $ep = $(if ($RenderPng) { $RenderPng } else { Join-Path $RenderAll 'unformat' }); [System.IO.File]::WriteAllText(($ep + '.error.txt'), ($_ | Out-String) + $_.ScriptStackTrace) }
+      $form.Close()
+    })
+    [void]$form.ShowDialog(); if ($RenderAll) { "wrote $RenderAll" } else { "wrote $RenderPng" }; return
+}
+
+[void]$form.ShowDialog()

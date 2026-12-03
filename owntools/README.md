@@ -27,6 +27,7 @@ look identical and share plumbing.
 | Disks & hardware (one window, tabs Disks / Health / Sensors) | the "GUI for diskpart" on the Storage API; LHM UI / CDI SMART (33C) | `ianitor-disks-hardware.ps1` + `IanitorDisks.ps1` (+ `IanitorProbe.ps1`: names ext4, ZFS, LUKS ... read-only, like blkid; also used by Footgun), `IanitorHealth.ps1`, `IanitorSensors.ps1` (thin launchers `ianitor-diskman.ps1`, `ianitor-health.ps1`, `ianitor-sensors.ps1`) | **BUILT**, not yet wired into the build; sensors beyond ACPI zones wait on the driver test (33C) |
 
 | Fake drive check (3 Dec, 800A-807B) | Linux f3 (f3probe, f3write/f3read, f3fix); H2testw / ValiDrive are closed | `ianitor-fakecheck.ps1` + `IanitorFakeCheck.ps1` (engine) + `IanitorFakeCheckWorker.ps1` (one job, hidden process); uses Footgun's `IanitorWipe.ps1` for the disk list and refusals | **BUILT**, host-tested on test-file fake sticks (`tests\fakecheck\`); VM round next |
+| Recover formatted disk (3 Dec, 808A-819A) | RecuperaBit (GPL-3) for NTFS; PhotoRec second; DMDE dropped (818A) | `ianitor-unformat.ps1` (window) + `..\recuperabit\ianitor_unformat.py` (worker) + `..\recuperabit\engine\` (RecuperaBit, unchanged); a stick part in `\ianitorpe\recuperabit` | **BUILT**, host-tested on image copies (`tests\unformat\`); VM round next (raw disk reads untested) |
 
 ### ianitor-fakecheck.ps1
 
@@ -47,6 +48,25 @@ Is this USB stick or SD card really as big as it says? The method of f3 (Digirat
   `<stick>\ianitorpe\reports\fakecheck-<serial>-<time>.txt` by itself after every job (807B), plus Save as.
 - Test hooks: `-FakeDrives tests\fakecheck\fake-drives.json` (test files in the temp folder), `-RenderPng` with
   `-RenderState`, `-AutoJob probe|fill|fix` (runs a real job through the window), `-DryRun`, `-Probe`.
+
+### ianitor-unformat.ps1
+
+Recover formatted disk (3 Dec, 808A-819A): the files and folders back from an NTFS disk that was quick-formatted by
+mistake. Our own window over RecuperaBit (Andrea Lazzarotto, GPL-3, pure Python, unchanged), PhotoRec as the second try.
+- The worker `recuperabit\ianitor_unformat.py` (GPL-3 because it imports the engine) runs on PEroxide's embeddable
+  Python: `probe` (partition table, file systems), `scan` (reads every sector, only READS the patient; state saved to
+  `<stick>\ianitorpe\recovered\scans\<id>.state` every 15 s, `--resume` goes on), `tree` (tab-separated list),
+  `restore` (exactly the ticked files; files it cannot restore get no empty placeholder and are named in the report).
+  Raw disks are read in whole 4 KB blocks; an unreadable block is zeros and counted.
+- One window, steps top to bottom: 1 Patient (SMART first: warning signs = "Copy it first" / "Scan it anyway"; SSD
+  warned; no NTFS = "This is exFAT. This tool reads NTFS only." + PhotoRec), 2 Scan (bar, time left, Stop, go on after
+  a restart), 3 What was found (tree with tick boxes, filter row All / Pictures / Documents / Video / Other with
+  counts, "Lost folder N" with a hint, Tick all, Untick all, Find a name, Restore ticked), 4 Restore to (a new folder
+  on the stick if it has room; Change; never the patient; report beside the files; Open in Dossier), 5 PhotoRec on
+  the right partition with the common types, waited for until it has really finished, listed by kind.
+- Test hooks: `-Images tests\unformat\images.json` (patients that are image files), `-RenderPng` + `-RenderState`
+  + `-RenderTree`, `-RenderAll <folder>` (every state in one process), `-AutoJob scan|restore|photorec|all`,
+  `-Python`, `-Worker`, `-PhotoRec`, `-WorkDir`, `-TargetDir`, `-Probe`.
 
 ### ianitor-keyfinder.ps1
 
