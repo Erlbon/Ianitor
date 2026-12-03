@@ -7,6 +7,7 @@
     OldNumber, NewNumber    the disks as picked (with OldIdentity / NewIdentity: the worker stops if either changed)
     CopiesRoot              where copy folders live (<stick>\ianitorpe\copies); the folder of the same pair is used
                             again (517A), else a new one
+    Fresh                   true = a new copy folder even when this pair has one (the window's "Start fresh")
     Bin, NtfsBin            the tools (Get-EffigiTools)
     StatusPath, StopPath    status out (JSON, rewritten about twice a second), Stop in (the file appears = stop and
                             keep what is copied)
@@ -87,7 +88,10 @@ try {
     if (-not $root) { $root = Get-EffigiCopiesRoot }
     if (-not $root) { Exit-EfJob 'failed' 'No IanitorPE stick found for the copy folder (map file, logs, table backups). Nothing was done.' }
     if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Force -Path $root | Out-Null }
-    $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new
+    # Fresh = the window's "Start fresh": a new folder even when this pair has one (two look-alike disks without a
+    # serial can match an old copy folder: VM run 1, 3 Dec)
+    $folder = ''
+    if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new }
     $resumed = [bool]$folder
     if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the new disk that was picked. Nothing was done.') }
     if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new }
@@ -137,6 +141,11 @@ try {
     [IO.File]::WriteAllText((Join-Path $folder 'plan.json'), (@{ Areas = $script:St.Plan; Notes = @($plan.Notes); RecoveryMove = $plan.RecoveryMove; DomainBytes = $plan.DomainBytes } | ConvertTo-Json -Depth 5), (New-Object Text.ASCIIEncoding))
 
     if ($phase -ne 'after') {
+        # ---- nothing on the new disk mounted while ddrescue writes (HANDOVER item 1); stays offline if stopped
+        $script:St.Phase = 'Taking the new disk offline'; Write-Status -Force
+        $off = Set-EffigiNewDiskOffline $new
+        Write-Log ('new disk offline: ' + $off.Message)
+        if (-not $off.Ok) { Exit-EfJob 'failed' $off.Message }
         # ---- the copy: the fast pass over every area in plan order, then the retries (512A)
         foreach ($pass in @('Fast', 'Retry')) {
             $i = 0
@@ -145,7 +154,7 @@ try {
                 $p = Update-Progress $plan $map
                 $mine = @($p.Areas | Where-Object { $_.Name -eq $a.Name })[0]
                 if ($mine -and $mine.Todo -le 0 -and ($pass -eq 'Fast' -or $mine.Bad -le 0)) { continue }
-                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here.' }
+                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here. The new disk stays offline until the copy is finished.' }
                 $script:St.Phase = $(if ($pass -eq 'Fast') { 'Copying' } else { 'Trying the unreadable parts again' })
                 $script:St.Area = $a.Name; Write-Status -Force
                 $base = Join-Path $folder ('ddrescue-' + $pass.ToLower() + '-' + $i)
@@ -164,7 +173,7 @@ try {
                 $err = ''; foreach ($x in @(($base + '.err.txt'), ($base + '.out.txt'))) { try { $err += [IO.File]::ReadAllText($x) } catch { } }
                 [void](Update-Progress $plan $map)
                 Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + (($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ' } else { '' }))
-                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here.' }
+                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept; the same two disks go on from here. The new disk stays offline until the copy is finished.' }
                 if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The old disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
                 if ($code -ne 0) { Exit-EfJob 'failed' ('ddrescue stopped with exit ' + $code + ' on ' + $a.Name + ': ' + (($err.Trim() -split "`n") | Select-Object -Last 1)) }
             }

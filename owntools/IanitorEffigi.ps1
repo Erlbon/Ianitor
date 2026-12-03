@@ -627,6 +627,40 @@ function New-EffigiCopyFolder {
     return $f
 }
 
+function Get-EffigiCopyInfo([string]$Folder) {
+    # what the window says about a copy folder it would go on in: @{ Folder; Made (DateTime or $null); Pct; Rescued; Bad;
+    # Done } read from pair.json, plan.json and the map. Reads only; '' folder -> $null.
+    if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { return $null }
+    $i = @{ Folder = $Folder; Made = $null; Pct = 0; Rescued = [long]0; Bad = [long]0; Done = $false }
+    try { $p = Get-Content -LiteralPath (Join-Path $Folder 'pair.json') -Raw | ConvertFrom-Json; $i.Made = [DateTime]::Parse([string]$p.Made) } catch { }
+    try {
+        $pl = Get-Content -LiteralPath (Join-Path $Folder 'plan.json') -Raw | ConvertFrom-Json
+        $g = Get-EffigiProgress -Map (Join-Path $Folder 'copy.map') -DomainFile (Join-Path $Folder 'domain.map') -Areas @($pl.Areas)
+        $i.Pct = $g.Pct; $i.Rescued = $g.Rescued; $i.Bad = $g.Bad; $i.Done = ($g.Domain -gt 0 -and $g.Todo -le 0)
+    } catch { }
+    return $i
+}
+
+function Set-EffigiNewDiskOffline {
+    # HANDOVER item 1 (ntfs-3g v2 usage notes): ddrescue may only write onto a disk with NO mounted volumes. A first copy
+    # starts on an empty disk, but once the table is copied Windows may mount what it finds, and a resumed copy starts
+    # on a disk that already has partitions. So before every write the new disk is taken offline (raw writes to an
+    # offline disk work: test 1 went on through Windows' own "Collision" offline). The after-steps bring it online.
+    # @{ Ok; Message }. Image files: nothing to do.
+    param($New)
+    if ($New.IsImage) { return @{ Ok = $true; Message = 'image file: nothing mounted' } }
+    try {
+        $g = Get-Disk -Number $New.Number -ErrorAction Stop
+        if (-not $g.IsOffline) {
+            Set-Disk -Number $New.Number -IsOffline $true -ErrorAction Stop
+            Start-Sleep -Milliseconds 500
+            $g = Get-Disk -Number $New.Number -ErrorAction Stop
+        }
+        if ($g.IsOffline) { return @{ Ok = $true; Message = ('disk ' + $New.Number + ' offline: none of its volumes are mounted') } }
+        return @{ Ok = $false; Message = ('Disk ' + $New.Number + ' could not be taken offline, so its volumes may be in use. Nothing was written.') }
+    } catch { return @{ Ok = $false; Message = ('Disk ' + $New.Number + ' could not be taken offline (' + $_.Exception.Message + '). Nothing was written.') } }
+}
+
 function Set-EffigiPairNewIdentity([string]$Folder, $New) {
     # after the copy the new disk holds partitions: its identity (when it has no serial) changes; keep both
     $j = Join-Path $Folder 'pair.json'

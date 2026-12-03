@@ -598,7 +598,8 @@ try {
                      'IanitorUefiVars.ps1',      # read-only UEFI variables: Hardware's Secure Boot check (730A)
                      'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1',      # Boot repair's firmware boot entries (550C)
                      'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Fake drive check (800A)
-                     'ianitor-unformat.ps1')) {   # Recover formatted disk (808A); its engine is a stick part (recuperabit)
+                     'ianitor-unformat.ps1',      # Recover formatted disk (808A); its engine is a stick part (recuperabit)
+                     'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1')) {   # Effigi, Copy to a new disk (504)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -606,6 +607,33 @@ try {
             $newIn[$f] = $true
         } catch { Add-IbNote ($f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
     }
+    # Effigi's copy tools (card 504): exactly the files pinned in tools-manifest.json ("pin": name -> SHA-256), from the
+    # local ianitor-tools build (ToolPaths 'effigi-tools'), into X:\Windows\Web\Ianitor\effigi, licences beside them.
+    # A missing or changed file leaves Effigi out (tile and menu entry too). NON-FATAL.
+    $effigiTools = $false
+    try {
+        $et = Get-IbTool 'effigi-tools'
+        if ($et -and $tools['effigi-tools']) {
+            $etFrom = $tools['effigi-tools']; $etTo = Join-Path $web 'effigi'
+            $pins = $et.pin; $bad = @()
+            foreach ($n in @($pins.Keys)) {
+                $p = Join-Path $etFrom $n
+                if (-not (Test-Path -LiteralPath $p)) { $bad += ($n + ' missing'); continue }
+                $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant()
+                if ($h -ne ([string]$pins[$n]).ToLowerInvariant()) { $bad += ($n + ' has another SHA-256 (' + $h.Substring(0, 12) + '...)') }
+            }
+            if ($bad.Count) { throw ('not the pinned files in ' + $etFrom + ': ' + ($bad -join '; ')) }
+            if (-not $Plan) {
+                New-Item -ItemType Directory -Force -Path $etTo | Out-Null
+                foreach ($n in @($pins.Keys)) { Copy-Item -LiteralPath (Join-Path $etFrom $n) -Destination $etTo -Force }
+                $lic = Join-Path (Split-Path -Parent $etFrom) 'licenses'
+                if (Test-Path -LiteralPath $lic) { Copy-IbTree $lic (Join-Path $etTo 'licenses') @() }
+                else { Add-IbNote ('EFFIGI LICENCES NOT FOUND beside its tools (' + $lic + '): add them before the stick is handed on') }
+            }
+            $effigiTools = $true
+            Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
+        } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
+    } catch { Add-IbNote ('EFFIGI (COPY TO A NEW DISK) NOT IN THIS BUILD: ' + $_.Exception.Message) }
     # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
     # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
     # tool keeps the Ianitor doorway.
@@ -627,7 +655,10 @@ try {
         fakecheck = [bool]($newIn['ianitor-fakecheck.ps1'] -and $newIn['IanitorFakeCheck.ps1'] -and $newIn['IanitorFakeCheckWorker.ps1'])
         # Recover formatted disk (808A): the window here; the worker + RecuperaBit go on the stick (needs PEroxide's Python)
         unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
+        # Effigi (504): window + engine + worker + the pinned copy tools (IanitorPartBackup / IanitorProbe are helpers above)
+        effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
     }
+    if (-not $newTool.effigi -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-effigi.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.unformat -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-unformat.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.fakecheck -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-fakecheck.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.hardware -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-hardware.ps1') -Force -ErrorAction SilentlyContinue }
@@ -716,6 +747,7 @@ try {
         'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''), (Prog 'dmde' 'DMDE' ''),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
                                $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
+                               $(if ($newTool.effigi) { (Own 'Copy to a new disk' 'ianitor-effigi.ps1') }),   # 860
                                (Own 'Rescue Record' 'ianitor-keyfinder.ps1'),
                                # 805A: the Fake drive check where the copying happens (and on Install, beside Footgun)
                                $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
