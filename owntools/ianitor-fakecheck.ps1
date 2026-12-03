@@ -374,7 +374,7 @@ function Show-FcView {
     }
     if (-not $d) {
         $c = New-FcCard -Title 'No USB stick or SD card found' -Icon 'stick'
-        $c.Controls.Add((New-FcRow -Icon 'info' -Text 'Plug in the stick or card to check, wait a few seconds, then press "Look again". Internal disks are not tested (USB and SD only).' -Width $w))
+        $c.Controls.Add((New-FcRow -Icon 'info' -Text 'Plug in the USB stick or SD card to check, wait a few seconds, then press "Look again". Internal disks are not tested (USB and SD only).' -Width $w))
         $list.Controls.Add($c); $list.ResumeLayout(); return
     }
 
@@ -399,7 +399,7 @@ function Show-FcView {
     $c = New-FcCard -Title 'Quick probe: the real size (seconds)' -Icon 'probe'
     $p = $script:Fc.Probe
     if ($script:Fc.Step -eq 'confirm') {
-        $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'Do not unplug the drive for the next few seconds. The probe writes test blocks at about 50 places; each block is saved first and put back afterwards, so the files on it stay.' -Color $IanitorTheme.Warn -Width $w))
+        $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'Keep the drive plugged in. The probe temporarily overwrites about 50 small areas, then restores them. If the probe is interrupted, open this tool again to restore them.' -Color $IanitorTheme.Warn -Width $w))
         $br = New-FcButtonRow
         $b = New-FcButton 'Start the probe' 'probe'; $b.Add_Click({ Start-FcJob 'probe' }); $br.Controls.Add($b)
         $b = New-FcButton 'Cancel' 'close'; $b.Add_Click({ $script:Fc.Step = 'idle'; Show-FcView }); $br.Controls.Add($b)
@@ -464,10 +464,10 @@ function Show-FcView {
         } elseif ($script:Fc.Step -eq 'fixing') {
             $c.Controls.Add((New-FcRow -Icon 'clock' -Text 'Making the partition and formatting it...' -Width $w))
         } elseif ($fx) {
-            $c.Controls.Add((New-FcRow -Icon 'info' -Text ('Makes one ' + $fx.FileSystem + ' partition of ' + (Format-FcSize ($fx.SizeMB * 1MB)) + ' (label ' + $fx.Label + '), so the drive no longer writes past its real size. The drive still says ' + (Format-FcSize $d.Size) + '. Flash in fake drives often fails later: never use it for a rescue.') -Width $w))
-            $c.Controls.Add((New-FcRow -Icon 'warn' -Text ('Everything on disk ' + $d.Number + $(if ($d.Letter) { ' (' + $d.Letter + ':)' } else { '' }) + ' is erased.') -Color $IanitorTheme.Bad -IconColor $IanitorTheme.Bad -Width $w))
+            $c.Controls.Add((New-FcRow -Icon 'info' -Text ('This makes one ' + $fx.FileSystem + ' partition of ' + (Format-FcSize ($fx.SizeMB * 1MB)) + ' (label "' + $fx.Label + '"), so nothing is written past the real size. The drive will still report ' + (Format-FcSize $d.Size) + '. The memory in fake drives often fails later, so never use this drive for a rescue.') -Width $w))
+            $c.Controls.Add((New-FcRow -Icon 'warn' -Text ('Everything on disk ' + $d.Number + $(if ($d.Letter) { ' (' + $d.Letter + ':)' } else { '' }) + ' will be erased. This cannot be undone.') -Color $IanitorTheme.Bad -IconColor $IanitorTheme.Bad -Width $w))
             if ($script:Fc.Step -eq 'fixconfirm') {
-                $c.Controls.Add((New-FcRow -Icon 'info' -Text ('Type ' + $script:Fc.FixCode + ' to erase this drive and make it usable at the real size.') -Bold -Width $w))
+                $c.Controls.Add((New-FcRow -Icon 'info' -Text ('Type ' + $script:Fc.FixCode + ' to continue.') -Bold -Width $w))
                 $br = New-FcButtonRow
                 $tb = New-Object System.Windows.Forms.TextBox; $tb.Width = 140; $tb.Font = $IanitorTheme.UiFontBold; $tb.CharacterCasing = 'Upper'
                 $tb.BackColor = $IanitorTheme.SlateDark; $tb.ForeColor = $IanitorTheme.Text; $tb.Margin = New-Object System.Windows.Forms.Padding(26, 8, 8, 4)
@@ -583,9 +583,9 @@ function Update-FcStatus {
         }
         # finding 3: the worker ended without a last word (it died, or was stopped): do not wait for ever
         $code = ''; try { $code = [string]$script:Fc.Proc.ExitCode } catch { }
-        $why = ('The check stopped without a result: its worker process ended' + $(if ($code) { ' (exit code ' + $code + ')' } else { '' }))
-        if ($s -and $s.Phase) { $why += (' during "' + [string]$s.Phase + '"') }
-        $why += '.'
+        $bits = @(); if ($code) { $bits += ('error code ' + $code) }; if ($s -and $s.Phase) { $bits += ('while "' + [string]$s.Phase + '"') }
+        $why = ('The check stopped before it finished' + $(if ($bits.Count) { ' (' + ($bits -join ', ') + ')' } else { '' }) + '.')
+        $why += ' If the quick probe was running, unplug and plug in the drive and open this tool again: it offers to put the saved blocks back.'
         if ($job.WorkerLog -and (Test-Path -LiteralPath $job.WorkerLog)) { $why += (' Its log: ' + $job.WorkerLog) }
         $s = [pscustomobject]@{ State = 'failed'; Message = $why; Report = $(if ($s) { $s.Report } else { '' }); Result = $null }
         $script:Fc.Status = $s
@@ -622,11 +622,11 @@ function Save-FcReportAs {
 # ---------------------------------------------------------------------------
 
 $fw = 780; $fh = 680; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Fake drive check' -Width $fw -Height $fh
+$form = New-IanitorForm -Title 'Ianitor - Fake drive check' -Width $fw -Height $fh
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
 $h = New-IanitorHeader 'Fake drive check'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
-$sub = New-IanitorLabel -Text 'Is this stick or card really as big as it says? Check before a rescue is copied onto it.' -Dim
+$sub = New-IanitorLabel -Text 'Is this USB stick or SD card as big as it says? Check it before you copy a rescue onto it.' -Dim
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 $pick = New-Object System.Windows.Forms.PictureBox; $pick.Size = New-Object System.Drawing.Size(18, 18); $pick.Image = New-FcIcon 'stick' 16
 $pick.Location = New-Object System.Drawing.Point(20, 82); $root.Controls.Add($pick)

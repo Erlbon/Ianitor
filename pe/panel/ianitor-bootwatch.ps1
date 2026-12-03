@@ -5,7 +5,8 @@
   old and new sticks, with and without the Windows disk and the network. The boot path says it never got past wpeinit,
   but nothing could show it. This step:
     - is winpeshl's FIRST line (in a visible console titled "Windows PE - Launching IanitorPE");
-    - starts wpeinit hidden and waits for it, printing a timestamped line every 15 s with the running processes;
+    - starts wpeinit hidden and waits for it, logging a timestamped line every 15 s with the running processes (963B:
+      the console itself shows only "Starting IanitorPE ...", one "Still starting up" line and the time-out line);
     - copies its own log, wpeinit.log and the setupapi logs to <stick>\ianitorpe\logs\boot\ every 15 s while it waits
       and once at the end, so a hang leaves evidence on the stick;
     - after 180 s goes on WITHOUT wpeinit (which keeps running), so the splash and the panel still come up;
@@ -20,9 +21,14 @@ $ErrorActionPreference = 'Continue'
 $log = 'X:\ianitor-boot.log'
 
 function Write-Bw([string]$m) {
+    # 963B (3 Dec 2026): the technical lines go to the log file only; the console shows plain lines (Write-BwShow)
     $line = (Get-Date -Format 'HH:mm:ss') + '  ' + $m
     try { Add-Content -Path $log -Value $line -Encoding ascii } catch { }
-    try { Write-Host $line } catch { }
+}
+function Write-BwShow([string]$m) {
+    # a plain line for the person watching the console, also written to the log
+    Write-Bw $m
+    try { Write-Host ((Get-Date -Format 'HH:mm:ss') + '  ' + $m) } catch { }
 }
 
 function Find-BwStick {
@@ -66,7 +72,7 @@ function Install-BwDrivers {
         $dir = Join-Path $s ('ianitorpe\drivers\' + $kind)
         if (-not (Test-Path -LiteralPath $dir)) { Write-Bw ("drivers: no {0} folder ({1})" -f $kind, $dir); continue }
         $infs = @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue)
-        Write-Bw ("drivers: {0} INF file(s) in {1}" -f $infs.Count, $dir)
+        Write-Bw ("drivers: {0} INF {1} in {2}" -f $infs.Count, $(if ($infs.Count -eq 1) { 'file' } else { 'files' }), $dir)
         foreach ($inf in $infs) {
             try {
                 $p = Start-Process -FilePath $drv -ArgumentList ('"' + $inf.FullName + '"') -PassThru -WindowStyle Hidden -ErrorAction Stop
@@ -83,6 +89,7 @@ function Get-BwProcs {
 
 try { $host.UI.RawUI.WindowTitle = 'Windows PE - Launching IanitorPE' } catch { }     # Erlend 2 Dec 2026
 Write-Bw 'IanitorPE boot watch: starting wpeinit (Windows PE start-up: devices, drives, network)'
+Write-BwShow 'Starting IanitorPE ...'
 $wpe = Join-Path $env:SystemRoot 'System32\wpeinit.exe'
 $p = $null
 $wpeArgs = $null
@@ -95,8 +102,10 @@ catch { Write-Bw ('could not start wpeinit: ' + $_.Exception.Message + ' - the p
 
 $start = Get-Date
 $last = 0
+$shown = $false
 while (-not $p.WaitForExit(5000)) {
     $sec = [int]((Get-Date) - $start).TotalSeconds
+    if (-not $shown -and $sec -ge 45) { $shown = $true; Write-BwShow 'Still starting up after 45 s ...' }
     if ($sec - $last -ge 15) {
         $last = $sec
         Write-Bw ('wpeinit still running after {0} s. Logs: {1}' -f $sec, (Save-BwToStick))
@@ -104,6 +113,7 @@ while (-not $p.WaitForExit(5000)) {
     }
     if ($sec -ge $TimeoutSec) {
         Write-Bw ('wpeinit did not finish in {0} s - going on without waiting for it (it keeps running).' -f $TimeoutSec)
+        Write-BwShow ('Start-up did not finish in {0} s. Going on without waiting for it.' -f $TimeoutSec)
         Write-Bw ('   running: ' + (Get-BwProcs))
         try { Install-BwDrivers } catch { Write-Bw ('drivers: ' + $_.Exception.Message) }
         [void](Save-BwToStick)

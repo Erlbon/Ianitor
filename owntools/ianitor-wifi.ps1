@@ -61,10 +61,10 @@ function Get-WlanInterface {
 
     # Match as SUBSTRINGS (per the backend contract): exact wording/punctuation can shift by build.
     if ($joined -match 'not running') {
-        return [pscustomobject]@{ Present = $false; ServiceDown = $true; Reason = 'The Wireless AutoConfig Service (wlansvc) is not running.'; State = $null }
+        return [pscustomobject]@{ Present = $false; ServiceDown = $true; Reason = 'Wi-Fi is switched off in Windows (service stopped).'; State = $null }
     }
     if ($joined -match 'no wireless interface') {
-        return [pscustomobject]@{ Present = $false; ServiceDown = $false; Reason = 'There is no wireless interface on the system.'; State = $null }
+        return [pscustomobject]@{ Present = $false; ServiceDown = $false; Reason = 'This PC has no Wi-Fi card, or its driver is not loaded. Plug in a USB Wi-Fi adapter, or use a cable, then press Rescan.'; State = $null }
     }
 
     $o = [ordered]@{
@@ -84,9 +84,9 @@ function Get-WlanInterface {
     }
     if (-not $o.Present) {
         # no Name/GUID line at all - treat as no adapter (covers unexpected empty output)
-        return [pscustomobject]@{ Present = $false; ServiceDown = $false; Reason = 'There is no wireless interface on the system.'; State = $null }
+        return [pscustomobject]@{ Present = $false; ServiceDown = $false; Reason = 'This PC has no Wi-Fi card, or its driver is not loaded. Plug in a USB Wi-Fi adapter, or use a cable, then press Rescan.'; State = $null }
     }
-    if (-not $o.State) { $o.State = 'disconnected' }
+if (-not $o.State) { $o.State = 'disconnected' }
     return [pscustomobject]$o
 }
 
@@ -311,7 +311,7 @@ if ($Probe) {
 function Show-IanitorKeyPrompt {
     # themed modal: ask for a Wi-Fi passphrase. Returns the key string, or $null if cancelled.
     param([string]$Ssid)
-    $dlg = New-IanitorForm -Title 'Wi-Fi password' -Width 420 -Height 210
+    $dlg = New-IanitorForm -Title 'Ianitor - Wi-Fi password' -Width 420 -Height 210
     $dlg.MinimumSize = New-Object System.Drawing.Size(420, 210)
     $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.StartPosition = 'CenterParent'
@@ -385,7 +385,7 @@ $header = New-IanitorHeader -Text 'Connect to Wi-Fi'
 $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
-$sub = New-IanitorLabel -Text 'Wi-Fi is the foundation - connect here before Tailscale or remote tools.' -Dim
+$sub = New-IanitorLabel -Text 'Connect to Wi-Fi first. Other tools that need the internet will then work.' -Dim
 $sub.Location = New-Object System.Drawing.Point(22, 48)
 $form.Controls.Add($sub)
 
@@ -417,7 +417,7 @@ $panel.AutoScroll = $true
 $panel.BackColor = $IanitorTheme.Slate
 $form.Controls.Add($panel)
 
-$credit = New-IanitorCredit -Text 'Our panel; it drives Windows'' own netsh wlan. v1 connects open + WPA2-Personal. WPA3, enterprise and hidden networks are shown but handled in a later pass.'
+$credit = New-IanitorCredit -Text 'Connects to open and WPA2 networks only.'
 $credit.MaximumSize = New-Object System.Drawing.Size(636, 0)
 $credit.Location = New-Object System.Drawing.Point(22, 540)
 $form.Controls.Add($credit)
@@ -435,11 +435,11 @@ function Render-Status {
     $statusCard.Controls.Clear()
     $i = $script:iface
     if (-not $i.Present) {
-        $t = New-IanitorLabel -Text 'Wi-Fi stack not up yet' -Heading
+        $t = New-IanitorLabel -Text 'Wi-Fi is not working yet' -Heading
         $t.ForeColor = $IanitorTheme.Warn
         $t.Location = New-Object System.Drawing.Point(14, 8)
         $statusCard.Controls.Add($t)
-        $r = New-IanitorLabel -Text ($i.Reason + '  (the build + W11DI bring the adapter up)') -Dim
+        $r = New-IanitorLabel -Text $i.Reason -Dim
         $r.MaximumSize = New-Object System.Drawing.Size(600, 0)
         $r.Location = New-Object System.Drawing.Point(14, 34)
         $statusCard.Controls.Add($r)
@@ -452,13 +452,13 @@ function Render-Status {
         $t.ForeColor = $IanitorTheme.Good
         $t.Location = New-Object System.Drawing.Point(14, 8)
         $statusCard.Controls.Add($t)
-        $detTxt = 'Signal ' + ($(if ($null -ne $i.Signal) { [string]$i.Signal + '%' } else { '-' })) + '    IPv4 ' + ($(if ($ip) { $ip } else { '(assigning...)' }))
+        $detTxt = 'Signal ' + ($(if ($null -ne $i.Signal) { [string]$i.Signal + '%' } else { '-' })) + '. Address: ' + ($(if ($ip) { $ip } else { 'getting one...' }))
         $det = New-IanitorLabel -Text $detTxt -Dim
         $det.Location = New-Object System.Drawing.Point(14, 36)
         $statusCard.Controls.Add($det)
         $disconnectBtn.Enabled = $true
     } else {
-        $t = New-IanitorLabel -Text ('Adapter ready: ' + $i.Name) -Heading
+        $t = New-IanitorLabel -Text ('Wi-Fi card ready: ' + $i.Name) -Heading
         $t.Location = New-Object System.Drawing.Point(14, 8)
         $statusCard.Controls.Add($t)
         $det = New-IanitorLabel -Text 'Not connected. Pick a network below.' -Dim
@@ -481,7 +481,7 @@ function Get-KindBadge {
 function Do-Connect {
     param($Net)
     if ($Net.Ssid.Contains('"')) { Set-Msg (Get-WlanQuoteText) 'bad'; return }
-    if ($Net.Kind -eq 'Old') { Set-Msg 'This network uses old WPA or TKIP security. Not supported here: the router needs WPA2 (AES).' 'bad'; return }
+    if ($Net.Kind -eq 'Old') { Set-Msg 'This network uses old security (WPA or TKIP) that Ianitor cannot connect to. Change the router to WPA2 (AES) and try again.' 'bad'; return }
     $key = ''
     if ($Net.Kind -ne 'Open') {
         $key = Show-IanitorKeyPrompt -Ssid $Net.Ssid
@@ -498,7 +498,7 @@ function Do-Connect {
     if ($i.Present -and $i.State -match '^connected' -and $i.Ssid -eq $Net.Ssid) {
         Set-Msg ('Connected to ' + $Net.Ssid + '.') 'good'
     } else {
-        Set-Msg ('Could not confirm a connection to ' + $Net.Ssid + '. Wrong password, or out of range.') 'bad'
+        Set-Msg ('Could not connect to ' + $Net.Ssid + '. The password may be wrong, or the signal is too weak.') 'bad'
     }
 }
 
@@ -507,13 +507,13 @@ function Do-Forget {
     if ($Mock) { Set-Msg 'Mock mode: forget not performed.' 'dim'; return }
     $res = Remove-WlanProfile -Ssid $Net.Ssid
     if ($Net.Ssid.Contains('"')) { Set-Msg $res.Message 'bad'; return }
-    if ($res.Ok) { Set-Msg ('Forgot ' + $Net.Ssid + '.') 'dim' } else { Set-Msg ('No saved profile for ' + $Net.Ssid + '.') 'dim' }
+    if ($res.Ok) { Set-Msg ($Net.Ssid + ' was removed from this PC.') 'dim' } else { Set-Msg ($Net.Ssid + ' was not saved on this PC.') 'dim' }
 }
 
 function Render-Networks {
     $panel.Controls.Clear()
     if (-not $script:iface.Present) {
-        $e = New-IanitorLabel -Text 'No scan - the WLAN adapter is not up. Once the stack + driver load, networks appear here.' -Dim
+        $e = New-IanitorLabel -Text 'No networks to show yet.' -Dim
         $e.MaximumSize = New-Object System.Drawing.Size(600, 0)
         $panel.Controls.Add($e)
         return
@@ -553,15 +553,16 @@ function Render-Networks {
             $forget.Add_Click({ Do-Forget $thisNet2 }.GetNewClosure())
             $card.Controls.Add($forget)
         } else {
-            $why = 'later pass'
-            if ($n.Kind -eq 'WPA3')       { $why = 'WPA3 - later' }
-            elseif ($n.Kind -eq 'Enterprise') { $why = 'enterprise - later' }
-            elseif ($n.Hidden)            { $why = 'hidden - later' }
-            elseif ($n.Kind -eq 'Old')    { $why = 'not supported' }
-            elseif ($n.Quote)             { $why = 'odd name - not supported' }
+            $why = 'cannot connect'
+            if ($n.Kind -eq 'WPA3')       { $why = 'cannot connect (WPA3)' }
+            elseif ($n.Kind -eq 'Enterprise') { $why = 'cannot connect (company network)' }
+            elseif ($n.Hidden)            { $why = 'cannot connect (hidden)' }
+            elseif ($n.Kind -eq 'Old')    { $why = 'cannot connect (old security)' }
+            elseif ($n.Quote)             { $why = 'cannot connect (name has a quote mark)' }
             $na = New-IanitorLabel -Text $why -Dim
             $na.ForeColor = $IanitorTheme.TextFaint
-            $na.Location = New-Object System.Drawing.Point(430, 20)
+            # right-aligned in the card: the longer words must not run out of it
+            $na.Location = New-Object System.Drawing.Point([Math]::Max(300, (598 - $na.PreferredSize.Width)), 20)
             $card.Controls.Add($na)
         }
         $panel.Controls.Add($card)
@@ -582,7 +583,7 @@ $disconnectBtn.Add_Click({
     $r = Disconnect-Wlan
     Start-Sleep -Milliseconds 400
     Update-State; Render-Status; Render-Networks
-    Set-Msg $(if ($r.Ok) { 'Disconnected.' } else { 'Disconnect failed.' }) 'dim'
+    Set-Msg $(if ($r.Ok) { 'Disconnected.' } else { 'Could not disconnect. Try again.' }) 'dim'
 }.GetNewClosure())
 
 Render-Status

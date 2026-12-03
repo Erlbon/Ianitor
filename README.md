@@ -6,17 +6,17 @@ Make your own IanitorPE rescue stick on your own Windows PC.
 
 Ianitor is built on Windows PE from Microsoft's Windows ADK. The ADK's licence allows Windows PE to be used
 for installing and recovering Windows, and it does not allow the ADK to be published or handed on for others
-to copy. So every user builds Ianitor from their own copy of the ADK. The builder fetches the other tools from
-their makers when you build, and checks each download against a pinned hash.
+to copy. So every user builds Ianitor from their own copy of the ADK. The builder downloads the other tools from
+their makers when you build, and checks each file with its known hash (a fingerprint).
 
 ## What you need
 
 - Windows 10 or 11, x64, and administrator rights.
 - About 20 GB free for the work folder.
 - An internet connection for the first build.
-- The Windows ADK and its Windows PE add-on. The builder installs them for you with winget, or with
-  [pinget](https://github.com/Devolutions/pinget) (Devolutions, MIT) on a PC without winget. You can also
-  install them yourself from
+- The Windows ADK and its Windows PE add-on. The builder installs them for you with
+  [pinget](https://github.com/Devolutions/pinget) (Devolutions, MIT licence). It always uses pinget, never
+  winget: it downloads pinget first and checks its signature. You can also install them yourself from
   [Microsoft's ADK page](https://learn.microsoft.com/windows-hardware/get-started/adk-install).
   Ianitor is tested with version 10.1.26100.9457.
 - A Windows image. Ianitor takes the Wi-Fi parts and a few files that Windows PE lacks from it. You can choose
@@ -31,22 +31,26 @@ their makers when you build, and checks each download against a pinned hash.
    - Windows source
    - Tools: closed freeware is off until you tick it, because its licence is yours to accept
    - Folders
-   - What to make: the ISO is always made, and you can also write a USB stick. Here you also choose:
+   - What to make: the ISO is always made, and you can also make a USB stick. Here you also choose:
      - the keyboard on the stick and the time zone (both start as this PC's own);
      - Secure Boot signing: 2011 (older PCs, the default) or 2023 (PCs with Microsoft's 2023 Secure Boot
-       certificate). If a PC will not start the stick, make one with the other signing;
+       certificate). Not sure? Keep 2011. If a PC will not start the stick, make a new stick with 2023;
      - extra drivers (optional): a folder of storage or network drivers that goes into the PE itself;
      - **Get virus signatures now**: the stick's own ClamAV fetches them on this PC, so Virus scan works on a
        PC with no network.
-3. Above **Build Ianitor** one line says what the stick will have and what it will not have, and why. Press
+3. Above **Build Ianitor** one line says what the build will contain and what is left out, and why. Press
    **Build Ianitor**. The run shows each step in plain words, with a percentage, the time taken and a bar.
    If a part could not go in, the run ends amber and names it.
    - **Stop** is offered only while stopping is safe, for example during downloads.
    - **Open the log** opens the builder's log in the work folder.
-   - Writing a USB stick erases it. You type the stick's letter to confirm before anything is written.
+   - Writing to the USB stick erases everything on it. This cannot be undone. Before anything is written, you must
+     type the stick's letter.
 
 The build itself is done by `Build-Ianitor.ps1`, from the settings file the window writes
-(`<work folder>\ianitor-build-settings.json`). You can run it without the window:
+(`<work folder>\ianitor-build-settings.json`). Open PowerShell as administrator and run these in this order:
+1. Download Windows (only if you do not use your own file): `IanitorBuild.ps1 -Do FetchEsd`.
+2. Download the tools: `IanitorBuild.ps1 -Do FetchTools`.
+3. Build: `Build-Ianitor.ps1`.
 
 ```powershell
 powershell -File IanitorBuild.ps1 -Do FetchEsd   -Settings <settings.json>
@@ -62,7 +66,8 @@ Beside the PE, the stick (and the ISO) carries a folder `\ianitorpe`:
 - `keyboard.txt`: the keyboard the PE starts with;
 - `drivers\storage` and `drivers\net`: put your own drivers here (one folder per driver, with its .inf, .sys
   and .cat); the PE loads them when it starts;
-- the PEroxide engine and ClamAV with their source code, when they are in the build.
+- the PEroxide engine and ClamAV with their source code, when they are in the build;
+- `recuperabit`: the engine of Recover formatted disk (RecuperaBit, GPL-3.0-or-later, with its source).
 
 `Update-IanitorStick.ps1` at the stick's root fetches fresh virus signatures on any Windows PC with internet:
 right-click it, **Run with PowerShell**.
@@ -90,16 +95,17 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `Build-Ianitor.ps1` | the engine: makes the PE from one settings file |
 | `IanitorBuild.ps1` | the shared library: settings, checks, the Windows catalog, hash-checked downloads, the engine's progress lines |
 | `IanitorPe.ps1` | image helpers for the engine: import tables, the DLLs Windows PE lacks, COM proxy keys, driver catalogs, offline service keys (no Python needed) |
-| `tools-manifest.json` | other people's tools: maker's URL, pinned hash, licence, on or off by default, where they go |
+| `tools-manifest.json` | other people's tools: maker's URL, known hash, licence, on or off by default, where they go |
 | `Start-Builder.cmd`, `Start-Builder.ps1` | start the window with administrator rights |
 | `Update-IanitorStick.ps1` | copied to the stick's root: fresh virus signatures on any Windows PC |
-| `pe\` | `pe\panel\` = the IanitorPE panel and boot scripts; `pe\w11ppi-start.cmd` = the start script |
+| `pe\` | `pe\panel\` = the IanitorPE menu and boot scripts; `pe\w11ppi-start.cmd` = the start script |
 | `owntools\` | Ianitor's own tool windows and their shared modules (`IanitorTheme.ps1`, `IanitorCommon.ps1`, `IanitorQuarantine.ps1`, ...) |
 | `peroxide\` | "PEroxide dejunker": our patch set for BleachBit. **This folder is GPL-3.0-or-later** (`peroxide\COPYING`) |
 | `clamav\` | our `freshclam.conf` for Virus scan (ClamAV itself is fetched, never kept here) |
 | `lhm\licenses\` | licence texts for LibreHardwareMonitorLib and PawnIO (shipped beside their DLLs) |
 | `theming\`, `art\` | app skins, the palette, background pictures and the icon |
-| `footgun\`, `samreset\` | the disk wipe and the Account unlock engine |
+| `footgun\`, `samreset\` | the engines of Footgun (disk wipe) and Account unlock |
+| `recuperabit\` | the Recover formatted disk worker and RecuperaBit's source |
 | `wifi\` | the Wi-Fi injector and boot step. Its build inputs are made from your own Windows image and are not in git |
 | `tests\` | `tests\builder\check.ps1` (engine tests) and each tool's host tests |
 | `dev\` | the developer's VM round scripts. Their local folders come from ONE file, `dev\ianitor-dev-settings.json`. `Run-IanitorVm.ps1 -BuilderStick` boots what a user gets (a VHDX written by MakeWinPEMedia /UFD; `-FromIso` boots the ISO) |
@@ -113,7 +119,8 @@ Windows image, the tools' own download links (`tools-manifest.json`) or local fo
 - Windows PE, DISM and the ADK: Microsoft, from your own installation.
 - pinget: Devolutions, MIT.
 - PEroxide is built on BleachBit (GPL-3.0-or-later); Virus scan runs ClamAV (GPL-2.0); the sensors use
-  LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0).
+  LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Recover formatted disk is built on RecuperaBit
+  (Andrea Lazzarotto, GPL-3.0-or-later).
 - Each tool's maker and licence is listed in `tools-manifest.json` and shown in the window.
 
 Ianitor's own code is under the MIT licence (`LICENSE`), except the `peroxide\` folder, which is GPL-3.0-or-later.

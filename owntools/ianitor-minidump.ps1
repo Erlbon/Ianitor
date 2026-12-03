@@ -33,19 +33,19 @@ $ErrorActionPreference = 'Stop'
 $Bugchecks = @{
     0x0A  = @{ Name = 'IRQL_NOT_LESS_OR_EQUAL'; Explain = 'Kernel code or a driver touched memory at an interrupt level that forbids it.'; Likely = 'Almost always a faulty or incompatible driver - a recently installed or updated driver is the first suspect.' }
     0x1E  = @{ Name = 'KMODE_EXCEPTION_NOT_HANDLED'; Explain = 'A kernel-mode program caused an error Windows could not handle.'; Likely = 'Usually a driver; sometimes faulty RAM. Check recently changed drivers, then test memory.' }
-    0x24  = @{ Name = 'NTFS_FILE_SYSTEM'; Explain = 'A fault occurred inside the NTFS file-system driver.'; Likely = 'Often a failing disk or a corrupt file system. Check the drive SMART and run chkdsk.' }
+    0x24  = @{ Name = 'NTFS_FILE_SYSTEM'; Explain = 'A fault occurred inside the NTFS file-system driver.'; Likely = 'Often a failing disk or a damaged file system. Open Disks to look at the disk health, then run a disk check.' }
     0x3B  = @{ Name = 'SYSTEM_SERVICE_EXCEPTION'; Explain = 'An error happened while Windows was running a system call.'; Likely = 'Usually a driver (often graphics) or a corrupted system file. Update drivers; run sfc/DISM.' }
     0x50  = @{ Name = 'PAGE_FAULT_IN_NONPAGED_AREA'; Explain = 'Something referenced memory that does not exist.'; Likely = 'Faulty RAM is the classic cause; also bad drivers or antivirus. Run a memory test.' }
-    0x7A  = @{ Name = 'KERNEL_DATA_INPAGE_ERROR'; Explain = 'Windows could not read a page of data from the disk into memory.'; Likely = 'Usually a failing disk or a bad cable/connection. Check SMART and the drive.' }
-    0x7E  = @{ Name = 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED'; Explain = 'A system thread hit an error that nothing handled.'; Likely = 'Usually a driver - the dump often names the .sys file. Update or roll back that driver.' }
+    0x7A  = @{ Name = 'KERNEL_DATA_INPAGE_ERROR'; Explain = 'Windows could not read a page of data from the disk into memory.'; Likely = 'Usually a failing disk or a bad cable or connection. Open Disks to look at the disk health, and check the cable.' }
+    0x7E  = @{ Name = 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED'; Explain = 'A system thread hit an error that nothing handled.'; Likely = 'Usually a driver. Update or roll back drivers that were installed or updated recently.' }
     0x7F  = @{ Name = 'UNEXPECTED_KERNEL_MODE_TRAP'; Explain = 'The CPU hit a trap the kernel did not expect (often a double fault).'; Likely = 'Often hardware: RAM, overheating or overclocking; sometimes a driver.' }
-    0x9F  = @{ Name = 'DRIVER_POWER_STATE_FAILURE'; Explain = 'A driver did not handle a power change (sleep or resume) correctly.'; Likely = 'A driver mishandled sleep - often network, USB or graphics. Update the named driver.' }
+    0x9F  = @{ Name = 'DRIVER_POWER_STATE_FAILURE'; Explain = 'A driver did not handle a power change (sleep or resume) correctly.'; Likely = 'A driver mishandled sleep - often network, USB or graphics. Update those drivers.' }
     0xC2  = @{ Name = 'BAD_POOL_CALLER'; Explain = 'A driver made an illegal memory-pool request.'; Likely = 'A buggy driver. Identify recently installed or updated drivers.' }
     0xC5  = @{ Name = 'DRIVER_CORRUPTED_EXPOOL'; Explain = 'A driver corrupted kernel memory.'; Likely = 'A faulty driver, or bad RAM. Test memory and review recent drivers.' }
     0xD1  = @{ Name = 'DRIVER_IRQL_NOT_LESS_OR_EQUAL'; Explain = 'A driver accessed memory at too high an interrupt level.'; Likely = 'A specific driver is at fault - often network or graphics; the dump usually points at it.' }
     0xE2  = @{ Name = 'MANUALLY_INITIATED_CRASH'; Explain = 'Someone deliberately triggered this crash (a key combo or a debugger).'; Likely = 'Not a fault - it was forced on purpose.' }
     0xEF  = @{ Name = 'CRITICAL_PROCESS_DIED'; Explain = 'A process Windows needs in order to run stopped unexpectedly.'; Likely = 'Corrupted system files or a bad driver. Run sfc/DISM; sometimes disk corruption.' }
-    0xF4  = @{ Name = 'CRITICAL_OBJECT_TERMINATION'; Explain = 'A critical system process or thread ended.'; Likely = 'Often a failing disk (cannot read system files) or corruption. Check SMART.' }
+    0xF4  = @{ Name = 'CRITICAL_OBJECT_TERMINATION'; Explain = 'A critical system process or thread ended.'; Likely = 'Often a failing disk (cannot read system files) or corruption. Open Disks to look at the disk health.' }
     0xFC  = @{ Name = 'ATTEMPTED_EXECUTE_OF_NOEXECUTE_MEMORY'; Explain = 'Code tried to run from memory marked non-executable.'; Likely = 'Usually a driver bug.' }
     0x101 = @{ Name = 'CLOCK_WATCHDOG_TIMEOUT'; Explain = 'A CPU core stopped responding to interrupts.'; Likely = 'Hardware or CPU: overclocking, firmware, or a failing processor; sometimes a driver.' }
     0x109 = @{ Name = 'CRITICAL_STRUCTURE_CORRUPTION'; Explain = 'Protected kernel code or data was found corrupted.'; Likely = 'A driver corrupting memory, or bad RAM. Test memory; review drivers.' }
@@ -216,12 +216,12 @@ function Format-DumpReport {
         [void]$sb.AppendLine($d.File + '  ' + $w + '  ' + $d.Arch)
         [void]$sb.AppendLine('   Bugcheck ' + $d.CodeHex + '  ' + $d.Name)
         [void]$sb.AppendLine('   ' + $d.Explain)
-        [void]$sb.AppendLine('   Likely: ' + $d.Likely)
+        [void]$sb.AppendLine('   Most likely cause: ' + $d.Likely)
         foreach ($pl in $d.ParamLines) { [void]$sb.AppendLine('   ' + $pl) }
         [void]$sb.AppendLine('   More: ' + (Get-DumpSearchUrl $d))
         [void]$sb.AppendLine('')
     }
-    [void]$sb.AppendLine('Read by Ianitor minidump reader (public DUMP_HEADER format). Bugcheck code, parameters and plain-language cause; faulting-module attribution is a later pass.')
+    [void]$sb.AppendLine('Read by the Ianitor Minidump reader. It reads the crash file directly, with no debugger. It shows the stop code and what it usually means. It does not name the driver that caused the crash.')
     return $sb.ToString()
 }
 
@@ -255,7 +255,7 @@ if ($Probe) {
         ''
         '{0}  {1}  {2} {3}' -f $_.File, $w, $_.CodeHex, $_.Name
         '   ' + $_.Explain
-        '   Likely: ' + $_.Likely
+        '   Most likely cause: ' + $_.Likely
     }
     return
 }
@@ -270,7 +270,7 @@ $count = @($dumps).Count
 
 $panelH = 430
 # 318: the window title is the tile's name
-$form = New-IanitorForm -Title 'Ianitor - Minidump reader' -Width 700 -Height (76 + $panelH + 128)
+$form = New-IanitorForm -Title 'Ianitor - Minidump reader' -Width 700 -Height (76 + $panelH + 152)
 
 $header = New-IanitorHeader -Text 'Minidump reader'
 $header.Location = New-Object System.Drawing.Point(20, 16)
@@ -293,7 +293,7 @@ $panel.BackColor = $IanitorTheme.Slate
 $form.Controls.Add($panel)
 
 if ($count -eq 0) {
-    $empty = New-IanitorLabel -Text 'No crash dumps found. Every drive''s \Windows\Minidump was searched. A BitLocker drive must be unlocked first (IanitorPE menu), and Windows only writes these small dumps when it is set to.' -Dim
+    $empty = New-IanitorLabel -Text 'No crash dumps found. Ianitor looked in \Windows\Minidump on every drive. If a drive is locked with BitLocker, use the Unlock BitLocker tile first. Windows saves these small dumps only if small memory dumps are switched on in its settings.' -Dim
     $empty.MaximumSize = New-Object System.Drawing.Size(640, 0)
     $panel.Controls.Add($empty)
 } else {
@@ -313,8 +313,11 @@ if ($count -eq 0) {
         $srch.Add_Click({
             try { Start-Process $thisUrl; $this.Text = 'Opened' }
             catch {
-                if (Set-IanitorClipboard $thisUrl) { $this.Text = 'URL copied' } else { $this.Text = 'No browser' }
+                if (Set-IanitorClipboard $thisUrl) { $this.Text = 'Address copied: paste it in a browser' } else { $this.Text = 'No browser, could not copy' }
             }
+            # the longer states need room: the button grows to the left and keeps its right edge
+            $nw = [Math]::Max(108, [System.Windows.Forms.TextRenderer]::MeasureText($this.Text, $this.Font).Width + 24)
+            $this.Left = $this.Right - $nw; $this.Width = $nw
         }.GetNewClosure())
         $card.Controls.Add($srch)
         $cy += 30
@@ -325,7 +328,7 @@ if ($count -eq 0) {
         $card.Controls.Add($exp)
         $cy += $exp.PreferredSize.Height + 4
 
-        $lik = New-IanitorLabel -Text ('Likely: ' + $d.Likely)
+        $lik = New-IanitorLabel -Text ('Most likely cause: ' + $d.Likely)
         $lik.ForeColor = $IanitorTheme.Gold
         $lik.MaximumSize = New-Object System.Drawing.Size(600, 0)
         $lik.Location = New-Object System.Drawing.Point(14, $cy)
@@ -378,12 +381,12 @@ $saveBtn.Add_Click({
             (Format-DumpReport -Dumps $dumps -Source $source) | Out-File -FilePath $dlg.FileName -Encoding UTF8
             $status.Text = 'Saved to ' + $dlg.FileName
         }
-    } catch { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save here.' }
+    } catch { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save the report. Pick another folder, or another drive.' }
 }.GetNewClosure())
 $form.Controls.Add($saveBtn)
 $form.Controls.Add($status)
 
-$credit = New-IanitorCredit -Text 'Reads the public DUMP_HEADER format directly (no debugger/symbols). Bugcheck code + parameters; faulting-module attribution is a later pass.'
+$credit = New-IanitorCredit -Text 'Reads the crash file directly, with no debugger. It shows the stop code and what it usually means. It does not name the driver that caused the crash.'
 $credit.MaximumSize = New-Object System.Drawing.Size(650, 0)
 $credit.Location = New-Object System.Drawing.Point(22, ($by + 70))
 $form.Controls.Add($credit)
@@ -393,7 +396,7 @@ if ($RenderPng) {
     $form.Opacity = 0
     $form.Add_Shown({
         $wd = $form.ClientSize.Width
-        $ht = $by + 110
+        $ht = $by + 134
         $bmp = New-Object System.Drawing.Bitmap($wd, $ht)
         $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $wd, $ht)))
         $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png)

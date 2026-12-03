@@ -9,7 +9,7 @@
 
   What it does:
     - settings: one JSON file that says everything about a build (Read-IbSettings / Save-IbSettings);
-    - facts about this PC: administrator, ADK + Windows PE add-on, free space, USB disks, winget / pinget;
+    - facts about this PC: administrator, ADK + Windows PE add-on, free space, USB disks, pinget;
     - the Windows source: the user's own ISO / install.esd / install.wim, or Windows' own ESD from Microsoft's Media
       Creation Tool catalog (the user's own download from Microsoft; nothing of Microsoft's is shipped by us);
     - downloads with a hash check (SHA-256 for tools, SHA-1 for Microsoft's ESD, which is the hash its catalog gives);
@@ -48,7 +48,7 @@ $IbAdkTested = '10.1.26100.9457'
 $IbAdkIds = @('Microsoft.WindowsADK', 'Microsoft.WindowsADK.WinPEAddon')
 $IbAdkPage = 'https://learn.microsoft.com/windows-hardware/get-started/adk-install'
 
-# Pinget (Devolutions, MIT): the portable winget-compatible client, used when winget is not on the PC.
+# Pinget (Devolutions, MIT): the portable winget-compatible client; the builder always uses it, never winget (913B).
 $IbPinget = @{
     Version = '0.14.1'
     Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.14.1/pinget-windows-x64.zip'
@@ -124,14 +124,17 @@ function Test-IbPathOnLetter([string]$Path, [string]$Letter) {
     return ($r -and $r.Length -ge 2 -and $r[1] -eq ':' -and $r.Substring(0, 1).ToUpperInvariant() -eq $Letter.Substring(0, 1).ToUpperInvariant())
 }
 
-function Get-IbStickProblems($S, [string]$Letter) {
+function Get-IbStickProblems($S, [string]$Letter, [switch]$WithAdvice) {
     # 252: the work folder, the output folder and the Windows source must not be on the stick that is erased
+    # -WithAdvice (915B): each item also says what to do (the builder's "Still needed" list)
     $p = @()
     if (-not $Letter) { return $p }
-    if (Test-IbPathOnLetter $S.WorkDir $Letter) { $p += ('the work folder is on the stick (' + $Letter + ':)') }
-    if (Test-IbPathOnLetter $S.OutputDir $Letter) { $p += ('the output folder is on the stick (' + $Letter + ':)') }
-    if ($S.Source.Kind -eq 'file' -and (Test-IbPathOnLetter $S.Source.Path $Letter)) { $p += ('the Windows image is on the stick (' + $Letter + ':)') }
-    if ($S.Contains('ExtraDrivers') -and (Test-IbPathOnLetter $S.ExtraDrivers $Letter)) { $p += ('the extra drivers folder is on the stick (' + $Letter + ':)') }
+    $fix = $(if ($WithAdvice) { ': choose a folder on another drive' } else { '' })
+    $fixFile = $(if ($WithAdvice) { ': choose a file on another drive' } else { '' })
+    if (Test-IbPathOnLetter $S.WorkDir $Letter) { $p += ('the work folder is on the stick (' + $Letter + ':)' + $fix) }
+    if (Test-IbPathOnLetter $S.OutputDir $Letter) { $p += ('the output folder is on the stick (' + $Letter + ':)' + $fix) }
+    if ($S.Source.Kind -eq 'file' -and (Test-IbPathOnLetter $S.Source.Path $Letter)) { $p += ('the Windows file is on the stick (' + $Letter + ':)' + $fixFile) }
+    if ($S.Contains('ExtraDrivers') -and (Test-IbPathOnLetter $S.ExtraDrivers $Letter)) { $p += ('the extra drivers folder is on the stick (' + $Letter + ':)' + $fix) }
     return $p
 }
 
@@ -139,15 +142,16 @@ function Test-IbStickNow($Stick) {
     # 251: right before MakeWinPEMedia /UFD. The disk must still be the one the user confirmed (number, USB, serial when it
     # has one, size, name), and the letter must still belong to a partition of THAT disk. -> @{ Ok; Why }
     $d = Get-Disk -Number $Stick.Number -ErrorAction SilentlyContinue
-    if (-not $d) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' is gone') } }
-    if ($d.BusType -ne 'USB' -or $d.IsBoot -or $d.IsSystem) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' is not a USB stick any more') } }
-    if ([string]$Stick.Serial -and ([string]$d.SerialNumber).Trim() -ne [string]$Stick.Serial) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another serial number') } }
-    if ($Stick.Size -and [int64]$d.Size -ne [int64]$Stick.Size) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another size') } }
-    if ($Stick.Name -and [string]$d.FriendlyName -ne [string]$Stick.Name) { return @{ Ok = $false; Why = ('disk ' + $Stick.Number + ' has another name') } }
-    if (-not ([string]$Stick.Letter -match '^[A-Za-z]$')) { return @{ Ok = $false; Why = 'the stick has no drive letter' } }
+    # the reasons start with a capital and have no full stop: the engine adds what to do (1050A)
+    if (-not $d) { return @{ Ok = $false; Why = ('Disk ' + $Stick.Number + ' is gone') } }
+    if ($d.BusType -ne 'USB' -or $d.IsBoot -or $d.IsSystem) { return @{ Ok = $false; Why = ('Disk ' + $Stick.Number + ' is not a USB stick any more') } }
+    if ([string]$Stick.Serial -and ([string]$d.SerialNumber).Trim() -ne [string]$Stick.Serial) { return @{ Ok = $false; Why = ('Disk ' + $Stick.Number + ' has another serial number') } }
+    if ($Stick.Size -and [int64]$d.Size -ne [int64]$Stick.Size) { return @{ Ok = $false; Why = ('Disk ' + $Stick.Number + ' has another size') } }
+    if ($Stick.Name -and [string]$d.FriendlyName -ne [string]$Stick.Name) { return @{ Ok = $false; Why = ('Disk ' + $Stick.Number + ' has another name') } }
+    if (-not ([string]$Stick.Letter -match '^[A-Za-z]$')) { return @{ Ok = $false; Why = 'The stick has no drive letter' } }
     $part = Get-Partition -DriveLetter ([string]$Stick.Letter) -ErrorAction SilentlyContinue
-    if (-not $part) { return @{ Ok = $false; Why = ('drive ' + $Stick.Letter + ': is gone') } }
-    if ([int]$part.DiskNumber -ne [int]$Stick.Number) { return @{ Ok = $false; Why = ('drive ' + $Stick.Letter + ': is now on another disk') } }
+    if (-not $part) { return @{ Ok = $false; Why = ('Drive ' + $Stick.Letter + ': is gone') } }
+    if ([int]$part.DiskNumber -ne [int]$Stick.Number) { return @{ Ok = $false; Why = ('Drive ' + $Stick.Letter + ': is now on another disk') } }
     return @{ Ok = $true; Why = '' }
 }
 
@@ -221,9 +225,7 @@ function Find-IbAdk {
 }
 
 function Find-IbPackageManager([string]$WorkDir) {
-    # winget when Windows has it; else a pinget already fetched into the work folder; else none (pinget can be fetched)
-    $w = Get-Command winget.exe -ErrorAction SilentlyContinue
-    if ($w) { return @{ Kind = 'winget'; Exe = $w.Source } }
+    # 913B: always pinget, never winget. A pinget already fetched into the work folder; else none (pinget can be fetched)
     if ($WorkDir) {
         $p = Join-Path $WorkDir 'cache\pinget\pinget.exe'
         if (Test-Path -LiteralPath $p) { return @{ Kind = 'pinget'; Exe = $p } }
@@ -342,14 +344,16 @@ function Expand-IbCab([string]$Cab, [string]$OutDir) {
     # the MCT cab holds one LZ-compressed products.xml; expand.exe keeps the cab's own name for it, so rename after
     New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
     $exp = Join-Path $env:SystemRoot 'System32\expand.exe'
+    # 1040A: one plain message with the real fix (the catalog is reused until cache\catalog is deleted); the detail goes to the log
+    $fix = "Microsoft's list of Windows downloads could not be opened (" + [IO.Path]::GetFileName($Cab) + ' may be damaged). Delete the folder cache\catalog in the work folder and press Build again.'
     & $exp $Cab '-F:*' $OutDir | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw ('expand.exe failed on ' + $Cab + ' (exit ' + $LASTEXITCODE + ')') }
+    if ($LASTEXITCODE -ne 0) { Write-IbOut ('expand.exe failed on ' + $Cab + ' (exit ' + $LASTEXITCODE + ')'); throw $fix }
     $got = @(Get-ChildItem -LiteralPath $OutDir -File | Sort-Object Length -Descending)
-    if (-not $got.Count) { throw ('nothing came out of ' + $Cab) }
+    if (-not $got.Count) { Write-IbOut ('nothing came out of ' + $Cab); throw $fix }
     $xml = Join-Path $OutDir 'products.xml'
     if ($got[0].FullName -ne $xml) { Move-Item -LiteralPath $got[0].FullName -Destination $xml -Force }
     $head = [IO.File]::ReadAllText($xml).TrimStart().Substring(0, 5)
-    if ($head -ne '<MCT>') { throw ('products.xml from ' + $Cab + ' is not the catalog (starts with "' + $head + '")') }
+    if ($head -ne '<MCT>') { Write-IbOut ('products.xml from ' + $Cab + ' is not the catalog (starts with "' + $head + '")'); throw $fix }
     return $xml
 }
 
@@ -400,15 +404,15 @@ function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size,
     $resp = $null; $in = $null; $out = $null
     try {
         $resp = $client.GetAsync($Url, [System.Net.Http.HttpCompletionOption]::ResponseHeadersRead).GetAwaiter().GetResult()
-        if (-not $resp.IsSuccessStatusCode) { throw ('HTTP ' + [int]$resp.StatusCode + ' for ' + $Url) }
+        if (-not $resp.IsSuccessStatusCode) { throw ('The download failed (error ' + [int]$resp.StatusCode + ') for ' + $Url + '.') }
         if ($HostPattern) {
             $final = $resp.RequestMessage.RequestUri
-            if (-not (Test-IbHostOk $final $HostPattern)) { throw ('the download did not come from Microsoft over https (' + $final + '): not kept') }
+            if (-not (Test-IbHostOk $final $HostPattern)) { Write-IbOut ('The download did not come from Microsoft over https (' + $final + '): not kept'); throw "The link did not lead to Microsoft's secure site, so nothing was kept." }
             Write-IbOut ('From ' + $final.Scheme + '://' + $final.Host + ' (checked)')
         }
         $total = $resp.Content.Headers.ContentLength
         if (-not $total) { $total = $Size }
-        if ($Size -and $total -and $total -ne $Size) { throw ('the server offers ' + $total + ' bytes, expected ' + $Size) }
+        if ($Size -and $total -and $total -ne $Size) { Write-IbOut ('The server offers ' + $total + ' bytes, expected ' + $Size); throw 'The server sent a file of a different size than expected. Try again later.' }
         $in = $resp.Content.ReadAsStreamAsync().GetAwaiter().GetResult()
         $out = [IO.File]::Create($part)
         $buf = New-Object byte[] 1048576
@@ -426,7 +430,10 @@ function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size,
         if ($algo) {
             [void]$algo.TransformFinalBlock($buf, 0, 0)
             $got = -join ($algo.Hash | ForEach-Object { $_.ToString('x2') })
-            if ($got -ne $Hash.ToLowerInvariant()) { throw ('hash mismatch for ' + [IO.Path]::GetFileName($To) + ': got ' + $got + ', expected ' + $Hash.ToLowerInvariant()) }
+            if ($got -ne $Hash.ToLowerInvariant()) {
+                Write-IbOut ('Hash mismatch for ' + [IO.Path]::GetFileName($To) + ': got ' + $got + ', expected ' + $Hash.ToLowerInvariant())
+                throw ('The file ' + [IO.Path]::GetFileName($To) + ' arrived damaged or changed, so it was thrown away. Try again; if it happens twice, the download may be blocked on this network.')
+            }
         }
         if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Force }
         Move-Item -LiteralPath $part -Destination $To
@@ -469,11 +476,15 @@ function Get-IbToolPlan($Manifest, $Settings) {
 }
 
 function Format-IbToolPlan($Plan) {
-    # -> one plain line: "This stick will have: A, B. Not on it: C (no download yet), D (not ticked)."
+    # -> one plain line: "The build will contain: A, B. Left out: C (no download available yet), D (not ticked: tick it above to add it)."
+    # (1036A: it is true for an ISO-only build too, and the first reason says what to do)
     $in = @($Plan | Where-Object { $_.In } | ForEach-Object { $_.Name })
-    $out = @($Plan | Where-Object { -not $_.In } | ForEach-Object { $_.Name + ' (' + $_.Why + ')' })
-    $t = 'This stick will have: ' + $(if ($in.Count) { $in -join ', ' } else { 'only the Ianitor tools' }) + '.'
-    if ($out.Count) { $t += ' Not on it: ' + ($out -join ', ') + '.' }
+    $out = @($Plan | Where-Object { -not $_.In } | ForEach-Object {
+        $why = [string]$_.Why
+        if ($why -eq 'not ticked') { $why = 'not ticked: tick it above to add it' } elseif ($why -eq 'no download yet') { $why = 'no download available yet' }
+        $_.Name + ' (' + $why + ')' })
+    $t = $(if ($in.Count) { 'The build will contain: ' + ($in -join ', ') + '.' } else { 'The build will contain only the tools made by Ianitor.' })
+    if ($out.Count) { $t += ' Left out: ' + ($out -join ', ') + '.' }
     return $t
 }
 
@@ -487,9 +498,9 @@ function Invoke-IbFetchEsd($S) {
     $xml = Get-IbCatalogXml $S
     $cat = Read-IbCatalog $xml
     $e = Select-IbEsd $cat $src.Language
-    if (-not $e) { Write-IbResult fail "Microsoft's list has no Windows 11 x64 download for this language."; exit 1 }
+    if (-not $e) { Write-IbResult fail 'Microsoft has no Windows 11 download for this language. Choose another language, or use your own Windows file.'; exit 1 }
     # 286: never a download without its SHA-1 (an empty one would have been saved as "hash checked")
-    if (-not ([string]$e.Sha1 -match '^[0-9a-f]{40}$')) { Write-IbResult fail ("Microsoft's list gives no proper SHA-1 for " + $e.Name + ': not downloaded.'); exit 1 }
+    if (-not ([string]$e.Sha1 -match '^[0-9a-f]{40}$')) { Write-IbResult fail ("Microsoft's download list has no check code for " + $e.Name + ', so the file was not downloaded. Try again later, or use your own Windows file.'); exit 1 }
     Write-IbOut ('Chosen: ' + $e.Name + ' (' + (Format-IbSize $e.Size) + ', SHA-1 ' + $e.Sha1 + ')')
     Write-IbStage 2 2 $true ('Downloading Windows ' + $e.Build + ' (' + $e.LanguageName + ', ' + (Format-IbSize $e.Size) + ') from Microsoft')
     # the ESD links in the catalog are plain http (dl.delivery.mp.microsoft.com): the SHA-1 from the https catalog guards them
@@ -523,18 +534,18 @@ function Invoke-IbFetchTools($S) {
         $local = $null; if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($t.Id)) { $local = [string]$S.ToolPaths[$t.Id] }
         if ($local) {
             if (Test-Path -LiteralPath $local) { Write-IbOut ($t.Name + ': using the local build in ' + $local); continue }
-            Write-IbOut ($t.Name + ': the local build folder is gone: ' + $local); $failed += $t.Name; continue
+            Write-IbOut ($t.Name + ': the local build folder was not found: ' + $local); $failed += $t.Name; continue
         }
         if (-not $t.Url -or -not $t.Sha256) {
-            if ($t.required) { Write-IbOut ($t.Name + ': no release to fetch yet and no local build chosen'); $failed += $t.Name; continue }
-            Write-IbOut ($t.Name + ': no pinned link yet, left out'); $skipped += $t.Name; continue
+            if ($t.required) { Write-IbOut ($t.Name + ': no download yet and no local build chosen'); $failed += $t.Name; continue }
+            Write-IbOut ($t.Name + ': no download yet, left out'); $skipped += $t.Name; continue
         }
         $file = [IO.Path]::GetFileName(([Uri]$t.Url).AbsolutePath)
         try { Save-IbDownload $t.Url (Join-Path $S.WorkDir ('cache\tools\' + $t.Id + '\' + $file)) $t.Sha256 ([int64]$t.Size) }
         catch { Write-IbOut ($t.Name + ': ' + $_.Exception.Message); $failed += $t.Name }
     }
-    if ($failed.Count) { Write-IbResult fail ('Could not fetch: ' + ($failed -join ', ') + '.'); exit 1 }
-    if ($skipped.Count) { Write-IbResult warn ('Fetched; left out (no pinned link yet): ' + ($skipped -join ', ') + '.'); return }
+    if ($failed.Count) { Write-IbResult fail ('Could not download: ' + ($failed -join ', ') + '. Check the internet connection and press Build again. Open the log for the reason.'); exit 1 }
+    if ($skipped.Count) { Write-IbResult warn ('Tools downloaded. These were left out because they have no download yet: ' + ($skipped -join ', ') + '.'); return }
     Write-IbResult ok 'All tools fetched and checked.'
 }
 
@@ -543,36 +554,36 @@ function Invoke-IbFetchSignatures($S) {
     # <work>\cache\clamav-db; the next build puts them on the stick. Nothing of ClamAV's database is shipped by us (76C).
     $man = Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json')
     $t = @($man | Where-Object { $_.id -eq 'clamav' })[0]
-    if (-not $t) { Write-IbResult fail 'This Ianitor has no Virus scan (ClamAV) in its tools list.'; exit 1 }
+    if (-not $t) { Write-IbResult fail 'Virus scan is not part of this Ianitor.'; exit 1 }
     $dir = $null
     if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains('clamav') -and $S.ToolPaths['clamav']) { $dir = [string]$S.ToolPaths['clamav'] }
     else { $dir = Join-Path $S.WorkDir 'cache\tools\clamav\unpacked' }
     $fc = Join-Path $dir 'freshclam.exe'
-    if (-not (Test-Path -LiteralPath $fc)) { Write-IbResult fail ('ClamAV is not here yet (' + $fc + '). Build once with Virus scan ticked, then try again.'); exit 1 }
+    if (-not (Test-Path -LiteralPath $fc)) { Write-IbOut ('freshclam.exe not found: ' + $fc); Write-IbResult fail 'Virus scan has not been downloaded yet. Tick Virus scan, build once, then press this button again.'; exit 1 }
     $conf = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
     if (-not (Test-Path -LiteralPath $conf)) { Write-IbResult fail ('missing ' + $conf); exit 1 }
     $db = Join-Path $S.WorkDir 'cache\clamav-db'
     New-Item -ItemType Directory -Force -Path $db | Out-Null
-    Write-IbStage 1 1 $true 'Fetching the virus signatures (ClamAV freshclam, about 250 MB the first time)'
+    Write-IbStage 1 1 $true 'Downloading the virus database (about 250 MB the first time)'
     # PS 5.1: freshclam writes warnings to stderr; under 'Stop' a 2>&1 would throw on the first one
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     & $fc ('--config-file=' + $conf) ('--datadir=' + $db) 2>&1 | ForEach-Object { Write-IbOut ([string]$_) }
     $code = $LASTEXITCODE; $ErrorActionPreference = $eap
     $st = Get-IbSignatureState $S.WorkDir
-    if ($code -ne 0 -or -not $st.Count) { Write-IbResult fail ('freshclam could not fetch the signatures (exit ' + $code + '). Is this PC online?'); exit 1 }
+    if ($code -ne 0 -or -not $st.Count) { Write-IbResult fail ('The virus database could not be downloaded (code ' + $code + '). Is this PC online?'); exit 1 }
     Write-IbOut ('IANITOR-OUTPUT ' + $db)
-    Write-IbResult ok ('Virus signatures ready (' + (Format-IbSize $st.Bytes) + '). The next build puts them on the stick.')
+    Write-IbResult ok ('Virus database ready (' + (Format-IbSize $st.Bytes) + '). The next build puts them on the stick.')
 }
 
 function Invoke-IbFetchPinget($S) {
     $dir = Join-Path $S.WorkDir 'cache\pinget'
-    Write-IbStage 1 1 $true ('Fetching pinget ' + $IbPinget.Version + ' (Devolutions, MIT)')
+    Write-IbStage 1 1 $true ('Downloading the helper that installs the Windows ADK (pinget ' + $IbPinget.Version + ', from Devolutions, MIT licence)')
     $zip = Join-Path $dir 'pinget-windows-x64.zip'
     Save-IbDownload $IbPinget.Url $zip $IbPinget.Sha256 $IbPinget.Size
     Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
     $exe = Join-Path $dir 'pinget.exe'
     $sig = Get-AuthenticodeSignature -LiteralPath $exe
-    if ($sig.Status -ne 'Valid') { Write-IbResult fail ('pinget.exe is not validly signed (' + $sig.Status + ').'); exit 1 }
+    if ($sig.Status -ne 'Valid') { Write-IbResult fail ('The helper pinget.exe has no valid digital signature (' + $sig.Status + '), so it was not used.'); exit 1 }
     Write-IbOut ('Signed by: ' + $sig.SignerCertificate.Subject)
     Write-IbResult ok 'pinget is ready.'
 }

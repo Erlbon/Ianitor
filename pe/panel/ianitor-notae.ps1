@@ -137,7 +137,7 @@ $serial = Get-Safe { (Get-CimInstance Win32_BIOS).SerialNumber.Trim() }
 
 # the IP: wait a little for DHCP (a 169.254 address means none yet)
 Show-Splash 2 6 'Waiting for the network ...'
-$ip = 'none'; $gw = ''
+$ip = 'not found'; $gw = ''
 $netStart = Get-Date
 $until = $netStart.AddSeconds($WaitForIpSeconds)
 do {
@@ -186,7 +186,7 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     $disks += (@($letter, $size, $fs, $bl[$letter]) | Where-Object { $_ }) -join '  '
 }
 foreach ($k in $bl.Keys) { if ($bl[$k] -eq 'BitLocker locked' -and -not ($disks -match "^$([regex]::Escape($k))")) { $disks += "$k  BitLocker locked" } }
-if (-not $disks.Count) { $disks = @('none found') }
+if (-not $disks.Count) { $disks = @('not found') }
 
 Show-Splash 4 6 'Looking for installed Windows ...'
 # installed Windows: read each volume's offline SOFTWARE (edition, version) and SYSTEM (computer name) hives, read-only
@@ -262,8 +262,8 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     }
     $windows += $desc
 }
-if (-not $windows.Count) { $windows = @('none found (or its disk is locked)') }
-if (-not $pcName) { $pcName = 'unknown (no readable Windows)' }
+if (-not $windows.Count) { $windows = @('not found (the disk may be locked)') }
+if (-not $pcName) { $pcName = 'not found (no readable Windows)' }
 
 $cpu = Get-Safe { $p = @(Get-CimInstance Win32_Processor); "{0}, {1} cores" -f ($p[0].Name -replace '\((R|TM)\)', '' -replace '\s+', ' ').Trim(), ($p | Measure-Object NumberOfCores -Sum).Sum }
 $ram = Get-Safe { Format-Size $cs.TotalPhysicalMemory }
@@ -280,7 +280,7 @@ $facts = [Collections.Generic.List[object]]::new()
 # 256: dev files from the stick replaced baked scripts at this boot; first, in amber, so it is never missed
 if ($OverrideFile -and (Test-Path -LiteralPath $OverrideFile)) {
     $ov = @(Get-Safe { Get-Content -LiteralPath $OverrideFile } @())
-    if ($ov.Count) { $facts.Add(@('Override', ("{1} dev file(s) from {0}" -f $ov[0], ($ov.Count - 1)), 'amber')) }
+    if ($ov.Count) { $facts.Add(@('Override', ("{1} test {2} from {0}" -f $ov[0], ($ov.Count - 1), $(if (($ov.Count - 1) -eq 1) { 'file' } else { 'files' })), 'amber')) }
 }
 $facts.Add(@('PC', $pcName))
 $facts.Add(@('Model', "$maker $model  $([char]0x00B7)  serial $serial"))
@@ -346,7 +346,7 @@ foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as writte
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
 $y += [single](100 * $s)
 $g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
-foreach ($line in @('X: is gone at restart.', 'Save your work to the stick or a network drive.')) {
+foreach ($line in @('Drive X: is erased at restart.', 'Save your files to the stick or a network drive.')) {
     $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
 }
 $y += [single](30 * $s)

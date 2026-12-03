@@ -474,7 +474,10 @@ def cmd_scan(src, out, state_path, tree_path, resume):
     st2 = load_state(state_path) if state_path else {}
     res["seconds"] = round(float(st2.get("elapsed", 0)), 1)
     res["bad_blocks"] = src.bad_blocks
-    out.finish("done", "Scan finished: %d files in %d partition(s)" % (res["files"], len(res["partitions"])), res)
+    n_files = res["files"]
+    n_parts = len(res["partitions"])
+    out.finish("done", "Scan finished: %d file%s in %d partition%s" % (
+        n_files, "" if n_files == 1 else "s", n_parts, "" if n_parts == 1 else "s"), res)
 
 
 # ---------------------------------------------------------------------------
@@ -692,7 +695,7 @@ class _Catch(logging.Handler):
 def why_not(msgs):
     text = " ".join(m for _, m in msgs)
     if "compressed" in text:
-        return "NTFS-compressed (the engine cannot unpack it yet)"
+        return "NTFS-compressed (Ianitor cannot unpack these files yet)"
     if "ghost" in text:
         return "only its name was found, not its data"
     if "Invalid MFT entry" in text:
@@ -701,7 +704,7 @@ def why_not(msgs):
         return "where its data lies is not known"
     if "$DATA" in text:
         return "no data found for it"
-    return "the engine could not read it"
+    return "the scan could not read it"
 
 
 def node_path(part, node, names):
@@ -893,7 +896,7 @@ def main():
     cmd, source = sys.argv[1], sys.argv[2]
     out = Out(_arg("--status"), _arg("--stop"))
     if not _eng and cmd != "probe":
-        out.finish("failed", "The RecuperaBit engine was not found beside the worker.")
+        out.finish("failed", "A part of the recovery tool is missing from this stick. Make a new Ianitor stick, or copy the tool again.")
         return 1
     size = _arg("--size")
     src = None
@@ -902,7 +905,8 @@ def main():
         if cmd == "probe":
             res = probe(src)
             out.line(dict(res, event="probe"))
-            out.finish("done", "%d partition(s)" % len(res["partitions"]), res)
+            n_parts = len(res["partitions"])
+            out.finish("done", "%d partition%s" % (n_parts, "" if n_parts == 1 else "s"), res)
         elif cmd == "scan":
             cmd_scan(src, out, _arg("--state"), _arg("--tree"), "--resume" in sys.argv)
         elif cmd == "tree":

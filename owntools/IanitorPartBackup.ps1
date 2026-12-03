@@ -36,6 +36,30 @@
 $script:PbApi = $null
 $script:PbMiB = 1048576
 $script:PbCrcTable = $null
+$script:PbLogPath = $null
+
+function Get-PbLogPath {
+    # where the expert detail goes (card 1007B): <stick>\ianitorpe\logs, else the Windows temp folder
+    if ($script:PbLogPath) { return $script:PbLogPath }
+    $dir = $null
+    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
+        try { $st = Find-IanitorStick; if ($st) { $dir = $st + '\ianitorpe\logs' } } catch { }
+    }
+    if (-not $dir) { $dir = Join-Path $env:SystemRoot 'Temp' }
+    $script:PbLogPath = Join-Path $dir 'ianitor-partbackup.log'
+    return $script:PbLogPath
+}
+
+function Write-PbLog([string]$Text) {
+    # appends one line of detail; returns the log file's path (for "Details in <path>")
+    $p = Get-PbLogPath
+    try {
+        $d = Split-Path -Parent $p
+        if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+        Add-Content -LiteralPath $p -Value ((Get-Date -Format 's') + '  ' + $Text) -Encoding ASCII
+    } catch { }
+    return $p
+}
 
 function Initialize-PbNative {
     if ($script:PbApi) { return $script:PbApi }
@@ -292,7 +316,7 @@ function Backup-IanitorPartTable {
                 $nt = $b[446 + 16 + 4]
                 if (@(0x05, 0x0F, 0x85) -contains $nt) { $ebr = $ext + [long][BitConverter]::ToUInt32($b, 446 + 16 + 8) } else { $ebr = 0 }
             }
-            if ($seen) { $notes.Add($seen.ToString() + ' extended boot record(s) saved') }
+            if ($seen) { $notes.Add($seen.ToString() + $(if ($seen -eq 1) { ' extended boot record saved' } else { ' extended boot records saved' })) }
         } else { $notes.Add('No MBR signature and no GPT header: the disk has no partition table. The raw first and last MiB are saved.') }
         if ($dynamic) { $notes.Add('Dynamic disk (LDM): saved for the record; Restore refuses it.') }
         $s.Close(); $s = $null
@@ -327,7 +351,9 @@ function Backup-IanitorPartTable {
         [IO.File]::WriteAllText((Join-Path $folder 'info.json'), ($info | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding($true)))
         return @{ Ok = $true; Folder = $folder; Style = $style; Message = ('Partition table saved (' + $style + ') to ' + $folder) }
     } catch {
-        return @{ Ok = $false; Folder = $null; Style = $null; Message = ('Partition table NOT saved: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')') }
+        $err = $_
+        $lp = Write-PbLog ('Partition table NOT saved: ' + $err.Exception.Message + ' (line ' + $err.InvocationInfo.ScriptLineNumber + ')')
+        return @{ Ok = $false; Folder = $null; Style = $null; Message = ('Partition table NOT saved: the disk could not be read as expected. Details in ' + $lp + '.') }
     } finally { if ($s) { $s.Close() } }
 }
 
@@ -335,17 +361,25 @@ function Read-PbInfo([string]$Folder) {
     return (Get-Content -LiteralPath (Join-Path $Folder 'info.json') -Raw -Encoding UTF8 | ConvertFrom-Json)
 }
 
+function New-PbBadBackup([string]$Detail, $Info, [string]$Why = '') {
+    # one plain sentence for the user; the expert text goes to the log file only (card 1007B)
+    $lp = Write-PbLog ($Detail)
+    $m = 'This backup is damaged and cannot be used'
+    if ($Why) { $m += ' (' + $Why + ')' }
+    return @{ Ok = $false; Message = ($m + '. Details in ' + $lp + '.'); Info = $Info }
+}
+
 function Test-IanitorPartBackup {
     param([Parameter(Mandatory = $true)][string]$Folder)
     $ij = Join-Path $Folder 'info.json'
-    if (-not (Test-Path -LiteralPath $ij)) { return @{ Ok = $false; Message = 'No info.json in ' + $Folder; Info = $null } }
+    if (-not (Test-Path -LiteralPath $ij)) { return (New-PbBadBackup ('No info.json in ' + $Folder) $null 'it is incomplete') }
     $info = $null
-    try { $info = Read-PbInfo $Folder } catch { return @{ Ok = $false; Message = 'info.json cannot be read: ' + $_.Exception.Message; Info = $null } }
+    try { $info = Read-PbInfo $Folder } catch { return (New-PbBadBackup ('info.json cannot be read: ' + $_.Exception.Message) $null) }
     foreach ($f in @($info.Files)) {
-        if ([string]$f.File -notmatch '^[A-Za-z0-9._-]+$') { return @{ Ok = $false; Message = 'Bad file name in info.json: ' + $f.File; Info = $info } }
+        if ([string]$f.File -notmatch '^[A-Za-z0-9._-]+$') { return (New-PbBadBackup ('Bad file name in info.json: ' + $f.File) $info) }
         $p = Join-Path $Folder $f.File
-        if (-not (Test-Path -LiteralPath $p)) { return @{ Ok = $false; Message = 'Missing: ' + $f.File; Info = $info } }
-        if ((Get-PbSha $p) -ne $f.Sha256) { return @{ Ok = $false; Message = 'Changed since the backup: ' + $f.File; Info = $info } }
+        if (-not (Test-Path -LiteralPath $p)) { return (New-PbBadBackup ('Missing: ' + $f.File) $info 'a file is missing') }
+        if ((Get-PbSha $p) -ne $f.Sha256) { return (New-PbBadBackup ('Changed since the backup: ' + $f.File) $info 'a checksum does not match') }
     }
     return @{ Ok = $true; Message = 'Backup intact (' + @($info.Files).Count + ' files)'; Info = $info }
 }
@@ -437,16 +471,16 @@ function Restore-IanitorPartTable {
         }
         $plan = $null
         if ($UseSgdisk) {
-            if ($info.Style -ne 'GPT') { return @{ Ok = $false; Message = 'Not restored: -UseSgdisk is for GPT backups only.' + $no } }
+            if ($info.Style -ne 'GPT') { return @{ Ok = $false; Message = 'Not restored: this backup is not for a GPT disk, so this restore method cannot be used.' + $no } }
             $sg = Get-PbSgdisk $Sgdisk
-            if (-not $sg -or -not (@(@($info.Files) | Where-Object { [string]$_.File -eq 'sgdisk.gpt' }).Count)) { return @{ Ok = $false; Message = 'Not restored: sgdisk64.exe or sgdisk.gpt missing.' + $no } }
+            if (-not $sg -or -not (@(@($info.Files) | Where-Object { [string]$_.File -eq 'sgdisk.gpt' }).Count)) { return @{ Ok = $false; Message = 'Not restored: a file needed for this restore is missing from the stick or the backup.' + $no } }
         }
         if (-not @($info.Restore).Count) { return @{ Ok = $false; Message = ('Not restored: the backup holds no partition table that can be put back (' + $info.Style + ').' + $no) } }
-        try { $plan = Get-PbRestorePlan $info $t $Folder } catch { return @{ Ok = $false; Message = ('Not restored: ' + $_.Exception.Message + '.' + $no) } }
+        try { $plan = Get-PbRestorePlan $info $t $Folder } catch { $lp = Write-PbLog ('Not restored (restore plan refused): ' + $_.Exception.Message); return @{ Ok = $false; Message = ('Not restored: this backup cannot be used safely on this disk. Details in ' + $lp + '.' + $no) } }
 
         # the disk as it is now, so this restore can be undone
         $pre = Backup-IanitorPartTable -DiskNumber $DiskNumber -Path $Path -OutDir (Split-Path -Parent $Folder) -Reason ('before restore of ' + (Split-Path -Leaf $Folder)) -Sgdisk $Sgdisk -SectorSize $t.Sector
-        if (-not $pre.Ok) { return @{ Ok = $false; Message = ('Not restored: the current table could not be saved first (' + $pre.Message + ').' + $no) } }
+        if (-not $pre.Ok) { return @{ Ok = $false; Message = ('Not restored: the current table could not be saved first (' + (([string]$pre.Message -replace '^Partition table NOT saved:\s*', '').TrimEnd('.')) + ').' + $no) } }
 
         # 558A: offline while writing, so Windows lets go of every volume on the disk
         if ($t.IsDisk -and -not $t.IsOffline) {
@@ -468,11 +502,14 @@ function Restore-IanitorPartTable {
         }
         $diff = Compare-PbWritten $t $plan
         if ($diff) { throw $diff }
-        $how = $(if ($UseSgdisk) { 'with sgdisk64' } else { '(' + $plan.Count + ' area(s))' })
+        $how = $(if ($UseSgdisk) { 'with sgdisk64' } else { '(' + $plan.Count + $(if ($plan.Count -eq 1) { ' area)' } else { ' areas)' }) })
         return @{ Ok = $true; Message = ('Partition table restored ' + $how + ' and read back OK (' + $info.Style + ') from ' + $Folder + '. The table as it was before: ' + $pre.Folder) }
     } catch {
-        $m = 'Restore stopped: ' + $_.Exception.Message + '.'
-        if ($written.Count) { $m += ' Already written: ' + ($written -join '; ') + '.' } else { $m += ' Nothing was written.' }
+        $err = $_
+        $lp = Write-PbLog ('Restore stopped: ' + $err.Exception.Message + $(if ($written.Count) { ' | already written: ' + ($written -join '; ') } else { ' | nothing written' }))
+        $m = 'Restore stopped: the disk could not be written or read back as expected.'
+        if ($written.Count) { $m += ' Part of the table was already written.' } else { $m += ' Nothing was written.' }
+        $m += ' Details in ' + $lp + '.'
         if ($pre -and $pre.Ok) { $m += ' The table as it was before this restore: ' + $pre.Folder }
         return @{ Ok = $false; Message = $m }
     } finally {

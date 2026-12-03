@@ -34,7 +34,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorDisks.ps1"
 if ($FakeDisks) { $script:DmFake = [System.IO.Path]::GetFullPath($FakeDisks) }
 if ($BackupDir) { $script:DmBackupDir = [System.IO.Path]::GetFullPath($BackupDir) }
-if ($TestStorageProblem) { $script:DmStorageFake = @{ Text = 'This PC''s disk controller needs a driver (Intel VMD / RST). Windows may be there, but this stick cannot see it yet.'; Devices = @('Intel RST VMD Controller 9A0B (test)'); Vmd = $true } }
+if ($TestStorageProblem) { $script:DmStorageFake = @{ Text = 'The disks on this PC are hidden because their controller has no driver.'; Devices = @('Intel RST VMD Controller 9A0B (test)'); Vmd = $true } }
 
 if ($Save) {
     $ok = $false
@@ -46,7 +46,7 @@ if ($Probe) { Format-DiskReport -Disks (Get-DiskModel); return }
 
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-$form = New-IanitorForm -Title 'Ianitor - Disk manager' -Width 740 -Height 600
+$form = New-IanitorForm -Title 'Ianitor - Disks' -Width 740 -Height 600
 $form.Controls.Add((New-DiskPanel -Owner $form))
 if ($FakeDisks) { $script:DmIsAdmin = $true; Set-DmStatus 'Test disks from a file: nothing on any disk is read or changed.' }   # changes are refused by Invoke-DiskAction
 

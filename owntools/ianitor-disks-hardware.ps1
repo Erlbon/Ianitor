@@ -91,9 +91,9 @@ function Set-ActiveTab {
 }
 
 function New-TabButton {
-    param([string]$Name, [int]$X)
+    param([string]$Name, [int]$X, [string]$Text = '')
     $b = New-Object System.Windows.Forms.Button
-    $b.Text = $Name; $b.Size = New-Object System.Drawing.Size(130, 32)
+    $b.Text = $(if ($Text) { $Text } else { $Name });$b.Size = New-Object System.Drawing.Size(130, 32)
     $b.Location = New-Object System.Drawing.Point($X, 6)
     $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0
     $b.FlatAppearance.MouseOverBackColor = $IanitorTheme.SlateSel
@@ -105,7 +105,7 @@ function New-TabButton {
 }
 
 $strip.Controls.Add((New-TabButton -Name 'Disks' -X 12))
-$strip.Controls.Add((New-TabButton -Name 'Health' -X 148))
+$strip.Controls.Add((New-TabButton -Name 'Health' -X 148 -Text 'Disk health'))
 Set-ActiveTab $Tab
 
 if ($RenderPng) {

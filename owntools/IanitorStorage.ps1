@@ -71,8 +71,7 @@ function Get-IanitorStorageProblem {
         }
     }
     if ($names.Count -eq 0) { return $null }
-    $text = 'This PC''s disk controller needs a driver (Intel VMD / RST). Windows may be there, but this stick cannot see it yet.'
-    if (-not $vmd) { $text = 'This PC''s disk controller needs a driver (its maker''s storage or RAID driver). Windows may be there, but this stick cannot see it yet.' }
+    $text = 'The disks on this PC are hidden because their controller has no driver.'
     return @{ Text = $text; Devices = @($names.ToArray()); Vmd = $vmd }
 }
 
@@ -147,7 +146,7 @@ function Invoke-IanitorLoadDriver {
         $res.Ok = ($res.Loaded -gt 0)
         if ($res.Ok) {
             $res.Text = 'Loaded ' + $res.Loaded + ' of ' + $infs.Count + ' driver file' + $(if ($infs.Count -ne 1) { 's' } else { '' }) + ' from ' + $Folder + '.'
-            if ($res.Failed) { $res.Text += ' ' + $res.Failed + ' did not load (not for this PC; that is normal in a driver pack).' }
+            if ($res.Failed) { $res.Text += $(if ($res.Failed -eq 1) { ' The other 1 is for another PC, which is normal in a driver pack.' } else { ' The other ' + $res.Failed + ' are for other PCs, which is normal in a driver pack.' }) }
         } else {
             $res.Text = 'None of the ' + $infs.Count + ' driver file' + $(if ($infs.Count -ne 1) { 's' } else { '' }) + ' in ' + $Folder + ' loaded. It may be the wrong driver for this PC, or for another Windows version.'
         }

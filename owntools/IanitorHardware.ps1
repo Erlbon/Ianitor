@@ -123,8 +123,7 @@ function Test-HwInPe { return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\Cu
 
 function Get-HwRunning {
     if (Test-HwInPe) {
-        $a = 'x64'; if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') { $a = 'ARM64' }
-        return 'IanitorPE (WinPE ' + $a + ')'
+        return 'IanitorPE'
     }
     $os = Get-HwCim Win32_OperatingSystem | Select-Object -First 1
     if ($os) { return ([string]$os.Caption + ' (build ' + [string]$os.BuildNumber + ')').Trim() }
@@ -369,7 +368,7 @@ function Get-HwSampleModel {
         [pscustomobject]@{ Slot = 'DIMM B'; Bank = 'Channel B'; Bytes = 16GB; Type = 'DDR5'; Speed = 5600; Form = 'SO-DIMM'; Maker = 'Samsung'; Part = 'M425R2GA3BB0 (sample)' })
     return [pscustomobject]@{
         Sample = $true; ReadAt = '09:41'; Title = 'LENOVO ThinkPad (sample)'
-        Windows = @([pscustomobject]@{ Drive = 'C:'; Name = 'Windows 11 Pro 24H2 (build 26100)' }); Running = 'IanitorPE (WinPE x64)'
+        Windows = @([pscustomobject]@{ Drive = 'C:'; Name = 'Windows 11 Pro 24H2 (build 26100)' }); Running = 'IanitorPE'
         Cpu = [pscustomobject]@{ Name = 'Intel Core i7 (sample)'; Maker = 'GenuineIntel'; Sockets = 1; Cores = 8; Threads = 16; BaseMhz = 2600; MaxMhz = 4700
                                  L2KB = 10240; L3KB = 24576; Socket = 'BGA (soldered)'; Virt = $true }
         Memory = [pscustomobject]@{ TotalBytes = 32GB; Sticks = $st; SlotsUsed = 2; Slots = 2; MaxBytes = 64GB; Type = 'DDR5'; Speed = 5600 }
@@ -688,14 +687,14 @@ function Get-HwLines {
     param($M)
     $L = [ordered]@{}
     if (@($M.Windows).Count -gt 0) { $w = ($M.Windows | ForEach-Object { $_.Name + ' on ' + $_.Drive }) -join '; ' } else { $w = 'No Windows found on the disks' }
-    $L['windows'] = @('Windows found', $w, ('Running: ' + $M.Running))
+    $L['windows'] = @('Installed Windows', $w, ('Started from: ' + $M.Running))
     $c = $M.Cpu
     if ($c) {
         $main = $c.Name; if ($c.Cores) { $main += ', ' + $c.Cores + ' cores / ' + $c.Threads + ' threads' }
         $sub = @(); if ($c.BaseMhz) { $sub += ((Format-HwMhz $c.BaseMhz) + ' base') }; if ($c.MaxMhz) { $sub += ((Format-HwMhz $c.MaxMhz) + ' max') }
         if ($c.L3KB) { $sub += ((Format-HwBytes ($c.L3KB * 1024.0) -Binary) + ' cache') }
         $L['cpu'] = @('Processor', $main, ($sub -join ', '))
-    } else { $L['cpu'] = @('Processor', 'Not readable', '') }
+    } else { $L['cpu'] = @('Processor', 'Not available', '') }
     # NOT $m: PowerShell names ignore case, so $m would overwrite the model $M (Motherboard/Graphics went "Not readable")
     $mem = $M.Memory
     if ($mem -and $mem.TotalBytes -gt 0) {
@@ -706,11 +705,11 @@ function Get-HwLines {
         $sizes = @($mem.Sticks | Group-Object { Format-HwBytes $_.Bytes -Binary } | ForEach-Object { [string]$_.Count + ' x ' + $_.Name })
         $sub = $sizes -join ' + '
         $L['memory'] = @('Memory', $main, $sub)
-    } else { $L['memory'] = @('Memory', 'Not readable', '') }
+    } else { $L['memory'] = @('Memory', 'Not available', '') }
     $b = $M.Board
     $main = (@($b.Maker, $(if ($b.Friendly) { $b.Friendly } else { $b.Model })) | Where-Object { $_ }) -join ' '
     if (-not $main) { $main = (@($b.BoardMaker, $b.BoardProduct) | Where-Object { $_ }) -join ' ' }
-    if (-not $main) { $main = 'Not readable' }
+    if (-not $main) { $main = 'Not available' }
     # 730A: the Secure Boot verdict in a few words. As in the accepted mockup the BIOS date then leaves this line (it
     # stays on the Motherboard page and in the report), or the line is cut at 1024 px.
     $sbw = Get-HwSbShort $M.SecureBootCheck
@@ -722,7 +721,7 @@ function Get-HwLines {
     $L['board'] = @('Motherboard', $main, ($sub -join ' - '))
     $g = $M.Graphics
     $names = @($g.Gpus | Where-Object { $_.Name } | ForEach-Object { $_.Name })
-    $main = $(if ($names.Count) { $names -join ', ' } else { 'Not readable' })
+    $main = $(if ($names.Count) { $names -join ', ' } else { 'Not available' })
     $ds = @($g.Displays); $sub = ''
     if ($ds.Count) { $sub = [string]$ds.Count + ' display' + $(if ($ds.Count -ne 1) { 's' } else { '' }) + ': ' + (($ds | ForEach-Object { [string]$_.W + ' x ' + [string]$_.H }) -join ', ') }
     $L['gpu'] = @('Graphics', $main, $sub)
@@ -730,19 +729,19 @@ function Get-HwLines {
     $inner = @($sto | Where-Object { -not $_.IsStick -and $_.Bus -ne 'USB' })
     $outer = @($sto | Where-Object { $_.IsStick -or $_.Bus -eq 'USB' })
     $fmtD = { param($d) $t = $d.Name; if (-not $t) { $t = $d.Kind }; $t += ' ' + (Format-HwBytes $d.Bytes); if ($d.Health) { $t += ' - health ' + (Get-HwHealthWord $d.Health) }; $t }
-    $main = $(if ($inner.Count) { ($inner | ForEach-Object { & $fmtD $_ }) -join '; ' } elseif ($sto.Count) { 'Only USB drives' } else { 'No disks found' })
+    $main = $(if ($inner.Count) { ($inner | ForEach-Object { & $fmtD $_ }) -join '; ' } elseif ($sto.Count) { 'Only USB disks found' } else { 'No disks found' })
     $sub = ($outer | ForEach-Object { $x = $_.Kind + ' ' + (Format-HwBytes $_.Bytes); if ($_.IsStick) { $x += ' (Ianitor)' }; $x }) -join ', '
     $L['storage'] = @('Storage', $main, $sub)
     $net = @($M.Network)
     $main = $(if ($net.Count) { ($net | ForEach-Object { $_.Name }) -join ', ' } else { 'No network adapter found' })
     $con = @($net | Where-Object { $_.Connected })
-    $sub = $(if ($con.Count) { 'Connected: ' + (($con | ForEach-Object { $_.Kind + $(if ($_.Ip) { ' ' + $_.Ip } else { '' }) }) -join ', ') } else { 'No connection' + $(if (Test-HwInPe) { ' in the PE' } else { '' }) })
+    $sub = $(if ($con.Count) { 'Connected: ' + (($con | ForEach-Object { $_.Kind + $(if ($_.Ip) { ' ' + $_.Ip } else { '' }) }) -join ', ') } else { 'No connection yet' })
     $L['network'] = @('Network', $main, $sub)
     return $L
 }
 
 function Get-HwHealthWord([string]$H) {
-    switch ($H) { 'Healthy' { return 'Good' } 'Warning' { return 'Warning' } 'Unhealthy' { return 'Bad' } default { if ($H) { return $H } else { return 'unknown' } } }
+    switch ($H) { 'Healthy' { return 'Good' } 'Warning' { return 'Warning' } 'Unhealthy' { return 'Bad' } default { if ($H) { return $H } else { return 'Not available' } } }
 }
 
 function Format-HwReport {
@@ -760,12 +759,12 @@ function Format-HwReport {
     $hot = Get-HwHottest $Snap $M.Storage
     foreach ($e in (Get-HwLines $M).GetEnumerator()) {
         $t = ''; if ($hot.ContainsKey($e.Key)) { $t = '   [' + (Format-HwTemp $hot[$e.Key]) + ']' }
-        & $A (('  {0,-14} {1}{2}' -f $e.Value[0], $e.Value[1], $t))
-        if ($e.Value[2]) { & $A (('  {0,-14} {1}' -f '', $e.Value[2])) }
+        & $A (('  {0,-18} {1}{2}' -f $e.Value[0], $e.Value[1], $t))
+        if ($e.Value[2]) { & $A (('  {0,-18} {1}' -f '', $e.Value[2])) }
         # the Summary's bars as words (the same numbers the window shows)
         if ($Bars -and $Bars.ContainsKey($e.Key)) {
             $w = @($Bars[$e.Key] | ForEach-Object { if ($_.L) { $_.L + ' ' + $_.T } else { $_.T } })
-            & $A (('  {0,-14} {1}' -f '', ($w -join ', ')))
+            & $A (('  {0,-18} {1}' -f '', ($w -join ', ')))
         }
     }
     & $A ''
@@ -810,7 +809,7 @@ function Format-HwReport {
 # --- fact rows per component (label, value), shared by the pages and the report ---
 
 function Get-HwCpuFacts($C) {
-    if (-not $C) { return @(, @('Processor', 'Not readable')) }
+    if (-not $C) { return @(, @('Processor', 'Not available')) }
     $r = @(, @('Name', $C.Name))
     if ($C.Maker) { $r += , @('Maker', $C.Maker) }
     $r += , @('Cores / threads', ([string]$C.Cores + ' / ' + [string]$C.Threads + $(if ($C.Sockets -gt 1) { ' (' + $C.Sockets + ' sockets)' } else { '' })))
@@ -825,7 +824,7 @@ function Get-HwCpuFacts($C) {
 }
 
 function Get-HwMemoryFacts($M) {
-    if (-not $M) { return @(, @('Memory', 'Not readable')) }
+    if (-not $M) { return @(, @('Memory', 'Not available')) }
     $r = @(, @('Installed', (Format-HwBytes $M.TotalBytes -Binary)))
     if ($M.Type) { $r += , @('Type', ($M.Type + $(if ($M.Speed) { ', ' + $M.Speed + ' MT/s' } else { '' }))) }
     if ($M.Type -like 'LP*') { $r += , @('Slots', 'None: soldered on the board, cannot be upgraded') }
@@ -854,12 +853,12 @@ function Get-HwBoardFacts($B) {
     if ($B.Firmware) { $r += , @('Firmware', $B.Firmware) }
     if ($null -ne $B.SecureBoot) { $r += , @('Secure Boot', $(if ($B.SecureBoot) { 'On' } else { 'Off' })) }
     if ($B.Tpm) { $r += , @('Security chip', $B.Tpm) }
-    if ($r.Count -eq 0) { $r = @(, @('Board', 'Not readable')) }
+    if ($r.Count -eq 0) { $r = @(, @('Board', 'Not available')) }
     return $r
 }
 
 function Get-HwGpuFacts($G) {
-    $r = @(, @('Adapter', $(if ($G.Name) { $G.Name } else { 'Unknown' })))
+    $r = @(, @('Adapter', $(if ($G.Name) { $G.Name } else { 'Not available' })))
     if ($G.Maker) { $r += , @('Maker', $G.Maker) }
     if ($G.VramBytes -gt 0) { $r += , @('Video memory', ((Format-HwBytes $G.VramBytes -Binary) + $(if ($G.VramBytes -ge 4GB - 1MB) { ' or more' } else { '' }))) }
     if ($G.Mode) { $r += , @('Screen mode', ($G.Mode + $(if ($G.Hz -gt 1) { ', ' + $G.Hz + ' Hz' } else { '' }))) }
@@ -875,7 +874,7 @@ function Get-HwDiskFacts($D) {
     if ($null -ne $D.Hours -and $D.Hours -gt 0) { $r += , @('Power-on time', ([string]::Format($script:HwIc, '{0:0} h ({1:0.0} years)', $D.Hours, ($D.Hours / 8760.0)))) }
     if ($null -ne $D.Wear) { $r += , @('Life used', ([string]$D.Wear + ' %')) }
     if (@($D.Letters).Count) { $r += , @('Drive letters', ($D.Letters -join ' ')) }
-    if ($D.IsStick) { $r += , @('Note', 'This is the IanitorPE stick') }
+    if ($D.IsStick) { $r += , @('This disk', 'Your IanitorPE stick') }
     return $r
 }
 
@@ -914,8 +913,8 @@ function Format-HwBps([double]$B) {
 # ---------------------------------------------------------------------------
 
 $script:HwSbKnown = @(
-    @{ Key = 'pca2011';  Name = 'Windows Production PCA 2011';   Cn = 'Microsoft Windows Production PCA 2011'; Thumb = '580A6F4CC4E4B669B9EBDC1B2B3E087B80D0678D'; Use = 'Windows sticks signed 2011' },
-    @{ Key = 'win2023';  Name = 'Windows UEFI CA 2023';          Cn = 'Windows UEFI CA 2023';                  Thumb = '45A0FA32604773C82433C3B7D59E7466B3AC0C67'; Use = 'Windows sticks signed 2023' },
+    @{ Key = 'pca2011';  Name = 'Windows Production PCA 2011';   Cn = 'Microsoft Windows Production PCA 2011'; Thumb = '580A6F4CC4E4B669B9EBDC1B2B3E087B80D0678D'; Use = 'Windows install sticks (signed 2011)' },
+    @{ Key = 'win2023';  Name = 'Windows UEFI CA 2023';          Cn = 'Windows UEFI CA 2023';                  Thumb = '45A0FA32604773C82433C3B7D59E7466B3AC0C67'; Use = 'Windows install sticks (signed 2023)' },
     @{ Key = 'uefi2011'; Name = 'Microsoft UEFI CA 2011';        Cn = 'Microsoft Corporation UEFI CA 2011';    Thumb = '46DEF63B5CE61CF8BA0DE2E6639C1019D0ED14F3'; Use = 'Linux (shim), other makers'' tools' },
     @{ Key = 'uefi2023'; Name = 'Microsoft UEFI CA 2023';        Cn = 'Microsoft UEFI CA 2023';                Thumb = 'B5EEB4A6706048073F0ED296E7F580A790B59EAA'; Use = 'Linux (newer shim), other makers'' tools' },
     @{ Key = 'orom2023'; Name = 'Option ROM UEFI CA 2023';       Cn = 'Microsoft Option ROM UEFI CA 2023';     Thumb = '3FB39E2B8BD183BF9E4594E72183CA60AFCD4277'; Use = 'graphics / network card firmware' },
@@ -993,7 +992,7 @@ function Get-HwSecureBoot {
     param($Board = $null)
     $regOn = $(if ($Board) { $Board.SecureBoot } else { $null })
     $fail = { param($why) [pscustomobject]@{ Read = $false; Why = $why; On = $regOn } }
-    if (-not (Get-Command Read-UvVariable -ErrorAction SilentlyContinue)) { return (& $fail 'The reader (IanitorUefiVars.ps1) is not on this stick.') }
+    if (-not (Get-Command Read-UvVariable -ErrorAction SilentlyContinue)) { return (& $fail 'The Secure Boot reader is missing from this stick. Build the stick again.') }
     if ($Board -and $Board.Firmware -eq 'BIOS') { return (& $fail 'This PC started in BIOS mode: Secure Boot does not apply, and the lists cannot be read.') }
     $vars = @{}
     try {
@@ -1001,7 +1000,7 @@ function Get-HwSecureBoot {
         foreach ($n in @('db', 'dbx')) { $r = Read-UvVariable $n $script:UvImageGuid; $vars[$n] = $r.Bytes; $vars[$n + '.err'] = $r.Error }
     } catch { return (& $fail ('The firmware lists could not be read: ' + $_.Exception.Message)) }
     $e = $vars['db.err']
-    if ($e -eq 1314) { return (& $fail 'Not readable here: needs the PE (SYSTEM) or a window run as administrator.') }
+    if ($e -eq 1314) { return (& $fail 'Not readable here. Start IanitorPE, or run this tool as administrator.') }
     if ($e -eq 1) { return (& $fail 'This PC started in BIOS mode: Secure Boot does not apply, and the lists cannot be read.') }
     if (-not $vars['db'] -and -not $vars['PK']) { return (& $fail ('The firmware gave no Secure Boot lists (error ' + $e + ').')) }
     return (ConvertTo-HwSecureBoot -Vars $vars -RegistryOn $regOn)
@@ -1012,20 +1011,20 @@ function Get-HwSbMode($S) {
     if (-not $S.Read) {
         # only the registry's on/off is known: never claim a mode the lists did not show
         if ($S.On -eq $true) { return @('On (the mode is in the firmware lists, not readable here)', $false) }
-        if ($S.On -eq $false) { return @('Off: every stick starts', $false) }
-        return @('Not known', $false)
+        if ($S.On -eq $false) { return @('Off: any USB stick can start', $false) }
+        return @('Not available', $false)
     }
-    if ($S.SetupMode) { return @('Setup Mode: no platform key, so anything starts and anyone can enrol keys', $true) }
-    if ($S.On -eq $false) { return @('Off: every stick starts', $false) }
-    if ($S.AuditMode) { return @('Audit Mode: checks are logged, not enforced', $true) }
+    if ($S.SetupMode) { return @('Setup Mode: no platform key is set, so any stick starts and anyone can add keys', $true) }
+    if ($S.On -eq $false) { return @('Off: any USB stick can start', $false) }
+    if ($S.AuditMode) { return @('Audit Mode: Secure Boot checks are written to a log but nothing is blocked', $true) }
     if ($S.DeployedMode) { return @('On, Deployed mode (keys set and locked, normal)', $false) }
     if ($S.On) { return @('On, User mode (keys set, normal)', $false) }
-    return @('Not known', $false)
+    return @('Not available', $false)
 }
 
 function Get-HwSbVerdict($S) {
     # the three "Sticks this PC starts" rows + the builder line: @( @(label, text, $true|$false|$null) )
-    $yn = { param($v, $why) if ($null -eq $v) { 'Not known' } elseif ($v) { 'Yes' + $(if ($why) { ' - ' + $why } else { '' }) } else { 'No' + $(if ($why) { ' - ' + $why } else { '' }) } }
+    $yn = { param($v, $why) if ($null -eq $v) { 'Not available' } elseif ($v) { 'Yes' + $(if ($why) { ' - ' + $why } else { '' }) } else { 'No' + $(if ($why) { ' - ' + $why } else { '' }) } }
     $open = $S.Read -and (($S.On -eq $false) -or $S.SetupMode)
     $openWhy = $(if ($S.SetupMode) { 'Setup Mode' } else { 'Secure Boot is off' })
     $r = @()
@@ -1033,21 +1032,21 @@ function Get-HwSbVerdict($S) {
         if ($S.On -eq $false) {
             $r += , @('Windows, signing 2011', 'Yes - Secure Boot is off', $true)
             $r += , @('Windows, signing 2023', 'Yes - Secure Boot is off', $true)
-            $r += , @('Linux (shim)', 'Yes - Secure Boot is off', $true)
-            $r += , @('Ianitor builder', 'Secure Boot is off: either signing starts.', $true)
+            $r += , @('Linux stick', 'Yes - Secure Boot is off', $true)
+            $r += , @('A stick built by Ianitor', 'Secure Boot is off: either signing starts.', $true)
         } else {
-            foreach ($l in @('Windows, signing 2011', 'Windows, signing 2023', 'Linux (shim)')) { $r += , @($l, 'Not known', $null) }
+            foreach ($l in @('Windows, signing 2011', 'Windows, signing 2023', 'Linux stick')) { $r += , @($l, 'Not available', $null) }
         }
         return , $r
     }
     if ($open) {
         $r += , @('Windows, signing 2011', ('Yes - ' + $openWhy), $true)
         $r += , @('Windows, signing 2023', ('Yes - ' + $openWhy), $true)
-        $r += , @('Linux (shim)', ('Yes - ' + $openWhy), $true)
-        $r += , @('Ianitor builder', ($openWhy + ': either signing starts.'), $true)
+        $r += , @('Linux stick', ('Yes - ' + $openWhy), $true)
+        $r += , @('A stick built by Ianitor', ($openWhy + ': either signing starts.'), $true)
         return , $r
     }
-    $w11 = $(if ($S.Pca2011Revoked) { 'revoked in dbx (KB5025885)' } elseif (-not $S.Db2011) { 'Windows Production PCA 2011 is not in db' } else { '' })
+    $w11 = $(if ($S.Pca2011Revoked) { 'blocked by Microsoft''s revoked list (update KB5025885)' } elseif (-not $S.Db2011) { 'Windows Production PCA 2011 is not in db' } else { '' })
     $w23 = $(if (-not $S.Db2023) { 'Windows UEFI CA 2023 is not in db' } else { '' })
     $r += , @('Windows, signing 2011', (& $yn $S.Win2011 $w11), $S.Win2011)
     $r += , @('Windows, signing 2023', (& $yn $S.Win2023 $w23), $S.Win2023)
@@ -1055,12 +1054,12 @@ function Get-HwSbVerdict($S) {
             elseif ($S.Uefi2011) { 'Microsoft UEFI CA 2011 is allowed' }
             elseif ($S.Uefi2023) { 'only Microsoft UEFI CA 2023: an older shim (2011) will not start' }
             else { 'turn on "Allow Microsoft 3rd party UEFI CA" in the firmware setup, or turn Secure Boot off' })
-    $r += , @('Linux (shim)', (& $yn $S.Linux $lw), $S.Linux)
+    $r += , @('Linux stick', (& $yn $S.Linux $lw), $S.Linux)
     $b = $(if ($S.Win2011 -and $S.Win2023) { 'Either signing starts here. 2011 (the default) also starts older PCs.' }
            elseif ($S.Win2023) { 'Only a stick built with signing 2023 starts here.' }
            elseif ($S.Win2011) { 'Only a stick built with signing 2011 (the default) starts here.' }
            else { 'Neither signing starts with Secure Boot on: turn Secure Boot off in the firmware setup.' })
-    $r += , @('Ianitor builder', $b, $(if ($S.Win2011 -or $S.Win2023) { $true } else { $false }))
+    $r += , @('A stick built by Ianitor', $b, $(if ($S.Win2011 -or $S.Win2023) { $true } else { $false }))
     return , $r
 }
 
@@ -1068,9 +1067,9 @@ function Get-HwSbShort($S) {
     # the Summary's few words (730A); $null when nothing is known
     # (after "Secure Boot: "; short, the Summary line has about 55 characters at 1024 px)
     if (-not $S) { return $null }
-    if (-not $S.Read) { if ($S.On -eq $false) { return 'off, every stick' }; return $null }
-    if ($S.SetupMode) { return 'Setup Mode, every stick' }
-    if ($S.On -eq $false) { return 'off, every stick' }
+    if (-not $S.Read) { if ($S.On -eq $false) { return 'off, any stick' }; return $null }
+    if ($S.SetupMode) { return 'Setup Mode, any stick' }
+    if ($S.On -eq $false) { return 'off, any stick' }
     if ($S.Win2011 -and $S.Win2023) { return '2011 + 2023 sticks' }
     if ($S.Win2023) { return 'only 2023 sticks' }
     if ($S.Win2011) { return 'only 2011 sticks' }

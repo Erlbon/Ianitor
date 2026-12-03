@@ -133,8 +133,8 @@ $RxCode = New-Object System.Text.RegularExpressions.Regex(('\b(?:0x[0-9A-Fa-f]{8
 $LgEvents = @{
     'Kernel-Power|41' = 'Windows restarted without shutting down cleanly: power loss, a crash, a hang or the power button held in'
     'EventLog|6008' = 'the previous shutdown was unexpected (look at the events just before it)'
-    'WER-SystemErrorReporting|1001' = 'Windows crashed with a blue screen; the bugcheck code says why (the Minidump Reader reads the crash report)'
-    'BugCheck|1001' = 'Windows crashed with a blue screen; the bugcheck code says why (the Minidump Reader reads the crash report)'
+    'WER-SystemErrorReporting|1001' = 'Windows crashed with a blue screen; the bugcheck code says why (the Minidump reader reads the crash report)'
+    'BugCheck|1001' = 'Windows crashed with a blue screen; the bugcheck code says why (the Minidump reader reads the crash report)'
     'disk|7' = 'the disk has a bad block: back up the data and check the disk health'
     'disk|11' = 'the disk controller reported an error: the cable, the port or the disk itself'
     'disk|51' = 'an error while paging to the disk: suspect the disk or its cable'
@@ -279,6 +279,11 @@ function ConvertTo-LgPlain([string]$Text) {
     return $Text.Replace("`r`n", "`n").Replace("`r", "`n").Replace([string][char]0, '')
 }
 
+function Get-LgCount([int64]$N, [string]$Noun) {
+    # "1 item" / "3 items": a real singular or plural from the count
+    return ([string]$N + ' ' + $Noun + $(if ($N -eq 1) { '' } else { 's' }))
+}
+
 function Get-LgShort([string]$s, [int]$Max) {
     $s = ($s -replace '\s+', ' ').Trim()
     if ($s.Length -gt $Max) { $s = $s.Substring(0, $Max - 3) + '...' }
@@ -333,9 +338,9 @@ function Get-LgVerdict($Item, [string]$Plain, $Marks, [bool]$Trunc) {
     }
     if ($n -eq 'cbs.log') {
         $cant = Get-LgLines $Plain '\[SR\] Cannot repair member file'
-        if ($cant.Count) { return @{ Text = ('SFC could not repair ' + $cant.Count + ' system file(s)' + $where + '. The last: ' + (Get-LgShort ($cant[$cant.Count - 1] -replace '^.*\[SR\]\s*', '') 140)); Kind = 'bad' } }
+        if ($cant.Count) { return @{ Text = ('SFC could not repair ' + (Get-LgCount $cant.Count 'system file') + $where + '. The last: ' + (Get-LgShort ($cant[$cant.Count - 1] -replace '^.*\[SR\]\s*', '') 140)); Kind = 'bad' } }
         $rep = Get-LgLines $Plain '\[SR\] Repair(ing|ed)'
-        if ($rep.Count) { return @{ Text = ('SFC repaired ' + $rep.Count + ' system file(s)' + $where + '.'); Kind = 'good' } }
+        if ($rep.Count) { return @{ Text = ('SFC repaired ' + (Get-LgCount $rep.Count 'system file') + $where + '.'); Kind = 'good' } }
     }
     if ($n -eq 'srttrail.txt') {
         $mc = [regex]::Matches($Plain, '(?im)^Root cause found:\s*\n-*\s*\n([^\n]+)')
@@ -350,21 +355,21 @@ function Get-LgVerdict($Item, [string]$Plain, $Marks, [bool]$Trunc) {
     }
     if ($n -eq 'setuperr.log') {
         $ls = @($Plain.Trim() -split "`n" | Where-Object { $_.Trim() })
-        return (Add-LgCodeWords @{ Text = ('Setup wrote ' + $ls.Count + ' error line(s). The first: ' + (Get-LgShort $ls[0] 160)); Kind = 'bad' })
+        return (Add-LgCodeWords @{ Text = ('Setup wrote ' + (Get-LgCount $ls.Count 'error line') + '. The first: ' + (Get-LgShort $ls[0] 160)); Kind = 'bad' })
     }
     if ($n -like 'setupapi*.log') {
         $bad = Get-LgLines $Plain '^\s*!!!'
         if ($bad.Count -eq 0) { return @{ Text = 'No failed driver install' + $where + '.'; Kind = 'good' } }
-        return (Add-LgCodeWords @{ Text = ($bad.Count.ToString() + ' failed driver step(s)' + $where + '. The last: ' + (Get-LgShort ($bad[$bad.Count - 1] -replace '^\s*!!!\s*', '') 150)); Kind = 'bad' })
+        return (Add-LgCodeWords @{ Text = ((Get-LgCount $bad.Count 'failed driver step') + $where + '. The last: ' + (Get-LgShort ($bad[$bad.Count - 1] -replace '^\s*!!!\s*', '') 150)); Kind = 'bad' })
     }
     # every other log: count the error lines and quote the last one
     $e = $Marks.ErrIdx.Count; $w = $Marks.WarnIdx.Count
     if ($e -eq 0 -and $w -eq 0) { return @{ Text = 'No error or warning lines' + $where + '.'; Kind = 'good' } }
-    if ($e -eq 0) { return @{ Text = ('No error lines; ' + $w + ' warning(s)' + $where + '.'); Kind = 'warn' } }
+    if ($e -eq 0) { return @{ Text = ('No error lines; ' + (Get-LgCount $w 'warning') + $where + '.'); Kind = 'warn' } }
     $last = $Plain.Substring($Marks.ErrIdx[$e - 1], $Marks.ErrLen[$e - 1])
     $last = $last -replace '^\d{4}-\d\d-\d\d[ T][\d:.]+,?\s+(Error|Critical)\s+', ''
-    $t = ($e.ToString() + ' error line(s)')
-    if ($w) { $t += (', ' + $w + ' warning(s)') }
+    $t = (Get-LgCount $e 'error line')
+    if ($w) { $t += (', ' + (Get-LgCount $w 'warning')) }
     $t += $where + '. The last: ' + (Get-LgShort $last 160)
     return (Add-LgCodeWords @{ Text = $t; Kind = 'bad' })
 }
@@ -427,10 +432,10 @@ function Get-LgEventVerdict($R) {
     }
     if ($R.Count -eq 0) { return @{ Text = 'No events of the chosen kind.'; Kind = 'good' } }
     $bad = $R.Crit + $R.Err
-    if ($bad -eq 0) { return @{ Text = ('No errors or critical events; ' + $R.Warn + ' warning(s).'); Kind = 'warn' } }
+    if ($bad -eq 0) { return @{ Text = ('No errors or critical events; ' + (Get-LgCount $R.Warn 'warning') + '.'); Kind = 'warn' } }
     $span = ''
     if ($R.First -and $R.Last) { $span = ' between ' + (Format-LgWhen $R.First) + ' and ' + (Format-LgWhen $R.Last) }
-    $t = $bad.ToString() + ' error and critical event(s)' + $span + '.'
+    $t = (Get-LgCount $bad 'error and critical event') + $span + '.'
     if ($R.Crit) { $t = $R.Crit.ToString() + ' critical, ' + $t }
     $top = @($R.Stats.Values | Sort-Object { $_.Count } -Descending | Select-Object -First 3)
     $parts = @()
@@ -450,7 +455,7 @@ function Get-LgEventVerdict($R) {
 
 # file name pattern -> @(name, what it is, who writes it). {0} = the drive letter in the name.
 $LgKnown = @(
-    @('^ianitor-winrepair-([a-z])-', 'Windows repair {0}:', "Windows repair's run: every step, its result and the end verdict.", "Ianitor's Windows repair"),
+    @('^ianitor-winrepair-([a-z])-', 'Windows repair {0}:', 'The Windows repair run: every step, the result of each, and how it ended.', "Ianitor's Windows repair"),
     @('^ianitor-dism-([a-z])-', 'DISM detail {0}:', "DISM's own detailed log of a Windows repair run.", 'DISM, started by Windows repair'),
     @('^ianitor-sfc-([a-z])-', 'SFC {0}:', "System File Checker's report from a Windows repair run.", 'SFC, started by Windows repair'),
     @('^ianitor-chkdsk-([a-z])-', 'Disk check {0}:', 'A disk check (chkdsk) of one drive.', 'chkdsk, started by Disks'),
@@ -458,7 +463,7 @@ $LgKnown = @(
     @('^ianitor-check', 'Checks', 'The Checks tile: a test of this PE and its tools.', "Ianitor's Checks"),
     @('^ianitor-menu', 'Menu', "The IanitorPE menu's own log: start-up, every click, and free memory every 30 seconds.", 'The IanitorPE menu'),
     @('^ianitor-notae-err', 'Startup errors', 'Error text from the start-up sequence (usually empty).', 'The start-up sequence'),
-    @('^ianitor-notae', 'Startup', 'The start-up sequence: the splash, finding the stick, starting the desktop.', 'The start-up sequence (notae)'),
+    @('^ianitor-notae', 'Startup', 'The start-up sequence: the splash, finding the stick, starting the desktop.', 'The start-up sequence'),
     @('^ianitor-override', 'Stick override', 'The boot step that lets the stick replace files in this PE.', 'The stick-override step at boot'),
     @('^ianitor-bootfix', 'Boot repair', "Boot repair's log: the boot files it rebuilt and the disk checks it ran.", "Ianitor's Boot repair"),
     @('^(ianitor-)?heartbeat', 'Heartbeat', 'A time stamp every 30 seconds while this PE runs: the last line says when it stopped.', 'The IanitorPE menu'),
@@ -638,7 +643,7 @@ function Find-LgAll {
             $f = Join-Path $r $p[0]
             if (Test-Path -LiteralPath $f) { Add-LgTo $wg (New-LgItem $f 'text' $p[1]) $p[2] }
         }
-        Add-LgTo $wg (New-LgItem (Join-Path $r 'Windows\Minidump') 'dumps' 'Crash reports' 'The small crash reports Windows writes at a blue screen. The Minidump Reader explains them.' 'Windows, at a blue screen') $true
+        Add-LgTo $wg (New-LgItem (Join-Path $r 'Windows\Minidump') 'dumps' 'Crash reports' 'The small crash reports Windows writes at a blue screen. The Minidump reader explains them.' 'Windows, at a blue screen') $true
         # every other event log with something in it (an empty .evtx is 68 KB)
         $other = New-LgGroup 'Other event logs' 'The rest of the event logs, for when you know what you are looking for.' $wg.Prefix $wg.Short
         foreach ($f in @(Get-ChildItem -LiteralPath $ev -Filter '*.evtx' -File -ErrorAction SilentlyContinue | Where-Object { $_.Length -gt 69632 -and $_.Name -notmatch '^(System|Application)\.evtx$' } | Sort-Object Name)) {
@@ -668,8 +673,8 @@ function Find-LgAll {
 function Get-LgNodeText($It) {
     if ($It.Kind -eq 'group') { return $It.Name }
     $t = $It.Name + $Dot + (Format-LgWhen $It.Time)
-    if ($It.Kind -eq 'dumps') { return $t + $Dot + $It.Size + ' report(s)' }
-    if ($It.Errors -gt 0) { $t += $Dot + $It.Errors + ' error(s)' }
+    if ($It.Kind -eq 'dumps') { return $t + $Dot + (Get-LgCount $It.Size 'report') }
+    if ($It.Errors -gt 0) { $t += $Dot + (Get-LgCount $It.Errors 'error') }
     elseif ($It.Errors -eq 0) { $t += $Dot + 'ok' }
     elseif ($It.Kind -eq 'text' -and $It.Size -gt $LgCountMax) { $t += $Dot + (Format-LgSize $It.Size) }
     return $t
@@ -735,7 +740,7 @@ function Save-LgBundle($Items, [string]$Dest, [scriptblock]$Say) {
             } elseif ($it.Kind -eq 'dumps') {
                 $dd = Join-Path $Dest ($it.Prefix + 'Minidump'); New-Item -ItemType Directory -Force -Path $dd | Out-Null
                 foreach ($f in @(Get-ChildItem -LiteralPath $it.Path -Filter '*.dmp' -File -ErrorAction SilentlyContinue)) { Copy-LgFile $f.FullName (Join-Path $dd $f.Name) 0; $n++ }
-                [void]$sum.AppendLine(('   Folder: ' + $it.Prefix + 'Minidump  (' + $it.Size + ' crash report(s); open them with the Minidump Reader or WinDbg)'))
+                [void]$sum.AppendLine(('   Folder: ' + $it.Prefix + 'Minidump  (' + (Get-LgCount $it.Size 'crash report') + '; open them with the Minidump reader or WinDbg)'))
             }
         } catch { [void]$sum.AppendLine(('   Could not copy: ' + $_.Exception.Message)) }
         [void]$sum.AppendLine('')
@@ -871,8 +876,8 @@ $topRow = New-Object System.Windows.Forms.FlowLayoutPanel
 $topRow.Location = New-Object System.Drawing.Point(18, 76); $topRow.Height = 36; $topRow.BackColor = $IanitorTheme.Slate; $topRow.WrapContents = $false
 $top.Controls.Add($topRow)
 $btnBundle = New-LgButton 'Save a bundle...' 150 { Show-LgBundle } -Primary
-$btnAgain = New-LgButton 'Look again' 110 { Update-LgList }
-$btnOpen = New-LgButton 'Open a file...' 130 { Open-LgFile }
+$btnAgain = New-LgButton 'Refresh' 110 { Update-LgList }
+$btnOpen = New-LgButton 'Open file...' 130 { Open-LgFile }
 
 function New-LgTrashIcon {
     # a small bin for the Clear button (an icon on everything)
@@ -885,7 +890,7 @@ function New-LgTrashIcon {
     return $bmp
 }
 # 313: customer files (logs, reports, keys) pile up on the tech's stick; this clears them after a typed confirm
-$btnClear = New-LgButton 'Clear customer files from this stick...' 290 { Show-LgClear }
+$btnClear = New-LgButton 'Clear customer files...' 230 { Show-LgClear }
 $btnClear.Image = New-LgTrashIcon; $btnClear.ImageAlign = 'MiddleLeft'; $btnClear.TextImageRelation = 'ImageBeforeText'
 foreach ($b in @($btnBundle, $btnAgain, $btnOpen, $btnClear)) { $topRow.Controls.Add($b) }
 
@@ -950,7 +955,7 @@ $tbFind.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Enter') { $e.SuppressKey
 $btnFind = New-LgButton 'Find' 70 { Find-LgText }
 $btnWhole = New-LgButton 'Load the whole file' 160 { Show-LgText $script:LgCur $true }
 $btnCopy = New-LgButton 'Save a copy...' 130 { Save-LgCopy }
-$btnDumps = New-LgButton 'Open the Minidump Reader' 210 { Open-LgMinidump } -Primary
+$btnDumps = New-LgButton 'Open the Minidump reader' 210 { Open-LgMinidump } -Primary
 $cbMode = New-Object System.Windows.Forms.ComboBox
 $cbMode.DropDownStyle = 'DropDownList'; $cbMode.FlatStyle = 'Flat'; $cbMode.Width = 290
 $cbMode.BackColor = $IanitorTheme.SlateDark; $cbMode.ForeColor = $IanitorTheme.Text; $cbMode.Margin = New-Object System.Windows.Forms.Padding(8, 5, 4, 4)
@@ -1086,7 +1091,7 @@ function Show-LgItem($It) {
             $lines = @()
             foreach ($c in $It.Items) { $lines += (Get-LgNodeText $c) }
             if ($lines.Count -eq 0) { $lines = @('(no logs here)') }
-            $cMeta.Text = $It.Items.Count.ToString() + ' item(s). Pick one on the left.'
+            $cMeta.Text = (Get-LgCount $It.Items.Count 'item') + '. Pick one on the left.'
             [void](Set-LgView ($lines -join "`n"))
             $rtb.Select(0, 0)
             Update-LgCard
@@ -1097,7 +1102,7 @@ function Show-LgItem($It) {
             Set-LgTools 'dumps' $false
             $cMeta.Text = 'Written by: ' + $It.Writer + '.  Where: ' + $It.Path
             $files = @(Get-ChildItem -LiteralPath $It.Path -Filter '*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
-            Set-LgVerdict @{ Text = ($files.Count.ToString() + ' crash report(s); the newest from ' + (Format-LgWhen $It.Time) + '. The Minidump Reader says which stop code and which driver.'); Kind = 'warn' }
+            Set-LgVerdict @{ Text = ((Get-LgCount $files.Count 'crash report') + '; the newest from ' + (Format-LgWhen $It.Time) + '. The Minidump reader shows the stop code and what it usually means.'); Kind = 'warn' }
             [void](Set-LgView (($files | ForEach-Object { (Format-LgWhen $_.LastWriteTime) + '   ' + $_.Name + '   ' + (Format-LgSize $_.Length) }) -join "`n"))
             $rtb.Select(0, 0)
             Update-LgCard
@@ -1130,7 +1135,7 @@ function Show-LgText($It, [bool]$Whole) {
         Set-LgVerdict (Get-LgVerdict $It $plain $m $r.Truncated)
         Set-LgCodesLine
         Set-LgTools 'text' ($r.Truncated -and -not $Whole)
-        if ($m.ErrIdx.Count) { Set-LgLine ($m.ErrIdx.Count.ToString() + ' error line(s) in red, ' + $m.WarnIdx.Count + ' warning(s) in amber. The view opens at the newest lines; Next error starts from the top.') '' }
+        if ($m.ErrIdx.Count) { Set-LgLine ((Get-LgCount $m.ErrIdx.Count 'error line') + ' in red, ' + (Get-LgCount $m.WarnIdx.Count 'warning') + ' in amber. The view opens at the newest lines; Next error starts from the top.') '' }
         Update-LgCard
     } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -1154,7 +1159,7 @@ function Show-LgEvents($It) {
         $m = Set-LgView $text
         if (-not $r.Error) { $It.Errors = $r.Crit + $r.Err; Set-LgNode $It }
         Set-LgCodesLine
-        if ($r.Count) { Set-LgLine ($r.Count.ToString() + ' event(s). [Ianitor: ...] after an event says what it means in plain words. Choose more above.') '' }
+        if ($r.Count) { Set-LgLine ((Get-LgCount $r.Count 'event') + '. [Ianitor: ...] after an event says what it means in plain words. Choose more above.') '' }
         Update-LgCard
     } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -1242,8 +1247,8 @@ function Show-LgBundle {
     $dlg.Text = 'Save a bundle'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
-    $intro = New-IanitorLabel -Text ('Copies the ticked logs into one dated folder, with a summary file on top (00-summary.txt): ready to ' +
-        'hand to someone else or open on another PC. The originals are not changed. Logs over 50 MB: the newest 20 MB.')
+    $intro = New-IanitorLabel -Text ('Saves the selected logs and a summary (00-summary.txt) in a new dated folder. ' +
+        'Originals stay as they are. Big logs (over 50 MB): last 20 MB only.')
     $intro.MaximumSize = New-Object System.Drawing.Size(628, 0); $intro.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($intro)
     $y = 14 + (Get-LgLabelHeight $intro 628) + 10
     $list = New-Object System.Windows.Forms.CheckedListBox
@@ -1251,7 +1256,7 @@ function Show-LgBundle {
     $list.BackColor = $IanitorTheme.SlateDark; $list.ForeColor = $IanitorTheme.Text
     $list.Location = New-Object System.Drawing.Point(16, $y); $list.Size = New-Object System.Drawing.Size(628, 300)
     foreach ($it in $all) {
-        $sz = ''; if ($it.Kind -ne 'dumps') { $sz = $Dot + (Format-LgSize $it.Size) } else { $sz = $Dot + $it.Size + ' report(s)' }
+        $sz = ''; if ($it.Kind -ne 'dumps') { $sz = $Dot + (Format-LgSize $it.Size) } else { $sz = $Dot + (Get-LgCount $it.Size 'report') }
         [void]$list.Items.Add(($it.Short + '  ' + $it.Name + $Dot + (Format-LgWhen $it.Time) + $sz), [bool]$it.Default)
     }
     $dlg.Controls.Add($list); $y += 308
@@ -1262,13 +1267,13 @@ function Show-LgBundle {
     $dlg.Controls.Add($bAll); $dlg.Controls.Add($bNone); $y += 40
     $dest = Get-LgBundleDir
     $note = 'The folder:'
-    if (-not (Find-LgStick)) { $note = 'No IanitorPE stick was found, and X: is lost at restart: type a folder on a USB disk.' }
+    if (-not (Find-LgStick)) { $note = 'No stick found. Do not save to X:, it is erased at restart. Type a folder on another drive.' }
     $lab = New-IanitorLabel -Text $note -Dim; $lab.MaximumSize = New-Object System.Drawing.Size(628, 0)
     $lab.Location = New-Object System.Drawing.Point(16, $y); $dlg.Controls.Add($lab); $y += (Get-LgLabelHeight $lab 628) + 4
     $tb = New-Object System.Windows.Forms.TextBox
     $tb.BackColor = $IanitorTheme.SlateRise; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'; $tb.Text = $dest
     $tb.Location = New-Object System.Drawing.Point(16, $y); $tb.Size = New-Object System.Drawing.Size(628, 24); $dlg.Controls.Add($tb); $y += 40
-    $ok = New-IanitorButton -Text 'Save the bundle' -Width 150 -Height 30; $ok.Location = New-Object System.Drawing.Point(494, $y)
+    $ok = New-IanitorButton -Text 'Save bundle' -Width 150 -Height 30; $ok.Location = New-Object System.Drawing.Point(494, $y)
     $ok.FlatAppearance.BorderColor = $IanitorTheme.Amber; $ok.ForeColor = $IanitorTheme.Amber
     $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(394, $y)
     $ok.DialogResult = 'OK'; $cancel.DialogResult = 'Cancel'
@@ -1283,7 +1288,7 @@ function Show-LgBundle {
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
     try {
         $n = Save-LgBundle $chosen $to { param($t) Set-LgLine $t ''; [System.Windows.Forms.Application]::DoEvents() }
-        Set-LgLine ('Bundle saved: ' + $n + ' file(s) in ' + $to + ', with 00-summary.txt on top.') 'good'
+        Set-LgLine ('Bundle saved: ' + (Get-LgCount $n 'file') + ' in ' + $to + ', with 00-summary.txt on top.') 'good'
     } catch { Set-LgLine ('Could not save the bundle: ' + $_.Exception.Message) 'bad' }
     finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
@@ -1300,8 +1305,8 @@ function Show-LgClear {
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
     $intro = New-IanitorLabel -Text ('These ' + $files.Count + ' file' + $(if ($files.Count -eq 1) { '' } else { 's' }) + ' (' + (Format-LgSize $total) +
-        ') are on the stick in ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies: logs, reports, log copies and saved keys from the PCs it has been used on. ' +
-        'Delete them before the stick goes to the next customer. This cannot be undone.')
+        ') are on your stick in ' + $s + '\ianitorpe, in logs, reports, bundles and copies. They include logs, reports and saved keys from the PCs you used it on. ' +
+        'Deleting them cannot be undone. Nothing on those PCs is changed.')
     $intro.MaximumSize = New-Object System.Drawing.Size(628, 0); $intro.Location = New-Object System.Drawing.Point(16, 14); $dlg.Controls.Add($intro)
     $y = 14 + (Get-LgLabelHeight $intro 628) + 10
     $list = New-Object System.Windows.Forms.ListBox
@@ -1315,7 +1320,7 @@ function Show-LgClear {
     $tb = New-Object System.Windows.Forms.TextBox
     $tb.BackColor = $IanitorTheme.SlateRise; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'
     $tb.Location = New-Object System.Drawing.Point(16, $y); $tb.Size = New-Object System.Drawing.Size(240, 24); $dlg.Controls.Add($tb); $y += 40
-    $ok = New-IanitorButton -Text 'Delete these files' -Width 160 -Height 30; $ok.Location = New-Object System.Drawing.Point(484, $y)
+    $ok = New-IanitorButton -Text 'Clear these files' -Width 160 -Height 30; $ok.Location = New-Object System.Drawing.Point(484, $y)
     $ok.FlatAppearance.BorderColor = $IanitorTheme.Bad; $ok.ForeColor = $IanitorTheme.Bad
     $ok.Image = New-LgTrashIcon; $ok.ImageAlign = 'MiddleLeft'; $ok.TextImageRelation = 'ImageBeforeText'
     $cancel = New-IanitorButton -Text 'Cancel' -Width 90 -Height 30; $cancel.Location = New-Object System.Drawing.Point(384, $y)
@@ -1370,9 +1375,9 @@ function Save-LgCopy {
 function Open-LgMinidump {
     $it = $script:LgCur
     $p = Join-Path $PSScriptRoot 'ianitor-minidump.ps1'
-    if (-not (Test-Path $p)) { Set-LgLine 'The Minidump Reader is not beside this tool. Open it from the IanitorPE menu.' 'warn'; return }
+    if (-not (Test-Path $p)) { Set-LgLine 'The Minidump reader file is missing from this stick. Try the Minidump reader tile in the menu. If it is not there, build the stick again.' 'warn'; return }
     Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $it.Path + '"')) | Out-Null
-    Set-LgLine 'The Minidump Reader is opening.' 'good'
+    Set-LgLine 'The Minidump reader is opening.' 'good'
 }
 
 function Add-LgOpened([string]$Path) {
@@ -1500,7 +1505,7 @@ $form.Add_Shown({
     if ($TestBundle) {
         $all = Get-LgAllItems
         $n = Save-LgBundle @($all | Where-Object { $_.Default }) $TestBundle $null
-        Set-LgLine ('Bundle saved: ' + $n + ' file(s) in ' + $TestBundle + ', with 00-summary.txt on top.') 'good'
+        Set-LgLine ('Bundle saved: ' + (Get-LgCount $n 'file') + ' in ' + $TestBundle + ', with 00-summary.txt on top.') 'good'
     }
     if ($TestNext) { Move-LgError 1 }
     if ($TestClear -and $TestStick) { Invoke-LgClear (Get-LgCustomerFiles) }   # test only: no confirm, fake stick only

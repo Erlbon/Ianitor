@@ -430,18 +430,18 @@ function Invoke-FgReinitializeMedia {
 # ---------------------------------------------------------------------------
 
 $script:FgMethodNames = @{
-    'nvme-sanitize-crypto' = 'NVMe Sanitize, crypto erase (the drive''s own)'
-    'nvme-sanitize-block'  = 'NVMe Sanitize, block erase (the drive''s own)'
-    'nvme-format-crypto'   = 'NVMe Format with crypto erase (the drive''s own)'
-    'nvme-format-erase'    = 'NVMe Format with user data erase (the drive''s own)'
-    'nvme-reinit'          = 'Crypto erase through Windows (the drive''s own)'
-    'ata-sanitize-crypto'  = 'SATA Sanitize, crypto scramble (the drive''s own)'
-    'ata-sanitize-block'   = 'SATA Sanitize, block erase (the drive''s own)'
-    'ata-secure-enhanced'  = 'SATA Secure Erase, enhanced (the drive''s own)'
-    'ata-secure'           = 'SATA Secure Erase (the drive''s own)'
-    'random'               = 'Overwrite, one pass of random data'
-    'random-ssd'           = 'Overwrite only, one pass of random data (spare cells not reached)'
-    'dod3'                 = 'DoD 5220.22-M, 3 passes (for paperwork that names it; no safer than one pass)'
+    'nvme-sanitize-crypto' = 'Drive''s own erase: NVMe Sanitize (crypto)'
+    'nvme-sanitize-block'  = 'Drive''s own erase: NVMe Sanitize (block erase)'
+    'nvme-format-crypto'   = 'Drive''s own erase: NVMe Format (crypto erase)'
+    'nvme-format-erase'    = 'Drive''s own erase: NVMe Format (user data erase)'
+    'nvme-reinit'          = 'Drive''s own erase: crypto erase through Windows'
+    'ata-sanitize-crypto'  = 'Drive''s own erase: SATA Sanitize (crypto scramble)'
+    'ata-sanitize-block'   = 'Drive''s own erase: SATA Sanitize (block erase)'
+    'ata-secure-enhanced'  = 'Drive''s own erase: SATA Secure Erase, enhanced'
+    'ata-secure'           = 'Drive''s own erase: SATA Secure Erase'
+    'random'               = 'Overwrite: 1 pass of random data'
+    'random-ssd'           = 'Overwrite: 1 pass of random data (does not reach an SSD''s spare cells)'
+    'dod3'                 = 'Overwrite: 3 passes, DoD 5220.22-M (for paperwork that names it; not safer than 1 pass)'
 }
 
 function Get-FgMethodName([string]$Id) { if ($script:FgMethodNames.ContainsKey($Id)) { return $script:FgMethodNames[$Id] }; return $Id }
@@ -586,7 +586,7 @@ function Get-FgDisks {
         $isStick = $stickDisks.ContainsKey([int]$d.Number)
         foreach ($l in $letters) { if ($stickLetters -contains $l) { $isStick = $true } }
         if ($isStick) { $refuse += 'This is the IanitorPE stick. It cannot be wiped from here.' }
-        if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Footgun cannot tell whether this is the IanitorPE stick. Press "Look for disks again".') }
+        if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Footgun cannot tell whether this is the IanitorPE stick. Press "Look again".') }
         if ($peSource -and (($letters -contains $peSource) -or $srcDisks.ContainsKey([int]$d.Number)) -and -not $isStick) { $refuse += 'Ianitor was started from this disk. It cannot be wiped from here.' }
         if ($letters -contains 'X') { $refuse += 'This holds the running Ianitor (X:).' }
         if ($d.IsBoot -or $d.IsSystem) { $refuse += 'This is the disk the running system started from.' }

@@ -82,7 +82,7 @@ function Get-EfiBcdMap {
     foreach ($b in $blocks) { if ($b['identifier']) { $desc[$b['identifier'].ToLower()] = [string]$b['description'] } }
     $order = @($State.Order)
     if ($fw.Order.Count -ne $order.Count) {
-        return [pscustomobject]@{ Ok = $false; Error = ('bcdedit lists ' + $fw.Order.Count + ' entries in the boot order, the firmware ' + $order.Count + ': not matched, nothing will be written.'); Map = @{} }
+        return [pscustomobject]@{ Ok = $false; Error = ('Boot repair stopped. Windows reports ' + $fw.Order.Count + $(if ($fw.Order.Count -eq 1) { ' boot entry' } else { ' boot entries' }) + ' but the PC''s firmware reports ' + $order.Count + ', so nothing could be changed safely. Nothing was written.'); Map = @{} }
     }
     $byNum = @{}; foreach ($e in $State.Entries) { $byNum[$e.Number] = $e }
     $map = @{}

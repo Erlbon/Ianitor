@@ -84,7 +84,7 @@ function Get-HealthModel {
 function Format-HealthReport {
     param($Model)
     $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine('Ianitor - drive health (SMART)')
+    [void]$sb.AppendLine('Ianitor - disk health (SMART)')
     [void]$sb.AppendLine('Saved: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     [void]$sb.AppendLine('Disks: ' + (@($Model).Count))
     [void]$sb.AppendLine('')
@@ -96,11 +96,11 @@ function Format-HealthReport {
             if ($null -ne $h.Wear)     { [void]$sb.AppendLine('   Life used:   ' + $h.Wear + ' %') }
             if ($null -ne $h.ReadUnc)  { [void]$sb.AppendLine('   Uncorrected read/write errors: ' + $h.ReadUnc + ' / ' + $h.WriteUnc) }
         } else {
-            [void]$sb.AppendLine('   (detailed SMART counters need an elevated / SYSTEM session)')
+            [void]$sb.AppendLine('   (temperature, hours of use and wear can be read only in IanitorPE, or in a window started as administrator)')
         }
         [void]$sb.AppendLine('')
     }
-    [void]$sb.AppendLine('SMART via the Windows Storage API (Get-PhysicalDisk + Get-StorageReliabilityCounter). Read-only.')
+    [void]$sb.AppendLine('Health data comes from Windows itself (the Storage API). Nothing is changed.')
     return $sb.ToString()
 }
 
@@ -127,20 +127,20 @@ function New-HealthPanel {
     $bottom.Controls.Add($status)
 
     # 295: the "a later addition" note is gone: the live sensors and the stress test are the Sensors tool now
-    $credit = New-IanitorCredit -Text 'SMART engine: the Windows Storage API (Get-PhysicalDisk + Get-StorageReliabilityCounter).'
+    $credit = New-IanitorCredit -Text 'Health data comes from Windows itself (the Storage API). Nothing is changed.'
     $credit.MaximumSize = New-Object System.Drawing.Size(710, 0)
     $credit.Location = New-Object System.Drawing.Point(22, 34)
     $bottom.Controls.Add($credit)
     $root.Controls.Add($bottom)
 
     $top = New-Object System.Windows.Forms.Panel
-    $top.Dock = 'Top'; $top.Height = 76; $top.BackColor = $IanitorTheme.Slate
+    $top.Dock = 'Top'; $top.Height = 88; $top.BackColor = $IanitorTheme.Slate
 
-    $header = New-IanitorHeader -Text 'Drive health (SMART)'
+    $header = New-IanitorHeader -Text 'Disk health (SMART)'
     $header.Location = New-Object System.Drawing.Point(20, 14)
     $top.Controls.Add($header)
 
-    $sub = New-IanitorLabel -Text 'Disk condition from the Storage API. Temperature, hours and wear need a SYSTEM session (they fill in on the PE).' -Dim
+    $sub = New-IanitorLabel -Text 'Disk condition. Temperature, hours of use and wear can be read only in IanitorPE, or in a window started as administrator.' -Dim
     $sub.MaximumSize = New-Object System.Drawing.Size(710, 0)
     $sub.Location = New-Object System.Drawing.Point(22, 44)
     $top.Controls.Add($sub)
@@ -172,7 +172,7 @@ function New-HealthPanel {
         $list.SuspendLayout()
         $list.Controls.Clear()
         if (@($model).Count -eq 0) {
-            $list.Controls.Add((New-IanitorLabel -Text 'No physical disks reported by the Storage API.' -Dim))
+            $list.Controls.Add((New-IanitorLabel -Text 'No disks found.' -Dim))
             $list.ResumeLayout(); return
         }
         foreach ($h in $model) {
@@ -213,7 +213,7 @@ function New-HealthPanel {
                     $cy += 19
                 }
             } else {
-                $dl = New-IanitorLabel -Text 'Detailed SMART counters (temp, hours, wear) need an elevated / SYSTEM session - they appear on the PE.' -Dim
+                $dl = New-IanitorLabel -Text 'Temperature, hours of use and wear can be read only in IanitorPE, or in a window started as administrator.' -Dim
                 $dl.MaximumSize = New-Object System.Drawing.Size(630, 0)
                 $dl.Location = New-Object System.Drawing.Point(16, $cy)
                 $card.Controls.Add($dl)
@@ -229,7 +229,7 @@ function New-HealthPanel {
     $refreshBtn = New-IanitorButton -Text 'Refresh' -Width 100 -Height 28
     $refreshBtn.Location = New-Object System.Drawing.Point(500, 14)
     $refreshBtn.Anchor = 'Top,Right'
-    $refreshBtn.Add_Click({ & $buildCards (Get-HealthModel); $status.Text = 'Refreshed.' }.GetNewClosure())
+    $refreshBtn.Add_Click({ & $buildCards (Get-HealthModel); $status.Text = ('Read again at ' + (Get-Date).ToString('HH:mm') + '.') }.GetNewClosure())
     $root.Controls.Add($refreshBtn)
 
     $saveBtn = New-IanitorButton -Text 'Save report...' -Width 120 -Height 28
@@ -238,12 +238,12 @@ function New-HealthPanel {
     $saveBtn.Add_Click({
         try {
             $dlg = New-Object System.Windows.Forms.SaveFileDialog
-            $dlg.Title = 'Save drive-health report'; $dlg.Filter = 'Text file (*.txt)|*.txt'; $dlg.FileName = 'drive-health.txt'
+            $dlg.Title = 'Save disk health report'; $dlg.Filter = 'Text file (*.txt)|*.txt'; $dlg.FileName = 'disk-health.txt'
             if ($dlg.ShowDialog($Owner) -eq [System.Windows.Forms.DialogResult]::OK) {
                 (Format-HealthReport -Model (Get-HealthModel)) | Out-File -FilePath $dlg.FileName -Encoding UTF8
                 $status.ForeColor = $IanitorTheme.Good; $status.Text = 'Saved to ' + $dlg.FileName
             }
-        } catch { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save here.' }
+        } catch { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save the report. Pick another folder, or another drive.' }
     }.GetNewClosure())
     $root.Controls.Add($saveBtn)
 

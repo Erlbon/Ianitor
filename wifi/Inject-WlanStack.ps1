@@ -5,7 +5,7 @@
   from a matching 26100 install.esd into an OFFLINE, already-mounted WinPE image. Mirrors the proven
   Build-TestPe DLL + proxy-reg pipeline (collect_pe_dlls.py, reg load/import/unload with 2>$null + exit codes).
 
-  RUN ELEVATED, in Erlend's own admin shell (or from ianitor-tools' Build-TestPe while the image is mounted):
+  RUN ELEVATED, from an elevated PowerShell window (or from a build script while the image is mounted):
   offline-hive loads fail with error 87 for elevated processes Claude starts here (findings "Hive-loading trap").
 
   It does NOT mount/unmount the image and does NOT touch Build-TestPe.ps1 - the caller owns the mount. Pass the
@@ -21,7 +21,7 @@
   wlan-stack-files\ (a cache so the build needs no 7-Zip passes over the esd), and the stick's driver folder.
 
   THE GATE (spec G): none of this can be proven in Hyper-V (no Wi-Fi to pass through). Whether WlanSvc starts,
-  pnputil binds a Wi-Fi miniport and it associates must be proven on a PHYSICAL laptop (see real-hardware-test-plan.md).
+  pnputil binds a Wi-Fi miniport and it associates must be proven on a PHYSICAL laptop (see README.md, "Testing on real hardware").
 #>
 [CmdletBinding()]
 param(
@@ -146,7 +146,7 @@ if (-not (Test-Path $reg)) { throw "missing $reg : run make-offline-wlan-reg.py 
 $sysHive = Join-Path $sys32 'config\SYSTEM'
 $eapWas = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 reg.exe load 'HKLM\IANITOR_SYS' $sysHive 2>$null | Out-Null
-if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $eapWas; throw "reg load of the PE SYSTEM hive failed (exit $LASTEXITCODE) - run elevated in Erlend's own shell (hive-load trap)" }
+if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $eapWas; throw "reg load of the PE SYSTEM hive failed (exit $LASTEXITCODE) - run it from an elevated PowerShell window" }
 try {
     # 1 Dec (main thread): one reg import of the whole file returned exit 1 (some key could not be written - most likely a
     # key the PE already ships, such as the Ndisuio service, which is locked like ndisuio.sys). Import key by key instead:

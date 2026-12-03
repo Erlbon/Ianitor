@@ -53,7 +53,7 @@ foreach ($bp in @((Join-Path $PSScriptRoot 'ianitor_train_pusher.png'), 'X:\Wind
     }
 }
 
-$head = New-IanitorHeader -Text 'What is this rescue system?'
+$head = New-IanitorHeader -Text 'What is this?'
 $head.Location = New-Object System.Drawing.Point(22, ($bannerY + 16)); $root.Controls.Add($head)
 
 $intro = New-IanitorLabel -Text ('This is Windows PE - a small Windows that boots from the Ianitor stick and runs entirely ' +
@@ -95,15 +95,15 @@ Add-AboutCard 'What is Ianitor?' ('Let''s be honest. Ianitor is a modern version
     'your hardware for faults. It can also help you to copy data from your existing disks to other places for ' +
     'safekeeping, and help you install a new OS onto your old machine.')
 
-Add-AboutCard 'It runs in memory - save your work' ('The X: drive is a RAM disk. Everything on it is wiped at every ' +
-    'restart. Save anything you make, or anything you rescue, to the stick or to a network drive - not to X:.')   # plain, not amber (Erlend, 30 Nov: A)
+Add-AboutCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
+    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
 Add-AboutCard 'What works here' ('The Ianitor tools (disks and hardware, data recovery, crash reports, keys, boot ' +
     'repair), Dossier for files, and any program carried on the stick. These are enough to test a machine, get data off ' +
     'it, and often make it start again.')
 
 Add-AboutCard 'What is not here' ('This is not your installed Windows. There is no Control Panel, no installed ' +
-    'programs, no Start menu search and no Windows Update. Your real Windows - if the machine has one - is sitting on ' +
+    'programs, no Start menu search and no Windows Update. Your real Windows - if the PC has one - is sitting on ' +
     'the disk, switched off; this little Windows is here to work ON it.')
 
 # 302: the builder's list of what is on this stick and what was left out, and why
@@ -112,10 +112,8 @@ try { $st = Find-IanitorStick; if ($st) { $p = Join-Path $st 'ianitorpe\whats-on
 if ($wos) { Add-AboutCard 'What is on this stick' $wos.Trim() }
 
 # Places is gone from the top bar in RodaPE (Erlend, 30 Nov), so only the two Programs-menu entries are named now.
-Add-AboutCard 'Why some desktop-menu entries do nothing' ('The desktop keeps two of Windows'' own menu entries - ' +
-    '"Windows Control Panel" and "Uninstall a Program" on the Programs menu. They open parts of a full, installed ' +
-    'Windows that this memory-only system does not have, so they do nothing. Use the Ianitor menu (the doorway) and ' +
-    'the About menu for what this system can actually do.')
+Add-AboutCard 'Why do "Windows Control Panel" and "Uninstall a Program" do nothing?' ('Because Ianitor is not an ' +
+    'installed Windows. For what you can do here, open the IanitorPE menu.')
 
 $credit = New-IanitorCredit -Text 'Windows PE (Preinstallation Environment) is Microsoft''s own minimal Windows for setup and recovery. Ianitor adds the rescue desktop and tools on top of it.'
 $credit.MaximumSize = New-Object System.Drawing.Size(560, 0); $credit.Location = New-Object System.Drawing.Point(22, 10)

@@ -2,7 +2,9 @@
   ianitor-contact.ps1 - "Contact" - a themed page: who made Ianitor and how to get in touch.
 
   One of the About pages (Erlend, 30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
-  The contact details are Erlend's to set; this page ships neutral until he gives them (no invented details).
+  The contact text is Erlend's (Erlbon contact decisions 23B, 25B, 27B, 30A; 3 Dec 2026): email only, because the
+  repo is private, plus a QR code (erlbon-contact-qr-128.png, a copy from erlbon-brand\contact; the brand repo is the
+  master). Without the PNG the card shows the text only.
 
   Usage:
     ianitor-contact.ps1                # the window
@@ -31,23 +33,35 @@ $root.Controls.Add($intro)
 
 $list = New-IanitorCardList -Y 88; $root.Controls.Add($list)
 
-function Add-ContactCard([string]$Title, [string]$Body, $TitleColour) {
+function Add-ContactCard([string]$Title, [string]$Body, $TitleColour, [string]$Picture) {
     $card = New-IanitorCard -Width 648 -Height 10
     $t = New-IanitorLabel -Text $Title -Heading
     if ($TitleColour) { $t.ForeColor = $TitleColour }
     $t.Location = New-Object System.Drawing.Point(14, 8); $card.Controls.Add($t)
+    $textW = 616; $picH = 0
+    # 911/27B: the QR code (mailto) at the right of the card, when its PNG ships beside this script
+    if ($Picture -and (Test-Path -LiteralPath $Picture)) {
+        $pb = New-Object System.Windows.Forms.PictureBox
+        $pb.Image = [System.Drawing.Image]::FromFile($Picture); $pb.SizeMode = 'Zoom'
+        $pb.Size = New-Object System.Drawing.Size(128, 128); $pb.Location = New-Object System.Drawing.Point(506, 34)
+        $card.Controls.Add($pb); $textW = 476; $picH = 128
+    }
     $b = New-IanitorLabel -Text $Body -Dim
-    $b.MaximumSize = New-Object System.Drawing.Size(616, 0); $b.Location = New-Object System.Drawing.Point(14, 34)
+    $b.MaximumSize = New-Object System.Drawing.Size($textW, 0); $b.Location = New-Object System.Drawing.Point(14, 34)
     $card.Controls.Add($b)
-    $card.Height = 34 + [Math]::Max(24, $b.PreferredHeight) + 12
+    $card.Height = 34 + [Math]::Max([Math]::Max(24, $b.PreferredHeight), $picH) + 12
     $list.Controls.Add($card)
 }
 
-Add-ContactCard 'About the project' ('Ianitor is built on Microsoft Windows PE with the Cairo desktop, with its own ' +
+Add-ContactCard 'About the project' ('Ianitor is built on Microsoft Windows PE with the RodaPE desktop, with its own ' +
     'rescue launcher and tools added on top. It is made and maintained by its author for rescuing, repairing and ' +
     'reinstalling Windows machines.')
 
-Add-ContactCard 'Getting in touch' ('Contact details go here.') $IanitorTheme.Amber
+Add-ContactCard 'Getting in touch' ('Questions, ideas and bug reports: Write to erlbon@proton.me. Say when you made ' +
+    'your stick and what you did.' + "`r`n`r`n" +
+    'Security problems: Please do not post them in public. Write to erlbon@proton.me.' + "`r`n`r`n" +
+    'Who answers: Erlbon software is made by one person in spare time. Expect an answer in days, not hours.') `
+    -Picture (Join-Path $PSScriptRoot 'erlbon-contact-qr-128.png')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'Ianitor is not affiliated with Microsoft or with the Cairo Shell project; it builds on their work.'
 

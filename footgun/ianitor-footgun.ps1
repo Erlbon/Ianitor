@@ -382,29 +382,29 @@ function Add-FgIdleRows($St, [int]$W) {
     $d = $St.Disk; $m = $St.Methods
     $hid = Get-FgHiddenArea $d
     if ($hid.Hpa -gt 0 -and -not $St.HpaUnhidden) {
-        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('This disk hides ' + (Format-FgSize $hid.Hpa) + ' at its end (an HPA). The wipe will not reach it unless it is unhidden first. Unhiding lasts until the PC is switched off; nothing on the disk is changed for good.') -Color $IanitorTheme.Warn -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('Hidden space: ' + (Format-FgSize $hid.Hpa) + ' at the end of this disk (HPA). It will be wiped only if you press "Unhide it first". The unhide lasts until you switch the PC off.') -Color $IanitorTheme.Warn -Width $W)
         $br = New-FgButtonRow; $b = New-FgButton -Text 'Unhide it first' -Icon 'hidden'; $b.Tag = $d.Number
         $b.Add_Click({ param($s, $e) Invoke-FgUnhide ([int]$s.Tag) }); $br.Controls.Add($b); Add-FgToCard $St $br
     }
     if ($hid.Dco -gt 0) {
-        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('This disk also hides ' + (Format-FgSize $hid.Dco) + ' with a DCO, a setting that makes it report itself smaller. Footgun does not change it (that change is permanent), so the wipe does not reach that part. The certificate says so.') -Color $IanitorTheme.Warn -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('Hidden space: ' + (Format-FgSize $hid.Dco) + ' more (DCO). Footgun cannot unhide this part, so it will NOT be wiped. This is written in the certificate.') -Color $IanitorTheme.Warn -Width $W)
     }
     if ($d.Ata -and $d.Ata.Ok -and $d.Ata.SecurityFrozen -and -not $St.Method) {
-        Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This drive is "frozen": the PC''s firmware locked its Secure Erase when the PC started. Ways out: wipe it in another PC; on a desktop, unplug the drive''s POWER cable and plug it back in while the PC runs (at your own risk: some boards dislike it), then press Check again; or overwrite it (below).' -Color $IanitorTheme.Warn -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This drive is "frozen": the PC locked its own erase command at start-up. You can: (1) wipe it in another PC; (2) on a desktop PC, unplug the drive''s power cable and plug it in again while the PC is running, then press Check again (at your own risk: some motherboards react badly to this); or (3) overwrite it, below.' -Color $IanitorTheme.Warn -Width $W)
         $br = New-FgButtonRow; $b = New-FgButton -Text 'Check again' -Icon 'refresh'; $b.Add_Click({ Update-FgDisks }); $br.Controls.Add($b); Add-FgToCard $St $br
     }
     if ($m.IsFlash -and -not $St.Method) {
         $why = 'This drive did not offer its own erase.'
-        if ($m.Notes -contains 'usb') { $why = 'This drive sits in a USB box, and most USB boxes do not pass the drive''s own erase command on.' }
+        if ($m.Notes -contains 'usb') { $why = 'The drive''s own erase does not work through this USB case.' }
         elseif ($m.Notes -contains 'all-blocked') { $why = 'This drive''s own erase is blocked (see above).' }
-        Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ($why + ' An overwrite reaches every sector Windows can see, but not the spare cells an SSD keeps for itself, so old data can survive there. The certificate will say so. Better: take the drive out of the box, or try another PC.') -Color $IanitorTheme.Bad -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ($why + ' You can still overwrite it, but part of an SSD (its hidden spare space) is not reached, so some old data may survive. For a full erase, remove the drive from the case or try another PC.') -Color $IanitorTheme.Bad -Width $W)
         $br = New-FgButtonRow; $b = New-FgButton -Text 'Overwrite anyway' -Icon 'warn' -IconColor $IanitorTheme.Bad; $b.Tag = $d.Number
         $b.Add_Click({ param($s, $e) $st = $script:FgCards[[string]$s.Tag]; $st.Method = 'random-ssd'; Build-FgCard $st }); $br.Controls.Add($b); Add-FgToCard $St $br
         return
     }
     $mt = 'Wipe method:  ' + (Get-FgMethodName $St.Method)
     Add-FgToCard $St (New-FgRow -Icon 'method' -Text $mt -Width $W)
-    if ($St.Method -eq 'random-ssd') { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'Overwrite only: the spare cells inside the drive are not reached. The certificate says so.' -Color $IanitorTheme.Bad -Width $W) }
+    if ($St.Method -eq 'random-ssd') { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'Overwrite only: the hidden spare space inside the drive is not reached. The certificate says so.' -Color $IanitorTheme.Bad -Width $W) }
     if (Test-FgFirmwareMethod $St.Method) {
         Add-FgToCard $St (New-FgRow -Icon 'check' -Text 'Checked: Footgun reads a sample of the disk before and after the erase; none of it may come back unchanged.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
     } else {
@@ -450,7 +450,7 @@ function Start-FgConfirm([int]$Num) {
 
 function Add-FgConfirmRows($St, [int]$W) {
     $d = $St.Disk
-    Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ('Wipe ' + (Get-FgDiskLine $d) + '?  Everything on it is lost for good. Method: ' + (Get-FgMethodName $St.Method) + '.') -Color $IanitorTheme.Bad -Bold -Width $W)
+    Add-FgToCard $St (New-FgRow -Icon 'warn' -Text ('Wipe ' + (Get-FgDiskLine $d) + '? Every file on it will be erased. This cannot be undone. Method: ' + (Get-FgMethodName $St.Method) + '.') -Color $IanitorTheme.Bad -Bold -Width $W)
     # 535B / 534A: data Windows does not name (ext4, a ZFS pool member, LUKS ...) gets its own amber rows, role icon first
     foreach ($fl in @(Get-FgForeignLines $d)) {
         Add-FgToCard $St (New-FgRow -Icon ('role-' + $fl.Role) -Text (@($fl.Lines) -join '  ') -Color $IanitorTheme.Amber -Width $W)
@@ -512,7 +512,7 @@ function Start-FgWorker($St) {
     $model = ($d.Model -replace '[^A-Za-z0-9]+', '-').Trim('-'); if ($model.Length -gt 30) { $model = $model.Substring(0, 30) }
     $St.CertPath = Join-Path (Get-FgCertDir) ('footgun-disk' + $d.Number + '-' + $model + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
     $parts = @(); foreach ($p in @($d.Partitions)) { $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }; $s += (Format-FgSize $p.Size) + ' ' + (Get-FgPartName $p); if ($p.Label) { $s += ' "' + $p.Label + '"' }; $parts += $s.Trim() }
-    $ptext = 'no partitions'; if ($parts.Count) { $ptext = [string]$parts.Count + ' partition(s): ' + ($parts -join ', ') }
+    $ptext = 'no partitions'; if ($parts.Count) { $ptext = [string]$parts.Count + $(if ($parts.Count -eq 1) { ' partition: ' } else { ' partitions: ' }) + ($parts -join ', ') }
     $wins = @(); foreach ($win in @($d.Windows)) { $t = $win.Letter + ':'; if ($win.ComputerName) { $t += ' "' + $win.ComputerName + '"' }; $wins += $t }
     $hid = Get-FgHiddenArea $d
     $htext = 'none found'
@@ -562,7 +562,7 @@ function Add-FgRunningRows($St, [int]$W) {
 function Stop-FgWipe([int]$Num) {
     $st = $script:FgCards[[string]$Num]
     if ($st.Mode -ne 'running') { return }
-    if (-not (Show-FgAsk -Title 'Stop the wipe' -Lines @(('Stop wiping disk ' + $Num + '?'), 'The disk will be partly overwritten: treat it as NOT wiped. The certificate says so.') -OkText 'Stop the wipe')) { return }
+    if (-not (Show-FgAsk -Title 'Stop the wipe' -Lines @(('Stop wiping disk ' + $Num + '?'), 'The disk will be partly overwritten and its files are probably damaged. It is NOT wiped: start again to finish. The certificate says so.') -OkText 'Stop the wipe' -CancelText 'Keep wiping')) { return }
     try { Set-Content -LiteralPath $st.StopPath -Value 'stop' -Encoding ASCII } catch { }
     if ($st.UiPhase) { $st.UiPhase.Text = 'Stopping at the next block...' }
 }
@@ -605,14 +605,14 @@ function Add-FgFinishedRows($St, [int]$W) {
     $c = New-FgButton -Text 'Open the certificate' -Icon 'log'; $c.Tag = $St.Disk.Number
     $c.Add_Click({ param($x, $e) Open-FgCert ([int]$x.Tag) }); $br.Controls.Add($c)
     if ($state -eq 'done') {
-        $u = New-FgButton -Text 'Make it usable (GPT + empty NTFS)' -Icon 'usable'; $u.Tag = $St.Disk.Number
+        $u = New-FgButton -Text 'Make it usable' -Icon 'usable'; $u.Tag = $St.Disk.Number
         $u.Add_Click({ param($x, $e) Invoke-FgMakeUsable ([int]$x.Tag) }); $br.Controls.Add($u)
     }
     if ($s -and $s.Refused -and $St.Methods -and $St.Methods.IsFlash) {
         $o = New-FgButton -Text 'Overwrite anyway' -Icon 'warn' -IconColor $IanitorTheme.Bad; $o.Tag = $St.Disk.Number
         $o.Add_Click({ param($x, $e) $c2 = $script:FgCards[[string]$x.Tag]; $c2.Method = 'random-ssd'; $c2.Mode = 'idle'; Build-FgCard $c2; Update-FgLayout }); $br.Controls.Add($o)
     }
-    $a = New-FgButton -Text 'Back to the disk' -Icon 'refresh'; $a.Tag = $St.Disk.Number
+    $a = New-FgButton -Text 'Back' -Icon 'refresh'; $a.Tag = $St.Disk.Number
     $a.Add_Click({ param($x, $e) Update-FgDisks; Update-FgLayout }); $br.Controls.Add($a)
     Add-FgToCard $St $br
 }
@@ -632,7 +632,7 @@ function Open-FgCert([int]$Num) {
 function Invoke-FgMakeUsable([int]$Num) {
     # 139B: GPT + one empty NTFS partition named "Wiped <date>"
     $st = $script:FgCards[[string]$Num]; $d = $st.Disk
-    if (-not (Show-FgAsk -Title 'Make it usable' -Lines @(('Disk ' + $Num + ' gets a GPT partition table and one empty NTFS partition named "Wiped ' + (Get-Date -Format 'yyyy-MM-dd') + '".'), 'Only the new, empty layout is written.') -OkText 'Make it usable')) { return }
+    if (-not (Show-FgAsk -Title 'Make it usable' -Lines @(('Disk ' + $Num + ' will be set up as one empty NTFS partition named "Wiped ' + (Get-Date -Format 'yyyy-MM-dd') + '" (GPT partition table).'), 'The disk is already wiped, so nothing more is lost.') -OkText 'Make it usable')) { return }
     if ($d.Fake) { $st.Note = 'Test disk: a real disk would now get GPT + an empty NTFS partition.'; Build-FgCard $st; Update-FgLayout; return }
     try {
         $now = Get-Disk -Number $Num
@@ -641,7 +641,7 @@ function Invoke-FgMakeUsable([int]$Num) {
         if ($now.PartitionStyle -eq 'RAW') { Initialize-Disk -Number $Num -PartitionStyle GPT }
         $np = New-Partition -DiskNumber $Num -UseMaximumSize -AssignDriveLetter
         Format-Volume -Partition $np -FileSystem NTFS -NewFileSystemLabel ('Wiped ' + (Get-Date -Format 'yyyy-MM-dd')) -Confirm:$false | Out-Null
-        $st.Note = 'Made usable: GPT + an empty NTFS partition.'
+        $st.Note = 'Made usable: one empty NTFS partition (GPT).'
         Build-FgCard $st; Update-FgLayout
     } catch { Set-FgStatus ('Could not make it usable: ' + $_.Exception.Message) -Bad }
 }
@@ -664,7 +664,7 @@ function Invoke-FgUnhide([int]$Num) {
 
 function Show-FgAsk {
     # a themed yes/no with the words on the buttons
-    param([string]$Title, [string[]]$Lines, [string]$OkText = 'OK')
+    param([string]$Title, [string[]]$Lines, [string]$OkText = 'OK', [string]$CancelText = 'Cancel')
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
@@ -674,7 +674,7 @@ function Show-FgAsk {
         $dlg.Controls.Add($l); $y += $l.PreferredSize.Height + 6
     }
     $ok = New-FgButton -Text $OkText -Icon 'ok'; $ok.Location = New-Object System.Drawing.Point(18, ($y + 10)); $ok.DialogResult = 'OK'
-    $cn = New-FgButton -Text 'Cancel' -Icon 'close'; $cn.Location = New-Object System.Drawing.Point(($ok.Right + 10), ($y + 10)); $cn.DialogResult = 'Cancel'
+    $cn = New-FgButton -Text $CancelText -Icon 'close'; $cn.Location = New-Object System.Drawing.Point(($ok.Right + 10), ($y + 10)); $cn.DialogResult = 'Cancel'
     $dlg.Controls.Add($ok); $dlg.Controls.Add($cn); $dlg.CancelButton = $cn
     $dlg.ClientSize = New-Object System.Drawing.Size(480, ($y + 60))
     $r = $dlg.ShowDialog($script:FgForm); $dlg.Dispose()
@@ -758,7 +758,7 @@ try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-FgLogoBitmap 32).GetHi
 $script:FgForm = $form
 $page = New-IanitorScrollPage -Form $form
 $script:FgRoot = $page.Root
-[void](Add-IanitorPageFoot -Page $page -Form $form -Credit 'Footgun writes over the whole disk itself, or tells the drive to erase itself (SSDs and NVMe drives keep spare cells an overwrite never reaches). One pass is enough today (NIST SP 800-88, revision 2). Every wipe is checked and leaves a certificate on the stick.')
+[void](Add-IanitorPageFoot -Page $page -Form $form -Credit 'Footgun erases a whole disk so nobody can read it again. It either writes over every part of the disk itself, or tells the drive to erase itself. One pass is enough. Every wipe is checked, and a certificate is saved on the stick.')
 
 # header: the logo beside the name
 $head = New-Object System.Windows.Forms.Panel; $head.BackColor = $IanitorTheme.Slate; $head.Size = New-Object System.Drawing.Size(600, 52)
@@ -768,11 +768,11 @@ $h1 = New-IanitorHeader -Text 'Footgun'; $h1.Location = New-Object System.Drawin
 $h2 = New-IanitorLabel -Text 'Wipe a disk, so nothing on it can be read back.' -Dim; $h2.Location = New-Object System.Drawing.Point(60, 30); $head.Controls.Add($h2)
 $script:FgHead = $head; $page.Root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text 'Nothing is selected for you. Read every line on a disk''s card before you press its Wipe button: the model, the serial (also printed on the drive''s label), the size, the partitions and any Windows on it. The IanitorPE stick is never offered. You then type a code and get 10 seconds to change your mind.'
+$intro = New-IanitorLabel -Text 'Pick the disk yourself. Compare the model, serial, size and partitions on its card with the real drive. Your IanitorPE stick never appears here. After you press Wipe you type a code and see a 10-second countdown with a STOP button.'
 $script:FgIntro = $intro; $page.Root.Controls.Add($intro)
 
 $top = New-FgButtonRow; $top.BackColor = $IanitorTheme.Slate
-$rb = New-FgButton -Text 'Look for disks again' -Icon 'refresh'; $rb.Add_Click({ Update-FgDisks; Update-FgLayout; Set-FgStatus 'Disks read again.' })
+$rb = New-FgButton -Text 'Look again' -Icon 'refresh'; $rb.Add_Click({ Update-FgDisks; Update-FgLayout; Set-FgStatus 'Looked again.' })
 $top.Controls.Add($rb)
 $script:FgTopBtns = $top; $page.Root.Controls.Add($top)
 
@@ -796,7 +796,7 @@ $form.Add_FormClosing({
         foreach ($c in $cd) { $c.Mode = 'idle' }   # closing during a countdown never starts that wipe
         $run = @($running | Where-Object { $_.Mode -eq 'running' })
         if ($run.Count) {
-            if (-not (Show-FgAsk -Title 'Wipes are running' -Lines @(([string]$run.Count + ' wipe(s) are still running.'), 'They carry on in the background and still write their certificates, but you will not see them finish. Do not switch the PC off.') -OkText 'Close anyway')) { $e.Cancel = $true }
+            if (-not (Show-FgAsk -Title 'Wipes are running' -Lines @(([string]$run.Count + $(if ($run.Count -eq 1) { ' wipe is still running.' } else { ' wipes are still running.' })), 'They carry on in the background and still write their certificates, but you will not see them finish. Do not switch the PC off.') -OkText 'Close anyway')) { $e.Cancel = $true }
         }
     }
     if (-not $e.Cancel) { $script:FgTimer.Stop() }

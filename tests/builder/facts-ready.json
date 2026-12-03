@@ -9,8 +9,8 @@
                 "Tested":  true
             },
     "Pkg":  {
-                "Kind":  "winget",
-                "Exe":  "winget.exe"
+                "Kind":  "pinget",
+                "Exe":  "pinget.exe"
             },
     "Free":  128849018880,
     "Usb":  [

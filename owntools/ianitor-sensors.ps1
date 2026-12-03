@@ -35,7 +35,7 @@ if ($Probe) { Format-SensorReport -Temps (Get-SensorTemps); return }
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
 # its own tool since 225A (1 Dec 2026); the same size as the Disks window it came from
-$form = New-IanitorForm -Title 'Ianitor - Sensors and stress' -Width 760 -Height 640
+$form = New-IanitorForm -Title 'Ianitor - Sensors' -Width 760 -Height 640
 $form.Controls.Add((New-SensorsPanel -Owner $form))
 
 if ($RenderPng) {

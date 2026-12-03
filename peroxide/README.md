@@ -10,6 +10,6 @@ BleachBit 6.0.6, so they carry BleachBit's licence. The rest of Ianitor is MIT (
   `python -I peroxide\tools\assemble_proto.py <engine work folder> <BleachBit v6.0.6 source folder>`
 
 The window that drives it, `owntools\ianitor-peroxide.ps1`, is Ianitor's own (MIT). The built engine (about 32 MB) and
-BleachBit's source are never kept in git; the build takes them from the `peroxide-engine` and `peroxide-source`
-entries in `tools-manifest.json` (local folders named in the settings' `ToolPaths`) and puts them on the stick, with
-the source beside the engine as GPL Corresponding Source.
+BleachBit's source are not kept in git. The build takes them from the folders named in `ToolPaths` in your settings
+(entries `peroxide-engine` and `peroxide-source` in `tools-manifest.json`). It puts both on the stick, with the source
+beside the engine, as the GPL requires.

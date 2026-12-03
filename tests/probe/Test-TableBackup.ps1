@@ -49,8 +49,8 @@ $script:DmConfirmPng = 'x'   # makes Select-DmBackupDir answer "none chosen" ins
 $r = Invoke-DmTableChange -Action { $script:Ran = 1 } -OkMsg 'done' -Disk $disk -Reason 'Disks: Delete partition 2'
 $script:DmConfirmPng = $null
 $a = $script:Asked[-1]
-Check '538A: no folder -> the dialog' ($a.Title -eq 'No backup of the partition table' -and $a.Lines[0] -like 'WARNING: the partition table of disk 9 could not be saved: No folder was chosen for it.') ($a.Lines -join ' | ')
-Check '538A: Cancel is the default button' ($a.CancelDefault -and $a.Ok -eq 'Go on without a backup') ''
+Check '538A: no folder -> the dialog' ($a.Title -eq 'No backup of the partition table' -and $a.Lines[0] -like 'Disk 9: the partition table could not be saved (No folder was chosen for it).') ($a.Lines -join ' | ')
+Check '538A: Cancel is the default button' ($a.CancelDefault -and $a.Ok -eq 'Continue without backup') ''
 Check '538A: Cancel -> nothing done' (-not $r.Ok -and $r.Msg -eq 'Cancelled: nothing was changed.' -and $script:Ran -eq 0) $r.Msg
 
 # 536A: with a folder, always a backup, named in the status line
@@ -75,7 +75,7 @@ $gone = [pscustomobject]@{ Number = 9; Name = 'Test disk'; Size = [uint64](64 * 
 $script:Answer = $true
 $r = Invoke-DmTableChange -Action { $script:Ran = 1 } -OkMsg 'done' -Disk $gone -Reason 'Disks: New partition'
 $a = $script:Asked[-1]
-Check '538A: helper failure -> its message in the dialog' ($a.Lines[0] -like 'WARNING: the partition table of disk 9 could not be saved: *' -and $a.Lines[0] -notlike '*NOT saved*') $a.Lines[0]
+Check '538A: helper failure -> its message in the dialog' ($a.Lines[0] -like 'Disk 9: the partition table could not be saved (*' -and $a.Lines[0] -notlike '*NOT saved*') $a.Lines[0]
 Check '538A: Go on -> "No table backup." in the status' ($r.Msg -eq 'No table backup. Test disks: nothing was changed.') $r.Msg
 $script:Answer = $false
 
@@ -117,7 +117,7 @@ $fake = @(@{ Number = 9; Name = 'Test disk (image)'; Size = 64 * 1048576; Style 
                             @{ Number = 2; Offset = 9 * 1048576; Size = 16 * 1048576; Type = 'Unknown'; GptType = '{516e7cba-6ecf-11d6-8ff8-00022d09712b}'; FileSystem = ''; Label = '' }) })
 $json = Join-Path $tmp 'fake.json'; (ConvertTo-Json -InputObject $fake -Depth 6) | Out-File -FilePath $json -Encoding ASCII
 $dm = Join-Path $own 'ianitor-diskman.ps1'
-foreach ($c in @(@('delete', '9:1', 'Delete...'), @('format', '9:1', 'Format...'), @('restore', '9:0', 'Restore table...'))) {
+foreach ($c in @(@('delete', '9:1', 'Delete...'), @('format', '9:1', 'Format...'), @('restore', '9:0', 'Restore partition table...'))) {
     $png = Join-Path $RenderDir ('backup-' + $c[0] + '-window.png'); $cpng = Join-Path $RenderDir ('backup-' + $c[0] + '-confirm.png')
     $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -RenderPng $png -Select $c[1] -RenderConfirm $cpng -Click $c[2] -BackupDir $bak 2>&1
     $lines = @(); if (Test-Path -LiteralPath ($cpng + '.txt')) { $lines = @(Get-Content -LiteralPath ($cpng + '.txt')); Remove-Item -LiteralPath ($cpng + '.txt') }

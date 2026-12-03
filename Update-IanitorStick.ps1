@@ -32,7 +32,7 @@ if (-not (Test-Path -LiteralPath $conf)) {
 try { New-Item -ItemType Directory -Force -Path $db | Out-Null }
 catch {
     Write-Host ('Could not write to the stick: ' + $_.Exception.Message) -ForegroundColor Red
-    Write-Host 'Is the stick write-protected or full?'
+    Write-Host 'Check that the stick is not write-protected (a small switch on some sticks) and has free space, then run this again.'
     Stop-Here 1
 }
 Write-Host 'Fetching the virus signatures. The first time is about 250 MB; later only the changes.'
@@ -49,6 +49,5 @@ if ($code -eq 0 -and $got.Count) {
     Write-Host ('Done. The stick has fresh virus signatures ({0:n0} MB). Virus scan can now work without a network.' -f $mb) -ForegroundColor Green
     Stop-Here 0
 }
-Write-Host ('The signatures could not be fetched (freshclam exit ' + $code + ').') -ForegroundColor Red
-Write-Host 'Is this PC online? Try again later: the ClamAV servers limit how often one PC may fetch.'
+Write-Host ('The virus signatures could not be fetched (code ' + $code + '). Check that this PC is online, then try again. If it keeps failing, wait a few hours: the ClamAV servers limit how often one PC may fetch.') -ForegroundColor Red
 Stop-Here 1

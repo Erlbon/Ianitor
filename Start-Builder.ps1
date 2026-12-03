@@ -29,7 +29,7 @@ try {
     Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList ($list -join ' ') -ErrorAction Stop | Out-Null
 } catch {
     $msg = 'The Ianitor builder could not start.' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message
-    if ($_.Exception.Message -match 'cancel') { $msg += [Environment]::NewLine + [Environment]::NewLine + 'It needs administrator rights: answer Yes when Windows asks.' }
+    $msg += [Environment]::NewLine + [Environment]::NewLine + 'The builder needs administrator rights. When Windows asks, answer Yes.'
     try {
         Add-Type -AssemblyName System.Windows.Forms
         [void][System.Windows.Forms.MessageBox]::Show($msg, 'Ianitor builder', 'OK', 'Error')

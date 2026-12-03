@@ -15,7 +15,7 @@ switch -Wildcard ($Job) {
     'tools' {
         $t = @('RodaPE desktop', 'Dossier', '7-Zip', 'Notepad++')
         for ($i = 0; $i -lt $t.Count; $i++) { Say ('IANITOR-STAGE ' + ($i + 1) + ' ' + $t.Count + ' safe Fetching ' + $t[$i] + ' from its maker'); Steps 0 100 15 }
-        Say 'IANITOR-RESULT warn Fetched; left out (no pinned link yet): SumatraPDF, TestDisk and PhotoRec, CrystalDiskInfo.'
+        Say 'IANITOR-RESULT warn Fetched; left out (no download yet):SumatraPDF, TestDisk and PhotoRec, CrystalDiskInfo.'
     }
     'engine' {
         $st = @(@('safe', 'Copying Windows PE from the ADK (copype)'), @('unsafe', 'Adding PowerShell, WMI and storage parts (DISM)'),

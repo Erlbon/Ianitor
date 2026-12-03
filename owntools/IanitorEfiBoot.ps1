@@ -317,9 +317,9 @@ function Get-EfiBootState {
     if ($bo.Error -and $bo.Error -ne 203) {
         $st.Error = $bo.Error
         $st.ErrorText = switch ($bo.Error) {
-            1 { 'This PC did not start in UEFI mode (BIOS or CSM): it has no firmware boot entries.' }
-            1314 { 'No right to read the firmware variables (the PE runs as SYSTEM and has it; a normal Windows needs an elevated window).' }
-            default { 'The firmware variables could not be read (Windows error ' + $bo.Error + ').' }
+            1 { 'This PC started in BIOS (legacy) mode, so it has no UEFI boot entries.' }
+            1314 { 'This tool needs administrator rights to read the boot entries. (IanitorPE always has them.)' }
+            default { 'The boot entries could not be read (Windows error ' + $bo.Error + '). Restart the PC and try again.' }
         }
         return [pscustomobject]$st
     }
@@ -395,9 +395,9 @@ function Resolve-EfiBootEntries {
         $where = ''; $file = ''; $disk = $null; $part = $null
         if ($null -ne $State.Current -and $e.Number -eq $State.Current) { $flags.Add('this start') }
         if ($e.Missing) {
-            $flags.Add('missing'); $where = 'In the boot order, but the entry itself is gone'
+            $flags.Add('missing'); $where = 'In the boot order, but the entry is missing'
         } elseif ($e.Option.Error) {
-            $flags.Add('unreadable'); $where = 'Cannot be read: ' + $e.Option.Error
+            $flags.Add('unreadable'); $where = 'Cannot be read (' + $e.Option.Error + ')'
         } else {
             $o = $e.Option
             if (-not $o.Active) { $flags.Add('off') }
@@ -436,15 +436,15 @@ function Resolve-EfiBootEntries {
             } elseif ($kinds -contains 'bbs') {
                 $where = 'Old BIOS-style (CSM) device'
             } elseif ($kinds -contains 'usb' -and -not ($kinds -contains 'hd')) {
-                $where = 'Any USB drive in that port (the firmware looks for \EFI\Boot\bootx64.efi)'
+                $where = 'Any USB drive in that port'
             } elseif ($kinds -contains 'nvme' -or $kinds -contains 'sata' -or $kinds -contains 'scsi' -or $kinds -contains 'ata' -or $kinds -contains 'emmc') {
-                $where = 'A whole disk (the firmware looks for \EFI\Boot\bootx64.efi on it)'
+                $where = 'A whole disk'
             } elseif ($kinds -contains 'cdrom') {
                 $where = 'CD/DVD'
             } elseif ($kinds -contains 'vendor') {
-                $where = 'A maker''s own device or firmware item'
+                $where = 'A device made by the PC maker'
             } else {
-                $where = 'Unknown kind of target'
+                $where = 'Unknown target'
             }
             $key = $o.PathText.ToLower()
             if ($key) {
@@ -482,6 +482,15 @@ function New-EfiPlan($State) {
     $order = New-Object System.Collections.Generic.List[int]
     foreach ($n in $State.Order) { $order.Add($n) }
     return [pscustomobject]@{ Order = $order; Active = $act; Delete = (New-Object System.Collections.Generic.List[int]); Next = $State.Next }
+}
+
+function Get-EfiFlagText($Flags) {
+    # card 1025A: the words the user reads for the flags ("in words + flags", 551A). The flag names inside the code
+    # stay as they are ('this start', 'stale', 'same name', 'not in order'): tests and the row colours use them.
+    $map = @{ 'this start' = 'in use now'; 'stale' = 'old (disk is gone)'; 'same name' = 'duplicate name'; 'not in order' = 'not in boot order' }
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($f in @($Flags)) { if ($map.ContainsKey([string]$f)) { $out.Add($map[[string]$f]) } else { $out.Add([string]$f) } }
+    return ($out -join ', ')
 }
 
 function Test-EfiGuard($State, [int]$Number, [string]$Action) {

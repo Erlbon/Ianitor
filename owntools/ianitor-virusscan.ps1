@@ -127,6 +127,11 @@ function Format-VsCount([int]$N, [string]$One, [string]$Many = '') {
     return ([string]$N + ' ' + $(if ($N -eq 1) { $One } else { $Many }))
 }
 
+function Format-VsBad($Bad) {
+    # "x.exe: some error." -> "x.exe (some error)", joined with "; "
+    return ((@($Bad) | ForEach-Object { $m = [regex]::Match([string]$_, '^(.*?): (.*)$'); if ($m.Success) { $m.Groups[1].Value + ' (' + $m.Groups[2].Value.TrimEnd('.') + ')' } else { [string]$_ } }) -join '; ')
+}
+
 # 267: a hit inside one of these is reported on the WHOLE file (a mailbox, an archive, a disk image, an installer
 # package): such a row is not ticked by default, and the confirm says the whole file moves
 $VsContainerExt = @('.zip', '.7z', '.rar', '.cab', '.tar', '.gz', '.tgz', '.bz2', '.xz', '.iso', '.img', '.vhd', '.vhdx',
@@ -351,7 +356,10 @@ Add-VsStack $head 4
 $steps = New-IanitorLabel -Text '1. Pick the Windows.  2. Press Quick scan.'
 $steps.Font = $IanitorTheme.UiFontBold
 Add-VsStack $steps 4 -Full
-$intro = New-IanitorLabel -Text ('Looks for viruses, trojans and unwanted programs (adware, toolbars) on an installed Windows, with ' +
+$before = New-IanitorLabel -Text 'Before you start: shut Windows down fully (not Fast startup or hibernation) and unlock BitLocker.'
+$before.ForeColor = $IanitorTheme.Warn
+Add-VsStack $before 4 -Full
+$intro =New-IanitorLabel -Text ('Looks for viruses, trojans and unwanted programs (adware, toolbars) on an installed Windows, with ' +
     "ClamAV and its signatures. Nothing is deleted: you see what was found first, then choose. Quarantine moves a file to the " +
     "Windows disk's own IanitorQuarantine folder, where it cannot run, and Undo puts it back.") -Dim
 Add-VsStack $intro 14 -Full
@@ -373,7 +381,7 @@ Add-VsStack (New-VsTitle 'search' 'What to scan') 2 -Full
 # tick sits above them, so it is set before the click. Untouched, it follows 77B (on for Quick, off for Full and a
 # folder); once he ticks or unticks it, his choice wins.
 $script:VsPua = New-Object System.Windows.Forms.CheckBox
-$script:VsPua.Text = 'Also look for unwanted programs (adware, toolbars): more false alarms. Left alone, on for Quick scan only.'
+$script:VsPua.Text = 'Include unwanted programs (adware, toolbars). More false alarms are possible. Default: on for Quick scan, off for Full scan and Scan a folder.'
 $script:VsPua.AutoSize = $true; $script:VsPua.ForeColor = $IanitorTheme.Text; $script:VsPua.BackColor = $IanitorTheme.Slate
 $script:VsPua.FlatStyle = 'Flat'; $script:VsPua.Font = $IanitorTheme.UiFont; $script:VsPua.Checked = $true
 $script:VsPuaTouched = $false
@@ -443,7 +451,7 @@ $script:VsQ = New-VsList @('Moved', 'Original file (inside that Windows)', 'Foun
 $script:VsQ.ShowGroups = $false; $script:VsQ.Visible = $false; $script:VsQ.Tag = [int]1
 Add-VsStack $script:VsQ 4 -Full
 $script:VsQRow = New-VsRow
-$btnUndo = New-VsButton 'Put back (Undo)' { Invoke-VsUndo }
+$btnUndo = New-VsButton 'Undo (put back)' { Invoke-VsUndo }
 $btnDel = New-VsButton 'Delete for good...' { Invoke-VsDelete }
 foreach ($b in @($btnUndo, $btnDel)) { $script:VsQRow.Controls.Add($b) }
 $script:VsQRow.Visible = $false
@@ -453,7 +461,7 @@ $script:VsStatus = New-IanitorLabel -Text '' -Dim
 Add-VsStack $script:VsStatus 8 -Full
 
 $credit = ('ClamAV 1.4 (GPL-2, Cisco Talos) runs unchanged as its own program; signatures are ClamAV''s, fetched by its ' +
-    'freshclam. Shut Windows down fully first (no Fast startup or hibernation) and unlock BitLocker. Logs: ' + $script:VsPaths.Logs)
+    'freshclam. Logs: ' + $script:VsPaths.Logs)
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit $credit
 
 function Update-VsLayout {
@@ -490,7 +498,7 @@ function Show-VsTargets {
     $locked = @(Get-VsLockedDrives)
     if (-not $script:VsTargets.Count) {
         $t = 'No installed Windows found on the disks.'
-        if ($locked.Count) { $t += ' Locked by BitLocker: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + ' - unlock it in Disks, then Look again.' }
+        if ($locked.Count) { $t += ' Locked by BitLocker: ' + (($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first: open Unlock BitLocker in the IanitorPE menu. Then press Look again.' }
         $script:VsWhere.Text = $t; $script:VsWhere.ForeColor = $IanitorTheme.Warn
     } else {
         $t = 'Pick the Windows to scan.'
@@ -551,9 +559,9 @@ function Set-VsKind([string]$Kind) {
                 'ProgramData, Windows\Temp and the scheduled tasks (' + $n + ' folders). Usually minutes to an hour.')
         }
         'full' {
-            $script:VsKindText.Text = ('Full: the whole Windows disk, including Program Files and the Windows folder (not WinSxS, the ' +
-                'page file or the quarantine). Old-school viruses that infect programs are found here. It is slow: in the test ' +
-                'machine ClamAV read about 1 MB per second, so a disk with 50 GB used can take many hours. Leave it running.')
+            $script:VsKindText.Text = ('Full: the whole Windows disk, including Program Files and the Windows folder (but not the update store ' +
+                'WinSxS, the page file or the quarantine). It also finds old viruses that infect programs. It is slow: ' +
+                'a disk with 50 GB used can take many hours. Leave it running.')
         }
         'folder' {
             $script:VsKindText.Text = ('One folder: ' + $(if ($script:VsFolder) { $script:VsFolder } else { '(none picked yet)' }))
@@ -583,23 +591,23 @@ function Show-VsSigs {
             $(if ($p.Stick) { ' on ' + $p.Stick } else { '; no IanitorPE stick found' }) + '). Make the stick again in the builder with ClamAV included.')
         $script:VsSigText.ForeColor = $IanitorTheme.Bad
     } elseif (-not $si.Found) {
-        $script:VsSigText.Text = ('No signatures on the stick (' + $p.Db + '). Update them below, or fetch them on any Windows PC with ' +
-            'internet: the builder''s "Get virus signatures now", or Update-IanitorStick.ps1 at the stick root.')
+        $script:VsSigText.Text = ('The virus list on the stick is empty (' + $p.Db + '). Press Update signatures below, or on a PC with ' +
+            'internet use "Get virus signatures now" in the Ianitor builder.')
         $script:VsSigText.ForeColor = $IanitorTheme.Bad
     } else {
         $age = $null; if ($si.Date) { $age = [int][Math]::Floor(((Get-Date).Date - $si.Date.Date).TotalDays) }
         $t = 'Signatures from ' + $(if ($si.Date) { $si.Date.ToString('d MMM yyyy', [Globalization.CultureInfo]::InvariantCulture) } else { 'an unknown date' }) +
              ' (daily version ' + $si.Version + ')'
         if ($null -ne $age) { $t += ', ' + $age + ' day' + $(if ($age -eq 1) { '' } else { 's' }) + ' old.' } else { $t += '.' }
-        if ($null -ne $age -and $age -gt $VsOldDays) { $t += ' That is old: new malware is missing from them. Update them below, or on a PC with internet (builder or Update-IanitorStick.ps1).'; $script:VsSigText.ForeColor = $IanitorTheme.Warn }
+        if ($null -ne $age -and $age -gt $VsOldDays) { $t += ' That is old: new malware is missing from them. Update them below, or on a PC with internet with "Get virus signatures now" in the Ianitor builder.'; $script:VsSigText.ForeColor = $IanitorTheme.Warn }
         else { $script:VsSigText.ForeColor = $IanitorTheme.Good }
         $script:VsSigText.Text = $t
     }
     $net = Test-VsNetwork
     $btnUpdate.Enabled = $haveEngine -and $net -and $p.Conf -and -not $script:VsProc -and -not $script:VsFresh -and -not $script:VsBusy
-    if (-not $net) { $script:VsSigNote.Text = ('Needs a network connection; this PE has none now. On any Windows PC with internet, the builder''s ' +
-                                                '"Get virus signatures now" or Update-IanitorStick.ps1 at the stick root fetches them.') }
-    elseif (-not $p.Conf) { $script:VsSigNote.Text = 'freshclam.conf is missing on the stick.' }
+    if (-not $net) { $script:VsSigNote.Text = ('No network. Connect this PC, or update the virus list on any PC with internet with ' +
+                                                '"Get virus signatures now" in the Ianitor builder.') }
+    elseif (-not $p.Conf) { $script:VsSigNote.Text = 'The update settings file is missing on the stick. Make the stick again.' }
     elseif (-not $script:VsFresh) { $script:VsSigNote.Text = 'Downloads only what changed (usually a few MB).' }
     Update-VsLayout
     return ($haveEngine -and $si.Found)
@@ -811,15 +819,15 @@ function Get-VsSigner([string]$Path) {
         $cn = ''; $m = [regex]::Match($subj, 'CN=("[^"]+"|[^,]+)'); if ($m.Success) { $cn = $m.Groups[1].Value.Trim('"') }
         switch ([string]$s.Status) {
             'Valid' {
-                if ($subj -match 'O=Microsoft Corporation') { return @{ Kind = 'ms'; Text = 'Microsoft-signed' } }
-                return @{ Kind = 'signed'; Text = ('signed: ' + $cn) }
+                if ($subj -match 'O=Microsoft Corporation') { return @{ Kind = 'ms'; Text = 'Signed by Microsoft' } }
+                return @{ Kind = 'signed'; Text = ('Signed by ' + $cn) }
             }
-            'NotSigned' { return @{ Kind = 'none'; Text = 'not signed' } }
-            'UnknownError' { return @{ Kind = 'none'; Text = 'not signed (not a program file)' } }
-            'HashMismatch' { return @{ Kind = 'broken'; Text = 'signature BROKEN (file changed)' } }
-            default { return @{ Kind = 'other'; Text = ('signature: ' + [string]$s.Status) } }
+            'NotSigned' { return @{ Kind = 'none'; Text = 'Not signed' } }
+            'UnknownError' { return @{ Kind = 'none'; Text = 'Not signed (not a program)' } }
+            'HashMismatch' { return @{ Kind = 'broken'; Text = 'Signature broken: file was changed' } }
+            default { return @{ Kind = 'other'; Text = 'Signature not checked' } }
         }
-    } catch { return @{ Kind = 'other'; Text = 'signature not readable' } }
+    } catch { return @{ Kind = 'other'; Text = 'Signature not checked' } }
 }
 
 function Test-VsSystemPath([string]$Path, [string]$Root) {
@@ -847,7 +855,7 @@ function Read-VsHits([string]$Log, [string]$Root) {
         $path = $m.Groups[1].Value; $threat = $m.Groups[2].Value
         $exists = Test-Path -LiteralPath $path
         $size = 0; if ($exists) { try { $size = (Get-Item -LiteralPath $path -Force).Length } catch { } }
-        $sig = @{ Kind = 'other'; Text = 'file not found again' }
+        $sig = @{ Kind = 'other'; Text = 'File not found any more' }
         if ($exists) { $sig = Get-VsSigner $path }
         $pua = $threat -like 'PUA.*'
         $sys = Test-VsSystemPath $path $Root
@@ -885,7 +893,7 @@ function Complete-VsScan {
     $n = $script:VsHits.Count
     $tail = ''
     if ($sum.Scanned) { $tail = ('{0:N0}' -f [int]$sum.Scanned) + ' files' + $(if ($sum.Data) { ', ' + $sum.Data } else { '' }) + $(if ($sum.Time) { ', ' + $sum.Time } else { '' }) + '.' }
-    if ($sum.Errors -and [int]$sum.Errors -gt 0) { $tail += ' ' + $sum.Errors + ' files could not be opened (in use or no access; listed in the log).' }
+    if ($sum.Errors -and [int]$sum.Errors -gt 0) { $tail += ' ' + (Format-VsCount ([int]$sum.Errors) 'file could' 'files could') + ' not be opened (in use or no access; listed in the log).' }
     # 266: finished only with exit 0 (clean) or 1 (found) AND ClamAV's own summary in the log. A crash or an
     # out-of-memory kill gives another code and no summary: never "nothing found".
     $complete = ($code -eq 0 -or $code -eq 1) -and [bool]$sum.Scanned
@@ -893,9 +901,7 @@ function Complete-VsScan {
     if ($script:VsStopped) {
         $script:VsStage.Text = 'Stopped by you. What was found until then is below.'; $script:VsStage.ForeColor = $IanitorTheme.Warn
     } elseif (-not $complete) {
-        $script:VsStage.Text = ('ClamAV stopped before it finished (exit ' + $code + '): the scan is NOT complete.' +
-            $(if ($n) { ' ' + (Format-VsCount $n 'file') + ' found until then are below.' } else { '' }) +
-            ' Open the log to see why; low memory is a common reason.')
+        $script:VsStage.Text = ('The scan did not finish. Results so far are below, but the rest of the disk was not checked. Log: ' + $script:VsLog)
         $script:VsStage.ForeColor = $IanitorTheme.Bad
         Add-VsReport ('ClamAV ended with exit ' + $code + $(if ($sum.Scanned) { '' } else { ' and no summary' }) + ': scan NOT complete')
     } elseif ($n) {
@@ -913,10 +919,10 @@ function Complete-VsScan {
 }
 
 $VsGroupText = [ordered]@{
-    system  = 'Windows system files - repair them with Windows repair first (quarantine could stop Windows from starting)'
-    malware = 'Viruses and malware - quarantine them'
-    pua     = 'Unwanted programs (adware, toolbars, tools) - may be a false alarm, check the names'
-    msfalse = 'Microsoft-signed - probably a false alarm (not ticked)'
+    system  = 'Windows system files: repair them first with Windows repair (quarantine could stop Windows from starting)'
+    malware = 'Viruses and malware: quarantine them'
+    pua     = 'Unwanted programs (adware, toolbars): may be a false alarm, check the names'
+    msfalse = 'Signed by Microsoft: probably a false alarm (not ticked)'
 }
 
 function Show-VsHits {
@@ -941,7 +947,7 @@ function Show-VsHits {
                 $it = New-Object System.Windows.Forms.ListViewItem($shown)
                 $it.ToolTipText = [string]$h.Path
                 $c2 = ([string]$h.Threat -replace '\.UNOFFICIAL$', ''); if ($grp.Count -gt 1) { $c2 += '  (x' + $grp.Count + ')' }
-                $c3 = [string]$h.Sig; if ($h.Container) { $c3 = 'in an archive: whole file' }
+                $c3 = [string]$h.Sig; if ($h.Container) { $c3 = 'Inside an archive: the whole file moves' }
                 if ($h.Done) { $c3 = [string]$h.Done }
                 $c4 = '-'; if ($h.Exists) { $c4 = [string](Format-VsSize $h.Size) }
                 [void]$it.SubItems.Add($c2); [void]$it.SubItems.Add($c3); [void]$it.SubItems.Add($c4)
@@ -966,11 +972,11 @@ function Show-VsHits {
                                    else { 'Nothing found until the scan ended, but it did NOT cover everything.' })
         $script:VsResText.ForeColor = $(if ($script:VsLog -and -not $script:VsComplete) { $IanitorTheme.Warn } else { $IanitorTheme.TextDim })
     } else {
-        $t = 'Ticked rows are quarantined when you click Quarantine ticked. Viruses and unwanted programs are ticked; Windows system files, Microsoft-signed files and archives or mailboxes are not.'
+        $t = 'Ticked rows are quarantined when you click Quarantine ticked. Viruses and unwanted programs are ticked; Windows system files, files signed by Microsoft and archives or mailboxes are not.'
         if (@($script:VsHits | Where-Object { $_.Container }).Count) { $t += ' A hit inside an archive or mailbox (.zip, .pst, ...) is in one file in it, but quarantine moves the WHOLE file.' }
         if ($counts.ContainsKey('system')) { $t += ' For system files, Repair with Windows repair puts back Microsoft''s clean copy; scan again afterwards.' }
         if (@($script:VsHits | Where-Object { $_.Pua -and $_.SigKind -in 'none', 'other' -and $_.System }).Count) {
-            $t += ' "not signed" on a Windows system file often only means its signature is in Windows'' catalog, which cannot be checked from here.'
+            $t += ' "Not signed" on a Windows file usually means only that this tool cannot check its signature here.'
         }
         $script:VsResText.Text = $t; $script:VsResText.ForeColor = $IanitorTheme.Text
     }
@@ -994,18 +1000,18 @@ function Invoke-VsQuarantine {
     $risky = @($items | Where-Object { $_.Tag.Group -in 'system', 'msfalse' })
     $boxes = @($items | Where-Object { $_.Tag.Container })
     $lines = @(('Move ' + (Format-VsCount $items.Count 'file') + ' to ' + (Get-IqRoot $script:VsTarget.Root) + '?'),
-               'They cannot run there. Put back (Undo) restores them with their permissions.')
+               'They cannot run there. Undo (put back) restores them with their permissions.')
     if ($boxes.Count) {
         $lines += ('Note: ' + (Format-VsCount $boxes.Count 'of them is an archive or mailbox' 'of them are archives or mailboxes') +
                    ' (.zip, .pst, ...). The hit is one file inside, but the WHOLE file holding it is moved, with everything else in it.')
     }
     if ($risky.Count) {
-        $lines += ('Careful: ' + $risky.Count + ' of them are Windows system files or Microsoft-signed files. Windows may not start ' +
-                   'without them. For system files, Repair with Windows repair is the safer way.')
+        $lines += ('Careful: ' + $risky.Count + ' of them ' + $(if ($risky.Count -eq 1) { 'is a Windows system file or a Microsoft-signed file' } else { 'are Windows system files or Microsoft-signed files' }) +
+                   '. Windows may not start without ' + $(if ($risky.Count -eq 1) { 'it' } else { 'them' }) + '. For system files, Repair with Windows repair is the safer way.')
     }
     if (-not (Show-VsConfirm 'Quarantine' $lines 'Quarantine')) { Set-VsStatus 'Cancelled: nothing was moved.' ''; return }
     # 310: a Windows with a saved session (Fast startup, Hibernate) is asked about before the first write
-    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form -Quiet:$script:VsAutoYes)) { Set-VsStatus 'Cancelled: nothing was moved.' ''; return }
+    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form -Quiet:$script:VsAutoYes)) { Set-VsStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was moved.' ''; return }
     $batch = $null
     try { $batch = New-IqBatch $script:VsTarget.Root } catch { Set-VsStatus ('Could not create the quarantine folder: ' + $_.Exception.Message) 'bad'; return }
     $ok = 0; $bad = @(); $i = 0
@@ -1023,8 +1029,8 @@ function Invoke-VsQuarantine {
     Update-VsStageQ
     Add-VsReport ('Quarantined ' + (Format-VsCount $ok 'file') + ' to ' + $batch + $(if ($bad.Count) { '; failed: ' + ($bad -join '; ') } else { '' }))
     Show-VsHits; Show-VsQuarantine
-    if ($bad.Count) { Set-VsStatus ('Quarantined ' + $ok + '. Not moved: ' + ($bad -join '; ')) 'warn' }
-    else { Set-VsStatus ('Quarantined ' + (Format-VsCount $ok 'file') + '. Put back (Undo) is in the Quarantine section.') 'good' }
+    if ($bad.Count) { Set-VsStatus ('Quarantined ' + (Format-VsCount $ok 'file') + '. ' + (Format-VsCount $bad.Count 'file was' 'files were') + ' not moved: ' + (Format-VsBad $bad) + '.') 'warn' }
+    else { Set-VsStatus ('Quarantined ' + (Format-VsCount $ok 'file') + '. Undo (put back) is in the Quarantine section.') 'good' }
 }
 
 function Add-VsReport([string]$Text) {
@@ -1050,7 +1056,7 @@ function Show-VsQuarantine {
     $lv.EndUpdate()
     $lv.Visible = $items.Count -gt 0; $script:VsQRow.Visible = $items.Count -gt 0
     if (-not $script:VsTarget) { $script:VsQText.Text = 'Pick a Windows first.' }
-    elseif ($items.Count) { $script:VsQText.Text = ((Format-VsCount $items.Count 'file') + ' in ' + (Get-IqRoot $script:VsTarget.Root) + '. Click a row, then Put back or Delete. Shared with the Startup doctor.') }
+    elseif ($items.Count) { $script:VsQText.Text = ((Format-VsCount $items.Count 'file') + $(if ($items.Count -eq 1) { ' is' } else { ' are' }) + ' in quarantine on ' + ([string]$script:VsTarget.Short -replace '^Windows on ', '') + '. Select one, then choose Undo (put back) or Delete for good.') }
     else { $script:VsQText.Text = ('Nothing in quarantine on ' + $script:VsTarget.Short + '.') }
     Update-VsLayout
 }
@@ -1066,14 +1072,14 @@ function Update-VsStageQ {
     $n = $script:VsHits.Count
     $nq = @($script:VsHits | Where-Object { $_.Done -eq 'quarantined' }).Count
     $t = $(if ($script:VsComplete) { 'Finished: ' } else { 'Scan NOT complete: ' }) + (Format-VsCount $n 'file') + ' found'
-    if ($nq) { $t += '; ' + $nq + ' quarantined so far (Undo below).' } else { $t += '. Nothing has been changed now.' }
+    if ($nq) { $t += '; ' + $nq + ' quarantined so far (Undo below).' } else { $t += '. Nothing has been changed yet.' }
     $script:VsStage.Text = $t
 }
 
 function Invoke-VsUndo {
     $sel = @(Get-VsSelectedQ); if (-not $sel.Count) { return }
     # 310: Put back writes into the Windows too
-    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form)) { Set-VsStatus 'Cancelled: nothing was put back.' ''; return }
+    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form)) { Set-VsStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was put back.' ''; return }
     $ok = 0; $bad = @()
     $script:VsBusy = $true; Set-VsButtons
     try {
@@ -1089,14 +1095,14 @@ function Invoke-VsUndo {
     } finally { $script:VsBusy = $false; Set-VsButtons }
     if ($script:VsHits.Count) { Update-VsStageQ; Show-VsHits }
     Show-VsQuarantine
-    if ($bad.Count) { Set-VsStatus ('Put back ' + $ok + '. Not put back: ' + ($bad -join '; ')) 'warn' } else { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + ' where they were.') 'good' }
+    if ($bad.Count) { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + '. ' + (Format-VsCount $bad.Count 'file was' 'files were') + ' not put back: ' + (Format-VsBad $bad) + '.') 'warn' } else { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + ' where they were.') 'good' }
 }
 
 function Invoke-VsDelete {
     $sel = @(Get-VsSelectedQ); if (-not $sel.Count) { return }
-    $lines = @(('Delete ' + (Format-VsCount $sel.Count 'quarantined file') + ' for good?'), 'This cannot be undone. Keep them in quarantine if you are not sure: they cannot run there.')
+    $lines = @(('Delete ' + (Format-VsCount $sel.Count 'file') + ' for good from the quarantine of the ' + $script:VsTarget.Short + '?'), 'This cannot be undone. If you are not sure, keep them in quarantine: they cannot run there.')
     if (-not (Show-VsConfirm 'Delete for good' $lines 'Delete for good')) { Set-VsStatus 'Cancelled: nothing was deleted.' ''; return }
-    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form)) { Set-VsStatus 'Cancelled: nothing was deleted.' ''; return }
+    if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form)) { Set-VsStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was deleted.' ''; return }
     $ok = 0; $bad = @()
     $script:VsBusy = $true; Set-VsButtons
     try {
@@ -1107,12 +1113,12 @@ function Invoke-VsDelete {
         }
     } finally { $script:VsBusy = $false; Set-VsButtons }
     Show-VsQuarantine
-    if ($bad.Count) { Set-VsStatus ('Deleted ' + $ok + '. Not deleted: ' + ($bad -join '; ')) 'warn' } else { Set-VsStatus ('Deleted ' + (Format-VsCount $ok 'file') + '.') 'good' }
+    if ($bad.Count) { Set-VsStatus ('Deleted ' + (Format-VsCount $ok 'file') + '. ' + (Format-VsCount $bad.Count 'file was' 'files were') + ' not deleted: ' + (Format-VsBad $bad) + '.') 'warn' } else { Set-VsStatus ('Deleted ' + (Format-VsCount $ok 'file') + '.') 'good' }
 }
 
 function Open-VsRepair {
     $p = Join-Path $PSScriptRoot 'ianitor-winrepair.ps1'
-    if (-not (Test-Path $p)) { Set-VsStatus 'Windows repair is not beside this tool. Open it from the IanitorPE menu.' 'warn'; return }
+    if (-not (Test-Path $p)) { Set-VsStatus 'Windows repair is missing from this stick. Open it from the IanitorPE menu, or make the stick again.' 'warn'; return }
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'))
     # the main thread adds -Target <letter> to Windows repair (wiring note); pass it only when the tool knows it
     try { if ((Get-Content -LiteralPath $p -TotalCount 40 | Out-String) -match 'param\([^)]*\$Target') { $a += @('-Target', $script:VsTarget.Letter) } } catch { }
@@ -1158,7 +1164,7 @@ function Start-VsUpdate {
     $psi.Arguments = ('"--config-file=' + $p.Conf + '" "--datadir=' + $p.Db + '" "--log=' + (Join-Path $p.Logs 'ianitor-freshclam.txt') + '"')
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.WorkingDirectory = $p.Bin
-    try { $script:VsFresh = [System.Diagnostics.Process]::Start($psi) } catch { Set-VsStatus ('freshclam did not start: ' + $_.Exception.Message) 'bad'; return }
+    try { $script:VsFresh = [System.Diagnostics.Process]::Start($psi) } catch { Set-VsStatus ('The update did not start: ' + $_.Exception.Message) 'bad'; return }
     $script:VsFreshOut = New-Object System.Text.StringBuilder
     $script:VsFreshTasks = @($script:VsFresh.StandardOutput.ReadToEndAsync(), $script:VsFresh.StandardError.ReadToEndAsync())
     $script:VsFreshStart = Get-Date
@@ -1180,7 +1186,7 @@ function Invoke-VsFreshTick {
     if ($script:VsFreshStopped) { $script:VsFreshStopped = $false; Set-VsStatus 'Update stopped by you. The old signatures are kept.' 'warn' }
     elseif ($code -eq 0 -and -not $changed) { Set-VsStatus 'Signatures checked: they are already up to date.' 'good' }
     elseif ($code -eq 0) { Set-VsStatus ('Signatures updated (' + $changed + ' file' + $(if ($changed -eq 1) { '' } else { 's' }) + ').') 'good' }
-    else { Set-VsStatus ('Update failed (freshclam exit ' + $code + '): ' + $(if ($last) { $last } else { 'no answer from ClamAV''s servers' }) + ' The old signatures are kept.') 'warn' }
+    else { Set-VsStatus 'Could not update. Check the network, then press Update signatures again. The old signatures are kept.' 'warn' }
     Show-VsSigs | Out-Null; Set-VsButtons
     if ($TestUpdate -and $RenderPng) { [Console]::WriteLine('update: ' + $script:VsStatus.Text); Save-VsPng }
 }
@@ -1189,10 +1195,10 @@ function Invoke-VsFreshTick {
 
 [System.Windows.Forms.Application]::add_ThreadException({
     param($s, $e)
-    $msg = 'Internal error: ' + $e.Exception.Message
+    $msg = 'Unexpected error: ' + $e.Exception.Message
     try { [Console]::Error.WriteLine($msg + "`r`n" + $e.Exception.ToString()) } catch { }
     try { Add-VsReport $msg } catch { }
-    try { Set-VsStatus ($msg + ' (the tool keeps running; please report it)') 'bad' } catch { }
+    try { Set-VsStatus ($msg + '. You can keep working. The error is in the log.') 'bad' } catch { }
     if ($RenderPng) { try { $form.Close() } catch { } }
 })
 

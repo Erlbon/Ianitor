@@ -22,10 +22,10 @@ $form.MinimumSize = New-Object System.Drawing.Size(560, 460)
 
 $page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (Erlend, 30 Nov)
 
-$head = New-IanitorHeader -Text 'What has changed'
+$head = New-IanitorHeader -Text 'Changelog'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text 'Change notes for the IanitorPE rescue system, newest first.' -Dim
+$intro = New-IanitorLabel -Text 'What changed in IanitorPE, newest first. Dates show the day the work was done.' -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, 48)
 $root.Controls.Add($intro)
 
@@ -43,19 +43,18 @@ function Add-LogCard([string]$Date, [string]$Body) {
     $list.Controls.Add($card)
 }
 
-Add-LogCard '30 November 2026' ('Disks & hardware made usable again (the action buttons were off-screen). Time zone set ' +
-    'to Central European so file times are right. About menu added with this page, Documentation and Contact. The ' +
-    '"What is this?" explainer and its banner. Own doorway icon on every Ianitor tool. Windows that ignore the desktop ' +
-    'bars are nudged back between them. The three launcher tabs are the same height.')
+Add-LogCard '3 December 2026' ('New: Recover formatted disk, Fake drive check, Footgun, Virus scan, Startup doctor, ' +
+    'PEroxide dejunker, Wi-Fi, Hardware, Logs. Changed: the IanitorPE menu has five tabs by problem.')
 
-Add-LogCard '29 November 2026' ('The doorway became a tabbed launcher: Rescue, Temp Work and Install. The Programs menu ' +
-    'was grouped into categories. Our own tools replaced the borrowed NirSoft utilities. PhotoRec, DMDE and TestDisk ' +
-    'wired in for data recovery.')
+Add-LogCard '30 November 2026' ('New: the About menu (What is this?, Documentation, Changelog, Contact). Changed: the ' +
+    'time zone is Central European.')
 
-Add-LogCard '28 November 2026' ('First bootable rescue build: Windows PE with the Cairo desktop, the Ianitor theme and ' +
-    'the first own tools (Rescue Record, Minidump Reader, Disks & hardware). Tested in the Hyper-V virtual machine.')
+Add-LogCard '29 November 2026' ('New: tabs in the IanitorPE menu. Changed: the Programs menu is grouped; our own tools ' +
+    'replace the NirSoft utilities.')
 
-$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'A first draft of the change notes; dates mark the day the work was done. Earlier groundwork is kept in the project record.'
+Add-LogCard '28 November 2026' 'First bootable rescue build.'
+
+$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit ''
 
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0

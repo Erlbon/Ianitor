@@ -454,7 +454,7 @@ function New-HwStrip {
     $dot = New-Object System.Windows.Forms.Panel; $dot.Size = New-Object System.Drawing.Size(14, 14); $dot.BackColor = $IanitorTheme.SlateRise
     $dot.Add_Paint({ param($s, $e) $e.Graphics.SmoothingMode = 'AntiAlias'; $br = New-Object System.Drawing.SolidBrush($script:HwDotColor); $e.Graphics.FillEllipse($br, 1, 1, 11, 11); $br.Dispose() })
     $txt = New-IanitorLabel -Text 'Looking for the sensor driver ...'
-    $b1 = New-HwButton 'Try to load the driver' 'refresh' -Amber; $b1.Visible = $false
+    $b1 = New-HwButton 'Try again' 'refresh' -Amber; $b1.Visible = $false
     $b2 = New-HwButton 'Why?' '' -Width 80; $b2.Visible = $false
     $b1.Add_Click({ Invoke-HwDriverAction })
     $b2.Add_Click({ Show-HwWhy })
@@ -489,16 +489,16 @@ function Get-HwDriverState {
     $rest = ' Temperatures, clocks and fans are off. The rest of the tool still works.'
     switch ($st) {
         'Unknown'       { $o.Color = $IanitorTheme.TextDim; $o.Text = 'Looking for the sensor driver ...'; $o.Why = $false }
-        'Installing'    { $o.Text = 'Installing the PawnIO sensor driver into this rescue system (memory only, gone after a restart) ...'; $o.Why = $false }
+        'Installing'    { $o.Text = 'Installing the sensor driver. It stays only until you restart.'; $o.Why = $false }
         'Ready'         { $o.Color = $IanitorTheme.Good; $o.Text = 'Sensor driver loaded (' + $det + '). Live temperatures, clocks and fans are on.'; $o.Why = $false }
         'NeedDriver'    { $o.B1 = 'Install sensor driver'; $o.Text = 'The PawnIO sensor driver is not installed on this Windows.' + $rest }
-        'InstallFailed' { $o.B1 = 'Try to load the driver'; $o.Text = 'Sensor driver not loaded: ' + $(if ($det) { $det } else { 'the installer failed.' }) + $rest }
+        'InstallFailed' { $o.B1 = 'Try again'; $o.Text = 'Sensor driver not loaded: ' + $(if ($det) { $det } else { 'the installer failed.' }) + $rest }
         'Driverless'    { $o.Text = 'Sensor driver not loaded, so only what Windows gives without it is shown.' + $rest
-                          if ($script:LhmSetup) { $o.B1 = 'Try to load the driver' } }
-        'LibFailed'     { $o.Color = $IanitorTheme.Bad; $o.Text = 'The sensor library did not start: ' + $det + $rest }
-        'Restart'       { $o.Color = $IanitorTheme.Good; $o.B1 = 'Restart the tool'; $o.Why = $false
-                          $o.Text = 'The sensor driver is installed now. The sensor library only sees it after a fresh start of this tool.' }
-        default         { $o.Text = 'The sensor library is not in this build (LibreHardwareMonitorLib not found).' + $rest }
+                          if ($script:LhmSetup) { $o.B1 = 'Try again' } }
+        'LibFailed'     { $o.Color = $IanitorTheme.Bad; $o.Text = 'The sensor program did not start: ' + $det + $rest }
+        'Restart'       { $o.Color = $IanitorTheme.Good; $o.B1 = 'Reopen this window'; $o.Why = $false
+                          $o.Text = 'The sensor driver is installed. Close and reopen this window to use it.' }
+        default         { $o.Text = 'Detailed sensors are not in this stick. Temperatures from Windows are still shown.' + $rest }
     }
     return $o
 }
@@ -539,10 +539,9 @@ function Invoke-HwDriverAction {
 function Show-HwWhy {
     $o = Get-HwDriverState
     $t = $o.Text + "`r`n`r`n" +
-         'Detailed temperatures, clocks, voltages and fans are read through PawnIO, a small signed kernel driver, by LibreHardwareMonitor. ' +
-         'Windows only loads a kernel driver that is signed and not on its block list; with Secure Boot on, a driver that fails that check is refused. ' +
-         "In the IanitorPE rescue system the driver lives in memory only and is gone after a restart. On a normal Windows it stays installed until it is removed in Apps.`r`n`r`n" +
-         'Without the driver the summary and the component pages still work (they come from Windows itself), the thermal zones and the disk temperatures (SMART) still show, and the stress test still runs.'
+         'Why a driver? Windows hides most sensors from programs. PawnIO is a small signed driver that lets Ianitor read them. ' +
+         'In IanitorPE it lasts until you restart. On Windows it stays until you remove it in Apps.' + "`r`n`r`n" +
+         'Without it you still get the summary, the disk temperatures and the stress test.'
     Show-HwText -Title 'Why the sensor driver matters' -Text $t
 }
 
@@ -569,11 +568,11 @@ function Build-HwSummary {
     $pg = New-HwPage 'Summary'
     Add-HwHeader $pg 'This computer' ($M.Title + ' - read ' + $M.ReadAt)
     Add-HwItem $pg (New-HwStrip) -Wide -Gap 14
-    $g = New-HwGrid -Cols @(@{ W = 150; Key = $true }, @{ W = 0 }, @{ W = 330 })   # 244A: the bars' column
+    $g = New-HwGrid -Cols @(@{ W = 172; Key = $true }, @{ W = 0 }, @{ W = 330 })   # 244A: the bars' column
     $pg.Grid = $g
     Add-HwItem $pg $g -Wide -Gap 14
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
-    $bS = New-HwButton 'Save report to the stick' 'save'; $bS.Add_Click({ Save-HwReport 'Summary' })
+    $bS = New-HwButton 'Save report...' 'save'; $bS.Add_Click({ Save-HwReport 'Summary' })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ Copy-HwReport 'Summary' })
     Add-HwButtonRow $pg @($bR, $bS, $bC)
     $cr = New-IanitorCredit -Text 'Sensors: LibreHardwareMonitorLib 0.9.6 (MPL-2.0) and PawnIO (GPL-2.0). Summary: WMI, SMBIOS, Storage API.'
@@ -646,7 +645,7 @@ function Build-HwProcessor {
     $pg.Cores = $cores
     Add-HwItem $pg $cores -Wide -Gap 14
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
-    $bX = New-HwButton 'Stress this CPU' 'flame' -Amber; $bX.Add_Click({ Show-HwPage 'Sensors'; Start-HwStress })
+    $bX = New-HwButton 'Start CPU stress test' 'flame' -Amber; $bX.Add_Click({ Show-HwPage 'Sensors'; Start-HwStress })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ Copy-HwReport 'Processor' })
     Add-HwButtonRow $pg @($bR, $bX, $bC)
     Update-HwCpuLive
@@ -660,7 +659,7 @@ function Update-HwCpuLive {
     $vc = Get-HwSnapPick $snap 'Voltage' @('^CPU Core$', '^Core \(SVI', '^Core$', 'Vcore')
     $ck = Get-HwSnapPick $snap 'Clock' @('Core #') -Max
     if ($null -eq $ck -and $perf -and $perf.ClockMhz) { $ck = $perf.ClockMhz }
-    $dim = $IanitorTheme.TextDim; $none = $(if ($script:HwSample -or (Get-HwDriverState).Code -eq 'Ready') { '-' } else { 'needs the sensor driver' })
+    $dim = $IanitorTheme.TextDim; $none = $(if ($script:HwSample -or (Get-HwDriverState).Code -eq 'Ready') { '-' } else { 'Needs the sensor driver' })
     $rows = @(
         @{ Cells = @('Package', $(if ($null -ne $pk) { @{ T = (Format-HwTemp $pk); C = (Get-HwTempColor 'cpu' $pk) } } else { @{ T = $none; C = $dim } })); Icon = 'temp' },
         # 295: 0 W (Hyper-V, or a sensor that reads nothing) is no reading
@@ -684,7 +683,7 @@ function Update-HwCpuLive {
 function Get-HwThrottleCell {
     if ($script:HwSample) { return @{ T = 'None'; C = $IanitorTheme.Good } }
     $p = $script:HwPerf
-    if (-not $p -or $null -eq $p.LimitPct) { return @{ T = 'Not measured here'; C = $IanitorTheme.TextDim } }
+    if (-not $p -or $null -eq $p.LimitPct) { return @{ T = 'Not available'; C = $IanitorTheme.TextDim } }
     if ($p.LimitPct -ge 100) { return @{ T = 'None'; C = $IanitorTheme.Good } }
     return @{ T = ('Yes, held to ' + $p.LimitPct + ' %'); C = $IanitorTheme.Warn }
 }
@@ -738,7 +737,7 @@ function Build-HwMemory {
     $sub = ''; if ($m2 -and $m2.Type) { $sub = $m2.Type + $(if ($m2.Speed) { ', ' + $m2.Speed + ' MT/s' } else { '' }) }
     Add-HwHeader $pg ((Format-HwBytes $m2.TotalBytes -Binary) + ' memory') $sub
     Add-HwItem $pg (New-HwFactGrid (Get-HwMemoryFacts $m2) 'memory') -Wide -Gap 18
-    [void](Add-HwSection $pg 'memory' $(if ($m2.Type -like 'LP*') { 'Memory chips' } else { 'Memory sticks' }))
+    [void](Add-HwSection $pg 'memory' $(if ($m2.Type -like 'LP*') { 'Memory chips' } else { 'Memory modules' }))
     $g = New-HwGrid -Head -Cols @(@{ Head = 'Slot'; W = 190 }, @{ Head = 'Size'; W = 80 }, @{ Head = 'Type'; W = 120 }, @{ Head = 'Maker and part'; W = 0 })
     $rows = @()
     foreach ($s in $m2.Sticks) {
@@ -789,11 +788,11 @@ function Build-HwSecureBoot {
     # 730-737A (2 Dec 2026): which sticks this PC starts, from the firmware's own lists (read only)
     $S = $script:HwModel.SecureBootCheck
     $pg = New-HwPage 'SecureBoot'
-    Add-HwHeader $pg 'Secure Boot' 'Which sticks this PC starts, read from the firmware''s own lists (read only, nothing is changed).'
+    Add-HwHeader $pg 'Secure Boot' ('For experts. These are the firmware''s own lists.' + "`r`n" + 'Which boot USB sticks this PC will start, read from the firmware''s own lists (read only, nothing is changed).')
     $good = $IanitorTheme.Good; $bad = $IanitorTheme.Bad; $dim = $IanitorTheme.TextDim
     $yn = { param($v) if ($null -eq $v) { $dim } elseif ($v) { $good } else { $bad } }
     [void](Add-HwSection $pg 'shield' 'Sticks this PC starts')
-    $rows = @(); foreach ($v in (Get-HwSbVerdict $S)) { $rows += , @($v[0], $v[1], $(if ($v[0] -eq 'Ianitor builder') { $null } else { & $yn $v[2] }), $null) }
+    $rows = @(); foreach ($v in (Get-HwSbVerdict $S)) { $rows += , @($v[0], $v[1], $(if ($v[0] -eq 'A stick built by Ianitor') { $null } else { & $yn $v[2] }), $null) }
     Add-HwItem $pg (New-HwSbGrid $rows 'shield') -Wide -Gap 16
     [void](Add-HwSection $pg 'board' 'State')
     $mode = Get-HwSbMode $S
@@ -820,7 +819,7 @@ function Build-HwSecureBoot {
         if ($oc.Count) { $rows += , @('Other revoked certificates', ($oc -join ', '), $null, $null) }
         $rows += , @('Blocked files', ([string]$S.DbxHashes + ' hashes'), $null, 'single boot programs Microsoft has blocked')
         $nv = @($S.Svn | Where-Object { $_ }).Count
-        if ($nv) { $rows += , @('Version floors (SVN)', ([string]$nv + ' entr' + $(if ($nv -eq 1) { 'y' } else { 'ies' })), $null, 'older Windows boot managers below these are refused (details in the saved report)') }
+        if ($nv) { $rows += , @('Minimum boot manager versions (SVN)', ([string]$nv + ' entr' + $(if ($nv -eq 1) { 'y' } else { 'ies' })), $null, 'older Windows boot managers below these are refused (details in the saved report)') }
         Add-HwItem $pg (New-HwSbGrid $rows 'ban') -Wide -Gap 18
     }
     Add-HwPageButtons $pg 'SecureBoot'
@@ -846,7 +845,7 @@ function Build-HwStorage {
     $M = $script:HwModel
     $pg = New-HwPage 'Storage'
     $n = @($M.Storage).Count
-    Add-HwHeader $pg 'Storage' ([string]$n + ' disk' + $(if ($n -ne 1) { 's' } else { '' }) + '. Health from the Windows Storage API (SMART). Full details and repairs: the Disks tool.')
+    Add-HwHeader $pg 'Storage' ([string]$n + ' disk' + $(if ($n -ne 1) { 's' } else { '' }) + '. Health is read from Windows (SMART). More details and repairs are in Disks.')
     if (@($M.Windows).Count) {
         Add-HwItem $pg (New-HwFactGrid @(@($M.Windows | ForEach-Object { , @(('Windows on ' + $_.Drive), $_.Name) })) 'windows' 170) -Wide -Gap 16
     }
@@ -858,7 +857,7 @@ function Build-HwStorage {
         }
         Add-HwItem $pg $g -Wide -Gap 16
     }
-    if ($n -eq 0) { Add-HwItem $pg (New-IanitorLabel -Text 'No disks found by the Storage API.' -Dim) -Wide -Gap 16 }
+    if ($n -eq 0) { Add-HwItem $pg (New-IanitorLabel -Text 'No disks found.' -Dim) -Wide -Gap 16 }
     Add-HwLiveSensors $pg 'storage'
     Add-HwPageButtons $pg 'Storage'
 }
@@ -868,7 +867,7 @@ function Build-HwNetwork {
     $pg = New-HwPage 'Network'
     $n = @($M.Network).Count
     $con = @($M.Network | Where-Object { $_.Connected }).Count
-    Add-HwHeader $pg 'Network' ([string]$n + ' adapter' + $(if ($n -ne 1) { 's' } else { '' }) + ', ' + $(if ($con) { [string]$con + ' connected' } else { 'none connected' }) + '. Wi-Fi is set up in the Wi-Fi tool.')
+    Add-HwHeader $pg 'Network' ([string]$n + ' adapter' + $(if ($n -ne 1) { 's' } else { '' }) + ', ' + $(if ($con) { [string]$con + ' connected' } else { 'none connected' }) + '. Wi-Fi is set up in Wi-Fi.')
     foreach ($a in $M.Network) { Add-HwItem $pg (New-HwFactGrid (Get-HwNicFacts $a) 'network') -Wide -Gap 16 }
     if ($n -eq 0) { Add-HwItem $pg (New-IanitorLabel -Text 'No network adapter found. In the PE a card without a driver in the image does not show here.' -Dim) -Wide -Gap 16 }
     Add-HwPageButtons $pg 'Network'
@@ -882,7 +881,7 @@ $script:HwStress = @{ Hist = (New-Object System.Collections.ArrayList); Peak = $
 
 function Build-HwSensors {
     $pg = New-HwPage 'Sensors'
-    Add-HwHeader $pg 'Sensors and stress' 'Every sensor this computer gives, grouped by part, with now / min / max. The stress test loads every thread so you can watch the temperatures climb.'
+    Add-HwHeader $pg 'Sensors and stress' 'Live temperatures, fan speeds, voltages and clock speeds, plus a CPU stress test. Basic temperatures need no driver. Detailed sensors need the PawnIO driver.'
     Add-HwItem $pg (New-HwStrip) -Wide -Gap 14
     $g = New-HwGrid -Head -Cols @(@{ Head = 'Sensor'; W = 0 }, @{ Head = 'Now'; W = 92; Right = $true; Mono = $true }, @{ Head = 'Min'; W = 92; Right = $true; Mono = $true; DropBelow = 440 }, @{ Head = 'Max'; W = 92; Right = $true; Mono = $true })
     $pg.Grid = $g
@@ -922,7 +921,7 @@ function Update-HwSensorRows {
         }
     }
     if ($rows.Count -eq 0) {
-        $rows = @(@{ Note = $true; H = 48; Cells = @('No sensor readable here. In a virtual machine this is normal: Hyper-V gives no temperatures or fans.') })
+        $rows = @(@{ Note = $true; H = 48; Cells = @('No sensor can be read here. In a virtual machine this is normal: Hyper-V has no temperature or fan sensors.') })
     }
     $note = ''
     if (-not $ready) { $note = 'Storage temperatures still show without the driver: they come from SMART. Thermal zones come from the firmware (ACPI) through Windows.' }
@@ -946,9 +945,9 @@ function New-HwStressCard {
     $graph.Add_Resize({ param($s, $e) $s.Invalidate() })
     $facts = New-HwGrid -Cols @(@{ W = 140; Key = $true }, @{ W = 0; Right = $true; Mono = $true }) -RowH 28
     $bf = New-Object System.Windows.Forms.FlowLayoutPanel; $bf.AutoSize = $true; $bf.AutoSizeMode = 'GrowAndShrink'; $bf.WrapContents = $true; $bf.BackColor = $IanitorTheme.SlateRise
-    $bStart = New-HwButton 'Start' 'flame' -Amber -Width 96; $bStart.Add_Click({ Start-HwStress })
+    $bStart = New-HwButton 'Start stress test' 'flame' -Amber -Width 170; $bStart.Add_Click({ Start-HwStress })
     $bStop = New-HwButton 'Stop' '' -Width 80; $bStop.Add_Click({ Stop-HwStress })
-    $bSave = New-HwButton 'Save result' 'save' -Width 124; $bSave.Add_Click({ Save-HwReport 'Sensors' })
+    $bSave = New-HwButton 'Save report...' 'save' -Width 140; $bSave.Add_Click({ Save-HwReport 'Sensors' })
     foreach ($b in @($bStart, $bStop, $bSave)) { $b.Margin = New-Object System.Windows.Forms.Padding(0, 0, 8, 6); $bf.Controls.Add($b) }
     $info = New-IanitorLabel -Text 'Stop any time. It stops by itself after 10 minutes, or when the CPU reaches 100 C. Closing the window stops it too.' -Dim; $info.Font = $script:HwFontSmall
     $p.Controls.AddRange(@($head, $stat, $graph, $facts, $bf, $info))
@@ -977,7 +976,7 @@ function Invoke-HwGraphPaint($Panel, $G) {
         # a test ran (or runs) and gave no temperature point: there is no CPU sensor here (Hyper-V, VM 2 Dec 10:18)
         $ran = [bool]$script:HwStress.Result
         if (-not $ran -and (Test-IanitorStressing) -and $script:SnStress.Started) { $ran = ((Get-Date) - $script:SnStress.Started).TotalSeconds -gt 4 }
-        $msg = $(if (-not $ran -and ((Get-HwDriverState).Code -eq 'Ready' -or @($script:HwAcpi).Count)) { 'The CPU temperature line draws here while the test runs.' } else { 'No CPU temperature to draw here (no sensor), but the test still loads the CPU.' })
+        $msg = $(if (-not $ran -and ((Get-HwDriverState).Code -eq 'Ready' -or @($script:HwAcpi).Count)) { 'The CPU temperature graph appears here while the test runs.' } else { 'No CPU temperature is available (no sensor), but the test still loads the CPU.' })
         [System.Windows.Forms.TextRenderer]::DrawText($G, $msg, $script:HwFontSmall, (New-Object System.Drawing.Rectangle(10, 0, ($w - 20), $h)), $IanitorTheme.TextDim, $script:HwFlagsC)
         return
     }
@@ -1029,7 +1028,7 @@ function Update-HwStressBadge {
         }
     }
     if ($script:HwForm -and $script:HwCurrent) {
-        $script:HwForm.Text = 'Ianitor - Hardware - ' + $script:HwNavText[$script:HwCurrent] + $(if ($on) { '  (STRESS TEST RUNNING)' } else { '' })
+        $script:HwForm.Text = 'Ianitor - Hardware - ' + $script:HwNavText[$script:HwCurrent] + $(if ($on) { '  [Stress test is running]' } else { '' })
     }
 }
 
@@ -1041,7 +1040,7 @@ function Stop-HwStress {
     $n = $script:SnStress.Count
     Stop-IanitorStress
     $st = $script:HwStress
-    $st.Result = 'Stress test: ' + $n + ' threads for ' + (Format-HwSpan $el) + '. Peak CPU temperature: ' + $(if ($null -ne $st.Peak) { Format-HwTemp $st.Peak } else { 'not measured' }) +
+    $st.Result = 'Stress test: ' + $n + ' threads for ' + (Format-HwSpan $el) + '. Peak CPU temperature: ' + $(if ($null -ne $st.Peak) { Format-HwTemp $st.Peak } else { 'Not available' }) +
                  '. Throttling: ' + (Get-HwThrottleWords) + '.'
     $t = $script:HwPages['Sensors'].Card.Tag
     Set-HwButtonOn $t.Start $true -Amber; Set-HwButtonOn $t.Stop $false
@@ -1050,7 +1049,7 @@ function Stop-HwStress {
     Update-HwStressFacts
     $script:HwTimer.Interval = 2000
     Update-HwStressBadge
-    if ($Why) { Show-HwPage 'Sensors'; [void][System.Windows.Forms.MessageBox]::Show($script:HwForm, $Why, 'Ianitor - stress test') }
+    if ($Why) { Show-HwPage 'Sensors'; [void][System.Windows.Forms.MessageBox]::Show($script:HwForm, $Why, 'Stress test stopped') }
 }
 
 function Format-HwSpan([int]$S) { if ($S -ge 60) { return ([string][int][Math]::Floor($S / 60) + ' min ' + ($S % 60) + ' s') }; return ([string]$S + ' s') }
@@ -1058,7 +1057,7 @@ function Format-HwSpan([int]$S) { if ($S -ge 60) { return ([string][int][Math]::
 function Get-HwThrottleWords {
     $st = $script:HwStress
     if ($script:HwSample) { return 'Yes, 3 times (thermal)' }
-    if (-not $script:HwPerf -or $null -eq $script:HwPerf.LimitPct) { return 'not measured here' }
+    if (-not $script:HwPerf -or $null -eq $script:HwPerf.LimitPct) { return 'Not available' }
     if ($st.Throttles -eq 0) { return 'None' }
     $why = $(if ($st.Thermal -ge [Math]::Ceiling($st.Throttles / 2.0)) { 'thermal' } else { 'power or firmware limit' })
     return ('Yes, ' + $st.Throttles + ' time' + $(if ($st.Throttles -ne 1) { 's' } else { '' }) + ' (' + $why + ')')
@@ -1080,7 +1079,7 @@ function Update-HwStressTick {
     }
     $el = [int]((Get-Date) - $script:SnStress.Started).TotalSeconds
     $t = $script:HwPages['Sensors'].Card.Tag
-    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = 'Stressing ' + $script:SnStress.Count + ' threads - ' + (Format-HwSpan $el) + ' (stops by itself at 10 min or 100 C)'
+    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = (Format-IanitorStressStatus -Threads $script:SnStress.Count -Seconds $el)
     $t.Graph.Invalidate()
     Update-HwStressFacts
     $why = Get-IanitorStressLimit $pk      # 292: 10 minutes, or 100 C
@@ -1093,7 +1092,7 @@ function Update-HwStressFacts {
     $now = Get-HwCpuTempNow
     $tw = Get-HwThrottleWords
     $rows = @(
-        @{ Cells = @($(if ($script:HwSample -or (Get-HwSnapPick $script:HwSnap 'Temperature' @('.'))) { 'Package now' } else { 'Thermal zone now' }), $(if ($null -ne $now) { @{ T = (Format-HwTemp $now); C = (Get-HwTempColor 'cpu' $now) } } else { @{ T = 'no sensor'; C = $dim } })); Icon = 'temp' },
+        @{ Cells = @($(if ($script:HwSample -or (Get-HwSnapPick $script:HwSnap 'Temperature' @('.'))) { 'Package now' } else { 'Thermal zone now' }), $(if ($null -ne $now) { @{ T = (Format-HwTemp $now); C = (Get-HwTempColor 'cpu' $now) } } else { @{ T = 'Not available'; C = $dim } })); Icon = 'temp' },
         @{ Cells = @('Peak', $(if ($null -ne $st.Peak) { @{ T = (Format-HwTemp $st.Peak); C = (Get-HwTempColor 'cpu' $st.Peak) } } else { @{ T = '-'; C = $dim } })) },
         @{ Cells = @('Clock under load', $(if ($null -ne $st.Clock) { Format-HwMhz $st.Clock } else { @{ T = '-'; C = $dim } })) },
         @{ Cells = @('Throttling', @{ T = $tw; C = $(if ($tw -like 'Yes*') { $IanitorTheme.Warn } elseif ($tw -eq 'None') { $IanitorTheme.Good } else { $dim }) }) })
@@ -1135,8 +1134,8 @@ function Save-HwReport([string]$PageName) {
         if ($dlg.ShowDialog($script:HwForm) -ne 'OK') { return }
         $file = $dlg.FileName
     }
-    try { (Get-HwReportText) | Out-File -FilePath $file -Encoding UTF8; Set-HwStatus $PageName ('Saved: ' + $file) $IanitorTheme.Good }
-    catch { Set-HwStatus $PageName ('Saving failed: ' + $_.Exception.Message) $IanitorTheme.Bad }
+    try { (Get-HwReportText) | Out-File -FilePath $file -Encoding UTF8; Set-HwStatus $PageName ('Report saved: ' + $file) $IanitorTheme.Good }
+    catch { Set-HwStatus $PageName ('Could not save the report: ' + $_.Exception.Message + '. Choose another place.') $IanitorTheme.Bad }
 }
 
 function Invoke-HwRefresh {
@@ -1268,7 +1267,7 @@ if ($script:HwSample) {
     # the mockup's running test, for the render only
     $t = $script:HwPages['Sensors'].Card.Tag
     Set-HwButtonOn $t.Start $false; Set-HwButtonOn $t.Stop $true -Amber
-    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = 'Stressing 16 threads - 2 min 14 s'
+    $t.Stat.ForeColor = $IanitorTheme.Warn; $t.Stat.Text = (Format-IanitorStressStatus -Threads 16 -Seconds 134)
     Update-HwStressFacts
 }
 

@@ -228,10 +228,10 @@ Check 'ext4 short' ((Get-IanitorIdShort $ext) -eq 'home (ext4)') (Get-IanitorIdS
 $w = Get-IanitorIdWarnLines $ext
 Check 'ext4 warning' ($w.Count -eq 2 -and $w[0] -like 'WARNING: this holds a Linux file system (ext4, "home"). Windows cannot read it, but it is NOT empty*' -and $w[1] -eq 'To look first: start SystemRescue from the stick''s boot menu.') ($w -join ' | ')
 $w = Get-IanitorIdWarnLines $zfs
-Check 'ZFS warning names the pool and GhostBSD' ($w[0] -like '*member of ZFS pool "tank"*break all of it*' -and $w[1] -like '*GhostBSD*') ($w -join ' | ')
+Check 'ZFS warning names the pool and GhostBSD' ($w[0] -like '*member of ZFS pool "tank"*break the whole set*' -and $w[1] -like '*GhostBSD*') ($w -join ' | ')
 Check 'ZFS display' ($zfs.Display -eq 'ZFS (FreeBSD/TrueNAS)') $zfs.Display
 $l = Get-IanitorIdInfoLine $swp
-Check 'swap info line' ($l -like 'Linux swap - it holds no files*') $l
+Check 'swap info line' ($l -like 'Linux swap: it holds no files*') $l
 $l = Get-IanitorIdInfoLine $bl
 Check 'BitLocker info line' ($l -like 'A BitLocker-locked volume - it holds data. To read it: unlock it*') $l
 Check 'foreign: ext4 with no Windows file system' (Test-IanitorIdForeign -Id $ext) 'false'
@@ -266,9 +266,9 @@ Check 'report: ext4 named, with its label' ($rt -match 'Part 3 .* ext4 \(Linux\)
 Check 'report: what to boot' ($rt -match 'SystemRescue') ''
 Check 'report: whole-disk ZFS pool' ($rt -match 'whole disk: A member of ZFS pool "tank"') ''
 Check 'report: LUKS2 on the MBR stick' ($rt -match 'LUKS2 \(Linux\) "secret"') ''
-Check 'report: NTFS stays NTFS, no warning line' ($rt -match 'Part 2  C:  200 GB  NTFS "Windows"' -and $rt -notmatch 'NTFS file system Windows did not open') ''
-Check 'report: EFI not called foreign' ($rt -notmatch 'FAT32 file system Windows did not open') ''
-Check 'report: swap' ($rt -match 'Linux swap - it holds no files') ''
+Check 'report: NTFS stays NTFS, no warning line' ($rt -match 'Part 2  C:  200 GB  NTFS "Windows"' -and $rt -notmatch 'NTFS file system that Windows did not open') ''
+Check 'report: EFI not called foreign' ($rt -notmatch 'FAT32 file system that Windows did not open') ''
+Check 'report: swap' ($rt -match 'Linux swap: it holds no files') ''
 $pngDir = $tmp; if ($RenderDir) { $pngDir = (New-Item -ItemType Directory -Force -Path $RenderDir).FullName }
 foreach ($r in @(@('disks-ext4.png', '0:3', 'confirm-delete-ext4.png', 'Delete...'), @('disks-zfs.png', '1:0', 'confirm-init-zfs.png', 'Initialise GPT'), @('disks-luks.png', '2:1', 'confirm-format-luks.png', 'Format...'))) {
     $png = Join-Path $pngDir $r[0]; $cpng = Join-Path $pngDir $r[2]
