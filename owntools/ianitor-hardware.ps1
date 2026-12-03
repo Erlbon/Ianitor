@@ -88,6 +88,7 @@ $script:HwFontMono = New-Object System.Drawing.Font('Consolas', 10.5)
 $script:HwFontHead = New-Object System.Drawing.Font('Calibri', 15, [System.Drawing.FontStyle]::Bold)
 $script:HwFlagsL = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis, NoPrefix'
 $script:HwFlagsR = [System.Windows.Forms.TextFormatFlags]'Right, VerticalCenter, SingleLine, EndEllipsis, NoPrefix'
+$script:HwFlagsWrap = [System.Windows.Forms.TextFormatFlags]'Left, Top, WordBreak, NoPrefix'
 $script:HwFlagsC = [System.Windows.Forms.TextFormatFlags]'HorizontalCenter, VerticalCenter, WordBreak, NoPrefix'
 
 function Get-HwTempColor([string]$Kind, $C) {
@@ -235,6 +236,16 @@ function Invoke-HwGridPaint($Grid, $G) {
             }
             $font = $IanitorTheme.UiFont; if ($c.Mono) { $font = $script:HwFontMono }
             $fl = $(if ($c.Right) { $script:HwFlagsR } else { $script:HwFlagsL })
+            if ($cell -is [hashtable] -and $cell.Wrap) {
+                # finding 10 (3 Dec round): a long value wraps onto more lines (its row is made tall enough by
+                # Update-HwGridWrap); it never ends in "..."
+                $th = [System.Windows.Forms.TextRenderer]::MeasureText([string]$txt, $font, (New-Object System.Drawing.Size($cw, 10000)), $script:HwFlagsWrap).Height
+                $sh = $(if ($sub) { 18 } else { 0 })
+                $ty = $y + [Math]::Max(4, [int](($h - $th - $sh) / 2))
+                [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$txt, $font, (New-Object System.Drawing.Rectangle($x0, $ty, $cw, $th)), $col, $script:HwFlagsWrap)
+                if ($sub) { [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$sub, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($x0, ($ty + $th), $cw, 18)), $IanitorTheme.TextDim, $fl) }
+                continue
+            }
             if ($sub) {
                 [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$txt, $font, (New-Object System.Drawing.Rectangle($x0, ($y + 4), $cw, 22)), $col, $fl)
                 [System.Windows.Forms.TextRenderer]::DrawText($G, [string]$sub, $script:HwFontSmall, (New-Object System.Drawing.Rectangle($x0, ($y + 24), $cw, 18)), $IanitorTheme.TextDim, $fl)
@@ -246,6 +257,27 @@ function Invoke-HwGridPaint($Grid, $G) {
         $y += $h
     }
     $pen.Dispose()
+}
+
+function Update-HwGridWrap($Grid) {
+    # finding 10: rows with a wrapping cell get the height their text needs at the grid's width now
+    $t = $Grid.Tag; $W = $Grid.Width; if ($W -le 0) { return }
+    $xs = Get-HwColX $t $W
+    foreach ($r in $t.Rows) {
+        if ($r.Group -or $r.Note) { continue }
+        $need = 0
+        for ($i = 0; $i -lt $t.Cols.Count -and $i -lt @($r.Cells).Count; $i++) {
+            $cell = $r.Cells[$i]
+            if (-not ($cell -is [hashtable] -and $cell.Wrap) -or $xs[$i][1] -le 0) { continue }
+            $font = $IanitorTheme.UiFont; if ($t.Cols[$i].Mono) { $font = $script:HwFontMono }
+            $cw = [Math]::Max(40, $xs[$i][1] - 16)
+            $th = [System.Windows.Forms.TextRenderer]::MeasureText([string]$cell.T, $font, (New-Object System.Drawing.Size($cw, 10000)), $script:HwFlagsWrap).Height
+            $hh = $th + 10; if ($cell.Sub) { $hh += 18 }
+            $need = [Math]::Max($need, $hh)
+        }
+        if ($need -gt 0) { $base = $(if ($r.Base) { [int]$r.Base } else { 30 }); $r.H = [Math]::Max($base, $need) }
+    }
+    [void](Set-HwGridRows $Grid $t.Rows)
 }
 
 function ConvertTo-HwFactRows($Facts, [string]$Icon) {
@@ -295,6 +327,7 @@ function Set-HwWidth($Ctl, [int]$W) {
     $Ctl.Width = $W
     $k = $null; if ($Ctl.Tag -is [hashtable]) { $k = $Ctl.Tag.Kind }
     switch ($k) {
+        'grid'  { if ($Ctl.Tag.Wrap) { Update-HwGridWrap $Ctl } }
         'strip' { Update-HwStripLayout $Ctl }
         'card'  { Update-HwStressCardLayout $Ctl }
         'stack' { Update-HwStackLayout $Ctl }
@@ -739,10 +772,13 @@ function New-HwSbGrid($Rows, [string]$Icon) {
     $g = New-HwGrid -Cols @(@{ W = 270; Key = $true }, @{ W = 0 })   # 270: "Windows Production PCA 2011" + icon fits
     $out = @(); $first = $true
     foreach ($r in $Rows) {
-        $cell = @{ T = $r[1] }; if ($r[2]) { $cell.C = $r[2] }; if ($r[3]) { $cell.Sub = $r[3] }
-        $out += @{ Cells = @($r[0], $cell); Icon = $(if ($first) { $Icon } else { $null }); H = $(if ($r[3]) { 44 } else { 30 }) }
+        # Wrap (finding 10, 3 Dec round): the Linux row's setup hint was cut off ("... in the firmware setup, or t...")
+        $cell = @{ T = $r[1]; Wrap = $true }; if ($r[2]) { $cell.C = $r[2] }; if ($r[3]) { $cell.Sub = $r[3] }
+        $bh = $(if ($r[3]) { 44 } else { 30 })
+        $out += @{ Cells = @($r[0], $cell); Icon = $(if ($first) { $Icon } else { $null }); H = $bh; Base = $bh }
         $first = $false
     }
+    $g.Tag.Wrap = $true
     [void](Set-HwGridRows $g $out)
     return $g
 }

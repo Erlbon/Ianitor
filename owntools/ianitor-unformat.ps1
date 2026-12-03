@@ -152,6 +152,29 @@ function New-UfImagePatient([string]$Path, [int]$Number, [string]$Model, [string
         Id = ('image-' + (Get-UfSafeId ([System.IO.Path]::GetFileName($Path) + $(if ($Serial) { '-' + $Serial } else { '' }))) + '-' + $len); Probe = $null }
 }
 
+function Get-UfDiskPatientId {
+    # the patient's Id names its scan files. Finding 9 (3 Dec round): two disks with no serial and the same model and
+    # size had ONE Id, so disk 5 showed disk 4's finished scan, and a restore would have read disk 5 at disk 4's file
+    # places. Without a serial the Id is the disk's own ID (GPT GUID / MBR signature, which a quick format keeps) plus
+    # a hash of the partition layout and Windows' unique id (and, for a disk with no table and no unique id, where it
+    # is plugged in): what the tech sees in the list is what the tool matches on.
+    param([string]$Serial, [string]$Model, [int64]$Size, $DiskId, [string]$Layout = '')
+    if ($Serial.Trim()) { return ('disk-' + (Get-UfSafeId $Serial.Trim()) + '-' + $Size) }
+    $key = 'raw'; $short = 'notable'; $uid = ''; $loc = ''
+    if ($DiskId) { $key = [string]$DiskId.Key; $short = ([string]$DiskId.Short -replace '\s', ''); $uid = [string]$DiskId.UniqueId; $loc = [string]$DiskId.Location }
+    $what = $key + '|' + $Layout + '|' + $uid; if ($key -eq 'raw' -and -not $uid) { $what += ('|' + $loc) }
+    $md5 = [System.Security.Cryptography.MD5]::Create()
+    $hx = -join ($md5.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($what)) | Select-Object -First 4 | ForEach-Object { $_.ToString('x2') })
+    $md5.Dispose()
+    return ('disk-' + (Get-UfSafeId $Model) + '-' + $Size + '-' + (Get-UfSafeId $short) + '-' + $hx)
+}
+
+function Get-UfDiskLine($P, [switch]$Tail) {
+    # finding 5: the disk's own ID and layout, the same words in every Ianitor disk picker (IanitorCommon.ps1)
+    if ($P.Kind -ne 'disk') { return '' }
+    return (Format-IanitorDiskLine -Number $P.Number -Model $P.Model -SizeText (Format-UfSize $P.Size) -Bus $P.Bus -Id $P.DiskId -Partitions $P.Parts -Serial ([string]$P.Serial) -Tail:$Tail)
+}
+
 function Get-UfPatients {
     $out = New-Object System.Collections.Generic.List[object]
     if ($script:Test) {
@@ -164,18 +187,20 @@ function Get-UfPatients {
     } else {
         $health = @{}
         if (Get-Command Get-HealthModel -ErrorAction SilentlyContinue) { try { foreach ($h in @(Get-HealthModel)) { $health[[string]$h.Number] = $h } } catch { } }
+        $ids = @{}; if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { $ids = Get-IanitorDiskIds }
         foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
             # Footgun's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
             $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } |
                      ForEach-Object { $_ -replace 'It cannot be wiped from here\.', 'It cannot be the patient.' -replace ', so Footgun cannot tell', ', so this tool cannot tell' })
             if (-not $script:IsPe) { $ref += 'Outside Ianitor only image files can be scanned here: use "Scan an image file".' }
             $h = $health[[string]$d.Number]
-            $sid = $(if ([string]$d.Serial) { [string]$d.Serial } else { [string]$d.Model })
+            $di = $ids[[int]$d.Number]
             $out.Add([pscustomobject]@{ Number = [int]$d.Number; Model = [string]$d.Model; Size = [int64]$d.Size; Bus = [string]$d.Bus
                 Media = [string]$d.Media; Serial = [string]$d.Serial; Source = ('\\.\PhysicalDrive' + [int]$d.Number); Kind = 'disk'
                 Refuse = $ref; Health = $(if ($h) { [string]$h.Health } else { '' }); ReadUnc = $(if ($h) { $h.ReadUnc } else { $null })
                 Wear = $(if ($h) { $h.Wear } else { $null }); CountersOk = $(if ($h) { [bool]$h.CountersOk } else { $false })
-                Id = ('disk-' + (Get-UfSafeId $sid) + '-' + [int64]$d.Size); Probe = $null })
+                Id = (Get-UfDiskPatientId -Serial ([string]$d.Serial) -Model ([string]$d.Model) -Size ([int64]$d.Size) -DiskId $di -Layout (Get-FgLayoutKey $d))
+                DiskId = $di; Parts = @($d.Partitions); Probe = $null })
         }
     }
     foreach ($x in $script:UfExtra) { $out.Add($x) }
@@ -241,7 +266,39 @@ function Get-UfMainPart($Pr) {
 
 function Get-UfStatePaths($P) {
     $d = Get-UfScanDir
-    return @{ State = (Join-Path $d ($P.Id + '.state')); Side = (Join-Path $d ($P.Id + '.state.json')); Tree = (Join-Path $d ($P.Id + '.tree')) }
+    return @{ State = (Join-Path $d ($P.Id + '.state')); Side = (Join-Path $d ($P.Id + '.state.json')); Tree = (Join-Path $d ($P.Id + '.tree'))
+              Owner = (Join-Path $d ($P.Id + '.owner.json')) }
+}
+
+function Get-UfOwnerKey($P) {
+    # what the owner file must match: the disk's own ID and its layout (an image: its name and size, in the Id)
+    if ($P.Kind -ne 'disk') { return '' }
+    $k = ''; if ($P.DiskId) { $k = [string]$P.DiskId.Key }
+    return ($k + '|' + (Get-FgLayoutKey ([pscustomobject]@{ Style = $(if ($P.DiskId) { [string]$P.DiskId.Style } else { '' }); Partitions = @($P.Parts) })))
+}
+
+function Save-UfOwner($P) {
+    # finding 9: the scan files say whose they are; Get-UfSaved checks it before "Go on" or a saved tree is offered
+    $sp = Get-UfStatePaths $P
+    $o = [ordered]@{ id = [string]$P.Id; key = (Get-UfOwnerKey $P); model = [string]$P.Model; size = [int64]$P.Size; serial = [string]$P.Serial
+                     short = $(if ($P.DiskId) { [string]$P.DiskId.Short } else { '' }); written = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') }
+    try { [System.IO.File]::WriteAllText($sp.Owner, ($o | ConvertTo-Json -Compress), [System.Text.Encoding]::ASCII) } catch { }
+}
+
+function Test-UfOwner($P) {
+    # '' when the saved scan files belong to this patient, else why not
+    $sp = Get-UfStatePaths $P
+    if (-not (Test-Path -LiteralPath $sp.Owner)) {
+        # a scan saved before the owner file existed: trusted only when the Id comes from a serial number
+        if ($P.Kind -eq 'disk' -and -not ([string]$P.Serial).Trim()) { return 'it was saved without the disk''s ID' }
+        return ''
+    }
+    try { $o = Get-Content -LiteralPath $sp.Owner -Raw | ConvertFrom-Json } catch { return 'its owner file could not be read' }
+    if ([string]$o.id -ne [string]$P.Id) { return 'it belongs to another disk' }
+    if ([int64]$o.size -ne [int64]$P.Size) { return 'it belongs to a disk of another size' }
+    # with a serial the serial decides (a new partition table on the same disk is still that disk); without one, the ID
+    if ($P.Kind -eq 'disk' -and -not ([string]$P.Serial).Trim() -and [string]$o.key -ne (Get-UfOwnerKey $P)) { return 'the disk''s ID or layout is not the same' }
+    return ''
 }
 
 function Get-UfSaved($P) {
@@ -250,6 +307,7 @@ function Get-UfSaved($P) {
     if (-not (Test-Path -LiteralPath $sp.Side) -or -not (Test-Path -LiteralPath $sp.State)) { return $null }
     try { $j = Get-Content -LiteralPath $sp.Side -Raw | ConvertFrom-Json } catch { return $null }
     if ([int64]$j.size -ne [int64]$P.Size) { return $null }
+    if (Test-UfOwner $P) { return $null }
     return [pscustomobject]@{ Done = [bool]$j.done; Pct = [double]$j.pct; Saved = [string]$j.saved; HasTree = (Test-Path -LiteralPath $sp.Tree) }
 }
 
@@ -394,11 +452,14 @@ function Update-UfPatients {
     finally { [System.Windows.Forms.Cursor]::Current = $old }
     $script:Combo.Items.Clear()
     foreach ($p in $script:Uf.Patients) {
-        $t = $(if ($p.Kind -eq 'image') { 'Image ' + [System.IO.Path]::GetFileName($p.Source) } else { 'Disk ' + $p.Number + '  "' + $p.Model + '"' })
-        $t += ('  ' + (Format-UfSize $p.Size)); if ($p.Bus -and $p.Kind -ne 'image') { $t += ('  ' + $p.Bus) }
+        $t = $(if ($p.Kind -eq 'image') { 'Image ' + [System.IO.Path]::GetFileName($p.Source) + '  ' + (Format-UfSize $p.Size) } else { Get-UfDiskLine $p })
         if (@($p.Refuse).Count) { $t += '  (cannot be the patient)' }
         [void]$script:Combo.Items.Add($t)
     }
+    # the open list is as wide as its longest line (the closed box cuts it; the ID comes first, so it still shows)
+    $mw = $script:Combo.Width
+    foreach ($it in $script:Combo.Items) { $mw = [Math]::Max($mw, [System.Windows.Forms.TextRenderer]::MeasureText([string]$it, $IanitorTheme.UiFont).Width + 24) }
+    $script:Combo.DropDownWidth = [Math]::Min(900, $mw)
     $pick = -1
     for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if ($cur -and $script:Uf.Patients[$i].Id -eq $cur) { $pick = $i } }
     if ($pick -lt 0) { for ($i = 0; $i -lt $script:Uf.Patients.Count; $i++) { if (-not @($script:Uf.Patients[$i].Refuse).Count) { $pick = $i; break } } }
@@ -562,7 +623,7 @@ function Get-UfTickedLine {
     $r = $script:M['ROOT']; $f = $script:Uf.Filter
     $n = Get-UfCount $r $f -Ticked; $all = Get-UfCount $r $f; $b = Get-UfCount $r $f -Ticked -Bytes
     $t = ([string]$n + ' of ' + $all + ' files ticked, ' + (Format-UfSize $b))
-    if ($f -ne 'all') { $t += ('  (' + $f + ' only; Restore ticked takes only what is shown)') }
+    if ($f -ne 'all') { $t += ('  (' + $f + ' only; Restore in 4 takes only what is shown)') }
     return $t
 }
 
@@ -620,6 +681,7 @@ function Show-UfView {
     $list = $script:List
     $list.SuspendLayout()
     $list.Controls.Clear()
+    $script:RestoreBtn = $null
     $w = (Get-UfCardWidth) - 28
     $p = $script:Uf.Cur
     $busy = ($script:Uf.Step -in @('scanning', 'restoring', 'photorec'))
@@ -641,6 +703,11 @@ function Show-UfView {
     $t = (Format-UfSize $p.Size) + $(if ($p.Kind -eq 'disk') { ', connected by ' + $p.Bus } else { ', ' + $p.Source })
     if ($p.Media -and $p.Media -ne 'Unspecified') { $t += (', ' + $p.Media) }
     $c.Controls.Add((New-UfRow -Icon 'info' -Text $t -Width $w))
+    if ($p.Kind -eq 'disk') {
+        # finding 5: which of two look-alike disks this is
+        $idt = $(if ($p.DiskId) { 'Disk ID ' + $p.DiskId.Short + '.  ' } else { '' }) + (Get-UfDiskLine $p -Tail)
+        $c.Controls.Add((New-UfRow -Icon 'disk' -Text $idt -Width $w))
+    }
     foreach ($r in @($p.Refuse)) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text $r -Color $IanitorTheme.Bad -Width $w)) }
     if (-not @($p.Refuse).Count) {
         # 811B SMART
@@ -743,7 +810,6 @@ function Show-UfView {
         $script:TickLine = New-UfRow -Icon 'tick' -Text (Get-UfTickedLine) -Bold -Width $w
         $c.Controls.Add($script:TickLine)
         $br = New-UfButtonRow
-        $b = New-UfButton 'Restore ticked' 'save'; $b.Enabled = (-not $busy -and [bool]$script:Uf.Target -and (Get-UfCount $script:M['ROOT'] $script:Uf.Filter -Ticked) -gt 0); $b.Add_Click({ Start-UfRestore }); $br.Controls.Add($b)
         $b = New-UfButton 'Tick all' 'tick'; $b.Enabled = (-not $busy); $b.Add_Click({ Set-UfTick 'ROOT' $true; Update-UfAfterTick }); $br.Controls.Add($b)
         $b = New-UfButton 'Untick all' 'untick'; $b.Enabled = (-not $busy); $b.Add_Click({ Set-UfTick 'ROOT' $false; Update-UfAfterTick }); $br.Controls.Add($b)
         $script:FindBox.Margin = New-Object System.Windows.Forms.Padding(8, 8, 4, 4); $br.Controls.Add($script:FindBox)
@@ -769,6 +835,12 @@ function Show-UfView {
         }
         $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Never onto the patient itself: that would overwrite the very files being saved.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
         $br = New-UfButtonRow; $b = New-UfButton 'Change...' 'folder'; $b.Enabled = (-not $busy); $b.Add_Click({ Select-UfTarget }); $br.Controls.Add($b); $c.Controls.Add($br)
+        # finding 8 (3 Dec round): tick in 3, choose the folder here, then restore from here - no going back to 3
+        if ($script:Uf.Tree) {
+            $br = New-UfButtonRow; $b = New-UfButton 'Restore' 'save' -Height 36; $b.Font = $IanitorTheme.UiFontBold
+            $b.Add_Click({ Start-UfRestore }); $br.Controls.Add($b); $c.Controls.Add($br)
+            $script:RestoreBtn = $b; Set-UfRestoreButton $busy
+        }
         $rs = $script:Uf.Restore
         if ($rs) {
             $ok = ($rs.restored -gt 0)
@@ -816,6 +888,17 @@ function Show-UfView {
     $list.ResumeLayout()
 }
 
+function Set-UfRestoreButton([bool]$Busy = $false) {
+    # finding 8: "Restore 544 files to E:\...", in card 4; its count follows the ticks in card 3
+    $b = $script:RestoreBtn; if (-not $b -or $b.IsDisposed -or -not $script:M['ROOT']) { return }
+    $nt = Get-UfCount $script:M['ROOT'] $script:Uf.Filter -Ticked
+    $dest = [string]$script:Uf.Target
+    if ($dest.Length -gt 60) { $dest = (Split-Path -Qualifier $dest) + '\...\' + (Split-Path -Leaf $dest) }
+    $bt = $(if (-not $script:Uf.Target) { 'Restore the ticked files' } elseif ($nt -eq 0) { 'Nothing is ticked in 3' } else { 'Restore ' + $nt + ' file' + $(if ($nt -ne 1) { 's' } else { '' }) + ' to ' + $dest })
+    $b.Text = $bt; $b.Width = [System.Windows.Forms.TextRenderer]::MeasureText($bt, $IanitorTheme.UiFontBold).Width + 56
+    $b.Enabled = (-not $Busy -and [bool]$script:Uf.Target -and $nt -gt 0)
+}
+
 function Update-UfAfterTick {
     $script:Muted = $true
     Update-UfTreeChecks $script:TreeView.Nodes
@@ -841,7 +924,13 @@ function Start-UfWorkerJob([string]$Mode, [string[]]$Rest) {
 function Start-UfScan([switch]$Resume, [switch]$Fresh) {
     $p = $script:Uf.Cur; if (-not $p -or (Get-UfScanGate)) { return }
     $sp = Get-UfStatePaths $p
-    if ($Fresh) { foreach ($f in @($sp.State, $sp.Side, $sp.Tree)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+    if ($Resume -and -not (Get-UfSaved $p)) {
+        # finding 9: never go on from a scan that is not this disk's
+        $script:Uf.Note = ('The saved scan cannot be used for this disk (' + $(if (Test-UfOwner $p) { Test-UfOwner $p } else { 'it is gone' }) + '). Start the scan again.'); $script:Uf.NoteBad = $true
+        Show-UfView; return
+    }
+    if ($Fresh) { foreach ($f in @($sp.State, $sp.Side, $sp.Tree, $sp.Owner)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
+    Save-UfOwner $p
     $rest = @('--state', $sp.State, '--tree', $sp.Tree); if ($Resume) { $rest += '--resume' }
     $script:Uf.Tree = $false; $script:Uf.Restore = $null; $script:M = @{}; $script:TreeView.Nodes.Clear()
     $script:Uf.Step = 'scanning'
@@ -852,6 +941,8 @@ function Start-UfScan([switch]$Resume, [switch]$Fresh) {
 
 function Open-UfSavedTree {
     $p = $script:Uf.Cur; $sp = Get-UfStatePaths $p
+    $why = Test-UfOwner $p
+    if ($why) { $script:Uf.Note = ('The saved scan is not shown: ' + $why + '. Scan this disk again.'); $script:Uf.NoteBad = $true; Show-UfView; return }
     try { Import-UfTree $sp.Tree } catch { $script:Uf.Note = ('The saved list could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true; Show-UfView; return }
     $script:Uf.ScanResult = $null; Set-UfDefaultTarget; Show-UfTree; Show-UfView
 }
@@ -879,10 +970,11 @@ function Get-UfDiskOfPath([string]$Path) {
 }
 
 function Select-UfTarget {
-    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
-    $dlg.Description = 'Where should the recovered files go? Not the patient disk.'
-    if ($dlg.ShowDialog() -ne 'OK') { return }
-    $f = $dlg.SelectedPath; $p = $script:Uf.Cur
+    # finding 6 (3 Dec round): Ianitor's own picker; the Windows one is empty in WinPE
+    $start = ''; if ($script:Uf.Target) { $start = Split-Path -Parent $script:Uf.Target }
+    $f = Select-IanitorFolder -Owner $form -Title 'Where should the recovered files go?' -Note 'Not the patient disk: that would overwrite the very files being saved. A folder "Recovered-..." is made inside the one you pick.' -Start $start -NoX
+    if (-not $f) { return }
+    $p = $script:Uf.Cur
     $why = ''
     if ($f -match '^[Xx]:') { $why = 'X: is the running Ianitor in memory: it is gone at restart. Pick a real disk.' }
     elseif ($p.Kind -eq 'disk' -and (Get-UfDiskOfPath $f) -eq [int]$p.Number) { $why = 'That folder is on the patient itself. Restoring there would overwrite the files being saved. Pick another disk.' }
@@ -1087,6 +1179,18 @@ $imgBtn = New-UfButton 'Scan an image file...' 'image'; $imgBtn.Location = New-O
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
 $credit = 'Engine: RecuperaBit by Andrea Lazzarotto (GPL-3; its source is on the stick in ianitorpe\recuperabit). PhotoRec by Christophe Grenier (GPL). The window and worker are Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
+# finding 7 (3 Dec round): no empty strip in the foot. The credit runs beside Close (not above it), and the bar is
+# only as tall as the credit needs.
+$script:FootCredit = $script:Page.Foot.Controls[0]
+$fitFoot = {
+    $ft = $script:Page.Foot; $cr = $script:FootCredit
+    $cw = [Math]::Max(240, $ft.ClientSize.Width - 180)
+    $cr.MaximumSize = New-Object System.Drawing.Size($cw, 0)
+    $nh = [Math]::Max(52, $cr.GetPreferredSize((New-Object System.Drawing.Size($cw, 0))).Height + 20)
+    if ($ft.Height -ne $nh) { $ft.Height = $nh }
+    $cr.Location = New-Object System.Drawing.Point(22, [int](($ft.ClientSize.Height - $cr.Height) / 2))
+}
+& $fitFoot; $script:Page.Foot.Add_Resize($fitFoot)
 
 # the tree: one control, kept across redraws (Show-UfView puts it back in card 3)
 $script:TreeView = New-Object System.Windows.Forms.TreeView
@@ -1127,6 +1231,7 @@ $script:TreeView.Add_AfterCheck({
     Set-UfTick ([string]$e.Node.Tag) $e.Node.Checked
     $script:Muted = $true; Update-UfTreeChecks $s.Nodes; $script:Muted = $false
     if ($script:TickLine) { $script:TickLine.Controls[1].Text = (Get-UfTickedLine) }
+    Set-UfRestoreButton
 })
 $script:FindBox = New-Object System.Windows.Forms.TextBox; $script:FindBox.Width = 170; $script:FindBox.BackColor = $IanitorTheme.SlateDark; $script:FindBox.ForeColor = $IanitorTheme.Text
 $script:FindBox.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Return') { $e.SuppressKeyPress = $true; Find-UfName } })

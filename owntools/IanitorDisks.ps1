@@ -139,7 +139,7 @@ function Get-DmFakeModel([string]$Path) {
             Number = [int]$f.Number; Name = [string]$f.Name; Size = [uint64]$f.Size; Style = [string]$f.Style
             OpStatus = 'Online'; Health = 'Healthy'; BusType = [string]$f.BusType; IsBoot = $false; IsSystem = $false
             IsReadOnly = $false; IsOffline = $false; LargestFree = [uint64]$f.LargestFree; Partitions = $pOut; Id = $wid
-            UniqueId = ('FAKE-' + $f.Number); Serial = 'FAKE'
+            UniqueId = ('FAKE-' + $f.Number); Serial = 'FAKE'; DiskGuid = [string]$f.DiskGuid; Signature = $f.Signature
             ImagePath = $(if ($f.DiskImage) { [System.IO.Path]::GetFullPath((Join-Path $dir ([string]$f.DiskImage))) } else { '' })   # the table backup reads this file
         }
     }
@@ -295,11 +295,9 @@ function Select-DmBackupDir($Disk) {
     if ($script:DmConfirmPng) { return '' }   # TEST ONLY: never a modal picker
     $mine = @($Disk.Partitions | ForEach-Object { ([string]$_.Letter).ToUpper() } | Where-Object { $_ })
     while ($true) {
-        $fb = New-Object System.Windows.Forms.FolderBrowserDialog
-        $fb.Description = 'No IanitorPE stick found. Pick a folder for the partition-table backups, on a drive that is not on disk ' + $Disk.Number + '.'
-        $fb.ShowNewFolderButton = $true
-        $res = $fb.ShowDialog($script:DmOwner); $p = [string]$fb.SelectedPath; $fb.Dispose()
-        if ($res -ne [System.Windows.Forms.DialogResult]::OK -or -not $p) { return '' }
+        # finding 6 (3 Dec round): Ianitor's own picker (IanitorCommon.ps1); the Windows one is empty in WinPE
+        $p = [string](Select-IanitorFolder -Owner $script:DmOwner -Title 'Where should the partition-table backups go?' -Note ('No IanitorPE stick found. Pick a folder on a drive that is not on disk ' + $Disk.Number + ', the disk being changed.') -NoX)
+        if (-not $p) { return '' }
         if ($p -match '^[A-Za-z]:' -and $mine -contains $p.Substring(0, 1).ToUpper()) {
             [void](Show-DmConfirm -Title 'Pick another drive' -Lines @(('That folder is on ' + $p.Substring(0, 1).ToUpper() + ':, which is on disk ' + $Disk.Number + ', the disk being changed. Pick a folder on another drive.')) -OkText 'OK')
             continue
@@ -698,8 +696,37 @@ function New-DmDiskMap {
     return $panel
 }
 
+function Show-DmMenu($Control, $Location) {
+    # the right-click menu: the same actions as the button row (a shortcut only; the buttons stay)
+    $menu = New-Object System.Windows.Forms.ContextMenuStrip
+    $menu.BackColor = $IanitorTheme.SlateRise; $menu.ForeColor = $IanitorTheme.Text; $menu.ShowImageMargin = $false
+    $menu.Font = $IanitorTheme.UiFont
+    foreach ($b in @($script:DmActions.Controls)) {
+        $item = $menu.Items.Add($b.Text); $item.Enabled = $b.Enabled
+        $btn = $b; $item.Add_Click({ $btn.PerformClick() }.GetNewClosure())
+    }
+    if ($menu.Items.Count) { $menu.Show($Control, $Location) }
+}
+
+function Select-DmWholeDisk([int]$Dn, [bool]$Right = $false, $Control = $null, $Location = $null) {
+    # finding 11: the whole disk from its title line. A second click deselects; a right-click opens the menu.
+    if ($Right) {
+        $script:DmSelDisk = $Dn; $script:DmSelPart = $null; Update-DmSelection
+        if ($Control) { Show-DmMenu $Control $Location }
+        return
+    }
+    if ($script:DmSelDisk -eq $Dn -and $null -eq $script:DmSelPart) { $script:DmSelDisk = $null } else { $script:DmSelDisk = $Dn; $script:DmSelPart = $null }
+    Update-DmSelection
+}
+
 function Build-DmList {
     $script:DmList.SuspendLayout(); $script:DmList.Controls.Clear(); $script:DmMapPanels = @{}
+    $ids = @{}
+    if ($script:DmFake) {
+        # test disks: their own ID from the JSON (DiskGuid / Signature), never the host's disks
+        if (Get-Command ConvertTo-IanitorDiskId -ErrorAction SilentlyContinue) { foreach ($d in $script:DmDisks) { $ids[[int]$d.Number] = ConvertTo-IanitorDiskId -Style ([string]$d.Style) -Guid ([string]$d.DiskGuid) -Signature $d.Signature } }
+    } elseif (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { try { $ids = Get-IanitorDiskIds } catch { } }
+    if (-not $script:DmTitleHover) { $script:DmTitleHover = New-Object System.Drawing.Font($IanitorTheme.UiFontBold, [System.Drawing.FontStyle]'Bold, Underline') }
     if (@($script:DmDisks).Count -eq 0) {
         $script:DmList.Controls.Add((New-IanitorLabel -Text 'No disks reported by the Storage API.' -Dim))
         $script:DmList.ResumeLayout(); return
@@ -715,9 +742,19 @@ function Build-DmList {
         $icon.Location = New-Object System.Drawing.Point(14, ($cy - 2)); $card.Controls.Add($icon)
         $title = New-IanitorLabel -Text ('Disk {0}   {1}   {2}   {3}' -f $d.Number, $name, (Format-DmSize $d.Size), $d.Style) -Heading
         $title.ForeColor = $IanitorTheme.Amber; $title.Location = New-Object System.Drawing.Point(44, $cy); $card.Controls.Add($title); $cy += 24
-        $meta = New-IanitorLabel -Text ('{0}   health: {1}{2}' -f $d.BusType, $d.Health, $fl) -Dim
+        # finding 5 (3 Dec round): the disk's own ID, so two look-alike disks can be told apart
+        $sid = ''; if ($ids.ContainsKey([int]$d.Number)) { $sid = '   ' + $ids[[int]$d.Number].Short }
+        $meta = New-IanitorLabel -Text ('{0}{1}   health: {2}{3}' -f $d.BusType, $sid, $d.Health, $fl) -Dim
         if ($d.IsOffline -or $d.IsReadOnly) { $meta.ForeColor = $IanitorTheme.Warn }
         $meta.Location = New-Object System.Drawing.Point(44, $cy); $card.Controls.Add($meta); $cy += 24
+        # finding 11 (3 Dec round): on a full disk every click on the map hits a partition, so the whole disk could not
+        # be selected. The title line (icon, name, details) selects the whole disk; the hand and an underline show it.
+        foreach ($ctl in @($icon, $title, $meta)) {
+            $ctl.Tag = [int]$d.Number; $ctl.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $ctl.Add_MouseClick({ param($s, $e) Select-DmWholeDisk ([int]$s.Tag) ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) $s $e.Location })
+        }
+        $title.Add_MouseEnter({ param($s, $e) $s.Font = $script:DmTitleHover })
+        $title.Add_MouseLeave({ param($s, $e) $s.Font = $IanitorTheme.UiFontBold })
         $map = New-DmDiskMap -Disk $d; $map.Location = New-Object System.Drawing.Point(14, $cy); $card.Controls.Add($map); $cy += 56
         $card.Height = $cy + 8; $card.Tag = $map; $script:DmList.Controls.Add($card)
     }
@@ -744,7 +781,7 @@ function Update-DmSelection {
     $script:DmActions.Controls.Clear()
     $d = Get-DmSelectedDisk; $p = Get-DmSelectedPartition
     Set-DmInfo $null
-    if ($null -eq $d) { $script:DmDetail.Text = 'Nothing selected. Click a partition, or a disk bar for whole-disk actions.'; Update-DmActionsLayout; return }
+    if ($null -eq $d) { $script:DmDetail.Text = 'Nothing selected. Click a partition, or a disk''s name line (or its free space) for whole-disk actions.'; Update-DmActionsLayout; return }
     if ($null -ne $p) {
         $lt = '(no letter)'; if ($p.Letter) { $lt = $p.Letter + ':' }
         $fs = Get-DmFsText $p
@@ -1363,7 +1400,7 @@ function New-DiskPanel {
     $header = New-IanitorHeader -Text 'Disk manager'
     $header.Location = New-Object System.Drawing.Point(20, 14); $top.Controls.Add($header)
 
-    $sub = New-IanitorLabel -Text 'Click a partition, or a disk bar for whole-disk actions. Click it again to deselect.' -Dim
+    $sub = New-IanitorLabel -Text 'Click a partition, or a disk''s name line (or its free space) for whole-disk actions. Click it again to deselect.' -Dim
     $sub.MaximumSize = New-Object System.Drawing.Size(500, 0); $sub.Location = New-Object System.Drawing.Point(22, 46); $top.Controls.Add($sub)
     $script:DmSub = $sub
     # the intro uses the width left of the Refresh / Save buttons, and the bar grows if it wraps (VM 1 Dec: capped at 500 px)

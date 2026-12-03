@@ -403,7 +403,9 @@ function Invoke-FcProbe {
         3. 16 places spread over the good part, to catch a drive that is bad in the middle.
       Every block written is saved first (journal) and put back at the end, even when something failed.
     #>
-    param($Dev, [string]$JournalPath = '', [scriptblock]$Progress = $null, [int64]$FlushBytes = 1MB)
+    # $OnTest (optional): called after every test with (tests done, tests expected in all); the expected count is an
+    # estimate that is made exact as the steps go (doubling, then the search, then the 16 spread places)
+    param($Dev, [string]$JournalPath = '', [scriptblock]$Progress = $null, [int64]$FlushBytes = 1MB, [scriptblock]$OnTest = $null)
     $bs = $script:FcBlock
     $started = Get-Date
     $pat = New-FcPattern
@@ -429,6 +431,7 @@ function Invoke-FcProbe {
     $test = {
         param([int64]$X)
         $res.Tests++
+        if ($OnTest) { try { & $OnTest $res.Tests ([Math]::Max($script:FcEst, $res.Tests)) } catch { } }
         $m = Get-FcPatternBytes $pat $X $bs
         & $put $X $m
         & $flush
@@ -441,6 +444,8 @@ function Invoke-FcProbe {
         if (Compare-FcFast (Read-FcDevice $Dev $X $bs) $m) { return 'good' }
         return 'bad'
     }
+    # the doubling steps from 2 MB to the end, plus the 16 spread places (a real drive needs no search)
+    $script:FcEst = 16 + 1 + [int][Math]::Ceiling([Math]::Log([Math]::Max(2.0, ($Dev.Length - $base) / [double]2MB), 2))
     $script:FcFillN = 0
     try {
         if ($Dev.Length -lt 4MB) { throw 'This drive is smaller than 4 MB; there is nothing to probe.' }
@@ -472,6 +477,7 @@ function Invoke-FcProbe {
         if ($hi -ge 0) {
             # a drive that wraps at 2^k holds no more than that; past it, a place reads back as itself (the same cell)
             if ($res.Kind -eq 'wrap' -and $res.Module -gt $lo -and $res.Module -lt $hi) { $hi = $res.Module }
+            $script:FcEst = $res.Tests + 16 + [int][Math]::Ceiling([Math]::Log([Math]::Max(2.0, ($hi - $lo) / [double]$bs), 2))
             while ($hi - $lo -gt $bs) {
                 $mid = $lo + [int64]([Math]::Floor(($hi - $lo) / 2 / $bs)) * $bs
                 if ($mid -le $lo) { break }
@@ -481,6 +487,7 @@ function Invoke-FcProbe {
         } else { $res.Real = $Dev.Length }
         # spread check over the good part
         $top = $res.Real - $bs; $from = $fz + $FlushBytes
+        $script:FcEst = $res.Tests + 16
         if ($top -gt $from) {
             for ($i = 1; $i -le 16; $i++) {
                 $x = $from + [int64]([Math]::Floor(($top - $from) * $i / 17 / $bs)) * $bs

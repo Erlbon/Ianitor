@@ -27,8 +27,14 @@ try {
     # probe a "2 TB" stick that wraps at 64 MB
     $f = New-TestFile 'wrap.bin' 64MB; $h0 = (Get-FileHash $f).Hash
     $drive = @{ Number = 3; Serial = '4C5300012309'; Size = [int64]2000398934016; UniqueId = ''; Model = 'test'; Bus = 'USB'; Letter = 'F' }
-    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f; Real = 64MB; Module = 64MB; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-wrap.bin') }
+    $wlog = Join-Path $tmp 'worker-wrap.log'
+    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f; Real = 64MB; Module = 64MB; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-wrap.bin'); WorkerLog = $wlog; RunOn = 'Test PC' }
     Check 'worker probe: done, FAKE, 64 MB real' ($s.State -eq 'done' -and $s.Result.Verdict -eq 'fake' -and [int64]$s.Result.Real -eq 64MB) ($s.State + ' ' + $s.Message)
+    # finding 2-3 (3 Dec round): places counted, a log line per step, the run-on from the job (no WMI in the worker)
+    Check 'worker probe: places done / expected in the status' ([int]$s.Done -gt 0 -and [int]$s.Of -ge [int]$s.Done -and [int]$s.Pid -gt 0) ('Done ' + $s.Done + ' Of ' + $s.Of)
+    $lt = ''; if (Test-Path -LiteralPath $wlog) { $lt = Get-Content -LiteralPath $wlog -Raw }
+    Check 'worker probe: log has start, probe returned, closing, report, end' ($lt -match 'start: probe' -and $lt -match 'probe returned: fake' -and $lt -match 'closing the drive' -and $lt -match 'report saved' -and $lt -match 'end: done') $lt
+    if ($s.Report) { Check 'worker probe: report "Run on" from the job' ((Get-Content -LiteralPath $s.Report -Raw) -match 'Run on:\s+Test PC') }
     Check 'worker probe: test file unchanged' ((Get-FileHash $f).Hash -eq $h0)
     Check 'worker probe: report saved by itself (807B)' ($s.Report -and (Test-Path -LiteralPath $s.Report)) $s.Report
     if ($s.Report) { $t = Get-Content -LiteralPath $s.Report -Raw; Check 'worker probe: report says FAKE and wraps' ($t -match 'VERDICT:\s+FAKE' -and $t -match 'Wraps at') }
@@ -69,6 +75,12 @@ try {
     # guard: a test job with no test file never reaches a real disk
     $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = $null; JournalPath = (Join-Path $tmp 'j-none.bin') }
     Check 'worker guard: test job without a test file is refused' ($s.State -eq 'failed' -and $s.Message -match 'never goes to a real disk') $s.Message
+
+    # finding 3: an error nobody caught (here: the journal to put back is missing) still ends in 'failed', never 'running'
+    $wlog2 = Join-Path $tmp 'worker-err.log'
+    $s = Invoke-Job @{ Mode = 'restore'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-missing.bin'); WorkerLog = $wlog2 }
+    Check 'worker: an uncaught error ends in "failed" with the message' ($s.State -eq 'failed' -and $s.Message -match 'stopped on an error') ($s.State + ' ' + $s.Message)
+    Check 'worker: the error is in the log' ((Test-Path -LiteralPath $wlog2) -and ((Get-Content -LiteralPath $wlog2 -Raw) -match 'ERROR:'))
 
     Check 'worker: no stray ".tmp" status file in the current folder' (-not (Test-Path -LiteralPath (Join-Path (Get-Location).Path '.tmp')))
     foreach ($p in @('owntools\IanitorFakeCheckWorker.ps1', 'owntools\ianitor-fakecheck.ps1')) {

@@ -428,3 +428,213 @@ function New-IanitorCredit {
     $l.Font = (New-Object System.Drawing.Font('Calibri', 9))
     return $l
 }
+
+# ---------------------------------------------------------------------------------------------------------------------
+# A disk's own ID and layout, one line for every disk picker (findings 5 and 9, 3 Dec 2026 round): two disks of the
+# same model and size (two "Msft Virtual Disk 512 MB", two identical drives behind USB bridges that hide the serial)
+# must not look the same, and a tool must not take one for the other.
+#   GPT  -> 'GUID 3f2a9c1e' (the disk GUID, first 8 hex)      MBR -> 'sig 1e131e13' (the disk signature)
+#   none -> 'no table'
+# A quick format keeps both, so a formatted disk still has the ID it had.
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Get-IanitorDiskIds {
+    # every disk's ID, by disk number: @{ <n> = @{ Style; Guid; Signature; Short; Key; UniqueId; Location } }.
+    # One Get-Disk call; an empty table when it fails (the pickers then show no ID, as before).
+    $out = @{}
+    $all = @(); try { $all = @(Get-Disk -ErrorAction Stop) } catch { }
+    foreach ($d in $all) { $out[[int]$d.Number] = (ConvertTo-IanitorDiskId -Style ([string]$d.PartitionStyle) -Guid ([string]$d.Guid) -Signature $d.Signature -UniqueId ([string]$d.UniqueId) -Location ([string]$d.Location)) }
+    return $out
+}
+
+function ConvertTo-IanitorDiskId {
+    # the ID from what Get-Disk (or a test) gives. Key is what a tool matches on: 'gpt-<guid>', 'mbr-<sig>' or 'raw'.
+    param([string]$Style, [string]$Guid = '', $Signature = $null, [string]$UniqueId = '', [string]$Location = '')
+    $g = ($Guid -replace '[{}]', '').Trim().ToLowerInvariant()
+    $sig = [uint32]0; if ($null -ne $Signature -and [string]$Signature -ne '') { try { $sig = [uint32]$Signature } catch { } }
+    $short = 'no table'; $key = 'raw'
+    if ($Style -eq 'GPT' -and $g) { $short = 'GUID ' + $g.Substring(0, [Math]::Min(8, $g.Length)); $key = 'gpt-' + $g }
+    elseif ($Style -eq 'MBR') { $short = 'sig ' + $sig.ToString('x8'); $key = 'mbr-' + $sig.ToString('x8') }
+    elseif ($Style -eq 'GPT') { $short = 'GPT'; $key = 'gpt-' }
+    return @{ Style = $Style; Guid = $g; Signature = $sig; Short = $short; Key = $key; UniqueId = $UniqueId; Location = $Location }
+}
+
+function Format-IanitorDiskLayout {
+    # 'GPT, 4 partitions: SYSTEM FAT32, WINDOWS NTFS, Recovery NTFS, 1 more'  /  'MBR, 1 partition: DATA NTFS'  /
+    # 'no partitions'. Partitions in Footgun's shape (Label, FileSystem; Size for the order is not needed).
+    param([string]$Style, $Partitions, [int]$Show = 3)
+    $ps = @(@($Partitions) | Where-Object { $_ })
+    $st = $(if ($Style -and $Style -ne 'RAW') { $Style + ', ' } else { '' })
+    if (-not $ps.Count) { return ($st + 'no partitions') }
+    $names = @(foreach ($p in ($ps | Select-Object -First $Show)) {
+        $l = ([string]$p.Label).Trim(); $f = ([string]$p.FileSystem).Trim()
+        if ($l -and $f) { $l + ' ' + $f } elseif ($f) { $f } elseif ($l) { $l } else { 'no file system' }
+    })
+    if ($ps.Count -gt $Show) { $names += ([string]($ps.Count - $Show) + ' more') }
+    return ($st + $ps.Count + ' partition' + $(if ($ps.Count -ne 1) { 's' } else { '' }) + ': ' + ($names -join ', '))
+}
+
+function Format-IanitorDiskLine {
+    # one picker line, the ID right after the number so it shows even when the line is cut:
+    #   'Disk 4  GUID 3f2a9c1e  "Msft Virtual Disk"  512.0 MB  SAS  GPT, 1 partition: DATA NTFS'
+    #   (+ '  serial ...A1F3' when there is one). $Id from Get-IanitorDiskIds; -Tail gives only what follows the bus.
+    param([int]$Number = -1, [string]$Model = '', [string]$SizeText = '', [string]$Bus = '', $Id = $null, $Partitions = @(), [string]$Serial = '', [switch]$Tail)
+    $lay = Format-IanitorDiskLayout -Style $(if ($Id) { [string]$Id.Style } else { '' }) -Partitions $Partitions
+    $s = ([string]$Serial).Trim(); $sn = ''
+    if ($s.Length -gt 4) { $sn = '  serial ...' + $s.Substring($s.Length - 4) } elseif ($s) { $sn = '  serial ' + $s }
+    if ($Tail) { return ($lay + $sn) }
+    $t = 'Disk ' + $Number
+    if ($Id) { $t += ('  ' + $Id.Short) }
+    if ($Model) { $t += ('  "' + $Model + '"') }
+    if ($SizeText) { $t += ('  ' + $SizeText) }
+    if ($Bus) { $t += ('  ' + $Bus) }
+    return ($t + '  ' + $lay + $sn)
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Ianitor's own folder picker (finding 6, 3 Dec 2026 round): the Windows one (FolderBrowserDialog) is EMPTY in WinPE,
+# which has no shell namespace, so no folder could be chosen. Drives and folders as a tree, a typed path, New folder.
+# ---------------------------------------------------------------------------------------------------------------------
+
+function New-IanitorPickIcon([string]$Kind) {
+    $bmp = New-Object System.Drawing.Bitmap(16, 16); $g = [System.Drawing.Graphics]::FromImage($bmp); $g.SmoothingMode = 'AntiAlias'
+    $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, [float]1.4); $br = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber)
+    switch ($Kind) {
+        'drive'  { $g.DrawRectangle($pen, 1.5, 4.5, 13, 8); $g.DrawLine($pen, 1.5, 9.5, 14.5, 9.5); $g.FillEllipse($br, 11, 10.4, 1.8, 1.8) }
+        'folder' { $g.DrawPolygon($pen, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(1.5, 3.5)), (New-Object System.Drawing.PointF(6, 3.5)), (New-Object System.Drawing.PointF(7.5, 5)), (New-Object System.Drawing.PointF(14.5, 5)), (New-Object System.Drawing.PointF(14.5, 13.5)), (New-Object System.Drawing.PointF(1.5, 13.5)))) }
+        'new'    { $g.DrawPolygon($pen, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(1.5, 3.5)), (New-Object System.Drawing.PointF(6, 3.5)), (New-Object System.Drawing.PointF(7.5, 5)), (New-Object System.Drawing.PointF(14.5, 5)), (New-Object System.Drawing.PointF(14.5, 13.5)), (New-Object System.Drawing.PointF(1.5, 13.5)))); $g.DrawLine($pen, 8, 7, 8, 12); $g.DrawLine($pen, 5.5, 9.5, 10.5, 9.5) }
+        'ok'     { $g.DrawEllipse($pen, 1.5, 1.5, 13, 13); $g.DrawLine($pen, 4.5, 8.5, 7, 11); $g.DrawLine($pen, 7, 11, 11.5, 5) }
+        'close'  { $g.DrawLine($pen, 3, 3, 13, 13); $g.DrawLine($pen, 13, 3, 3, 13) }
+    }
+    $pen.Dispose(); $br.Dispose(); $g.Dispose()
+    return $bmp
+}
+
+function Add-IanitorPickKids($Node) {
+    # the folders under a node, read when it is opened (a dummy child makes the + show before that)
+    $Node.Nodes.Clear()
+    $dirs = @()
+    try { $dirs = @([System.IO.Directory]::GetDirectories([string]$Node.Tag) | Sort-Object) } catch { }
+    foreach ($d in $dirs) {
+        $leaf = [System.IO.Path]::GetFileName($d)
+        if ($leaf -in @('System Volume Information', '$RECYCLE.BIN', '$Recycle.Bin')) { continue }
+        $n = New-Object System.Windows.Forms.TreeNode($leaf); $n.Tag = $d; $n.ImageKey = 'folder'; $n.SelectedImageKey = 'folder'
+        [void]$n.Nodes.Add((New-Object System.Windows.Forms.TreeNode('...'))); [void]$Node.Nodes.Add($n)
+    }
+}
+
+function Select-IanitorFolder {
+    # Returns the chosen folder's full path, or $null (Cancel). -Note: one plain line under the title ("Not the
+    # patient disk"). -Start: the folder shown open at the start. -NoX: X: (the PE in memory, gone at restart) is not
+    # offered. -RenderPng: tests only, draws the picker to a PNG and returns $null.
+    param($Owner = $null, [string]$Title = 'Choose a folder', [string]$Note = '', [string]$Start = '', [switch]$NoX, [string]$RenderPng = '')
+    $f = New-IanitorForm -Title $Title -Width 600 -Height 540
+    $f.StartPosition = $(if ($Owner) { 'CenterParent' } else { 'CenterScreen' }); $f.MinimizeBox = $false; $f.MaximizeBox = $false; $f.ShowInTaskbar = [bool]$RenderPng
+    $st = @{ Path = $null; New = $null }
+    # a closure (GetNewClosure) runs in a module of its own and does not see this file's functions: take it along
+    $kids = ${function:Add-IanitorPickKids}
+    $h = New-IanitorLabel -Text $Title -Heading; $h.Location = New-Object System.Drawing.Point(14, 12); $f.Controls.Add($h)
+    $nl = New-IanitorLabel -Text $(if ($Note) { $Note } else { 'Pick a drive and a folder, or type the path. New folder makes one inside the folder picked.' }) -Dim
+    $nl.MaximumSize = New-Object System.Drawing.Size(570, 0); $nl.Location = New-Object System.Drawing.Point(14, 36); $f.Controls.Add($nl)
+    $il = New-Object System.Windows.Forms.ImageList; $il.ImageSize = New-Object System.Drawing.Size(16, 16); $il.ColorDepth = 'Depth32Bit'
+    $il.Images.Add('drive', (New-IanitorPickIcon 'drive')); $il.Images.Add('folder', (New-IanitorPickIcon 'folder'))
+    $tv = New-Object System.Windows.Forms.TreeView
+    $tv.Location = New-Object System.Drawing.Point(14, 76); $tv.Size = New-Object System.Drawing.Size(572, 330); $tv.Anchor = 'Top, Bottom, Left, Right'
+    $tv.BackColor = $IanitorTheme.SlateDark; $tv.ForeColor = $IanitorTheme.Text; $tv.LineColor = $IanitorTheme.Line; $tv.BorderStyle = 'FixedSingle'
+    $tv.Font = $IanitorTheme.UiFont; $tv.ItemHeight = 22; $tv.HideSelection = $false; $tv.ImageList = $il; $tv.LabelEdit = $true
+    $f.Controls.Add($tv)
+    $pl = New-IanitorLabel -Text 'Folder:'; $pl.Location = New-Object System.Drawing.Point(14, 419); $pl.Anchor = 'Bottom, Left'; $f.Controls.Add($pl)
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Location = New-Object System.Drawing.Point(70, 416); $tb.Width = 516; $tb.Anchor = 'Bottom, Left, Right'
+    $tb.BackColor = $IanitorTheme.SlateDark; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'; $tb.Font = $IanitorTheme.UiFont; $f.Controls.Add($tb)
+    $msg = New-IanitorLabel -Text ''; $msg.ForeColor = $IanitorTheme.Bad; $msg.MaximumSize = New-Object System.Drawing.Size(570, 0)
+    $msg.Location = New-Object System.Drawing.Point(14, 448); $msg.Anchor = 'Bottom, Left'; $f.Controls.Add($msg)
+    $mk = { param([string]$T, [string]$I, [int]$W)
+        $b = New-IanitorButton -Text $T -Width $W -Height 32; $b.Image = New-IanitorPickIcon $I; $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText'
+        $b.Padding = New-Object System.Windows.Forms.Padding(6, 0, 6, 0); $b.Anchor = 'Bottom'; return $b }
+    $bNew = & $mk 'New folder' 'new' 130; $bNew.Location = New-Object System.Drawing.Point(14, 494); $bNew.Anchor = 'Bottom, Left'
+    $bOk = & $mk 'Use this folder' 'ok' 160; $bOk.Location = New-Object System.Drawing.Point(300, 494); $bOk.Anchor = 'Bottom, Right'
+    $bNo = & $mk 'Cancel' 'close' 110; $bNo.Location = New-Object System.Drawing.Point(476, 494); $bNo.Anchor = 'Bottom, Right'
+    $f.Controls.AddRange(@($bNew, $bOk, $bNo)); $f.AcceptButton = $bOk; $f.CancelButton = $bNo
+
+    # the drives
+    $drives = @(); try { $drives = @([System.IO.DriveInfo]::GetDrives()) } catch { }
+    foreach ($d in $drives) {
+        $l = $d.Name.Substring(0, 1).ToUpper()
+        if ($NoX -and $l -eq 'X') { continue }
+        $t = $l + ':'
+        try {
+            if (-not $d.IsReady) { continue }
+            if ($d.VolumeLabel) { $t += ('  ' + $d.VolumeLabel) }
+            $t += ('  (' + ([Math]::Round($d.AvailableFreeSpace / 1GB, 1)).ToString([System.Globalization.CultureInfo]::InvariantCulture) + ' GB free)')
+        } catch { continue }
+        if ($l -eq 'X') { $t += '  - in memory, gone at restart' }
+        $n = New-Object System.Windows.Forms.TreeNode($t); $n.Tag = $d.RootDirectory.FullName; $n.ImageKey = 'drive'; $n.SelectedImageKey = 'drive'
+        [void]$n.Nodes.Add((New-Object System.Windows.Forms.TreeNode('...'))); [void]$tv.Nodes.Add($n)
+    }
+    $tv.Add_BeforeExpand({ param($s, $e) if ($e.Node.Nodes.Count -eq 1 -and $null -eq $e.Node.Nodes[0].Tag) { Add-IanitorPickKids $e.Node } })
+    $tv.Add_AfterSelect({ param($s, $e) if ($e.Node.Tag) { $tb.Text = [string]$e.Node.Tag; $msg.Text = '' } }.GetNewClosure())
+    # only the folder just made may be renamed here (no renaming a customer's folders by a slow double click)
+    $tv.Add_BeforeLabelEdit({ param($s, $e) if ($e.Node -ne $st.New) { $e.CancelEdit = $true } }.GetNewClosure())
+    $tv.Add_AfterLabelEdit({
+        param($s, $e)
+        if ($null -eq $e.Label) { return }
+        $nm = $e.Label.Trim()
+        if (-not $nm -or $nm.IndexOfAny([System.IO.Path]::GetInvalidFileNameChars()) -ge 0) { $e.CancelEdit = $true; $msg.Text = 'A folder name cannot hold \ / : * ? " < > |'; return }
+        $old = [string]$e.Node.Tag; $new = Join-Path (Split-Path -Parent $old) $nm
+        if ($new -eq $old) { return }
+        try { [System.IO.Directory]::Move($old, $new); $e.Node.Tag = $new; $tb.Text = $new; $msg.Text = '' }
+        catch { $e.CancelEdit = $true; $msg.Text = ('Could not rename it: ' + $_.Exception.Message) }
+    }.GetNewClosure())
+    $bNew.Add_Click({
+        $n = $tv.SelectedNode
+        if (-not $n -or -not $n.Tag) { $msg.Text = 'Pick the drive or folder to make the new folder in.'; return }
+        $base = [string]$n.Tag; $name = 'New folder'; $i = 2
+        while ([System.IO.Directory]::Exists((Join-Path $base $name))) { $name = 'New folder (' + $i + ')'; $i++ }
+        try { [void][System.IO.Directory]::CreateDirectory((Join-Path $base $name)) } catch { $msg.Text = ('Could not make a folder there: ' + $_.Exception.Message); return }
+        & $kids $n; $n.Expand()
+        foreach ($k in $n.Nodes) { if ([string]$k.Tag -eq (Join-Path $base $name)) { $st.New = $k; $tv.SelectedNode = $k; $k.BeginEdit(); break } }
+        $msg.Text = ''
+    }.GetNewClosure())
+    $bOk.Add_Click({
+        $p = $tb.Text.Trim().Trim('"')
+        if (-not $p) { $msg.Text = 'Pick a folder, or type its path.'; return }
+        if ($p -match '^[A-Za-z]:$') { $p += '\' }
+        if (-not [System.IO.Path]::IsPathRooted($p) -or $p -notmatch '^[A-Za-z]:\\') { $msg.Text = 'Type the whole path, with the drive letter (for example E:\Recovered).'; return }
+        if ($NoX -and $p -match '^[Xx]:') { $msg.Text = 'X: is the running Ianitor in memory: it is gone at restart. Pick a real disk.'; return }
+        if (-not [System.IO.Directory]::Exists($p)) {
+            $a = [System.Windows.Forms.MessageBox]::Show(('The folder ' + $p + ' is not there. Make it?'), $Title, 'YesNo', 'Question')
+            if ($a -ne 'Yes') { return }
+            try { [void][System.IO.Directory]::CreateDirectory($p) } catch { $msg.Text = ('Could not make it: ' + $_.Exception.Message); return }
+        }
+        $st.Path = [System.IO.Path]::GetFullPath($p); $f.Close()
+    }.GetNewClosure())
+    $bNo.Add_Click({ $f.Close() }.GetNewClosure())
+
+    # open at the start folder, when there is one
+    if ($Start -and [System.IO.Directory]::Exists($Start)) {
+        $f.Add_Load({
+            $cur = $null
+            foreach ($dn in $tv.Nodes) { if ($Start.StartsWith([string]$dn.Tag, [StringComparison]::OrdinalIgnoreCase)) { $cur = $dn } }
+            if (-not $cur) { return }
+            $rest = @($Start.Substring(([string]$cur.Tag).Length).Trim('\').Split('\') | Where-Object { $_ })
+            foreach ($part in $rest) {
+                if ($cur.Nodes.Count -eq 1 -and $null -eq $cur.Nodes[0].Tag) { & $kids $cur }
+                $cur.Expand(); $next = $null
+                foreach ($k in $cur.Nodes) { if ([string]$k.Text -eq $part) { $next = $k } }
+                if (-not $next) { break }; $cur = $next
+            }
+            $tv.SelectedNode = $cur; $cur.EnsureVisible(); $tb.Text = $Start
+        }.GetNewClosure())
+    }
+    if ($RenderPng) {
+        $f.Add_Shown({
+            [System.Windows.Forms.Application]::DoEvents()
+            $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height); $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
+            $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $f.Close()
+        }.GetNewClosure())
+        [void]$f.ShowDialog(); $f.Dispose(); return $null
+    }
+    if ($Owner) { [void]$f.ShowDialog($Owner) } else { [void]$f.ShowDialog() }
+    $f.Dispose()
+    return $st.Path
+}
