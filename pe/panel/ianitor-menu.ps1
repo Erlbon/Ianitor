@@ -38,6 +38,7 @@ param(
     [switch]$ForceLinux,
     [switch]$TestItems,
     [string]$TestKeys = '',
+    [double]$TestRoomH = 0,     # test only (857C): the panel's room in 1080-scale pixels, to render compact / scrolling tiles
     [int]$AutoCloseSeconds = 0,
     [ValidateSet('left', 'right', 'bottom')][string]$Place = 'bottom'
 )
@@ -401,6 +402,7 @@ $Ui = @{
     Stick = $null; Installers = @(); Linux = $null; Rows = @(); Links = @(); Hits = @()
     Px = 0; Py = 0; Pw = 0; Ph = 0; ScreenW = 0; ScreenH = 0; Form = $null; Wall = $null
     Tab = 0; InstallFrom = 'main'; Icons = @{}; TileRC = @{}; TabGeo = @(); GroupGeo = @()
+    Compact = $false; TileScroll = 0; ScrollTab = -1; TileFollow = $false; TileClip = $null   # 857C
 }
 
 # ---- the tabbed launcher (Erlend, 29-30 Nov): three tabs by use case, each a grid of tiles with an icon, a name and a
@@ -490,17 +492,21 @@ $Tools = @{
                       Desc = 'Restart and test the RAM for faults' }
 }
 # Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
-# what" vs "get my data off this thing". Partition Expert is Install only. A group with an empty title draws no header.
+# what" vs "get my data off this thing". Partition Expert is Install only. A group with an empty title draws no header;
+# a group with only a Sub draws that line alone (855A/856A, 3 Dec 2026: Rescue's three groups became tabs of their own,
+# named with the group titles in full; the subtitle stays as the line under the tabs).
 $Tabs = @(
-    @{ Name = 'Rescue'; Groups = @(
-        @{ Title = 'Component and OS testing'; Sub = "Something is wrong, and I don't know what it is"
-           # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
-           # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
-           Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') },
-        @{ Title = 'Data retrieval'; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'dmde', 'unformat', 'photorec', 'record', 'fakecheck', 'pluteus') },
-        # Repair (42A, Erlend 30 Nov); boot repair and samreset shown as planned
-        @{ Title = 'Repair'; Sub = 'Make it start again'
+    # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
+    # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
+    @{ Name = 'Component and OS testing'; Groups = @(
+        @{ Title = ''; Sub = "Something is wrong, and I don't know what it is"
+           Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') }) },
+    @{ Name = 'Data retrieval'; Groups = @(
+        @{ Title = ''; Sub = 'Get my data off this thing'
+           Tools = @('bitlocker', 'dossier', 'dmde', 'unformat', 'photorec', 'record', 'fakecheck', 'pluteus') }) },
+    # Repair (42A, Erlend 30 Nov)
+    @{ Name = 'Repair'; Groups = @(
+        @{ Title = ''; Sub = 'Make it start again'
            Tools = @('testdisk', 'regedit', 'bootfix', 'winrepair', 'peroxide', 'virusscan', 'startupdoc', 'samreset') }) },
     @{ Name = 'Temp Work'; Groups = @(
         # Temp Work = Dossier + remote access (Erlend, 30 Nov, A): remote desktop, PuTTY and VNC join in the network round.
@@ -686,7 +692,7 @@ function Update-Rows {
     if ($Ui.Screen -eq 'main') {
         # Short = the title in the horizontal strip (-Place bottom), so five items fit at 1024 x 768 (Erlend, 28 Nov)
         # the tabbed launcher, first on the strip (45A, 30 Nov)
-        $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: Rescue, Temp Work, Install'; Act = 'tools' }
+        $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: testing, data, repair, temp work, install'; Act = 'tools' }
         $rows += @{ Title = 'Install Windows'; Short = 'Install Windows'; Sub = 'Choose a Windows installer on the stick'; Act = 'install' }
         # keyboard layout (30 Nov, C): the subtitle says which one is on now
         $rows += @{ Title = 'Keyboard'; Short = 'Keyboard'; Sub = ('Keyboard layout now: ' + (Get-KeyboardName $Ui.Kbd) + '. Choose another.'); Act = 'keyboard' }
@@ -903,9 +909,10 @@ function Undo-Screen {
 }
 
 function Invoke-ToolsKey([string]$Key) {
-    # the launcher's keys: 1-3 pick a tab, Tab cycles them, arrows move through the grid (Down past the last row reaches
+    # the launcher's keys: 1-5 pick a tab (one per tab), Tab cycles them, arrows move through the grid (Down past the last row reaches
     # the links), Enter starts, Esc goes back to the strip
     $nr = $Ui.Rows.Count; $n = $nr + $Ui.Links.Count
+    $Ui.TileFollow = $true      # 857C: a scrolling tile area brings the picked tile into sight
     if ($Ui.Sel -ge 1000 -and $Key -notmatch '^(Enter|Return|Space)$') { $Ui.Sel = 0 }
     function Find-Tile([int]$Row, [int]$Col) {
         $best = -1; $bd = 99
@@ -913,7 +920,7 @@ function Invoke-ToolsKey([string]$Key) {
         return $best
     }
     switch -regex ($Key) {
-        '^(D|NumPad)([1-3])$' { $Ui.Tab = [int]$Matches[2] - 1; $Ui.Sel = 0; Update-Rows }
+        '^(D|NumPad)([1-9])$' { $k = [int]$Matches[2] - 1; if ($k -lt $Tabs.Count) { $Ui.Tab = $k; $Ui.Sel = 0; Update-Rows } }
         '^Tab$' { $Ui.Tab = ($Ui.Tab + 1) % $Tabs.Count; $Ui.Sel = 0; Update-Rows }
         '^Left$' { if ($n) { $Ui.Sel = ($Ui.Sel - 1 + $n) % $n } }
         '^Right$' { if ($n) { $Ui.Sel = ($Ui.Sel + 1) % $n } }
@@ -1096,7 +1103,7 @@ function Get-TabTilesHeight([int]$TabIndex, [double]$s, [double]$th, [double]$gy
     for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
         $n = @($tab.Groups[$gi].Tools | Where-Object { $Tools[$_] -and (Test-ToolHere $Tools[$_]) }).Count
         if (-not $n) { continue }
-        if ($tab.Groups[$gi].Title) { $h += 32 * $s }
+        if ($tab.Groups[$gi].Title -or $tab.Groups[$gi].Sub) { $h += 32 * $s }
         $h += [Math]::Ceiling($n / 3) * ($th + $gy) + 8 * $s
     }
     return $h
@@ -1105,8 +1112,22 @@ function Get-TabTilesHeight([int]$TabIndex, [double]$s, [double]$th, [double]$gy
 function Update-LayoutTools([double]$s, [double]$tx) {
     # the launcher: tab buttons, then each group's header and its tiles in a grid of three columns; the links below.
     # Tile = icon + bold name + a plain explanation of up to two lines (46: A + B). Ids: tile i = row i, link = rows + k,
-    # tab t = 1000 + t (mouse only; the keys 1-3 pick tabs).
+    # tab t = 1000 + t (mouse only; the keys 1-5 pick tabs).
     $pad = 24 * $s; $cols = 3; $tw = 330 * $s; $th = 96 * $s; $gx = 12 * $s; $gy = 10 * $s
+    # 857C (3 Dec 2026): a tab too tall for the screen first gets compact tiles (the name and one line), and if it is
+    # still too tall the tile area scrolls (wheel, scroll bar, the arrow keys follow the picked tile)
+    $roomH = $Ui.ScreenH * 0.95 - 42 * $s                              # the most the panel may be (its clamps below)
+    if ($TestRoomH -gt 0) { $roomH = $TestRoomH * $s }                 # test only: pretend the screen has less room
+    $fixedH = 2 * $pad + 54 * $s + 34 * $s + 40 * $s + 26 * $s          # tabs, message line, links, hint
+    $tallest = 0
+    for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
+    $Ui.Compact = ($fixedH + $tallest -gt $roomH)
+    if ($Ui.Compact) {
+        $th = 64 * $s; $tallest = 0
+        for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
+    }
+    $view = 0; if ($fixedH + $tallest -gt $roomH) { $view = [Math]::Max($th + $gy + 32 * $s, $roomH - $fixedH) }
+    if ($Ui.ScrollTab -ne $Ui.Tab) { $Ui.TileScroll = 0; $Ui.ScrollTab = $Ui.Tab }
     $Ui.Pw = [int](2 * $pad + $cols * $tw + ($cols - 1) * $gx)
     $hits = @(); $Ui.TabGeo = @(); $Ui.GroupGeo = @(); $Ui.RowGeo = @(); $Ui.TileRC = @{}; $Ui.Top = 0
     $y = $pad; $x = $pad
@@ -1120,26 +1141,54 @@ function Update-LayoutTools([double]$s, [double]$tx) {
     $y += 40 * $s + 14 * $s
     # every tab gets the height of the tallest, so the panel and the links below do not jump when the tab changes
     # (Erlend, 30 Nov, A); the shorter tabs get the room at the bottom
-    $tilesTop = $y; $tallest = 0
-    for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
+    $tilesTop = $y
     $tab = $Tabs[$Ui.Tab]
     $rowN = 0
     for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
         $idx = @(for ($i = 0; $i -lt $Ui.Rows.Count; $i++) { if ($Ui.Rows[$i].Group -eq $gi) { $i } })
         if (-not $idx.Count) { continue }
         $grp = $tab.Groups[$gi]
-        if ($grp.Title) { $Ui.GroupGeo += , @($grp.Title, $grp.Sub, $y); $y += 32 * $s }
+        if ($grp.Title -or $grp.Sub) { $Ui.GroupGeo += , @($grp.Title, $grp.Sub, $y); $y += 32 * $s }
         $c = 0
         foreach ($i in $idx) {
             $r = [System.Drawing.RectangleF]::new($pad + $c * ($tw + $gx), $y, $tw, $th)
-            $Ui.RowGeo += , @($i, $r); $hits += , @($i, $r); $Ui.TileRC[$i] = @($rowN, $c)
+            $Ui.RowGeo += , @($i, $r); $Ui.TileRC[$i] = @($rowN, $c)
             $c++
             if ($c -eq $cols) { $c = 0; $y += $th + $gy; $rowN++ }
         }
         if ($c -gt 0) { $y += $th + $gy; $rowN++ }
         $y += 8 * $s
     }
-    $y = [Math]::Max($y, $tilesTop + $tallest)
+    $Ui.TileClip = $null
+    if ($view -gt 0) {
+        # scrolling: keep the picked tile in sight after a key, then move every tile and group line up by the scroll
+        $maxScroll = [Math]::Max(0, ($y - $tilesTop) - $view)
+        if ($Ui.TileFollow) {
+            foreach ($rg in $Ui.RowGeo) {
+                if ($rg[0] -ne $Ui.Sel) { continue }
+                $top = $rg[1].Y - $tilesTop; $bot = $rg[1].Bottom - $tilesTop
+                if ($top - 32 * $s -lt $Ui.TileScroll) { $Ui.TileScroll = $top - 32 * $s }
+                if ($bot + $gy -gt $Ui.TileScroll + $view) { $Ui.TileScroll = $bot + $gy - $view }
+            }
+        }
+        $Ui.TileScroll = [Math]::Min($maxScroll, [Math]::Max(0, $Ui.TileScroll))
+        $off = $Ui.TileScroll
+        $Ui.RowGeo = @(foreach ($rg in $Ui.RowGeo) { , @($rg[0], [System.Drawing.RectangleF]::new($rg[1].X, $rg[1].Y - $off, $rg[1].Width, $rg[1].Height)) })
+        $Ui.GroupGeo = @(foreach ($gg in $Ui.GroupGeo) { , @($gg[0], $gg[1], ($gg[2] - $off)) })
+        $Ui.TileClip = [System.Drawing.RectangleF]::new(0, $tilesTop - 4 * $s, $Ui.Pw, $view + 4 * $s)
+        $Ui.TileView = $view; $Ui.TileContentH = ($y - $tilesTop); $Ui.TilesTop = $tilesTop; $Ui.TileScrollMax = $maxScroll
+        $y = $tilesTop + $view + 8 * $s
+    } else {
+        $Ui.TileScroll = 0
+        $y = [Math]::Max($y, $tilesTop + $tallest)
+    }
+    $Ui.TileFollow = $false
+    # tile hits: only where a tile can be seen (a scrolled-away tile takes no click)
+    foreach ($rg in $Ui.RowGeo) {
+        $r = $rg[1]
+        if ($Ui.TileClip) { $r = [System.Drawing.RectangleF]::Intersect($r, $Ui.TileClip); if ($r.Height -le 0) { continue } }
+        $hits += , @($rg[0], $r)
+    }
     $Ui.MsgY = $y
     if ($Ui.Confirm -or $Ui.Message) { $y += 34 * $s }
     $nr = $Ui.Rows.Count
@@ -1200,7 +1249,11 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
         $g.DrawString($tg[2], $F.Tab, $(if ($on) { $brush.Dark } else { $brush.Text }), $r, $sf)
     }
+    if ($Ui.TileClip) { $g.SetClip($Ui.TileClip) }   # 857C: a scrolling tile area draws inside its own box
     foreach ($gg in $Ui.GroupGeo) {
+        if (-not $gg[0]) {   # a tab's own line (856A): the subtitle alone, no "- "
+            $g.DrawString($gg[1], $F.GSub, $brush.Grey, [single]$pad, [single]($gg[2] + 2 * $s)); continue
+        }
         $g.DrawString($gg[0], $F.GHead, $brush.Amber, [single]$pad, [single]$gg[2])
         if ($gg[1]) {
             $hx = $pad + $MeasureG.MeasureString($gg[0], $F.GHead).Width + 8 * $s
@@ -1217,6 +1270,7 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         if ($plan) { $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
         $g.DrawPath($pen, $rp)
         $ib = 44 * $s; $ix = $r.X + 14 * $s; $iy = $r.Y + 14 * $s
+        if ($Ui.Compact) { $ib = 36 * $s; $iy = $r.Y + ($r.Height - $ib) / 2 }   # 857C: the smaller tile, icon centred
         $icon = if ($plan) { $null } else { Get-ToolIcon $row.Tool }
         if ($icon) { $g.DrawImage($icon, [single]$ix, [single]$iy, [single]$ib, [single]$ib) }
         else {
@@ -1245,7 +1299,10 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         }
         $g.DrawString($row.Title, $F.TName, $nameB, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s, $nw, $nh), $clip)
         $lh = $F.TDesc.GetHeight($g)
-        if ($status -eq 'beta' -and $row.Tool.Missing) {
+        if ($Ui.Compact) {
+            # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
+            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 8 * $s + $nh, $tw, $lh + 1), $clip)
+        } elseif ($status -eq 'beta' -and $row.Tool.Missing) {
             # desc on line 1, what is still missing on line 2 in amber - so the gap is visible on the tile itself
             $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, $lh + 1), $clip)
             $mb = New-Object System.Drawing.SolidBrush $Col.Amber
@@ -1254,6 +1311,15 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             $wrap = New-Object System.Drawing.StringFormat; $wrap.Trimming = 'EllipsisWord'
             $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, (2 * $lh + 1)), $wrap)
         }
+    }
+    if ($Ui.TileClip) {
+        $g.ResetClip()
+        # 857C: a thin amber scroll bar at the right edge of the tile area; the thumb shows the part in sight
+        $bx = $Ui.Pw - 12 * $s; $by = $Ui.TilesTop; $bh = $Ui.TileView
+        $trk = New-Object System.Drawing.SolidBrush $Col.RowLine; $g.FillRectangle($trk, [single]$bx, [single]$by, [single](4 * $s), [single]$bh); $trk.Dispose()
+        $th2 = [Math]::Max(24 * $s, $bh * $bh / [Math]::Max($bh, $Ui.TileContentH))
+        $ty = $by + $(if ($Ui.TileScrollMax -gt 0) { ($bh - $th2) * $Ui.TileScroll / $Ui.TileScrollMax } else { 0 })
+        $g.FillRectangle($brush.Amber, [single]$bx, [single]$ty, [single](4 * $s), [single]$th2)
     }
 }
 
@@ -1351,7 +1417,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
             $g.DrawString($text, $F.Link, $(if ($sel) { $brush.Amber } else { $brush.Grey }), [single]$lx, [single]$Ui.LinkY, [System.Drawing.StringFormat]::GenericTypographic)
             if ($sel) { $g.FillRectangle($brush.Amber, [single]$lx, [single]($Ui.LinkY + 29 * $s), [single](Measure-W $text $F.Link), [single](2 * $s)) }
         }
-        $g.DrawString('1, 2, 3 pick a tab. Arrow keys move, Enter starts, Esc goes back.', $F.Hint, $brush.Dim, [single]$pad, [single]$Ui.HintY,
+        $g.DrawString(('1-{0} pick a tab. Arrow keys move,' -f $Tabs.Count) + ' Enter starts, Esc goes back.', $F.Hint, $brush.Dim, [single]$pad, [single]$Ui.HintY,
                       [System.Drawing.StringFormat]::GenericTypographic)
         return
     }
@@ -1850,6 +1916,16 @@ function Show-Menu {
         foreach ($h in $Ui.Hits) { if ($h[1].Contains([single]$e.X, [single]$e.Y)) { $hit = $h[0]; break } }
         $form.Cursor = if ($null -ne $hit) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default }
         if ($null -ne $hit -and $hit -ne $Ui.Sel) { $Ui.Sel = $hit; $form.Invalidate() }
+    })
+    $form.Add_MouseWheel({
+        # 857C: the wheel scrolls a tile area that is too tall for the screen (one tile row per notch)
+        param($sender, $e)
+        try {
+            if ($Ui.Screen -ne 'tools' -or -not $Ui.TileClip) { return }
+            $step = 106 * (Get-Scale)
+            $Ui.TileScroll = [Math]::Min($Ui.TileScrollMax, [Math]::Max(0, $Ui.TileScroll - [Math]::Sign($e.Delta) * $step))
+            Update-Layout; $form.Invalidate()
+        } catch { Write-MenuLog ('wheel: ' + $_.Exception.Message) }
     })
     $form.Add_MouseClick({
         param($sender, $e)

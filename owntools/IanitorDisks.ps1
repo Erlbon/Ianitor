@@ -657,10 +657,8 @@ function New-DmDiskMap {
             }
         }
         $font.Dispose()
-        # whole-disk selection light: amber frame round the track (covers a RAW disk's single unallocated block too)
-        if ($script:DmSelDisk -eq $dn -and $null -eq $script:DmSelPart) {
-            $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, 2); $g.DrawRectangle($pen, 1, $trackTop, ($panelW - 3), $trackH); $pen.Dispose()
-        }
+        # (whole-disk selection is shown on the card's left edge, not on the map: Erlend 3 Dec, the frame round the map
+        # looked like a partition selection; see the card's Paint handler in the disk list)
         $s | Add-Member -NotePropertyName PartRects -NotePropertyValue $rects -Force
     })
     $panel.Add_MouseClick({
@@ -756,6 +754,16 @@ function Build-DmList {
         $title.Add_MouseEnter({ param($s, $e) $s.Font = $script:DmTitleHover })
         $title.Add_MouseLeave({ param($s, $e) $s.Font = $IanitorTheme.UiFontBold })
         $map = New-DmDiskMap -Disk $d; $map.Location = New-Object System.Drawing.Point(14, $cy); $card.Controls.Add($map); $cy += 56
+        # whole disk selected (Erlend 3 Dec): the card's left edge turns gold and wider; the map stays for partitions.
+        # Runs after New-IanitorCard's own amber edge, so it paints over it.
+        $card | Add-Member -NotePropertyName DiskNo -NotePropertyValue ([int]$d.Number) -Force
+        $card.Add_Paint({
+            param($s, $e)
+            if ($script:DmSelDisk -eq $s.DiskNo -and $null -eq $script:DmSelPart) {
+                $edge = $IanitorTheme.Gold; if (-not $edge) { $edge = $IanitorTheme.Amber }
+                $br = New-Object System.Drawing.SolidBrush($edge); $e.Graphics.FillRectangle($br, 0, 0, 6, $s.Height); $br.Dispose()
+            }
+        })
         $card.Height = $cy + 8; $card.Tag = $map; $script:DmList.Controls.Add($card)
     }
     $script:DmList.ResumeLayout()
@@ -778,6 +786,7 @@ function Update-DmCardWidths {
 
 function Update-DmSelection {
     foreach ($mp in $script:DmMapPanels.Values) { $mp.Invalidate() }
+    foreach ($c in @($script:DmList.Controls)) { if ($null -ne $c.PSObject.Properties['DiskNo']) { $c.Invalidate() } }   # the cards' left edges
     $script:DmActions.Controls.Clear()
     $d = Get-DmSelectedDisk; $p = Get-DmSelectedPartition
     Set-DmInfo $null
