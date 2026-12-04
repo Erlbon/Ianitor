@@ -10,8 +10,12 @@
   is only read and never a target; waited for until PhotoRec's last file is written (817A); "Open the full PhotoRec"
   in the foot; "PhotoRec" with a raised amber "i" where we draw the name, "PhotoRec-I" in plain text; Disk General
   opens it with the disk chosen (-Disk n, 1420D).
+  Skip small pictures (Erlend, 4 Dec 2026): 1462A under 100,000 pixels (width times height); 1463A no byte minimum;
+  1464A ticked at the start; 1465A the words below; 1466A usable with Everything too; 1467A Recover formatted disk
+  keeps no filter. JPG and PNG only (photorec-image-min.patch, upstream PR 214); a picture whose size cannot be read
+  is kept.
 
-  - The engine is PhotoRec from our build (upstream git 02941e1, 1460A) with the status patch (testdisk\source\patches): a real percent, time
+  - The engine is PhotoRec from our build (upstream git 02941e1, 1460A) with the status patch and photorec-image-min.patch (upstream PR 214; testdisk\source\patches): a real percent, time
     left and a clean stop. CGSecurity's own build works too, without percent (the engine says how).
   - Outside the PE only image files.
 
@@ -315,10 +319,14 @@ $script:PrKindRows = @(
     @{ Key = 'music'; Text = 'Music'; Icon = 'music'; On = $false },
     @{ Key = 'archives'; Text = 'Archives (zip, 7z, rar)'; Icon = 'archive'; On = $false })
 
-$script:Pr = @{ Patients = @(); Cur = $null; Step = 'idle'; SmartOk = $false; Where = -1; FreeOnly = $true; Kinds = @{}; Everything = $false
+# 1462A: a picture under this many pixels is skipped when "Skip small pictures" is ticked (1464A: ticked at the start)
+$script:PrSmallPixels = 100000
+$script:PrSmallText = 'Skip small pictures: icons and thumbnails (under 100,000 pixels, jpg and png)'
+
+$script:Pr = @{ Patients = @(); Cur = $null; Step = 'idle'; SmartOk = $false; Where = -1; FreeOnly = $true; Kinds = @{}; Everything = $false; SkipSmall = $true
                 Target = ''; TargetWhy = ''; Job = $null; Result = $null; Sorted = $null; Note = ''; NoteBad = $false }
 
-function Reset-PrKinds { $script:Pr.Kinds = @{}; foreach ($k in $script:PrKindRows) { $script:Pr.Kinds[$k.Key] = [bool]$k.On }; $script:Pr.Everything = $false }
+function Reset-PrKinds { $script:Pr.Kinds = @{}; foreach ($k in $script:PrKindRows) { $script:Pr.Kinds[$k.Key] = [bool]$k.On }; $script:Pr.Everything = $false; $script:Pr.SkipSmall = $true }
 Reset-PrKinds
 
 function Get-PrParts {
@@ -429,6 +437,12 @@ function Get-PrBusy { return ($script:Pr.Step -ne 'idle') }
 
 function Get-PrChosenKinds { return @($script:PrKindRows | Where-Object { $script:Pr.Kinds[$_.Key] } | ForEach-Object { $_.Key }) }
 
+function Get-PrMinPixels {
+    # the minimum passed to PhotoRec: only when pictures are dug (Pictures or Everything, 1466A) and the box is ticked
+    if ($script:Pr.SkipSmall -and ($script:Pr.Everything -or $script:Pr.Kinds['pictures'])) { return [int64]$script:PrSmallPixels }
+    return [int64]0
+}
+
 function Get-PrGate {
     # '' when PhotoRec may start, else why not
     $p = $script:Pr.Cur
@@ -452,7 +466,8 @@ function Start-PrDig {
     $p = $script:Pr.Cur
     $q = Get-PrChosenPart
     $free = ($script:Pr.FreeOnly -and (Test-PrFreeSpaceOk $q))
-    $cmd = $(if ($script:Pr.Everything) { Get-PrCommand -Part $script:Pr.Where -Everything -FreeOnly:$free } else { Get-PrCommand -Part $script:Pr.Where -Kinds (Get-PrChosenKinds) -FreeOnly:$free })
+    $min = Get-PrMinPixels
+    $cmd = $(if ($script:Pr.Everything) { Get-PrCommand -Part $script:Pr.Where -Everything -FreeOnly:$free -MinPixels $min } else { Get-PrCommand -Part $script:Pr.Where -Kinds (Get-PrChosenKinds) -FreeOnly:$free -MinPixels $min })
     $out = $script:Pr.Target
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'ss'); $script:Pr.Target = $out }
     try { New-Item -ItemType Directory -Force -Path $out | Out-Null }
@@ -630,6 +645,13 @@ function Show-PrView {
     $b.Add_Click({ $script:Pr.Everything = -not $script:Pr.Everything; Show-PrView })
     $kr.Controls.Add($b)
     $c.Controls.Add($kr)
+    # Skip small pictures (1462A-1466A): under the kinds, indented; usable when Pictures or Everything is ticked
+    $pics = ($script:Pr.Everything -or $script:Pr.Kinds['pictures'])
+    $sr = New-PrButtonRow 26
+    $b = New-PrChoice $script:PrSmallText ($script:Pr.SkipSmall -and $pics) -Tick -Enabled (-not $busy -and $pics)
+    $b.Add_Click({ $script:Pr.SkipSmall = -not $script:Pr.SkipSmall; Show-PrView })
+    $sr.Controls.Add($b)
+    $c.Controls.Add($sr)
     $c.Controls.Add((New-PrRow -Icon '' -Text $(if ($script:Pr.Everything) { 'All the several hundred types PhotoRec knows: slower, and many more false finds.' } else { 'Fewer kinds means fewer false finds and a faster run.' }) -Color $IanitorTheme.TextDim -Width $w))
     $list.Controls.Add($c)
 
@@ -723,7 +745,7 @@ $script:Combo.Add_DrawItem({
 $again = New-PrButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(454, 74); $root.Controls.Add($again)
 $imgBtn = New-PrButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: PhotoRec by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with a small status patch (its source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
+$credit = 'Engine: PhotoRec by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with a status patch and AIVensk''s small-pictures patch (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # "Open the full PhotoRec" in the foot, before the credit (as TestDisk-I)
 $script:FootCredit = $script:Page.Foot.Controls[0]

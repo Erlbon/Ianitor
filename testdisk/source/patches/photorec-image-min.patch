@@ -1,0 +1,909 @@
+Ianitor patch for PhotoRec: minimum picture size (skip small pictures) (4 Dec 2026)
+
+Taken from upstream pull request 214 by AIVensk ("PhotoRec: add configurable minimum image filters",
+https://github.com/cgsecurity/testdisk/pull/214, commit 454b66e, 28 Sep 2026; for issue 167). GPL 2 or later,
+as TestDisk. All credit for the code goes to its author. Chosen over PR 206 (mfaizanchaki) because a picture
+whose size cannot be read is kept, not skipped (206 skips it, which would lose camera photos with a large EXIF
+block), and because PhotoRec's default path is unchanged when the minimums are 0.
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP); applied by scripts/build-testdisk.sh
+with patch -p1, before photorec-status-file.patch (name order; the two touch different parts of src/phrecn.c).
+Changed from the PR: its tests/ folder (Python and C tests for Linux) and the top Makefile.am lines that list
+them are left out. The code is the PR's, unchanged.
+
+What it does: four minimums for JPG and PNG, each 0 = off: width, height, pixels (width times height) and bytes.
+A picture must meet all that are set. Set in /cmd inside options, e.g.
+  options,image_min_width,640,image_min_height,480,image_min_pixels,307200,image_min_bytes,10240,search
+and in the curses Options screen; saved in the session. The size is read before the file is created (up to
+16 MiB of reads), and again on the recovered file. Unknown or damaged size data keeps the picture. Other file
+kinds are not touched.
+
+Files: src/image_filter.c/.h and src/pimage.c/.h (new), src/Makefile.am, src/filegen.c/.h, src/phbf.c,
+src/phcli.c, src/phmain.c, src/photorec.c/.h, src/photorec_check_header.h, src/phrecn.c, src/poptions.c/.h,
+src/qphotorec.cpp, src/sessionp.c, man/photorec.8.in.
+
+diff --git a/man/photorec.8.in b/man/photorec.8.in
+index 50e00242..837d8f8d 100644
+--- a/man/photorec.8.in
++++ b/man/photorec.8.in
+@@ -16,6 +16,32 @@ create a photorec.log file
+ .TP
+ .B /debug
+ add debug information
++.SH IMAGE MINIMUMS
++The Options screen provides independent minimum image width, height, total
++pixels (width times height), and recovered file size in bytes. A value of zero
++(the default) disables that minimum. An image must meet every enabled minimum;
++a value exactly equal to a minimum passes. The filters apply to JPEG and PNG
++images, and do not impose a size limit on other recovered file types. Dimension
++limits reject known below-minimum dimensions; unknown or corrupt metadata,
++or exhaustion of the bounded probe (16 MiB or 65536 markers), preserves normal
++recovery. The byte limit uses the final size determined by normal file checks.
++Where contiguous image metadata establishes a below-minimum result, the file
++is skipped before creation. Incomplete or fragmented files may require writing
++before their final size or dimensions can be checked.
++.PP
++Batch commands set the same values within the options command. For example:
++.PP
++.nf
++photorec /d recovered /cmd image.dd options,image_min_width,640,image_min_height,480,image_min_pixels,307200,image_min_bytes,10240,search
++.fi
++.PP
++Each value must be an unsigned decimal integer between 0 and
++18446744073709551615, without signs, spaces, fractions, or unit suffixes.
++Invalid or missing values stop the command before recovery starts. Interrupted
++recovery sessions save these options for the normal resume workflow.
++.PP
++QPhotoRec starts with all image minimums disabled; its graphical interface
++does not expose these settings.
+ .SH SEE ALSO
+ .BR testdisk (8),
+ .BR fdisk (8).
+diff --git a/src/Makefile.am b/src/Makefile.am
+index 9602106a..de47038a 100644
+--- a/src/Makefile.am
++++ b/src/Makefile.am
+@@ -405,9 +405,9 @@ file_C			= filegen.c \
+ 
+ file_H			= ext2.h hfsp_struct.h filegen.h file_doc.h file_jpg.h file_gz.h file_riff.h file_sp3.h file_tar.h file_tiff.h luks_struct.h ntfs_struct.h ole.h pe.h suspend.h utfsize.h xfs_struct.h
+ 
+-photorec_C		= photorec.c phcfg.c addpart.c chgarch.c chgtype.c dir.c exfatp.c ext2grp.c ext2_dir.c ext2p.c fat_dir.c fatp.c file_found.c geometry.c ntfs_dir.c ntfsp.c pdisksel.c poptions.c sessionp.c dfxml.c partgptro.c json_log.c
++photorec_C		= photorec.c image_filter.c pimage.c phcfg.c addpart.c chgarch.c chgtype.c dir.c exfatp.c ext2grp.c ext2_dir.c ext2p.c fat_dir.c fatp.c file_found.c geometry.c ntfs_dir.c ntfsp.c pdisksel.c poptions.c sessionp.c dfxml.c partgptro.c json_log.c
+ 
+-photorec_H		= photorec.h phcfg.h addpart.h chgarch.h chgtype.h dfxml.h dir_common.h dir.h exfatp.h ext2grp.h ext2p.h ext2_dir.h ext2_inc.h fat_dir.h fatp.h file_found.h geometry.h memmem.h ntfs_dir.h ntfsp.h ntfs_inc.h pdisksel.h photorec_check_header.h poptions.h psearch.h sessionp.h json_log.h
++photorec_H		= photorec.h image_filter.h pimage.h phcfg.h addpart.h chgarch.h chgtype.h dfxml.h dir_common.h dir.h exfatp.h ext2grp.h ext2p.h ext2_dir.h ext2_inc.h fat_dir.h fatp.h file_found.h geometry.h memmem.h ntfs_dir.h ntfsp.h ntfs_inc.h pdisksel.h photorec_check_header.h poptions.h psearch.h sessionp.h json_log.h
+ 
+ photorec_ncurses_C	= phmain.c addpartn.c askloc.c chgarchn.c chgtypen.c fat_cluster.c fat_unformat.c geometryn.c hiddenn.c intrfn.c nodisk.c parti386n.c partgptn.c partmacn.c partsunn.c partxboxn.c pbanner.c pblocksize.c pdiskseln.c pfree_whole.c phbf.c phbs.c phcli.c phnc.c phrecn.c ppartseln.c psearchn.c
+ photorec_ncurses_H	= addpartn.h askloc.h chgarchn.h chgtypen.h fat_cluster.h fat_unformat.h geometryn.h hiddenn.h intrfn.h nodisk.h parti386n.h partgptn.h partmacn.h partsunn.h partxboxn.h pblocksize.h pdiskseln.h pfree_whole.h pnext.h phbf.h phbs.h phcli.h phnc.h phrecn.h ppartseln.h psearchn.h
+diff --git a/src/filegen.c b/src/filegen.c
+index 86b1ffec..fdc1e0d9 100644
+--- a/src/filegen.c
++++ b/src/filegen.c
+@@ -502,6 +502,10 @@ void reset_file_recovery(file_recovery_t *file_recovery)
+   file_recovery->location.data=0;
+   file_recovery->extension=NULL;
+   file_recovery->min_filesize=0;
++  file_recovery->image_min_width=0;
++  file_recovery->image_min_height=0;
++  file_recovery->image_min_pixels=0;
++  file_recovery->image_min_bytes=0;
+   file_recovery->calculated_file_size=0;
+   file_recovery->data_check=NULL;
+   file_recovery->file_check=NULL;
+diff --git a/src/filegen.h b/src/filegen.h
+index c713eafb..0db93e4b 100644
+--- a/src/filegen.h
++++ b/src/filegen.h
+@@ -90,6 +90,10 @@ struct file_recovery_struct
+   uint64_t file_size;
+   const char *extension;
+   uint64_t min_filesize;
++  uint64_t image_min_width;
++  uint64_t image_min_height;
++  uint64_t image_min_pixels;
++  uint64_t image_min_bytes;
+   uint64_t offset_ok;
+   uint64_t offset_error;
+   uint64_t extra;	/* extra bytes between offset_ok and offset_error */
+diff --git a/src/image_filter.c b/src/image_filter.c
+new file mode 100644
+index 00000000..dc662678
+--- /dev/null
++++ b/src/image_filter.c
+@@ -0,0 +1,268 @@
++/* Image metadata probes for PhotoRec, licensed under GPL v2 or later. */
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++#include <string.h>
++#include "types.h"
++#include "image_filter.h"
++
++/* Bounded extra work even when a damaged image advertises enormous lengths.
++ * Long APP/EXIF segments are skipped, not buffered or searched for thumbnails. */
++#define IMAGE_PROBE_BUDGET (16U * 1024U * 1024U)
++#define IMAGE_PROBE_MARKERS 65536U
++
++struct image_reader
++{
++  image_read_t read_data;
++  void *opaque;
++  uint64_t available;
++  uint64_t offset;
++  unsigned int count;
++  unsigned int read_bytes;
++  unsigned char buffer[4096];
++};
++
++static int image_read(struct image_reader *reader, const uint64_t offset,
++    unsigned char *buffer, const unsigned int count)
++{
++  unsigned int n;
++  if(offset > reader->available || count > reader->available - offset ||
++      count > sizeof(reader->buffer))
++    return 0;
++  if(offset >= reader->offset && offset - reader->offset <= reader->count &&
++      count <= reader->count - (offset - reader->offset))
++  {
++    memcpy(buffer, reader->buffer + (offset - reader->offset), count);
++    return 1;
++  }
++  n=(reader->available - offset < sizeof(reader->buffer) ?
++      (unsigned int)(reader->available - offset) : sizeof(reader->buffer));
++  if(n > IMAGE_PROBE_BUDGET - reader->read_bytes ||
++      reader->read_data(reader->opaque, offset, reader->buffer, n)==0)
++    return 0;
++  reader->read_bytes+=n;
++  reader->offset=offset;
++  reader->count=n;
++  memcpy(buffer, reader->buffer, count);
++  return 1;
++}
++
++static uint64_t image_be32(const unsigned char *p)
++{
++  return ((uint64_t)p[0]<<24) | ((uint64_t)p[1]<<16) |
++    ((uint64_t)p[2]<<8) | p[3];
++}
++
++static int image_dimensions(const struct image_limits *limits,
++    const uint64_t width, const uint64_t height)
++{
++  if(width==0 || height==0)
++    return 0;
++  /* Both formats store at most 32-bit dimensions, so the product fits. */
++  if(width < limits->width || height < limits->height ||
++      width * height < limits->pixels)
++    return -1;
++  return 1;
++}
++
++static uint32_t image_crc(const unsigned char *p, const unsigned int size)
++{
++  uint32_t crc=0xffffffffU;
++  unsigned int i;
++  for(i=0; i<size; i++)
++  {
++    unsigned int j;
++    crc^=p[i];
++    for(j=0; j<8; j++)
++      crc=(crc>>1) ^ ((crc & 1U)!=0 ? 0xedb88320U : 0);
++  }
++  return crc ^ 0xffffffffU;
++}
++
++static int image_probe_png(struct image_reader *reader,
++    const struct image_limits *limits)
++{
++  unsigned char header[33];
++  uint64_t offset=33;
++  unsigned int chunks=0;
++  int have_data=0;
++  int dimensions;
++  if(image_read(reader, 0, header, sizeof(header))==0 ||
++      memcmp(header, "\x89PNG\r\n\x1a\n", 8)!=0 ||
++      image_be32(header+8)!=13 || memcmp(header+12, "IHDR", 4)!=0 ||
++      image_crc(header+12, 17)!=image_be32(header+29))
++    return 0;
++  dimensions=image_dimensions(limits, image_be32(header+16), image_be32(header+20));
++  if(dimensions<=0 || limits->bytes==0)
++    return dimensions;
++  while(chunks++ < IMAGE_PROBE_MARKERS)
++  {
++    unsigned char chunk[8];
++    uint64_t length;
++    if(offset>=limits->bytes)
++      return 1;
++    if(image_read(reader, offset, chunk, sizeof(chunk))==0)
++      return 0;
++    length=image_be32(chunk);
++    if(length>0x7fffffffU || reader->available-offset < 12 ||
++        length > reader->available-offset-12)
++      return 0;
++    if(memcmp(chunk+4, "IDAT", 4)==0)
++      have_data=1;
++    else if(memcmp(chunk+4, "IEND", 4)==0)
++    {
++      unsigned char crc[4];
++      if(length!=0 || !have_data ||
++          image_read(reader, offset+8, crc, sizeof(crc))==0 ||
++          image_be32(crc)!=image_crc(chunk+4, 4))
++        return 0;
++      return (offset+12 < limits->bytes ? -1 : 1);
++    }
++    else if(memcmp(chunk+4, "IHDR", 4)==0)
++      return 0;
++    offset+=length+12;
++  }
++  return 0;
++}
++
++static int image_jpeg_sof(const unsigned int marker)
++{
++  return marker>=0xc0 && marker<=0xcf && marker!=0xc4 &&
++    marker!=0xc8 && marker!=0xcc;
++}
++
++static int image_probe_jpg(struct image_reader *reader,
++    const struct image_limits *limits)
++{
++  unsigned char data[8];
++  uint64_t offset=2;
++  uint64_t width=0;
++  uint64_t height=0;
++  unsigned int markers=0;
++  int entropy=0;
++  int have_scan=0;
++  int multi_picture=0;
++  if(image_read(reader, 0, data, 2)==0 || data[0]!=0xff || data[1]!=0xd8)
++    return 0;
++  while(markers < IMAGE_PROBE_MARKERS)
++  {
++    unsigned int marker;
++    unsigned int length;
++    int dimensions=image_dimensions(limits, width, height);
++    if(dimensions<0)
++      return -1;
++    if(dimensions>0 && (limits->bytes==0 || offset>=limits->bytes))
++      return 1;
++    if(image_read(reader, offset, data, 1)==0)
++      return 0;
++    if(data[0]!=0xff)
++    {
++      if(!entropy)
++        return 0;
++      offset++;
++      continue;
++    }
++    do
++    {
++      offset++;
++      if(image_read(reader, offset, data, 1)==0)
++        return 0;
++    } while(data[0]==0xff);
++    marker=data[0];
++    offset++;
++    if(entropy && (marker==0 || (marker>=0xd0 && marker<=0xd7)))
++      continue;
++    markers++;
++    if(marker==0xd9)
++    {
++      if(!have_scan || dimensions==0 || multi_picture)
++        return 0;
++      return (offset < limits->bytes ? -1 : 1);
++    }
++    if(marker==0 || marker==0xd8 || (marker>=0xd0 && marker<=0xd7))
++      return 0;
++    if(marker==0x01)
++      continue;
++    if(image_read(reader, offset, data, 2)==0)
++      return 0;
++    length=((unsigned int)data[0]<<8) | data[1];
++    if(length<2 || length > reader->available-offset)
++      return 0;
++    if(image_jpeg_sof(marker))
++    {
++      if(length<8 || image_read(reader, offset, data, 8)==0 ||
++          data[7]==0 || length!=8U+3U*data[7])
++        return 0;
++      height=((unsigned int)data[3]<<8) | data[4];
++      width=((unsigned int)data[5]<<8) | data[6];
++    }
++    else if(marker==0xdc && length==4 && height==0 && have_scan)
++    {
++      if(image_read(reader, offset+2, data, 2)==0)
++        return 0;
++      height=((unsigned int)data[0]<<8) | data[1];
++    }
++    else if(marker==0xe2 && length>=6)
++    {
++      if(image_read(reader, offset+2, data, 4)==0)
++        return 0;
++      if(memcmp(data, "MPF\0", 4)==0)
++        multi_picture=1;
++    }
++    if(marker==0xda)
++    {
++      if(width==0 || length<6)
++        return 0;
++      entropy=1;
++      have_scan=1;
++    }
++    else if(marker!=0xdc)
++      entropy=0;
++    offset+=length;
++  }
++  return 0;
++}
++
++/* Adding another image format requires only a metadata probe and this table;
++ * the recovery, option and session code is independent of the image format. */
++static const struct
++{
++  const char *extension;
++  int (*probe)(struct image_reader *, const struct image_limits *);
++} image_probes[]={
++  {"jpg", image_probe_jpg},
++  {"png", image_probe_png},
++  {NULL, NULL}
++};
++
++int image_filter_supported(const char *extension)
++{
++  unsigned int i;
++  if(extension==NULL)
++    return 0;
++  for(i=0; image_probes[i].extension!=NULL; i++)
++    if(strcmp(extension, image_probes[i].extension)==0)
++      return 1;
++  return 0;
++}
++
++int image_filter_probe(const char *extension, const struct image_limits *limits,
++    image_read_t read_data, void *opaque, const uint64_t available)
++{
++  unsigned int i;
++  if(extension==NULL)
++    return 0;
++  for(i=0; image_probes[i].extension!=NULL; i++)
++  {
++    if(strcmp(extension, image_probes[i].extension)==0)
++    {
++      struct image_reader reader;
++      memset(&reader, 0, sizeof(reader));
++      reader.read_data=read_data;
++      reader.opaque=opaque;
++      reader.available=available;
++      return image_probes[i].probe(&reader, limits);
++    }
++  }
++  return 0;
++}
+diff --git a/src/image_filter.h b/src/image_filter.h
+new file mode 100644
+index 00000000..49021753
+--- /dev/null
++++ b/src/image_filter.h
+@@ -0,0 +1,31 @@
++/* Image metadata probes for PhotoRec, licensed under GPL v2 or later. */
++#ifndef _IMAGE_FILTER_H
++#define _IMAGE_FILTER_H
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++struct image_limits
++{
++  uint64_t width;
++  uint64_t height;
++  uint64_t pixels;
++  uint64_t bytes;
++};
++
++/* The reader must return 1 only after reading all count bytes. Offsets are
++ * relative to the beginning of the image. Neither probe writes any data. */
++typedef int (*image_read_t)(void *opaque, uint64_t offset,
++    unsigned char *buffer, unsigned int count);
++
++/* -1: a known minimum is not met; 0: metadata incomplete/unsupported;
++ *  1: the inspected metadata meets the minima. This is not a file validator.
++ * Budget exhaustion and short reads return unknown, never a rejection. */
++int image_filter_probe(const char *extension, const struct image_limits *limits,
++    image_read_t read_data, void *opaque, uint64_t available);
++int image_filter_supported(const char *extension);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/src/phbf.c b/src/phbf.c
+index f6250078..2a744889 100644
+--- a/src/phbf.c
++++ b/src/phbf.c
+@@ -61,6 +61,7 @@
+ #include "lang.h"
+ #include "filegen.h"
+ #include "photorec.h"
++#include "pimage.h"
+ #include "sessionp.h"
+ #include "phrecn.h"
+ #include "log.h"
+@@ -204,6 +205,8 @@ pstatus_t photorec_bf(struct ph_param *params, const struct ph_options *options,
+ 	    if(file_recovery.file_stat==NULL)
+ 	    { /* Header found => file found */
+ 	      file_recovery_cpy(&file_recovery, &file_recovery_new);
++	      photorec_image_prepare(&file_recovery, params, options,
++		  list_search_space, buffer, read_size);
+ 	    }
+ 	    else if(file_recovery_new.file_stat->file_hint!=NULL)
+ 	    {
+diff --git a/src/phcli.c b/src/phcli.c
+index 1f7b0a99..8e5e8e42 100644
+--- a/src/phcli.c
++++ b/src/phcli.c
+@@ -201,7 +201,8 @@ int menu_photorec_cli(list_part_t *list_part, struct ph_param *params, struct ph
+ #ifndef DISABLED_FOR_FRAMAC
+     else if(check_command(&params->cmd_run,"options",7)==0)
+     {
+-      interface_options_photorec_cli(options, &params->cmd_run);
++      if(interface_options_photorec_cli(options, &params->cmd_run)<0)
++	return -1;
+     }
+     else if(check_command(&params->cmd_run,"fileopt",7)==0)
+     {
+diff --git a/src/phmain.c b/src/phmain.c
+index 626e8f23..2bc301cc 100644
+--- a/src/phmain.c
++++ b/src/phmain.c
+@@ -186,7 +186,11 @@ int main( int argc, char **argv )
+     .expert=0,
+     .lowmem=0,
+     .verbose=0,
+-    .list_file_format=array_file_enable
++    .list_file_format=array_file_enable,
++    .image_min_width=0,
++    .image_min_height=0,
++    .image_min_pixels=0,
++    .image_min_bytes=0
+   };
+   struct ph_param params;
+   if(argc <= 0)
+diff --git a/src/photorec.c b/src/photorec.c
+index 6e64e643..b55f858c 100644
+--- a/src/photorec.c
++++ b/src/photorec.c
+@@ -59,6 +59,7 @@
+ #include "dir.h"
+ #include "filegen.h"
+ #include "photorec.h"
++#include "pimage.h"
+ #include "exfatp.h"
+ #include "ext2p.h"
+ #include "fatp.h"
+@@ -670,6 +671,12 @@ static void file_finish_aux(file_recovery_t *file_recovery, struct ph_param *par
+     file_recovery->file_size = params->disk->disk_size;
+   if(file_recovery->file_size > params->disk->disk_real_size)
+     file_recovery->file_size = params->disk->disk_real_size;
++  if(file_recovery->file_size>0 && photorec_image_reject(file_recovery))
++  {
++    file_recovery->file_size=0;
++    /* A selected minimum is not a fragmentation error to repair. */
++    file_recovery->offset_error=0;
++  }
+   if(file_recovery->file_stat!=NULL && file_recovery->file_size> 0 &&
+       file_recovery->file_size < file_recovery->min_filesize)
+   { 
+diff --git a/src/photorec.h b/src/photorec.h
+index 59f9dfd8..e6e8c45b 100644
+--- a/src/photorec.h
++++ b/src/photorec.h
+@@ -43,6 +43,11 @@ struct ph_options
+   unsigned int lowmem;
+   int verbose;
+   file_enable_t *list_file_format;
++  /* Independent image limits; zero disables the corresponding limit. */
++  uint64_t image_min_width;
++  uint64_t image_min_height;
++  uint64_t image_min_pixels;
++  uint64_t image_min_bytes;
+ };
+ 
+ struct ph_param
+diff --git a/src/photorec_check_header.h b/src/photorec_check_header.h
+index fa7e4aeb..94f84fdc 100644
+--- a/src/photorec_check_header.h
++++ b/src/photorec_check_header.h
+@@ -21,6 +21,7 @@
+  */
+ #ifndef _PHOTOREC_CHECK_HEADER_H
+ #define _PHOTOREC_CHECK_HEADER_H
++#include "pimage.h"
+ #ifdef __cplusplus
+ extern "C" {
+ #endif
+@@ -115,6 +116,12 @@ static pstatus_t photorec_header_found(const file_recovery_t *file_recovery_new,
+       return PSTATUS_OK;
+   }
+   file_recovery_cpy(file_recovery, file_recovery_new);
++  if(photorec_image_prepare(file_recovery, params, options, list_search_space,
++	buffer, (params->blocksize>65536 ? params->blocksize : 65536)))
++  {
++    reset_file_recovery(file_recovery);
++    return PSTATUS_OK;
++  }
+ #ifndef __FRAMAC__
+   if(options->verbose > 1)
+   {
+diff --git a/src/phrecn.c b/src/phrecn.c
+index d20ea805..93a13dfb 100644
+--- a/src/phrecn.c
++++ b/src/phrecn.c
+@@ -502,9 +502,27 @@ int photorec(struct ph_param *params, const struct ph_options *options, alloc_da
+ }
+ 
+ #ifdef HAVE_NCURSES
++static void image_minimum_ncurses(const char *label, uint64_t *value)
++{
++  char response[22];
++  char current[21];
++  int length;
++  aff_copy(stdscr);
++  mvwprintw(stdscr, 6, 0, "%s (0 disables this minimum)", label);
++  mvwaddstr(stdscr, 7, 0, "Enter a whole decimal number, up to 18446744073709551615.");
++  mvwaddstr(stdscr, 9, 0, "Value: ");
++  snprintf(current, sizeof(current), "%llu", (long long unsigned)*value);
++  length=get_string(stdscr, response, sizeof(response)-1, current);
++  if(length<0)
++    return; /* Enter without editing keeps the current value. */
++  if(length>20 || photorec_parse_image_minimum(response, length, value)<0)
++    display_message("Invalid image minimum. The previous value has been kept.");
++}
++
+ void interface_options_photorec_ncurses(struct ph_options *options)
+ {
+-  unsigned int menu = 5;
++  unsigned int menu = 9;
++  char width_label[64], height_label[64], pixels_label[64], bytes_label[64];
+   struct MenuItem menuOptions[]=
+   {
+     { 'P', NULL, "Check JPG files" },
+@@ -512,6 +530,10 @@ void interface_options_photorec_ncurses(struct ph_options *options)
+     { 'S',NULL,"Try to skip indirect block"},
+     { 'E',NULL,"Provide additional controls"},
+     { 'L',NULL,"Low memory"},
++    { 'W',width_label,"Minimum image width in pixels (0 disables)"},
++    { 'H',height_label,"Minimum image height in pixels (0 disables)"},
++    { 'I',pixels_label,"Minimum image width times height (0 disables)"},
++    { 'B',bytes_label,"Minimum recovered image size in bytes (0 disables)"},
+     { 'Q',"Quit","Return to main menu"},
+     { 0, NULL, NULL }
+   };
+@@ -535,8 +557,12 @@ void interface_options_photorec_ncurses(struct ph_options *options)
+     menuOptions[2].name=options->mode_ext2?"ext2/ext3 mode: Yes":"ext2/ext3 mode : No";
+     menuOptions[3].name=options->expert?"Expert mode : Yes":"Expert mode : No";
+     menuOptions[4].name=options->lowmem?"Low memory: Yes":"Low memory: No";
++    snprintf(width_label, sizeof(width_label), "Image minimum width : %llu", (long long unsigned)options->image_min_width);
++    snprintf(height_label, sizeof(height_label), "Image minimum height : %llu", (long long unsigned)options->image_min_height);
++    snprintf(pixels_label, sizeof(pixels_label), "Image minimum pixels : %llu", (long long unsigned)options->image_min_pixels);
++    snprintf(bytes_label, sizeof(bytes_label), "Image minimum bytes : %llu", (long long unsigned)options->image_min_bytes);
+     aff_copy(stdscr);
+-    car=wmenuSelect_ext(stdscr, 23, INTER_OPTION_Y, INTER_OPTION_X, menuOptions, 0, "PKELQ", MENU_VERT|MENU_VERT_ARROW2VALID, &menu,&real_key);
++    car=wmenuSelect_ext(stdscr, 23, INTER_OPTION_Y, INTER_OPTION_X, menuOptions, 0, "PKELWHIBQ", MENU_VERT|MENU_VERT_ARROW2VALID, &menu,&real_key);
+     switch(car)
+     {
+       case 'p':
+@@ -562,6 +588,22 @@ void interface_options_photorec_ncurses(struct ph_options *options)
+       case 'L':
+ 	options->lowmem=!options->lowmem;
+ 	break;
++      case 'w':
++      case 'W':
++        image_minimum_ncurses("Minimum image width in pixels", &options->image_min_width);
++        break;
++      case 'h':
++      case 'H':
++        image_minimum_ncurses("Minimum image height in pixels", &options->image_min_height);
++        break;
++      case 'i':
++      case 'I':
++        image_minimum_ncurses("Minimum total image pixels (width times height)", &options->image_min_pixels);
++        break;
++      case 'b':
++      case 'B':
++        image_minimum_ncurses("Minimum image size in bytes", &options->image_min_bytes);
++        break;
+       case key_ESC:
+       case 'q':
+       case 'Q':
+diff --git a/src/pimage.c b/src/pimage.c
+new file mode 100644
+index 00000000..e1bbc994
+--- /dev/null
++++ b/src/pimage.c
+@@ -0,0 +1,108 @@
++/* PhotoRec image filtering adapters, licensed under GPL v2 or later. */
++#ifdef HAVE_CONFIG_H
++#include <config.h>
++#endif
++#include <stdio.h>
++#include <string.h>
++#include "types.h"
++#include "common.h"
++#include "filegen.h"
++#include "photorec.h"
++#include "image_filter.h"
++#include "pimage.h"
++
++struct image_disk_reader
++{
++  disk_t *disk;
++  uint64_t start;
++  const unsigned char *buffer;
++  unsigned int buffer_size;
++};
++
++static int image_read_disk(void *opaque, const uint64_t offset,
++    unsigned char *buffer, const unsigned int count)
++{
++  struct image_disk_reader *reader=(struct image_disk_reader *)opaque;
++  if(offset <= reader->buffer_size && count <= reader->buffer_size-offset)
++  {
++    memcpy(buffer, reader->buffer+offset, count);
++    return 1;
++  }
++  return reader->disk->pread(reader->disk, buffer, count, reader->start+offset)==(int)count;
++}
++
++static int image_read_file(void *opaque, const uint64_t offset,
++    unsigned char *buffer, const unsigned int count)
++{
++  FILE *handle=(FILE *)opaque;
++  return my_fseek(handle, offset, SEEK_SET)==0 && fread(buffer, 1, count, handle)==count;
++}
++
++int photorec_image_prepare(file_recovery_t *file_recovery,
++    const struct ph_param *params, const struct ph_options *options,
++    const alloc_data_t *list_search_space, const unsigned char *buffer,
++    const unsigned int buffer_size)
++{
++  struct image_limits limits;
++  struct image_disk_reader reader;
++  const struct td_list_head *tmp;
++  uint64_t available=0;
++  uint64_t disk_size=params->disk->disk_real_size;
++  if(!image_filter_supported(file_recovery->extension))
++    return 0;
++  file_recovery->image_min_width=limits.width=options->image_min_width;
++  file_recovery->image_min_height=limits.height=options->image_min_height;
++  file_recovery->image_min_pixels=limits.pixels=options->image_min_pixels;
++  file_recovery->image_min_bytes=limits.bytes=options->image_min_bytes;
++  if(limits.width==0 && limits.height==0 && limits.pixels==0 && limits.bytes==0)
++    return 0;
++  /* Brute-force reconstruction can reorder source fragments. Its recovered
++   * stream is authoritative; never preflight it as a contiguous image. */
++  if(params->status==STATUS_EXT2_ON_BF || params->status==STATUS_EXT2_OFF_BF)
++    return 0;
++  if(params->disk->disk_size < disk_size)
++    disk_size=params->disk->disk_size;
++  if(file_recovery->location.start >= disk_size)
++    return 0;
++  /* Stop at the current search extent. A hole can contain another file's
++   * valid metadata, which must not decide this image's dimensions or EOF. */
++  td_list_for_each(tmp, &list_search_space->list)
++  {
++    const alloc_data_t *extent=td_list_entry_const(tmp, const alloc_data_t, list);
++    if(extent->start <= file_recovery->location.start &&
++        file_recovery->location.start <= extent->end)
++    {
++      available=(extent->end < disk_size-1 ? extent->end : disk_size-1)
++        - file_recovery->location.start + 1;
++      break;
++    }
++  }
++  /* An ext2 indirect block can occur after the first twelve data blocks.
++   * Leave metadata beyond that point to the reconstructed-stream check. */
++  if((params->status==STATUS_EXT2_ON || params->status==STATUS_EXT2_ON_SAVE_EVERYTHING) &&
++      available > (uint64_t)12*params->blocksize)
++    available=(uint64_t)12*params->blocksize;
++  reader.disk=params->disk;
++  reader.start=file_recovery->location.start;
++  reader.buffer=buffer;
++  reader.buffer_size=buffer_size;
++  return image_filter_probe(file_recovery->extension, &limits,
++      image_read_disk, &reader, available)<0;
++}
++
++int photorec_image_reject(const file_recovery_t *file_recovery)
++{
++  struct image_limits limits;
++  if(!image_filter_supported(file_recovery->extension))
++    return 0;
++  if(file_recovery->file_size < file_recovery->image_min_bytes)
++    return 1;
++  limits.width=file_recovery->image_min_width;
++  limits.height=file_recovery->image_min_height;
++  limits.pixels=file_recovery->image_min_pixels;
++  limits.bytes=0; /* The native check has already established the final size. */
++  if(limits.width==0 && limits.height==0 && limits.pixels==0)
++    return 0;
++  return image_filter_probe(file_recovery->extension, &limits,
++      image_read_file, file_recovery->handle, file_recovery->file_size)<0;
++}
+diff --git a/src/pimage.h b/src/pimage.h
+new file mode 100644
+index 00000000..0d0df619
+--- /dev/null
++++ b/src/pimage.h
+@@ -0,0 +1,18 @@
++/* PhotoRec image filtering adapters, licensed under GPL v2 or later. */
++#ifndef _PIMAGE_H
++#define _PIMAGE_H
++#ifdef __cplusplus
++extern "C" {
++#endif
++/* Save the selected minima and reject only definitively small source images.
++ * Call after finishing the preceding file, but before creating this file. */
++int photorec_image_prepare(file_recovery_t *file_recovery,
++    const struct ph_param *params, const struct ph_options *options,
++    const alloc_data_t *list_search_space, const unsigned char *buffer,
++    unsigned int buffer_size);
++/* Recheck the recovered stream, after the native checker has trimmed it. */
++int photorec_image_reject(const file_recovery_t *file_recovery);
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/src/poptions.c b/src/poptions.c
+index da28aec1..cf04e0a9 100644
+--- a/src/poptions.c
++++ b/src/poptions.c
+@@ -34,22 +34,80 @@
+ #include "log.h"
+ #include "poptions.h"
+ 
+-void interface_options_photorec_cli(struct ph_options *options, char **current_cmd)
++int photorec_parse_image_minimum(const char *text, const size_t length, uint64_t *value)
++{
++  uint64_t result=0;
++  size_t i;
++  if(length==0)
++    return -1;
++  for(i=0; i<length; i++)
++  {
++    unsigned int digit;
++    if(text[i] < '0' || text[i] > '9')
++      return -1;
++    digit=text[i]-'0';
++    if(result > (UINT64_MAX-digit)/10)
++      return -1;
++    result=result*10+digit;
++  }
++  *value=result;
++  return 0;
++}
++
++/* A recognized option must have exactly one comma followed by its value. */
++static int image_minimum_command(char **current_cmd, const char *name, uint64_t *value)
++{
++  const size_t name_length=strlen(name);
++  const char *argument;
++  size_t length;
++  if(strncmp(*current_cmd, name, name_length)!=0)
++    return 0;
++  if((*current_cmd)[name_length]!='\0' && (*current_cmd)[name_length]!=',')
++    return 0;
++  if((*current_cmd)[name_length]!=',')
++    return -1;
++  argument=*current_cmd+name_length+1;
++  length=strcspn(argument, ",");
++  if(photorec_parse_image_minimum(argument, length, value)<0)
++    return -1;
++  *current_cmd+=name_length+1+length;
++  return 1;
++}
++
++int interface_options_photorec_cli(struct ph_options *options, char **current_cmd)
+ {
+   if(*current_cmd==NULL)
+   {
+   /*@ assert valid_read_string(*current_cmd); */
+-    return ;
++    return 0;
+   }
+   /*@
+     @ loop invariant valid_read_string(*current_cmd);
+     @ loop assigns *current_cmd;
+     @ loop assigns options->paranoid, options->keep_corrupted_file, options->mode_ext2;
+     @ loop assigns options->expert, options->lowmem;
++    @ loop assigns options->image_min_width, options->image_min_height;
++    @ loop assigns options->image_min_pixels, options->image_min_bytes;
+     @*/
+   while(1)
+   {
++    int image_result;
+     skip_comma_in_command(current_cmd);
++    image_result=image_minimum_command(current_cmd, "image_min_width", &options->image_min_width);
++    if(image_result==0)
++      image_result=image_minimum_command(current_cmd, "image_min_height", &options->image_min_height);
++    if(image_result==0)
++      image_result=image_minimum_command(current_cmd, "image_min_pixels", &options->image_min_pixels);
++    if(image_result==0)
++      image_result=image_minimum_command(current_cmd, "image_min_bytes", &options->image_min_bytes);
++    if(image_result<0)
++    {
++      log_critical("Invalid image minimum in command line: %s\n", *current_cmd);
++      fprintf(stderr, "Invalid image minimum: expected an unsigned decimal integer from 0 to 18446744073709551615.\n");
++      return -1;
++    }
++    if(image_result>0)
++      continue;
+     /* paranoid, longer option first */
+     if(check_command(current_cmd,"paranoid_no",11)==0)
+     {
+@@ -93,7 +151,7 @@ void interface_options_photorec_cli(struct ph_options *options, char **current_c
+       interface_options_photorec_log(options);
+ #endif
+       /*@ assert valid_read_string(*current_cmd); */
+-      return ;
++      return 0;
+     }
+   }
+ }
+@@ -108,4 +166,9 @@ void interface_options_photorec_log(const struct ph_options *options)
+       options->mode_ext2?"Yes":"No",
+       options->expert?"Yes":"No",
+       options->lowmem?"Yes":"No");
++  log_info(" Image minimums (0 disables): width=%llu, height=%llu, pixels=%llu, bytes=%llu\n",
++      (long long unsigned)options->image_min_width,
++      (long long unsigned)options->image_min_height,
++      (long long unsigned)options->image_min_pixels,
++      (long long unsigned)options->image_min_bytes);
+ }
+diff --git a/src/poptions.h b/src/poptions.h
+index 630d319a..8cb303a3 100644
+--- a/src/poptions.h
++++ b/src/poptions.h
+@@ -33,7 +33,11 @@ extern "C" {
+   @ requires \separated(options, current_cmd, *current_cmd);
+   @ ensures  valid_read_string(*current_cmd);
+   @ */
+-void interface_options_photorec_cli(struct ph_options *options, char**current_cmd);
++/* Returns -1 for an invalid image minimum, 0 at the next command. */
++int interface_options_photorec_cli(struct ph_options *options, char**current_cmd);
++
++/* Parse exactly length decimal digits; leave value unchanged on failure. */
++int photorec_parse_image_minimum(const char *text, const size_t length, uint64_t *value);
+ 
+ /*@
+   @ requires \valid_read(options);
+diff --git a/src/qphotorec.cpp b/src/qphotorec.cpp
+index 3d763771..c8156d42 100644
+--- a/src/qphotorec.cpp
++++ b/src/qphotorec.cpp
+@@ -118,6 +118,10 @@ QPhotorec::QPhotorec(QWidget *my_parent) : QWidget(my_parent)
+   options->lowmem=0;
+   options->verbose=0;
+   options->list_file_format=array_file_enable;
++  options->image_min_width=0;
++  options->image_min_height=0;
++  options->image_min_pixels=0;
++  options->image_min_bytes=0;
+   reset_array_file_enable(options->list_file_format);
+ 
+   stop_the_recovery=false;
+diff --git a/src/sessionp.c b/src/sessionp.c
+index 12841eca..31c8bc07 100644
+--- a/src/sessionp.c
++++ b/src/sessionp.c
+@@ -299,6 +299,11 @@ int session_save(const alloc_data_t *list_free_space, const struct ph_param *par
+       fprintf(f_session, "expert,");
+     if(options->lowmem>0)
+       fprintf(f_session, "lowmem,");
++    fprintf(f_session, "image_min_width,%llu,image_min_height,%llu,image_min_pixels,%llu,image_min_bytes,%llu,",
++        (long long unsigned)options->image_min_width,
++        (long long unsigned)options->image_min_height,
++        (long long unsigned)options->image_min_pixels,
++        (long long unsigned)options->image_min_bytes);
+     /* Save options - End */
+     if(params->carve_free_space_only>0)
+       fprintf(f_session,"freespace,");

@@ -1,7 +1,7 @@
 # TestDisk build notes
 
 Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-04 on Windows 11 with MSYS2 at `C:\msys64`, from
-upstream's source with one patch of ours to PhotoRec (below). The script `scripts/build-testdisk.sh` does every
+upstream's source with two patches to PhotoRec (below): upstream PR 214's minimum picture size, and our status file. The script `scripts/build-testdisk.sh` does every
 step below; these notes say why.
 
 ## Which TestDisk (1460A, 4 Dec 2026)
@@ -48,10 +48,36 @@ Never edit the script while it runs: bash reads it as it goes, and a run on 4 De
 
 The full sums are in the script.
 
-## Our patch (PhotoRec only)
+## Our patches (PhotoRec only)
 
-`patches/photorec-status-file.patch` (4 Dec 2026), applied by the script with `patch -p1` right after unpacking,
-before configure. It exists so PhotoRec-I (`owntools\ianitor-photorec.ps1`) can show a real percent and time left,
+The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
+and configure. The two touch different parts of `src/phrecn.c` and apply in either order.
+
+### photorec-image-min.patch: skip small pictures (upstream PR 214)
+
+Taken unchanged from upstream pull request 214 by AIVensk (https://github.com/cgsecurity/testdisk/pull/214,
+commit 454b66e, 28 Sep 2026, for issue 167; GPL 2 or later); the author is credited in the patch header. Its
+`tests/` folder (Python and C tests for Linux) and the top `Makefile.am` lines that list them are left out.
+
+- Four minimums for JPG and PNG, each 0 = off: `image_min_width`, `image_min_height`, `image_min_pixels` (width
+  times height) and `image_min_bytes`; a picture must meet every one that is set, and equal passes. Set in `/cmd`
+  inside `options` (`options,...,image_min_pixels,100000,...`), in the curses Options screen, and saved in the
+  session. `photorec.log` names them: `Image minimums (0 disables): width=0, height=0, pixels=100000, bytes=0`.
+- New files `src/image_filter.c/.h` (reads the size from the JPG markers or the PNG IHDR, up to 16 MiB of reads
+  and 65536 markers) and `src/pimage.c/.h` (called before the file is created, and again on the recovered file
+  after PhotoRec's own check has trimmed it). Hooks in `photorec_check_header.h`, `photorec.c` (file_finish_aux),
+  `phbf.c`, `poptions.c`, `phcli.c`, `phrecn.c`, `sessionp.c`, `phmain.c`, `qphotorec.cpp`, `src/Makefile.am`.
+- A picture whose size cannot be read (damaged, or past the probe's limits) is **kept**. Other file kinds are not
+  touched.
+- Why 214 and not PR 206 (mfaizanchaki, the other open one): 206 skips a JPG or PNG whose size it cannot find in
+  the first header buffer (so a camera photo with a large EXIF block could be lost), and it changes how
+  `jpg_get_size()` reads every JPG even with the filter off. 214 leaves PhotoRec's default path as it was.
+- PhotoRec-I (`owntools\ianitor-photorec.ps1`, step 3) passes `image_min_pixels,100000` when "Skip small pictures"
+  is ticked (Erlend 4 Dec: 1462A-1466A). Recover formatted disk passes no minimum (1467A).
+
+### photorec-status-file.patch: the status file for PhotoRec-I
+
+`patches/photorec-status-file.patch` (4 Dec 2026), Ianitor's own. It exists so PhotoRec-I (`owntools\ianitor-photorec.ps1`) can show a real percent and time left,
 stop PhotoRec cleanly, and never leave a question waiting on a console nobody sees. Nothing changes unless the
 environment variable `PHOTOREC_STATUS_FILE` names a file; the full PhotoRec (from the menu or "Open the full
 PhotoRec") runs without it, as upstream's.
@@ -120,20 +146,29 @@ Built against msys2-runtime 3.6.9-2 (what `C:\msys64` had on 4 Dec), shipped wit
 msys-iconv-2.dll 1.19.1-1 that Effigi ships (`assemble-testdisk.sh`, checked by SHA-256). The Cygwin ABI is
 backward compatible, and every test below ran on the assembled folder, with those DLLs. No msys-intl-8.dll is
 needed. The assembled folder is about 7.8 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
-1.40 MB, testdisk_win.exe 0.89 MB, fidentify_win.exe 0.62 MB.
+1.48 MB (1.40 MB before the image-min patch), testdisk_win.exe 0.89 MB, fidentify_win.exe 0.62 MB.
 
 ## Tested (4 Dec 2026, on image files only)
 
-The build of commit 02941e1 with our patch, made from clean folders by the script as it stands (no overrides),
-then assembled:
+The build of commit 02941e1 with both patches (image-min and status file), made from clean folders by the script
+as it stands (no overrides), then assembled. The numbers below are from that build; the earlier build with the
+status patch alone gave the same results, with 45 PhotoRec checks.
+
+- `tests\photorec\test-photorec.ps1`, skip small pictures: a raw image made by the test, 12 JPG and PNG pictures
+  from 64 x 64 to 1024 x 768, two of them with three 64 KiB APP15 blocks before the size (past PhotoRec's 64 KiB
+  header buffer). Without a minimum all 12 come back; with `image_min_pixels,100000` exactly the 6 at or over
+  100,000 pixels (400 x 250 = 100,000 passes), the large picture with the late size among them and the small one
+  with the late size skipped. photorec.log names the minimum. Through the window, the ticked box reaches PhotoRec.
+- `tests\builder\check.ps1`: exit 0, 0 failures.
 
 - `tests\testdisk\test-testdisk.ps1`: 48 passed, 0 failed. Among them: the MBR write is byte for byte the same as
   CGSecurity's official build's. The GPT write differs only where it should: the partition's unique GUID is a
   fresh one (the official build writes zeros there), plus the CRCs. The disk GUID after a wiped GPT is a fresh
   one too (1434A, done by TestDisk-I, as TestDisk copies the old header's GUID).
-- `tests\photorec\test-photorec.ps1` (PhotoRec-I's engine and window): 45 passed, 0 failed. Among them:
+- `tests\photorec\test-photorec.ps1` (PhotoRec-I's engine and window): 52 passed, 0 failed. Among them:
   - the status line updates about once a second, and the last line says `done` and counts every file in the folder;
-  - partition 2 gives the same 55 files byte for byte as the official build;
+  - partition 2 gives the same 55 files byte for byte as the official build (with no minimum set, the image-min
+    patch changes nothing);
   - the whole disk is order 255, and its total is the disk in sectors;
   - a stop file ends the run as `stopped`, with no kill;
   - a target folder named with Norwegian letters works, and the status line names it intact (UTF-8);
