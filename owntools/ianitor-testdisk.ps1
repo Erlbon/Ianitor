@@ -1122,7 +1122,7 @@ $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub
 $again = New-TdButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(20, 74); $root.Controls.Add($again)
 $imgBtn = New-TdButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), unchanged. The window is Ianitor''s own.'
+$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with five small patches: a GPT search fix and aids for this window (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # 1391A: "Open the full TestDisk" in the foot, before the credit
 $script:FootCredit = $script:Page.Foot.Controls[0]

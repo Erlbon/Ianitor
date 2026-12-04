@@ -1,0 +1,191 @@
+Ianitor patch for TestDisk: no phantom NTFS partitions on GPT, backup boot sectors in the disk's sector size
+(question 1451, 4 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP), after photorec-status-file.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+The bug (upstream 02941e1 and 7.2 alike, measured on test images): on a GPT disk TestDisk reads every sector both
+as a boot sector and as a backup boot sector. An NTFS boot sector and its backup are identical, so one sector is
+found twice: as the real partition, and as a "phantom" of the same size that shares that one sector (a boot
+sector read as the backup of a partition ending there, or a backup read as the boot sector of a partition starting
+there). init_structure() marks both of two overlapping finds deleted, so the real partition is left out of the
+proposed table. A Windows layout (C: with the recovery partition right after it) got an empty table, with the
+partition table intact or wiped; a two-volume disk with its table wiped got an empty table after Deeper Search.
+
+What this patch changes:
+- src/godmode.c, remove_boot_sector_phantoms(): after the search, of two finds of the same type and size where
+  the last sector of one is the first sector of the other, the one that does not start on a 1 MiB boundary is
+  dropped (logged as "Ignored: shares its boot sector with ..."). When both or neither start on a 1 MiB boundary,
+  both stay, as before. No sector is skipped by the search, so nothing it found before is missed.
+- src/godmode.c, search_part(), and src/next.c, search_location_init(): the FAT32, exFAT, NTFS and HFS backup
+  boot sector positions are counted in the disk's own sector size instead of 512 bytes. On a disk with
+  4096-byte sectors the NTFS backup was never tried, so a partition whose boot sector was lost was not found,
+  and its backup was taken for the boot sector of a partition starting at its last sector. On 512-byte disks
+  the positions are the same as before.
+
+GPL 2 or later, as TestDisk.
+
+diff --git a/src/godmode.c b/src/godmode.c
+index 7e08923..c00829a 100644
+--- a/src/godmode.c
++++ b/src/godmode.c
+@@ -28,6 +28,9 @@
+ #include <stdlib.h>
+ #endif
+ #include <assert.h>
++#ifdef HAVE_STRING_H
++#include <string.h>
++#endif
+ #include "types.h"
+ #include "common.h"
+ #include "fnctdsk.h"
+@@ -530,6 +533,71 @@ static void search_NTFS_from_backup(disk_t *disk_car, list_part_t *list_part, co
+   free(buffer_disk);
+ }
+ 
++/* 1 when the partition's first and last sectors hold the same NTFS boot sector (boot sector and backup) */
++static int ntfs_both_boot_sectors(disk_t *disk, const partition_t *partition)
++{
++  unsigned char *first=(unsigned char*)MALLOC(DEFAULT_SECTOR_SIZE);
++  unsigned char *last=(unsigned char*)MALLOC(DEFAULT_SECTOR_SIZE);
++  int res=0;
++  if(disk->pread(disk, first, DEFAULT_SECTOR_SIZE, partition->part_offset)==DEFAULT_SECTOR_SIZE &&
++      disk->pread(disk, last, DEFAULT_SECTOR_SIZE, partition->part_offset+partition->part_size-disk->sector_size)==DEFAULT_SECTOR_SIZE &&
++      first[510]==0x55 && first[511]==0xAA && memcmp(first, last, DEFAULT_SECTOR_SIZE)==0)
++    res=1;
++  free(first);
++  free(last);
++  return res;
++}
++
++/* An NTFS boot sector and its backup copy in the partition's last sector are identical, so one sector can be read
++   two ways: as the backup at the end of one partition, and as the boot sector at the start of another partition of
++   the same size. Only one of the two can be real, and as they overlap, init_structure() marks both deleted, so the
++   real partition is lost from the proposed table. Of such a pair, drop the one whose other end holds no copy of
++   the boot sector (a real NTFS partition has it at both ends; the other one has it at one end only). When that
++   does not decide (a lost boot sector), keep the one that starts on a 1 MiB boundary (where partitioning tools
++   have put partitions since about 2008) and drop the other. When neither decides, keep both, as before. */
++static list_part_t *remove_boot_sector_phantoms(disk_t *disk, list_part_t *list_part)
++{
++  list_part_t *element=list_part;
++  while(element!=NULL)
++  {
++    list_part_t *next=element->next;
++    const partition_t *p=element->part;
++    const list_part_t *other;
++    int drop=0;
++    for(other=list_part; other!=NULL && drop==0 && p->upart_type==UP_NTFS; other=other->next)
++    {
++      const partition_t *q=other->part;
++      if(other==element || q->upart_type!=p->upart_type || q->part_size!=p->part_size)
++	continue;
++      if(p->part_offset+p->part_size-disk->sector_size==q->part_offset ||
++	  q->part_offset+q->part_size-disk->sector_size==p->part_offset)
++      {
++	const int p_both=ntfs_both_boot_sectors(disk, p);
++	const int q_both=ntfs_both_boot_sectors(disk, q);
++	if(p_both < q_both)
++	  drop=1;
++	else if(p_both == q_both && p->part_offset%(1024*1024)!=0 && q->part_offset%(1024*1024)==0)
++	  drop=1;
++      }
++    }
++    if(drop!=0)
++    {
++      log_info("Ignored: shares its boot sector with another partition that is more likely the real one\n");
++      log_partition(disk, p);
++      if(element->prev!=NULL)
++	element->prev->next=element->next;
++      else
++	list_part=element->next;
++      if(element->next!=NULL)
++	element->next->prev=element->prev;
++      free(element->part);
++      free(element);
++    }
++    element=next;
++  }
++  return list_part;
++}
++
+ typedef enum { INDSTOP_CONTINUE=0, INDSTOP_STOP=1, INDSTOP_SKIP=2, INDSTOP_QUIT=3, INDSTOP_PLUS=4 } indstop_t;
+ 
+ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_org, const int verbose, const int dump_ind, const int fast_mode, char **current_cmd)
+@@ -704,12 +772,13 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+         }
+         if(res<=0 && test_nbr==1)
+ 	{
++	  /* Backup boot sector offsets are counted in the disk's own sector size (4096-byte sectors too) */
+ 	  if((disk_car->arch==&arch_i386 &&
+ 		((start.sector==7 && (start.head<=2 || fast_mode>1)) ||
+-		 search_location%(2048*512)==(7-1)*512)) ||
+-	      (disk_car->arch!=&arch_i386 && (search_location%location_boundary==(7-1)*512)) ||
+-	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==(7-1)*512)) ||
+-	      (disk_car->arch==&arch_none && search_location==(7-1)*512))
++		 search_location%(2048*512)==(uint64_t)(7-1)*disk_car->sector_size)) ||
++	      (disk_car->arch!=&arch_i386 && (search_location%location_boundary==(uint64_t)(7-1)*disk_car->sector_size)) ||
++	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==(uint64_t)(7-1)*disk_car->sector_size)) ||
++	      (disk_car->arch==&arch_none && search_location==(uint64_t)(7-1)*disk_car->sector_size))
+ 	    res=search_FAT_backup(buffer_disk,disk_car,partition,verbose,dump_ind);
+ 	  test_nbr++;
+         }
+@@ -718,7 +787,7 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+ 	  if((disk_car->arch==&arch_i386 &&
+ 		((start.sector==13 && (start.head<=2 || fast_mode>1)) ||
+ 		 search_location%(2048*512)==(13-1)*disk_car->sector_size)) ||
+-	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==(13-1)*512)) ||
++	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==(uint64_t)(13-1)*disk_car->sector_size)) ||
+ 	      (disk_car->arch!=&arch_i386 && (search_location%location_boundary==(13-1)*disk_car->sector_size)))
+ 	    res=search_exFAT_backup(buffer_disk, disk_car, partition);
+ 	  test_nbr++;
+@@ -728,9 +797,9 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+           if((disk_car->arch==&arch_i386 &&
+                 ((start.sector==disk_car->geom.sectors_per_head &&
+ 		  (start.head==disk_car->geom.heads_per_cylinder-1 || fast_mode>1)) ||
+-                 search_location%(2048*512)==(2048-1)*512)) ||
+-	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==(2048-1)*512)) ||
+-              (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-512) &&
++                 search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
++	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
++              (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-disk_car->sector_size) &&
+                search_location>0))
+             res=search_NTFS_backup(buffer_disk,disk_car,partition,verbose,dump_ind);
+           test_nbr++;
+@@ -740,8 +809,8 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+           if((disk_car->arch==&arch_i386 &&
+                 ((start.sector==disk_car->geom.sectors_per_head &&
+ 		  (start.head==disk_car->geom.heads_per_cylinder-1 || fast_mode>1)) ||
+-		 search_location%(2048*512)==(2048-1)*512)) ||
+-              (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-512) &&
++		 search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
++              (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-disk_car->sector_size) &&
+                search_location>0))
+             res=search_HFS_backup(buffer_disk,disk_car,partition,verbose,dump_ind);
+           test_nbr++;
+@@ -975,6 +1044,7 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+      given by the NTFS backup boot sector */
+   if(fast_mode>0)
+     search_NTFS_from_backup(disk_car, list_part, verbose, dump_ind, min_location, search_location_max);
++  list_part=remove_boot_sector_phantoms(disk_car, list_part);
+   free(partition);
+   if(ind_stop!=INDSTOP_CONTINUE)
+     log_info("Search for partition aborted\n");
+diff --git a/src/next.c b/src/next.c
+index 6213cb6..508706e 100644
+--- a/src/next.c
++++ b/src/next.c
+@@ -176,11 +176,12 @@ void search_location_init(const disk_t *disk_car, const unsigned int location_bo
+     }
+     else
+     {
+-      search_location_info[search_location_nbr].offset=location_boundary-512;
++      /* the last sector, in the disk's own sector size (4096-byte sectors too) */
++      search_location_info[search_location_nbr].offset=location_boundary-disk_car->sector_size;
+       search_location_info[search_location_nbr].inc=location_boundary;
+       update_location();
+     }
+-    search_location_info[search_location_nbr].offset=(2048-1)*512;
++    search_location_info[search_location_nbr].offset=2048*512-disk_car->sector_size;
+     search_location_info[search_location_nbr].inc=2048*512;
+     update_location();
+     /* test_nbr==5*/

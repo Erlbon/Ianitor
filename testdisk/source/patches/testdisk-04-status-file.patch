@@ -1,0 +1,228 @@
+Ianitor patch for TestDisk: a status file for TestDisk-I (question 1454, 4 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP), after testdisk-03-status-command.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+The same shape as photorec-status-file.patch, with its own small writer, so no Makefile change is needed.
+Nothing changes unless the environment variable TESTDISK_STATUS_FILE names a file. When it does:
+
+- About once a second during the partition search, and during the NTFS boot sector rebuild's MFT search,
+  TestDisk writes one line to <file>.tmp and renames it over <file>:
+    TESTDISK-STATUS 1 state=S phase=P sector=X total=Y found=F elapsed=E
+  state: running, done, stopped. phase: quick, deeper (the partition search), rebuild-bs (the MFT search of
+  "Rebuild BS"). sector/total: position and size in sectors (of the disk for quick and deeper, of the partition
+  for rebuild-bs). found: partitions found so far (0 for rebuild-bs). elapsed: seconds since this phase began.
+  A done or stopped line is written at the end of each phase.
+- If <file>.stop exists, the search stops as after its Stop key (it still looks at the places it was told to
+  try, then shows what it found), and the MFT search of Rebuild BS stops as after a key.
+
+Files: src/godmode.c (the writer, the stop check, the search), src/godmode.h, src/ntfs_adv.c (Rebuild BS).
+GPL 2 or later, as TestDisk.
+
+diff --git a/src/godmode.c b/src/godmode.c
+index 3ca4999..11826dd 100644
+--- a/src/godmode.c
++++ b/src/godmode.c
+@@ -31,6 +31,10 @@
+ #ifdef HAVE_STRING_H
+ #include <string.h>
+ #endif
++#ifdef HAVE_UNISTD_H
++#include <unistd.h>	/* access, unlink, usleep */
++#endif
++#include <time.h>
+ #include "types.h"
+ #include "common.h"
+ #include "fnctdsk.h"
+@@ -69,6 +73,81 @@ extern const arch_fnct_t arch_xbox;
+ #define INTER_BAD_PART	10
+ #endif
+ 
++/* Ianitor: a plain status line for a window that runs TestDisk (TestDisk-I), in the same shape as PhotoRec's.
++   Only when the environment variable TESTDISK_STATUS_FILE names a file; nothing changes otherwise.
++   One line, written to <file>.tmp and renamed over <file>, so a reader sees a whole line or the old one:
++   TESTDISK-STATUS 1 state=S phase=P sector=X total=Y found=F elapsed=E
++   state: running, done, stopped. phase: quick, deeper (the partition search), rebuild-bs (the NTFS boot sector
++   rebuild looking for the MFT). sector and total: position and size, in sectors (of the disk for quick and
++   deeper, of the partition for rebuild-bs). found: partitions found so far (search phases). elapsed: seconds
++   since this phase began. */
++void testdisk_status_file(const char *state, const char *phase, const uint64_t sector, const uint64_t total, const unsigned int found)
++{
++  static char phase_now[32]="";
++  static time_t phase_start=0;
++  const char *name=getenv("TESTDISK_STATUS_FILE");
++  const time_t now=time(NULL);
++  char *tmp;
++  FILE *f;
++  int tries;
++  int written=0;
++  if(name==NULL || name[0]=='\0')
++    return ;
++  if(strcmp(phase_now, phase)!=0)
++  {
++    strncpy(phase_now, phase, sizeof(phase_now)-1);
++    phase_now[sizeof(phase_now)-1]='\0';
++    phase_start=now;
++  }
++  tmp=(char *)MALLOC(strlen(name)+5);
++  strcpy(tmp, name);
++  strcat(tmp, ".tmp");
++  /* the final line must land even if a reader holds the file a moment: try again for up to 2 seconds */
++  for(tries=0; written==0 && tries<(strcmp(state,"running")==0?1:20); tries++)
++  {
++    if(tries>0)
++      usleep(100000);
++    f=fopen(tmp, "w");
++    if(f==NULL)
++      continue;
++    fprintf(f, "TESTDISK-STATUS 1 state=%s phase=%s sector=%llu total=%llu found=%u elapsed=%lu\n",
++	state, phase, (long long unsigned)sector, (long long unsigned)total, found,
++	(unsigned long)(now > phase_start ? now - phase_start : 0));
++    if(fclose(f)!=0)
++      continue;
++    if(rename(tmp, name)==0)
++      written=1;
++  }
++  if(written==0)
++    unlink(tmp);
++  free(tmp);
++}
++
++/* Ianitor: the window asks TestDisk to stop by making <TESTDISK_STATUS_FILE>.stop. The search then stops as
++   after the Stop key, and the rebuild of an NTFS boot sector stops looking for the MFT. Returns 1 when asked. */
++int testdisk_status_stop(void)
++{
++  const char *name=getenv("TESTDISK_STATUS_FILE");
++  char *stop;
++  int asked;
++  if(name==NULL || name[0]=='\0')
++    return 0;
++  stop=(char *)MALLOC(strlen(name)+6);
++  strcpy(stop, name);
++  strcat(stop, ".stop");
++  asked=(access(stop, F_OK)==0);
++  free(stop);
++  return asked;
++}
++
++static unsigned int count_list_part(const list_part_t *list_part)
++{
++  unsigned int nbr=0;
++  for(; list_part!=NULL; list_part=list_part->next)
++    nbr++;
++  return nbr;
++}
++
+ /* Optimization */
+ static inline void offset2CHS_inline(const disk_t *disk_car,const uint64_t offset, CHS_t*CHS)
+ {
+@@ -621,6 +700,11 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+   const unsigned int location_boundary=(fast_mode==0 && disk_car->arch==&arch_gpt ? 1024*1024 :
+       get_location_boundary(disk_car));
+   indstop_t ind_stop=INDSTOP_CONTINUE;
++  const char *status_name=getenv("TESTDISK_STATUS_FILE");
++  const int status_on=(status_name!=NULL && status_name[0]!='\0');
++  const char *status_phase=(fast_mode==0 ? "quick" : "deeper");
++  uint64_t status_mark=(uint64_t)-1;
++  time_t status_time=0;
+   list_part_t *list_part=NULL;
+   list_part_t *list_part_bad=NULL;
+   partition_t *partition;
+@@ -685,6 +769,23 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+     CHS_t start;
+     int ask=0;
+     offset2CHS_inline(disk_car,search_location,&start);
++    /* Ianitor: TESTDISK_STATUS_FILE, looked at every 16 MiB, written at most once a second */
++    if(status_on!=0 && (search_location>>24)!=status_mark)
++    {
++      const time_t now=time(NULL);
++      status_mark=search_location>>24;
++      if(now!=status_time)
++      {
++	status_time=now;
++	testdisk_status_file("running", status_phase, search_location/disk_car->sector_size,
++	    disk_car->disk_size/disk_car->sector_size, count_list_part(list_part));
++	if(ind_stop==INDSTOP_CONTINUE && testdisk_status_stop()!=0)
++	{
++	  log_info("Search stopped: the status file's .stop file exists\n");
++	  ind_stop=INDSTOP_STOP;
++	}
++      }
++    }
+ #ifdef HAVE_NCURSES
+     if(disk_car->geom.heads_per_cylinder>1)
+     {
+@@ -1086,6 +1187,10 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+   if(fast_mode>0)
+     search_NTFS_from_backup(disk_car, list_part, verbose, dump_ind, min_location, search_location_max);
+   list_part=remove_boot_sector_phantoms(disk_car, list_part);
++  if(status_on!=0)
++    testdisk_status_file((ind_stop!=INDSTOP_CONTINUE ? "stopped" : "done"), status_phase,
++	(ind_stop!=INDSTOP_CONTINUE ? search_location : disk_car->disk_size)/disk_car->sector_size,
++	disk_car->disk_size/disk_car->sector_size, count_list_part(list_part));
+   free(partition);
+   if(ind_stop!=INDSTOP_CONTINUE)
+     log_info("Search for partition aborted\n");
+diff --git a/src/godmode.h b/src/godmode.h
+index bf95ba4..4fd10fb 100644
+--- a/src/godmode.h
++++ b/src/godmode.h
+@@ -41,6 +41,11 @@ int interface_recovery(disk_t *disk_car, const list_part_t *list_part_org, const
+   @*/
+ void only_one_bootable( list_part_t *list_part, const list_part_t *part_boot);
+ 
++/* Ianitor: writes the status line to the file TESTDISK_STATUS_FILE names, if it is set (godmode.c says how) */
++void testdisk_status_file(const char *state, const char *phase, const uint64_t sector, const uint64_t total, const unsigned int found);
++/* Ianitor: 1 when <TESTDISK_STATUS_FILE>.stop exists */
++int testdisk_status_stop(void);
++
+ #ifdef __cplusplus
+ } /* closing brace for extern "C" */
+ #endif
+diff --git a/src/ntfs_adv.c b/src/ntfs_adv.c
+index 19999a8..65f45f5 100644
+--- a/src/ntfs_adv.c
++++ b/src/ntfs_adv.c
+@@ -42,6 +42,7 @@
+ #include "io_redir.h"
+ #include "log.h"
+ #include "log_part.h"
++#include "godmode.h"
+ 
+ #define MAX_INFO_MFT 10
+ #define NTFS_SECTOR_SIZE 0x200
+@@ -441,6 +442,7 @@ int rebuild_NTFS_BS(disk_t *disk_car, partition_t *partition, const int verbose,
+   unsigned int mft_record_size=1024;
+   info_mft_t info_mft[MAX_INFO_MFT];
+   unsigned int nbr_mft=0;
++  int status_stopped=0;
+   log_info("rebuild_NTFS_BS\n");
+ #ifdef HAVE_NCURSES
+   aff_copy(stdscr);
+@@ -513,6 +515,17 @@ int rebuild_NTFS_BS(disk_t *disk_car, partition_t *partition, const int verbose,
+   }
+   for(sector=1;(sector<partition->part_size/disk_car->sector_size)&&(ind_stop==0);sector++)
+   {
++    if((sector&0xffff)==0)
++    { /* Ianitor: TESTDISK_STATUS_FILE (godmode.c says how) */
++      testdisk_status_file("running", "rebuild-bs", sector, partition->part_size/disk_car->sector_size, 0);
++      if(testdisk_status_stop()!=0)
++      {
++	log_info("Search mft stopped: the status file's .stop file exists\n");
++	status_stopped=1;
++	ind_stop=1;
++	break;
++      }
++    }
+ #ifdef HAVE_NCURSES
+     if((sector&0xffff)==0)
+     {
+@@ -579,6 +592,9 @@ int rebuild_NTFS_BS(disk_t *disk_car, partition_t *partition, const int verbose,
+       }
+     }
+   }
++  testdisk_status_file((status_stopped!=0 ? "stopped" : "done"), "rebuild-bs",
++      (status_stopped!=0 ? sector : partition->part_size/disk_car->sector_size),
++      partition->part_size/disk_car->sector_size, 0);
+   /* Find partition location using MFT information */
+   {
+     unsigned int i;

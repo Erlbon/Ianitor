@@ -30,6 +30,12 @@
 #                               JPG and PNG (options,image_min_width,N,...). All 0 by default, so nothing changes.
 #   photorec-status-file.patch  PhotoRec writes a status line to the file PHOTOREC_STATUS_FILE names, and stops
 #                               when <file>.stop appears (for PhotoRec-I). Nothing changes without the variable.
+#   testdisk-01-gpt-phantoms.patch    (1451) no phantom NTFS finds on GPT; backup boot sectors in the disk's sector size
+#   testdisk-02-gpt-quick-1mib.patch  (1456) Quick Search on GPT steps 1 MiB, plus each table partition's last sector
+#                                     and the GPT's last usable sector (backup boot sectors); Deeper still every sector
+#   testdisk-03-status-command.patch  (1452) /cmd status,N,S sets a found partition's status before write
+#   testdisk-04-status-file.patch     (1454) TESTDISK_STATUS_FILE: a status line during the search, <file>.stop stops it
+#   testdisk-05-repairmft-cmd.patch   (1457) /cmd repairmft logs the repair it would make; noconfirm,repairmft makes it
 #
 # A newer upstream commit: put its GitHub archive in ARCHIVES and set TD_ARCHIVE to its name and TD_SHA256 to its
 # SHA-256 (or change the two defaults below). A git snapshot (no ./configure in it) gets autoreconf -fi first.

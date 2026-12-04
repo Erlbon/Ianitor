@@ -1,0 +1,158 @@
+Ianitor patch for TestDisk: Quick Search on GPT looks on 1 MiB boundaries (question 1456, 4 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP), after testdisk-01-gpt-phantoms.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+On an MBR disk TestDisk's Quick Search looks at a few places per cylinder and every 1 MiB; on a GPT disk it looked
+at every sector, so a Quick Search read nearly the whole disk. Windows, Linux and macOS have put partitions on
+1 MiB boundaries since about 2008.
+
+What this patch changes:
+- src/godmode.c, search_part(): Quick Search (fast_mode 0) on a GPT disk steps 1 MiB. Deeper Search still looks at
+  every sector, so a partition off the 1 MiB grid is still found there.
+- src/next.c, search_location_init(): the Quick Search on GPT also visits, in each MiB, the backup boot sector of a
+  partition on a 1 MiB boundary (FAT32 sector 6, exFAT sector 12, NTFS and HFS the last sector before the next
+  MiB) and the ext2/3/4 backup superblock of group 3, so a partition whose boot sector is lost is still found.
+- src/godmode.c, search_part(): a partition that does not end on the 1 MiB grid has its backup boot sector off
+  the grid too (often the last partition, which runs to the end of the disk). Quick Search on GPT also visits, and
+  tests as an NTFS or HFS backup boot sector, the last sector of each partition in the current table and the
+  GPT's last usable sector. Without this, Quick Search missed such a partition when its own boot sector was bad
+  (found by TestDisk-I's bootbad-gpt test, 4 Dec 2026).
+
+GPL 2 or later, as TestDisk.
+
+diff --git a/src/godmode.c b/src/godmode.c
+index c00829a..3ca4999 100644
+--- a/src/godmode.c
++++ b/src/godmode.c
+@@ -607,14 +607,19 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+   /* TODO use circular buffer for try_offset and try_offset_raid */
+   uint64_t try_offset[MAX_SEARCH_LOCATION];
+   uint64_t try_offset_raid[MAX_SEARCH_LOCATION];
++  uint64_t try_backup[MAX_SEARCH_LOCATION];
+   const uint64_t min_location=get_min_location(disk_car);
+   uint64_t search_location;
+   unsigned int try_offset_nbr=0;
+   unsigned int try_offset_raid_nbr=0;
++  unsigned int try_backup_nbr=0;
+ #ifdef HAVE_NCURSES
+   unsigned int old_cylinder=0;
+ #endif
+-  const unsigned int location_boundary=get_location_boundary(disk_car);
++  /* Quick Search on a GPT disk: look for partitions on 1 MiB boundaries only, where Windows, Linux and macOS have
++     put them since about 2008, instead of at every sector. Deeper Search still looks at every sector. */
++  const unsigned int location_boundary=(fast_mode==0 && disk_car->arch==&arch_gpt ? 1024*1024 :
++      get_location_boundary(disk_car));
+   indstop_t ind_stop=INDSTOP_CONTINUE;
+   list_part_t *list_part=NULL;
+   list_part_t *list_part_bad=NULL;
+@@ -636,6 +641,30 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+       hint_insert(try_offset, element->part->part_offset, &try_offset_nbr);
+     }
+   }
++  if(fast_mode==0 && disk_car->arch==&arch_gpt)
++  {
++    /* With 1 MiB steps the backup boot sector of a partition that does not end on the grid would never be read.
++       Visit it, and test it as a backup boot sector: the last sector of each partition in the current table, and
++       the last usable sector of the GPT (where a last partition that fills the disk ends). */
++    const list_part_t *element;
++    const uint64_t ss=disk_car->sector_size;
++    const uint64_t gpt_last=disk_car->disk_size/ss*ss;
++    for(element=list_part_org;element!=NULL;element=element->next)
++    {
++      if(element->part->part_size>=ss)
++      {
++	const uint64_t end=element->part->part_offset+element->part->part_size-ss;
++	hint_insert(try_offset, end, &try_offset_nbr);
++	hint_insert(try_backup, end, &try_backup_nbr);
++      }
++    }
++    if(gpt_last > 2*ss+128*sizeof(struct gpt_ent))
++    {
++      const uint64_t end=gpt_last-2*ss-128*sizeof(struct gpt_ent);
++      hint_insert(try_offset, end, &try_offset_nbr);
++      hint_insert(try_backup, end, &try_backup_nbr);
++    }
++  }
+ 
+ #ifdef HAVE_NCURSES
+   wmove(stdscr,22,0);
+@@ -708,6 +737,16 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+       int test_nbr=0;
+       int search_now=0;
+       int search_now_raid=0;
++      int backup_now=0;
++      while(try_backup_nbr>0 && try_backup[0]<=search_location)
++      {
++        unsigned int j;
++        if(try_backup[0]==search_location)
++          backup_now=1;
++        for(j=0;j<try_backup_nbr-1;j++)
++          try_backup[j]=try_backup[j+1];
++        try_backup_nbr--;
++      }
+       while(try_offset_nbr>0 && try_offset[0]<=search_location)
+       {
+         unsigned int j;
+@@ -800,7 +839,8 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+                  search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
+ 	      (disk_car->arch==&arch_gpt&& (search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
+               (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-disk_car->sector_size) &&
+-               search_location>0))
++               search_location>0) ||
++	      backup_now>0)
+             res=search_NTFS_backup(buffer_disk,disk_car,partition,verbose,dump_ind);
+           test_nbr++;
+         }
+@@ -811,7 +851,8 @@ static list_part_t *search_part(disk_t *disk_car, const list_part_t *list_part_o
+ 		  (start.head==disk_car->geom.heads_per_cylinder-1 || fast_mode>1)) ||
+ 		 search_location%(2048*512)==2048*512-disk_car->sector_size)) ||
+               (disk_car->arch!=&arch_i386 && search_location%location_boundary==(location_boundary-disk_car->sector_size) &&
+-               search_location>0))
++               search_location>0) ||
++	      backup_now>0)
+             res=search_HFS_backup(buffer_disk,disk_car,partition,verbose,dump_ind);
+           test_nbr++;
+         }
+diff --git a/src/next.c b/src/next.c
+index 508706e..8d88fc1 100644
+--- a/src/next.c
++++ b/src/next.c
+@@ -32,6 +32,7 @@
+ #include "common.h"
+ #include "ext2_common.h"
+ #include "next.h"
++extern const arch_fnct_t arch_gpt;
+ extern const arch_fnct_t arch_i386;
+ extern const arch_fnct_t arch_mac;
+ extern const arch_fnct_t arch_none;
+@@ -142,6 +143,29 @@ void search_location_init(const disk_t *disk_car, const unsigned int location_bo
+     search_location_info[search_location_nbr].inc=location_boundary;
+     update_location();
+   }
++  if(fast_mode==0 && disk_car->arch==&arch_gpt)
++  {
++    /* Quick Search on GPT steps 1 MiB: also visit the backup boot sectors of partitions on 1 MiB boundaries
++       (FAT32 sector 6, exFAT sector 12, NTFS and HFS the partition's last sector) and the ext2/3/4 backup
++       superblock of group 3 */
++    int s_log_block_size;
++    search_location_info[search_location_nbr].offset=(uint64_t)6*disk_car->sector_size;
++    search_location_info[search_location_nbr].inc=2048*512;
++    update_location();
++    search_location_info[search_location_nbr].offset=(uint64_t)12*disk_car->sector_size;
++    search_location_info[search_location_nbr].inc=2048*512;
++    update_location();
++    search_location_info[search_location_nbr].offset=2048*512-disk_car->sector_size;
++    search_location_info[search_location_nbr].inc=2048*512;
++    update_location();
++    for(s_log_block_size=0;s_log_block_size<=2;s_log_block_size++)
++    {
++      const uint64_t hd_offset=3*(EXT2_MIN_BLOCK_SIZE<<s_log_block_size)*8*(EXT2_MIN_BLOCK_SIZE<<s_log_block_size)+(s_log_block_size==0?2*DEFAULT_SECTOR_SIZE:0);
++      search_location_info[search_location_nbr].offset=hd_offset;
++      search_location_info[search_location_nbr].inc=2048*512;
++      update_location();
++    }
++  }
+   if(fast_mode>0)
+   {
+     /* test_nbr==2 FAT32 backup boot sector */

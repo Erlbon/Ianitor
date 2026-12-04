@@ -1,8 +1,9 @@
 # TestDisk build notes
 
 Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-04 on Windows 11 with MSYS2 at `C:\msys64`, from
-upstream's source with two patches to PhotoRec (below): upstream PR 214's minimum picture size, and our status file. The script `scripts/build-testdisk.sh` does every
-step below; these notes say why.
+upstream's source with seven patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
+file) and five to TestDisk (1451, 1452, 1454, 1456, 1457). The script `scripts/build-testdisk.sh` does every step
+below; these notes say why.
 
 ## Which TestDisk (1460A, 4 Dec 2026)
 
@@ -48,10 +49,12 @@ Never edit the script while it runs: bash reads it as it goes, and a run on 4 De
 
 The full sums are in the script.
 
-## Our patches (PhotoRec only)
+## Our patches
 
 The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
-and configure. The two touch different parts of `src/phrecn.c` and apply in either order.
+and configure: the two PhotoRec patches, then testdisk-01 to testdisk-05. The two PhotoRec patches touch different
+parts of `src/phrecn.c` and apply in either order; the five TestDisk patches touch none of PhotoRec's files. All
+seven apply to 02941e1 with no offset or fuzz.
 
 ### photorec-image-min.patch: skip small pictures (upstream PR 214)
 
@@ -100,6 +103,41 @@ PhotoRec") runs without it, as upstream's.
 The patch is made against commit 02941e1.
 Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
 leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
+
+### The five TestDisk patches (4 Dec 2026, Ianitor's own)
+
+Written by the TestDisk study thread on Erlend's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
+them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
+outside this repo). Each patch's header says what it changes and why. GPL 2 or later.
+
+- `testdisk-01-gpt-phantoms.patch` (1451, a bug fix, also for upstream under 1461A): on GPT every sector is read
+  both as a boot sector and as a backup boot sector, so one NTFS sector was found twice, and `init_structure()`
+  then marked both overlapping finds deleted: the real partition was left out (a Windows layout got an empty
+  table). After the search, of two same-type, same-size finds sharing one sector, the one not on a 1 MiB boundary
+  is dropped and logged ("Ignored: shares its boot sector with ..."). The FAT32, exFAT, NTFS and HFS backup boot
+  sector positions are counted in the disk's sector size, not 512 bytes (4096-byte disks). `src/godmode.c`,
+  `src/next.c`.
+- `testdisk-02-gpt-quick-1mib.patch` (1456): Quick Search on GPT steps 1 MiB instead of every sector, and in each MiB
+  also visits the backup boot sectors and the ext2/3/4 group 3 superblock of a partition on that boundary. It also
+  visits, and tests as an NTFS or HFS backup, the last sector of each partition in the current table and the
+  GPT's last usable sector: the first version missed a partition that runs to the end of the disk (not a MiB
+  multiple) with a damaged boot sector, and test-testdisk's bootbad-gpt case failed; this one finds it by its
+  backup. Still only found by Deeper Search: a partition ending off the grid somewhere else whose table entry is
+  gone and whose boot sector is damaged. Deeper Search still looks at every sector. `src/godmode.c`, `src/next.c`.
+- `testdisk-03-status-command.patch` (1452): `/cmd` `status,N,S` in the analyse step sets the Nth found partition to
+  P, *, L, E or D (only what the arrow keys could give it); the list is logged as `structure N S ...` lines after
+  each change (they do not start with a number, so readers of `interface_write()`'s table never take them for
+  it). `src/intrface.c`.
+- `testdisk-04-status-file.patch` (1454): the same shape as PhotoRec's: with `TESTDISK_STATUS_FILE` set, one line
+  `TESTDISK-STATUS 1 state=S phase=P sector=X total=Y found=F elapsed=E` about once a second during the search
+  (phase quick or deeper) and the MFT search of Rebuild BS (rebuild-bs), and a stop when `<file>.stop` exists.
+  `src/godmode.c`, `src/godmode.h`, `src/ntfs_adv.c`.
+- `testdisk-05-repairmft-cmd.patch` (1457): in `/cmd`, `repairmft` logs the two areas and the repair it would make
+  and writes nothing; `noconfirm,repairmft` makes it; no message waits for a key; when the copies cannot be told
+  apart, `/cmd` never writes. `src/ntfs_fix.c`, `src/ntfs_fix.h`, `src/tntfs.c`.
+
+TestDisk-I does not use 03, 04 or 05 yet; without their commands or variable they change nothing. 01 and 02 change
+every search on GPT.
 
 ## Libraries, and why each
 
@@ -160,6 +198,12 @@ status patch alone gave the same results, with 45 PhotoRec checks.
   100,000 pixels (400 x 250 = 100,000 passes), the large picture with the late size among them and the small one
   with the late size skipped. photorec.log names the minimum. Through the window, the ticked box reaches PhotoRec.
 - `tests\builder\check.ps1`: exit 0, 0 failures.
+- With all seven patches (the five TestDisk ones added, 4 Dec, evening): test-testdisk 68 passed, 0 failed (more
+  tests than below: the disk suite's additions), test-photorec 52/0, test-unformat 47 OK/0, check.ps1 0 failures.
+  bootbad-gpt (an NTFS partition to the end of the disk with a damaged boot sector) is found "using backup sector"
+  by Quick Search, which the first version of patch 02 missed. The study thread's 12 sparse GPT/MBR/4K/off-grid
+  images give the right table on every one, Quick Search on GPT in 2.3-2.6 s (8-17 s without patch 02); the
+  off-grid partition with a lost table is found by Deeper Search. Real disks: not tested.
 
 - `tests\testdisk\test-testdisk.ps1`: 48 passed, 0 failed. Among them: the MBR write is byte for byte the same as
   CGSecurity's official build's. The GPT write differs only where it should: the partition's unique GUID is a
