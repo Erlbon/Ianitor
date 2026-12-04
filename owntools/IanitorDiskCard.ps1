@@ -204,6 +204,22 @@ function Invoke-IanitorCardClick($Sender) {
     else { & $script:IdcPending.OnClick $script:IdcPending }
 }
 
+function Get-IanitorChosenBack($Accent = $null) {
+    # VM 4 Dec 2026 (Erlend: "the colours are not different enough to separate selected/unselected"): a chosen card's
+    # background is the accent mixed into the card colour, so it reads as chosen at a glance (dark: a warm brown, not the
+    # slate SlateSel that was hardly lighter than SlateRise). Light keeps its gold-tinted SlateSel for the amber accent.
+    if ($null -eq $Accent) { $Accent = $IanitorTheme.Amber }
+    if ($IanitorThemeName -eq 'light' -and $Accent.ToArgb() -eq $IanitorTheme.Amber.ToArgb()) { return $IanitorTheme.SlateSel }
+    $a = $(if ($IanitorThemeName -eq 'light') { 0.25 } else { 0.22 }); $b = $IanitorTheme.SlateRise
+    return [System.Drawing.Color]::FromArgb(255, [int]($b.R + ($Accent.R - $b.R) * $a), [int]($b.G + ($Accent.G - $b.G) * $a), [int]($b.B + ($Accent.B - $b.B) * $a))
+}
+
+function Invoke-IanitorChosenEdge($G, $Card, [System.Drawing.Color]$Col, [bool]$Chosen) {
+    # the card's left edge, and for a chosen card a 2 px frame in the accent all round (shared: Disk General, Effigi)
+    $b = New-Object System.Drawing.SolidBrush($Col); $G.FillRectangle($b, 0, 0, $(if ($Chosen) { 6 } else { 3 }), $Card.Height); $b.Dispose()
+    if ($Chosen) { $pen = New-Object System.Drawing.Pen($Col, 2); $G.DrawRectangle($pen, 1, 1, ($Card.Width - 2), ($Card.Height - 2)); $pen.Dispose() }
+}
+
 function New-IanitorDiskCard {
     param([Parameter(Mandatory = $true)]$Disk, [Parameter(Mandatory = $true)][int]$Width,
           [string]$Title = '', [string]$KindLine = '', [string]$Badge = '', [switch]$NoIdLine, [string[]]$Lines = @(),
@@ -218,14 +234,14 @@ function New-IanitorDiskCard {
               StripPaint = $StripPaint; PartText = $PartText; Strip = $null }
     foreach ($k in @($Data.Keys)) { $tag[$k] = $Data[$k] }
     $c = New-Object System.Windows.Forms.Panel; $c.Width = $W; $c.Tag = $tag
-    $c.BackColor = $(if ($Chosen) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise })
+    $c.BackColor = $(if ($Chosen) { Get-IanitorChosenBack $Accent } else { $IanitorTheme.SlateRise })
     $c.Add_Paint({
         param($s, $e)
         $t = $s.Tag
-        # the edge: chosen = the accent, cannot be chosen = red, otherwise a plain line
-        $col = $(if ($t.Chosen) { $t.Accent } elseif ($t.Off) { $IanitorTheme.Bad } else { $IanitorTheme.Line })
-        $b = New-Object System.Drawing.SolidBrush($col); $e.Graphics.FillRectangle($b, 0, 0, $(if ($t.Chosen -or $t.Off) { 5 } else { 3 }), $s.Height); $b.Dispose()
-        if ($t.Chosen) { $pen = New-Object System.Drawing.Pen($t.Accent, 1); $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)); $pen.Dispose() }
+        # the edge: chosen = the accent (wide edge + 2 px frame), cannot be chosen = red, otherwise a plain line
+        if ($t.Chosen) { Invoke-IanitorChosenEdge $e.Graphics $s $t.Accent $true }
+        elseif ($t.Off) { $b = New-Object System.Drawing.SolidBrush($IanitorTheme.Bad); $e.Graphics.FillRectangle($b, 0, 0, 5, $s.Height); $b.Dispose() }
+        else { Invoke-IanitorChosenEdge $e.Graphics $s $IanitorTheme.Line $false }
     })
     $kind = Get-IanitorDiskKind -Bus ([string](Get-IanitorDiskProp $Disk 'Bus')) -Media ([string](Get-IanitorDiskProp $Disk 'Media'))
     if (-not $Badge) { $Badge = [string]$kind.Badge }

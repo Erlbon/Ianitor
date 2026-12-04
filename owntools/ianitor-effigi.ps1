@@ -676,12 +676,11 @@ function New-EfSmallCard {
     $accent = Get-EfAccent $IsOld
     $Tag.Chosen = $Chosen; $Tag.Accent = $accent; $Tag.IsOld = $IsOld
     $c = New-Object System.Windows.Forms.Panel; $c.Width = $W; $c.Tag = $Tag
-    $c.BackColor = $(if ($Chosen) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise })
+    $c.BackColor = $(if ($Chosen) { Get-IanitorChosenBack $accent } else { $IanitorTheme.SlateRise })
     $c.Add_Paint({
         param($s, $e)
         $t = $s.Tag
-        $b = New-Object System.Drawing.SolidBrush($(if ($t.Chosen) { $t.Accent } else { $IanitorTheme.Line })); $e.Graphics.FillRectangle($b, 0, 0, $(if ($t.Chosen) { 5 } else { 3 }), $s.Height); $b.Dispose()
-        if ($t.Chosen) { $pen = New-Object System.Drawing.Pen($t.Accent, 1); $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)); $pen.Dispose() }
+        Invoke-IanitorChosenEdge $e.Graphics $s $(if ($t.Chosen) { $t.Accent } else { $IanitorTheme.Line }) ([bool]$t.Chosen)   # the shared chosen look
     })
     $pic = New-Object System.Windows.Forms.Panel; $pic.Size = New-Object System.Drawing.Size(52, 22); $pic.Location = New-Object System.Drawing.Point(14, 8)
     $pic.BackColor = [System.Drawing.Color]::Transparent; $pic.Tag = @{ Badge = $Badge; Color = $accent }
