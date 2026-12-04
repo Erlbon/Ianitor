@@ -27,7 +27,9 @@
                       "lhm":  "<folder with lib\\*.dll (LibreHardwareMonitorLib 0.9.6) and PawnIO_setup.exe>",
                       "lhm-source":  "<folder with the three PawnIO source archives pinned in tools-manifest.json>",
                       "effigi-tools":  "<ianitor-tools bin folder, with its licenses folder beside it>",
-                      "effigi-source":  "<folder with the six Effigi source archives pinned in tools-manifest.json>"
+                      "effigi-source":  "<folder with the six Effigi source archives pinned in tools-manifest.json>",
+                      "effigi-qemu":  "<folder with qemu-img.exe and the 31 DLLs pinned in tools-manifest.json, with its licenses folder beside it>",
+                      "effigi-qemu-source":  "<folder with the 12 qemu-img source packages pinned in tools-manifest.json>"
                   },
     "Options":  {
                     "NoWifi":  false,
