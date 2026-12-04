@@ -46,7 +46,7 @@ function Add-DocCard([string]$Title, [string]$Body, $TitleColour) {
 
 Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pick the tab that fits your problem: ' +
     'Disks (check or change a disk, or get the files off it), Windows (make it start, or put it on again) or Hardware ' +
-    '(a part of the PC acts up). Each tile says what its tool is for. Wi-Fi is in the Programs menu.')
+    '(a part of the PC acts up). Each tile says what its tool is for. Wi-Fi is in the top bar''s network item.')
 
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
