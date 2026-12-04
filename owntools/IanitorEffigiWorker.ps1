@@ -214,8 +214,6 @@ try {
     if (-not $old -or -not $new) { Exit-EfJob 'failed' 'The From disk or the To disk is no longer there. Nothing was done.' }
     $script:St.Image = $(if ($newImg) { $new.ImageFile } else { '' })
     if ([string]$script:Wj.OldIdentity -and $old.Identity -ne [string]$script:Wj.OldIdentity) { Exit-EfJob 'failed' ('Disk ' + $old.Number + ' is not the From disk that was picked. Nothing was done.') }
-    # the new disk as the window read it when Go was pressed (a resumed copy: as it is now, with the copied table)
-    $newSame = (-not [string]$script:Wj.NewIdentity) -or ($new.Identity -eq [string]$script:Wj.NewIdentity)
 
     # ---- the copy folder: the same pair again goes on from its map (517A)
     $root = [string]$script:Wj.CopiesRoot
@@ -229,6 +227,9 @@ try {
     if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new -Mode $mode }
     if ($newImg -and -not (Test-Path -LiteralPath $new.ImageFile)) { $folder = '' }   # the image is gone: nothing to go on in
     $resumed = [bool]$folder
+    # the To disk as the window read it at pick time; a pair that goes on in its folder: also with the copied table
+    # already on it (Go on after Stop or quiet, VM test 4 Dec)
+    $newSame = Test-EffigiSameTo -Picked ([string]$script:Wj.NewIdentity) -New $new -Old $old -Resumed:$resumed
     if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the To disk that was picked. Nothing was done.') }
     if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new -Mode $mode }
     $script:LogFile = Join-Path $folder 'effigi.log'

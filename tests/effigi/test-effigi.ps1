@@ -18,7 +18,10 @@
   6  the copy: sgdisk -v clean, new disk GUID, recovery entry at the end with its type / name / attributes, recovery
      and EFI bytes identical, every test file identical, a free area of the old NTFS NOT copied (stays zero)
   7  unreadable areas (ddrescue test mode): exactly that area bad in the map, the file there listed (528A)
-  8  MBR disk: copy, new MBR signature, the test file identical
+  8  MBR disk: copy, new MBR signature, the test file identical, the rest of sector 0 unchanged
+  9  the VM test bugs (4 Dec): the signature written as whole sectors (a stream that takes nothing else); Go on
+     after Stop finds the To disk with the copied table on it (Test-EffigiSameTo); the old boot list moved off the
+     copy before bcdboot /c (Move-EfOldBcd); the start-files row when the disk is not switched on
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin)
 $ErrorActionPreference = 'Stop'
@@ -248,6 +251,74 @@ $out = Join-Path $run 'back-mbr-test2.bin'
 $r = Invoke-EfToFile (Join-Path $NtfsBin 'ntfscat.exe') @('-f', (Join-Path $run 'mn1.img'), 'test2.bin') $out ($out + '.err')
 Check '8c the test file identical on the MBR copy' ($r.Code -eq 0 -and (Sha $out) -eq $files['test2.bin'])
 Remove-Item -LiteralPath (Join-Path $run 'mn1.img') -Force
+$s0 = Read-Range $mn 0 512; $o0 = Read-Range $mo 0 512
+$same = $true; for ($i = 0; $i -lt 512; $i++) { if (($i -lt 440 -or $i -gt 443) -and $s0[$i] -ne $o0[$i]) { $same = $false } }
+Check '8d the rest of the MBR sector is the old one (boot code, entries, 55AA)' $same
+
+# ---- 9 the three bugs of the VM test (4 Dec)
+# 9a a disk takes whole sectors only: the MBR signature is written as a whole patched sector
+Add-Type -TypeDefinition @'
+public class EfSectorOnlyStream : System.IO.MemoryStream {
+    public int Writes = 0;
+    public EfSectorOnlyStream(byte[] b) : base() { base.Write(b, 0, b.Length); base.Position = 0; }
+    public override void Write(byte[] buffer, int offset, int count) {
+        if ((this.Position % 512) != 0 || (count % 512) != 0) { throw new System.IO.IOException("not whole sectors"); }
+        Writes++; base.Write(buffer, offset, count);
+    }
+    public override void Close() { }
+}
+'@
+$disk = New-Object byte[] 4096; for ($i = 0; $i -lt 4096; $i++) { $disk[$i] = [byte]($i % 251) }
+$script:SectorStream = New-Object EfSectorOnlyStream (, $disk)
+$origOpen = ${function:Open-PbStream}
+function Open-PbStream { param([string]$Target, [switch]$Write) return $script:SectorStream }
+$sig9 = [byte[]](0xDE, 0xAD, 0xBE, 0xEF)
+$err9 = ''; try { Write-EfBytes 'fake' 440 $sig9 512 } catch { $err9 = $_.Exception.Message }
+$after9 = $script:SectorStream.ToArray()
+$ok9 = ($err9 -eq '') -and ($script:SectorStream.Writes -eq 1) -and ($after9[440] -eq 0xDE) -and ($after9[443] -eq 0xEF)
+for ($i = 0; $i -lt 4096; $i++) { if (($i -lt 440 -or $i -gt 443) -and $after9[$i] -ne $disk[$i]) { $ok9 = $false } }
+Check ('9a the signature is written as one whole sector, the rest unchanged' + $(if ($err9) { ' (' + $err9 + ')' } else { '' })) $ok9
+$script:SectorStream = New-Object EfSectorOnlyStream (, $disk)
+$err9 = ''; try { Write-EfBytes 'fake' 510 ([byte[]](1, 2, 3, 4)) 512 } catch { $err9 = $_.Exception.Message }
+$after9 = $script:SectorStream.ToArray()
+Check '9b bytes across a sector edge: two whole sectors written' (($err9 -eq '') -and ($after9[511] -eq 2) -and ($after9[512] -eq 3) -and ($after9[513] -eq 4) -and ($after9[514] -eq $disk[514]))
+Set-Item -Path Function:\Open-PbStream -Value $origOpen
+
+# 9c Go on after Stop: the To disk now holds the From disk's table (a disk without a serial is told by its layout)
+$pOld = @([pscustomobject]@{ Offset = 1048576; Size = 104857600 }, [pscustomobject]@{ Offset = 105906176; Size = 52428800 })
+$dOld = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 85899345920; Partitions = $pOld }
+$dEmpty = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 107374182400; Partitions = @() }
+$dEmpty | Add-Member Identity (Get-EfIdentity $dEmpty)
+$dNow = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 107374182400; Partitions = $pOld }
+$dNow | Add-Member Identity (Get-EfIdentity $dNow)
+$dOther = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 107374182400; Partitions = @([pscustomobject]@{ Offset = 1048576; Size = 999 }) }
+$dOther | Add-Member Identity (Get-EfIdentity $dOther)
+$dBig = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 200000000000; Partitions = $pOld }
+$dBig | Add-Member Identity (Get-EfIdentity $dBig)
+Check '9c the same To disk as picked' (Test-EffigiSameTo -Picked $dEmpty.Identity -New $dEmpty -Old $dOld)
+Check '9d going on in its folder, the copied table on it: taken' (Test-EffigiSameTo -Picked $dEmpty.Identity -New $dNow -Old $dOld -Resumed)
+Check '9e the copied table, but not going on in a folder: refused' (-not (Test-EffigiSameTo -Picked $dEmpty.Identity -New $dNow -Old $dOld))
+Check '9f going on, but a table that is not the From disk''s: refused' (-not (Test-EffigiSameTo -Picked $dEmpty.Identity -New $dOther -Old $dOld -Resumed))
+Check '9g going on, but another size: refused' (-not (Test-EffigiSameTo -Picked $dEmpty.Identity -New $dBig -Old $dOld -Resumed))
+Check '9h a disk with a serial: told by the serial only' (-not (Test-EffigiSameTo -Picked 'serial:ABC' -New $dNow -Old $dOld -Resumed))
+
+# 9i bcdboot gets a fresh boot list: the copied BCD (and its logs) moved to the copy folder, other files stay
+foreach ($fwv in @(@('UEFI', 'EFI\Microsoft\Boot'), @('BIOS', 'Boot'))) {
+    $sys = Join-Path $run ('sys-' + $fwv[0]); $bd = Join-Path $sys $fwv[1]; $cf = Join-Path $run ('copyf-' + $fwv[0])
+    New-Item -ItemType Directory -Force -Path $bd, $cf | Out-Null
+    foreach ($n in 'BCD', 'BCD.LOG', 'BCD.LOG1', 'bootmgfw.efi') { [IO.File]::WriteAllText((Join-Path $bd $n), ('x' + $n)) }
+    foreach ($n in 'BCD', 'BCD.LOG', 'BCD.LOG1') { (Get-Item -LiteralPath (Join-Path $bd $n)).Attributes = 'Hidden, System' }
+    $note = Move-EfOldBcd -SystemRoot ($sys + '\') -Firmware $fwv[0] -Folder $cf
+    $kept = @(Get-ChildItem -LiteralPath (Join-Path $cf 'bcd-old') -File -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Sort-Object)
+    $left = @(Get-ChildItem -LiteralPath $bd -File -Force | ForEach-Object { $_.Name })
+    $okb = (($kept -join ',') -eq 'BCD,BCD.LOG,BCD.LOG1') -and (($left -join ',') -eq 'bootmgfw.efi') -and ([IO.File]::ReadAllText((Join-Path $cf 'bcd-old\BCD')) -eq 'xBCD')
+    Check ('9i ' + $fwv[0] + ': the old boot list moved to the copy folder (' + $note + ')') $okb
+}
+$note = Move-EfOldBcd -SystemRoot ((Join-Path $run 'sys-none') + '\') -Firmware 'UEFI' -Folder (Join-Path $run 'copyf-none')
+Check ('9j no boot list: nothing moved, no error (' + $note + ')') ($note -like 'no old boot list*')
+$src = Get-Content -LiteralPath (Join-Path $repo 'owntools\IanitorEffigi.ps1') -Raw
+Check '9k bcdboot is run with /c, after the old list is moved' ($src -match "Move-EfOldBcd -SystemRoot[^\r\n]*\r?\n[^\r\n]*\r?\n[^\r\n]*'/f', \`$fw, '/c'")
+Check '9l the start-files step has a row when the disk is not switched on' ($src -match "elseif \(\`$Plan\.Windows\) \{ & \`$add 'Start files written' \`$false 'not done: the disk is not switched on' \}")
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $run)

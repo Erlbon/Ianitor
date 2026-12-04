@@ -158,10 +158,19 @@ function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
     try { return (Read-PbBytes $s $Offset $Count) } finally { $s.Close() }
 }
 
-function Write-EfBytes([string]$Target, [long]$Offset, [byte[]]$Bytes) {
-    # native WRITE of a few sectors (the new MBR signature); the caller has checked the disk is the new disk
+function Write-EfBytes([string]$Target, [long]$Offset, [byte[]]$Bytes, [int]$Sector = 512) {
+    # native WRITE of a few bytes (the new MBR signature); the caller has checked the disk is the new disk.
+    # A disk takes only whole sectors (4 bytes at 440 failed: "IO operation will not work", VM test 4 Dec), so the
+    # sectors around the bytes are read, patched and written back whole.
+    if ($Sector -lt 512) { $Sector = 512 }
+    $start = [long][math]::Floor($Offset / $Sector) * $Sector
+    $end = [long][math]::Ceiling(($Offset + $Bytes.Length) / $Sector) * $Sector
     $s = Open-PbStream -Target $Target -Write
-    try { $s.Position = $Offset; $s.Write($Bytes, 0, $Bytes.Length); $s.Flush() } finally { $s.Close() }
+    try {
+        $buf = Read-PbBytes $s $start ([int]($end - $start))
+        [Array]::Copy($Bytes, 0, $buf, [int]($Offset - $start), $Bytes.Length)
+        $s.Position = $start; $s.Write($buf, 0, $buf.Length); $s.Flush()
+    } finally { $s.Close() }
 }
 
 # ---------------------------------------------------------------------------
@@ -303,6 +312,22 @@ function Get-EfIdentity($Disk, [switch]$NoLayout) {
     if ($NoLayout) { return ('model:' + $Disk.Model + '|size:' + $Disk.Size) }
     $bits = @(foreach ($p in @($Disk.Partitions)) { ([string]$p.Offset + '+' + [string]$p.Size) })
     return ('model:' + $Disk.Model + '|size:' + $Disk.Size + '|layout:' + ($bits -join ';'))
+}
+
+function Test-EffigiSameTo {
+    # is $New the To disk the window picked ($Picked = its Identity then)? The worker asks before anything is written.
+    # A disk without a serial is told by its layout, and a copy that was stopped (or went quiet) has already written
+    # the From disk's table onto it, while the window still holds the layout it read at pick time: Go on was refused
+    # every time (VM test 4 Dec). So when the pair goes on in its copy folder (-Resumed), the To disk is also taken
+    # when its model and size match and its partitions are now exactly the From disk's: what the copy put there.
+    param([string]$Picked, $New, $Old, [switch]$Resumed)
+    if (-not $Picked) { return $true }
+    if ([string]$New.Identity -eq $Picked) { return $true }
+    if (-not $Resumed -or -not $Old) { return $false }
+    if (-not $Picked.StartsWith((Get-EfIdentity $New -NoLayout) + '|layout:')) { return $false }
+    $lay = { param($d) (@(foreach ($p in @($d.Partitions)) { ([string]$p.Offset + '+' + [string]$p.Size) }) -join ';') }
+    $nl = & $lay $New
+    return ([bool]$nl -and $nl -eq (& $lay $Old))
 }
 
 function New-EfDisk([hashtable]$h) {
@@ -1035,7 +1060,7 @@ function Invoke-EffigiAfter {
     } elseif ($Old.Style -eq 'MBR') {
         $rng = New-Object Security.Cryptography.RNGCryptoServiceProvider; $sig = New-Object byte[] 4
         do { $rng.GetBytes($sig) } while ([BitConverter]::ToUInt32($sig, 0) -eq 0 -or [BitConverter]::ToUInt32($sig, 0) -eq [uint32]$Old.Signature)
-        try { Write-EfBytes $New.Target 440 $sig; $idOk = $true; & $add 'New disk ID' $true 'done' ('MBR signature ' + ([BitConverter]::ToUInt32($sig, 0)).ToString('X8')) }
+        try { Write-EfBytes $New.Target 440 $sig ([int]$New.SectorSize); $idOk = $true; & $add 'New disk ID' $true 'done' ('MBR signature ' + ([BitConverter]::ToUInt32($sig, 0)).ToString('X8')) }
         catch { & $add 'New disk ID' $false 'failed (open the log for details)' $_.Exception.Message }
     } else { $idOk = $true; & $add 'New disk identity' $true 'no partition table: nothing to change' }
 
@@ -1070,6 +1095,7 @@ function Invoke-EffigiAfter {
     # 4. 518A: bcdboot onto the copy's EFI partition when the copy holds a Windows
     if ($New.IsImage) { & $add 'Start files written' $true 'skipped (image file)' }
     elseif ($online -and $Plan.Windows) { Invoke-EfBcdboot -Old $Old -New $New -Plan $Plan -Folder $Folder -Add $add }
+    elseif ($Plan.Windows) { & $add 'Start files written' $false 'not done: the disk is not switched on' }   # VM test 4 Dec: was left out
     }   # end of the disk-only steps
 
     # 5. 528A: the files hit by unreadable areas
@@ -1088,6 +1114,23 @@ function Get-EfFreshNew($New) {
     $h.Partitions = @(); $h.Style = 'RAW'
     if (-not $New.IsImage) { try { $g = Get-Disk -Number $New.Number; $h.IsOffline = [bool]$g.IsOffline } catch { } }
     return (New-EfDisk $h)
+}
+
+function Move-EfOldBcd {
+    # the boot list (BCD and its BCD.LOG* files) on the copy's system partition moved to <copy folder>\bcd-old, so
+    # bcdboot makes a new one (Erlend A, 4 Dec). Copied first, removed only after the copy. Returns a note for the log.
+    param([string]$SystemRoot, [string]$Firmware, [string]$Folder)
+    $rel = $(if ($Firmware -eq 'UEFI') { 'EFI\Microsoft\Boot' } else { 'Boot' })
+    $dir = Join-Path $SystemRoot $rel
+    try {
+        $files = @(Get-ChildItem -LiteralPath $dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'BCD' -or $_.Name -like 'BCD.LOG*' })
+        if (-not $files.Count) { return ('no old boot list in ' + $dir) }
+        $to = Join-Path $Folder 'bcd-old'
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        foreach ($f in $files) { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $to $f.Name) -Force }
+        foreach ($f in $files) { Remove-Item -LiteralPath $f.FullName -Force }
+        return ('old boot list (' + (@($files | ForEach-Object { $_.Name }) -join ', ') + ') moved to ' + $to)
+    } catch { return ('the old boot list could not be moved: ' + $_.Exception.Message) }
 }
 
 function Invoke-EfBcdboot {
@@ -1113,9 +1156,13 @@ function Invoke-EfBcdboot {
         }
         if (-not (Test-Path -LiteralPath ($wl + ':\Windows\System32\config\SYSTEM'))) { & $Add 'Start files written' $true 'no Windows on the copy: nothing to do'; return }
         $fw = 'UEFI'; if ($Old.Style -ne 'GPT') { $fw = 'BIOS' }
+        # the copied boot list points at the OLD disk's partitions (new IDs after sgdisk -G): bcdboot keeps every entry
+        # it finds, so the copy got a second "Windows 11" that fails with 0xc000000e (VM test 4 Dec). The old list is
+        # moved to the copy folder first, and /c makes bcdboot carry nothing over: a fresh list with only the copy.
+        $mv = Move-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder
         $exe = Join-Path $env:SystemRoot 'System32\bcdboot.exe'
-        $x = Invoke-EfNative $exe @(($wl + ':\Windows'), '/s', ($sl + ':'), '/f', $fw)
-        & $Add 'Start files written' ($x.Code -eq 0) $(if ($x.Code -eq 0) { 'done' } else { 'failed (open the log for details)' }) ('bcdboot ' + $wl + ':\Windows /s ' + $sl + ': /f ' + $fw + ': exit ' + $x.Code + ' ' + (($x.Out | Select-Object -Last 1) -join ''))
+        $x = Invoke-EfNative $exe @(($wl + ':\Windows'), '/s', ($sl + ':'), '/f', $fw, '/c')
+        & $Add 'Start files written' ($x.Code -eq 0) $(if ($x.Code -eq 0) { 'done' } else { 'failed (open the log for details)' }) ($mv + '; bcdboot ' + $wl + ':\Windows /s ' + $sl + ': /f ' + $fw + ' /c: exit ' + $x.Code + ' ' + (($x.Out | Select-Object -Last 1) -join ''))
     } catch { & $Add 'Start files written' $false 'failed (open the log for details)' $_.Exception.Message }
     finally {
         foreach ($a in $added) { [void](Invoke-EfDiskpart @(('select disk ' + $New.Number), ('select partition ' + $a.Part), ('remove letter=' + $a.Letter)) $Folder) }
