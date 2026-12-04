@@ -492,12 +492,35 @@ try {
             Hilight = '232 163 61'; HilightText = '18 23 31'; HotTrackingColor = '232 163 61'
             # GrayText: Erlend 2 Dec 2026 (A), 130 grey was unreadable on ButtonFace. (269: this comment once sat in the middle
             # of the line below and turned InfoWindow and InfoText into a comment.)
-            GrayText = '165 172 186'; Scrollbar = '30 37 53'; InfoWindow = '30 37 53'; InfoText = '220 220 220'
+            # Scrollbar: the track is slate-dark, so the thumb (ButtonFace) stands out from it (Erlend 4 Dec, A; it was the
+            # same 30 37 53 as the thumb)
+            GrayText = '165 172 186'; Scrollbar = '18 23 31'; InfoWindow = '30 37 53'; InfoText = '220 220 220'
         }
+        # Window sizes and fonts for the classic frames every program gets in WinPE (Erlend 4 Dec, A): wider scrollbars,
+        # taller title bars and menus, Calibri in title bars, menus, message boxes and status bars. Sizes are in twips,
+        # negative (-15 = 1 px at 96 dpi). Fonts are LOGFONTW, 92 bytes. Calibri is added to the PE later in this build;
+        # if it is missing, Windows falls back to its own font. NEW, so NON-FATAL.
+        $metrics = [ordered]@{ ScrollWidth = '-300'; ScrollHeight = '-300'; CaptionHeight = '-420'; CaptionWidth = '-420'
+            SmCaptionHeight = '-330'; SmCaptionWidth = '-330'; MenuHeight = '-360'; MenuWidth = '-360' }
+        $logFont = {
+            param([int]$Px, [int]$Weight)
+            $b = New-Object byte[] 92
+            [BitConverter]::GetBytes([int](-$Px)).CopyTo($b, 0); [BitConverter]::GetBytes($Weight).CopyTo($b, 16)
+            $b[23] = 1; $b[26] = 5   # DEFAULT_CHARSET, CLEARTYPE_QUALITY
+            [Text.Encoding]::Unicode.GetBytes('Calibri').CopyTo($b, 28)
+            ($b | ForEach-Object { $_.ToString('X2') }) -join ''
+        }
+        $fontVals = [ordered]@{ CaptionFont = (& $logFont 15 700); SmCaptionFont = (& $logFont 14 700); MenuFont = (& $logFont 15 400)
+            MessageFont = (& $logFont 15 400); StatusFont = (& $logFont 14 400) }
         Use-IbHive 'IANITOR_DEF' $defHive {
             $bad = 0
             foreach ($k in $cols.Keys) { if ((Invoke-IbReg @('add', ('HKLM' + $bs + 'IANITOR_DEF\Control Panel\Colors'), '/v', $k, '/t', 'REG_SZ', '/d', $cols[$k], '/f')) -ne 0) { $bad++ } }
-            if ($bad) { throw ($bad + ' colour value(s) failed to write') }
+            if ($bad) { throw ([string]$bad + ' colour value(s) failed to write') }
+            $wm = 'HKLM' + $bs + 'IANITOR_DEF\Control Panel\Desktop\WindowMetrics'; $mBad = 0
+            foreach ($k in $metrics.Keys) { if ((Invoke-IbReg @('add', $wm, '/v', $k, '/t', 'REG_SZ', '/d', $metrics[$k], '/f')) -ne 0) { $mBad++ } }
+            foreach ($k in $fontVals.Keys) { if ((Invoke-IbReg @('add', $wm, '/v', $k, '/t', 'REG_BINARY', '/d', $fontVals[$k], '/f')) -ne 0) { $mBad++ } }
+            if ($mBad) { Add-IbNote ([string]$mBad + ' window size or font value(s) could not be written. Windows uses its own sizes for those; the build went on.') }
+            else { Write-Log ('   ' + ($metrics.Count + $fontVals.Count) + ' window sizes and fonts (WindowMetrics) in the DEFAULT hive') }
         }
         Write-Log ('   ' + $cols.Count + ' system colours in the DEFAULT hive')
     }
