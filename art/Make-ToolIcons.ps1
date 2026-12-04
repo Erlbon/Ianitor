@@ -3,7 +3,7 @@
   IanitorPE panel shows on the tool's tile (Get-ToolIcon) and the Programs menu uses; the build copies owntools\*.ico.
   Same look as the doorway icon (art\make_icon.py): a slate rounded square, the sign in amber with light accents.
     shield Virus scan, broom PEroxide, power plug Startup doctor, chip Hardware, disk Disk General, wrench Windows repair,
-    boot arrow Boot repair, key Account unlock and Licence mover, cracked screen Minidump reader, list Logs,
+    boot arrow Boot repair, person Account unlock, key Licence mover, cracked screen Minidump reader, list Logs,
     RAM stick Memory test, Wi-Fi waves Wi-Fi.
   Each sign is drawn on a 100 x 100 grid at 4 times the size and scaled down (smooth edges at 16 px too). Plain 32-bit
   icon images at 16, 24, 32, 48 and 64 px (no PNG inside, as Make-FootgunIcon.ps1), so every icon reader in the PE can
@@ -30,7 +30,7 @@ $Icons = [ordered]@{
     'ianitor-disks-hardware' = 'disk'
     'ianitor-winrepair'      = 'wrench'
     'ianitor-bootfix'        = 'bootarrow'
-    'ianitor-accountunlock'  = 'key'
+    'ianitor-accountunlock'  = 'person'
     'ianitor-keyfinder'      = 'key'
     'ianitor-minidump'       = 'crack'
     'ianitor-logs'           = 'list'
@@ -146,6 +146,16 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $wp = New-Pen $AmberC 9
             foreach ($r in @(16, 31, 46)) { $G.DrawArc($wp, (50 - $r), (80 - $r), (2 * $r), (2 * $r), 225, 90) }
             $G.FillEllipse($light, 43, 73, 14, 14)
+        }
+        'person' {
+            # Account unlock (Erlend, 4 Dec 2026): a person, so it is not a second key beside Licence mover
+            $G.FillEllipse($amber, 32, 10, 36, 36)
+            $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $p.AddArc(14, 52, 72, 64, 180, 180)
+            $p.AddLine((Pt 86 84), (Pt 86 90)); $p.AddLine((Pt 86 90), (Pt 14 90)); $p.AddLine((Pt 14 90), (Pt 14 84))
+            $p.CloseFigure()
+            $G.FillPath($amber, $p)
+            $G.FillEllipse($light, 40, 17, 10, 10)
         }
         default { throw "no sign '$Sign'" }
     }
