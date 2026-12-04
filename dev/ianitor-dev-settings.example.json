@@ -15,6 +15,7 @@
                       "rodape":  "<your RodaPE publish folder (Roda: dotnet publish ... -o <folder>)>",
                       "dossier":  "<your Dossier dist folder>",
                       "7zip":  "<folder with 7z.exe + 7z.dll>",
+                      "7zip-source":  "<folder with 7z2606-src.7z>",
                       "macrorit":  "<Macrorit Partition Expert portable x64 folder>",
                       "sumatra":  "<SumatraPDF folder>",
                       "testdisk":  "<TestDisk folder>",
@@ -23,7 +24,10 @@
                       "peroxide-source":  "<BleachBit source at tag v6.0.6>",
                       "clamav":  "<trimmed ClamAV 1.4.7 x64 folder (clamscan.exe, freshclam.exe, DLLs, COPYING)>",
                       "clamav-source":  "<folder with clamav-1.4.7.tar.gz>",
-                      "lhm":  "<folder with lib\\*.dll (LibreHardwareMonitorLib 0.9.6) and PawnIO_setup.exe>"
+                      "lhm":  "<folder with lib\\*.dll (LibreHardwareMonitorLib 0.9.6) and PawnIO_setup.exe>",
+                      "lhm-source":  "<folder with the three PawnIO source archives pinned in tools-manifest.json>",
+                      "effigi-tools":  "<ianitor-tools bin folder, with its licenses folder beside it>",
+                      "effigi-source":  "<folder with the six Effigi source archives pinned in tools-manifest.json>"
                   },
     "Options":  {
                     "NoWifi":  false,

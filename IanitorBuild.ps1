@@ -461,6 +461,35 @@ function Test-IbToolWanted($Tool, $Settings) {
     return [bool]$Tool.Default
 }
 
+function Get-IbPinProblems([string]$Dir, $Pins) {
+    # a manifest "pin" (file name -> SHA-256) against a folder: one line per file that is missing or changed; none = all fine
+    $bad = @()
+    foreach ($n in @($Pins.Keys)) {
+        $p = Join-Path $Dir $n
+        if (-not (Test-Path -LiteralPath $p)) { $bad += ($n + ' missing'); continue }
+        $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant()
+        if ($h -ne ([string]$Pins[$n]).ToLowerInvariant()) { $bad += ($n + ' has another SHA-256 (' + $h.Substring(0, 12) + '...)') }
+    }
+    return $bad
+}
+
+function Get-IbGplGaps($Manifest, $In) {
+    # 1317A (4 Dec 2026): every GPL or LGPL tool that ships needs its source with it: a manifest entry whose sourceOf is
+    # its id, or gplSource (how else it is covered, e.g. our own program). $In = the ids in this build ($null = the
+    # whole manifest); a source entry then counts only when it is in the build too. One @{ Id; Name; Known } per tool
+    # without its source; Known = the tool's gplGap text (a gap already on the list, not yet fixed).
+    $out = @()
+    foreach ($t in @($Manifest | Where-Object { -not $_.helper -and -not $_.sourceOf -and [string]$_.licence -match '\b[AL]?GPL\b' })) {
+        if ($null -ne $In -and @($In) -notcontains $t.id) { continue }
+        if ($t.gplSource) { continue }
+        $src = @($Manifest | Where-Object { $_.sourceOf -eq $t.id })
+        if ($null -ne $In) { $src = @($src | Where-Object { @($In) -contains $_.id }) }
+        if ($src.Count) { continue }
+        $out += @{ Id = [string]$t.id; Name = [string]$t.name; Known = [string]$t.gplGap }
+    }
+    return $out
+}
+
 function Get-IbToolPlan($Manifest, $Settings) {
     # 302: per tool (helpers left out), in the tools file's order: @{ Id; Name; In; Why } - what a build with these
     # settings takes and what it leaves out, and why, in plain words. The engine's Get-IbToolDir follows the same rules.

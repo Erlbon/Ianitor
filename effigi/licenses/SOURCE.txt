@@ -1,0 +1,17 @@
+Effigi's copy tools: where their source is
+
+GNU ddrescue 1.30 (GPL 3 or later), GPT fdisk 1.0.10 sgdisk (GPL 2), ntfs-3g
+ntfscat and ntfscluster (GPL 2; libntfs-3g LGPL 2), with the MSYS2 runtime
+3.6.12 (LGPL 3), libiconv 1.19.1 and gettext 0.22.5 (LGPL 2.1).
+Built for Windows by the Ianitor project. Our patches are GPL like the code
+they change.
+
+The complete source of every file above, with our patches and the scripts
+that built them, is on this stick in \ianitorpe\effigi\source.
+BUILD.txt there says how to build them again.
+
+The GCC runtime (msys-gcc_s-seh-1.dll, msys-stdc++-6.dll) is GPL 3 with the
+GCC Runtime Library Exception; see GPLv3.txt and
+gcc-runtime-library-exception.txt. sgdisk64.exe also contains popt, the
+MinGW-w64 runtime and winpthreads: see popt-LICENSE.txt,
+mingw-w64-runtime-COPYING.txt and winpthreads-COPYING.txt.

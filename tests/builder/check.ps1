@@ -5,6 +5,7 @@
   - the WHOLE repo (216A, 1 Dec 2026): every .ps1 parses and is ASCII, every .cmd is ASCII, and no file git would
     commit names a private path (a PC's C:\Temp / C:\Dev / C:\Users folder, the home server, a share address)
   - the manifest's stick/web parts are well formed
+  - every GPL/LGPL tool has its source beside it (1317A); Effigi's source entry, SOURCE.txt and BUILD.txt
   - engine protocol parsing, settings round trip, ADK install lines
   - the real Media Creation Tool cab: unpack, read, pick the en-us and nb-no ESDs
   - Save-IbDownload against a local http server: right hash = saved; wrong hash = refused, no file left
@@ -92,6 +93,46 @@ Check 'every tool has one place (pe, stick or web)' ($placed.Count -eq @($man | 
 Check 'stick parts are relative ianitorpe\ folders' (@($man | Where-Object { $_.stick -and -not ([string]$_.stick -match '^ianitorpe\\[A-Za-z0-9\\.\-]+$') }).Count -eq 0) 'bad stick folder'
 Check 'the four 212A parts are in the manifest' (@('peroxide-engine', 'peroxide-source', 'clamav', 'clamav-source', 'lhm' | Where-Object { $i = $_; -not @($man | Where-Object { $_.id -eq $i }).Count }).Count -eq 0) 'missing'
 Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -not ($_.sha256 -match '^[0-9a-f]{64}$') }).Count -eq 0) 'bad hash'
+
+# ---- 1317A (4 Dec 2026): every GPL or LGPL tool that ships has its source with it (or says how it is covered)
+$badPin = @(foreach ($t in @($man | Where-Object { $_.pin })) { foreach ($n in @($t.pin.Keys)) { if (-not ([string]$t.pin[$n] -match '^[0-9a-f]{64}$')) { $t.id + ':' + $n } } })
+Check 'file pins are 64-hex sha256' ($badPin.Count -eq 0) ($badPin -join ', ')
+$orphan = @($man | Where-Object { $s = $_.sourceOf; $s -and -not @($man | Where-Object { $_.id -eq $s }).Count } | ForEach-Object { $_.id })
+Check 'every source entry names a tool in the manifest' ($orphan.Count -eq 0) ($orphan -join ', ')
+$gaps = @(Get-IbGplGaps $man $null)
+$open = @($gaps | Where-Object { -not $_.Known })
+Check 'every GPL/LGPL tool has its source (sourceOf entry or gplSource)' ($open.Count -eq 0) (($open | ForEach-Object { $_.Id }) -join ', ')
+foreach ($g in @($gaps | Where-Object { $_.Known })) { Write-Host ('KNOWN GPL gap: ' + $g.Id + ' (' + $g.Known + ')') }
+$fakeMan = @(
+    [ordered]@{ id = 'a'; name = 'A'; licence = 'GPL-2.0' },
+    [ordered]@{ id = 'a-src'; name = 'A src'; licence = 'GPL-2.0'; sourceOf = 'a' },
+    [ordered]@{ id = 'b'; name = 'B'; licence = 'LGPL-2.1 (+ x)' },
+    [ordered]@{ id = 'c'; name = 'C'; licence = 'MPL-2.0 (C), GPL-2.0 (part)'; gplGap = 'later' },
+    [ordered]@{ id = 'd'; name = 'D'; licence = 'MIT' },
+    [ordered]@{ id = 'e'; name = 'E'; licence = 'GPL-3.0'; gplSource = 'own' },
+    [ordered]@{ id = 'h'; name = 'H'; licence = 'GPL-2.0'; helper = $true })
+$fg = @(Get-IbGplGaps $fakeMan $null)
+Check 'GPL gaps: LGPL and mixed licences count, MIT, own and helpers do not' ((($fg | ForEach-Object { $_.Id }) -join ',') -eq 'b,c' -and @($fg | Where-Object { $_.Known }).Count -eq 1) (($fg | ForEach-Object { $_.Id + '=' + $_.Known }) -join ',')
+$fg2 = @(Get-IbGplGaps $fakeMan @('a', 'd'))
+Check 'GPL gaps in a build: a tool whose source entry is left out is a gap' ((($fg2 | ForEach-Object { $_.Id }) -join ',') -eq 'a') (($fg2 | ForEach-Object { $_.Id }) -join ',')
+Check 'GPL gaps in a build: tool and source both in = no gap' (@(Get-IbGplGaps $fakeMan @('a', 'a-src')).Count -eq 0) 'gap'
+$pd = Join-Path $Work 'pins'; New-Item -ItemType Directory -Force -Path $pd | Out-Null
+[IO.File]::WriteAllText((Join-Path $pd 'x.txt'), 'x')
+$px = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pd 'x.txt')).Hash.ToLowerInvariant()
+Check 'pins: right file = no problem' (@(Get-IbPinProblems $pd ([ordered]@{ 'x.txt' = $px })).Count -eq 0) 'problem'
+$pp = @(Get-IbPinProblems $pd ([ordered]@{ 'x.txt' = ('0' * 64); 'y.txt' = $px }))
+Check 'pins: changed and missing files are named' ($pp.Count -eq 2 -and $pp[0] -match 'another SHA-256' -and $pp[1] -match 'y.txt missing') ($pp -join '; ')
+# Effigi (1310A-1316A): the source entry, SOURCE.txt and BUILD.txt, which names every pinned source file
+$es = @($man | Where-Object { $_.id -eq 'effigi-source' })[0]
+Check 'effigi-source: the source of effigi-tools, on the stick, pinned' ($es -and $es.sourceOf -eq 'effigi-tools' -and $es.stick -eq 'ianitorpe\effigi\source' -and @($es.pin.Keys).Count -ge 6) 'missing or wrong'
+$bt = Join-Path $here 'effigi\source\BUILD.txt'
+$btText = $(if (Test-Path -LiteralPath $bt) { [IO.File]::ReadAllText($bt) } else { '' })
+$unnamed = @($(if ($es) { @($es.pin.Keys) | Where-Object { $btText.IndexOf($_) -lt 0 } }))
+Check 'effigi BUILD.txt names every pinned source file' ($btText -and $unnamed.Count -eq 0) ($unnamed -join ', ')
+$stx = Join-Path $here 'effigi\licenses\SOURCE.txt'
+Check 'effigi licences: SOURCE.txt says where the source is' ((Test-Path -LiteralPath $stx) -and [IO.File]::ReadAllText($stx) -match 'ianitorpe\\effigi\\source') 'missing'
+$patches = @(Get-ChildItem -LiteralPath (Join-Path $here 'effigi\source\patches') -Filter *.patch -ErrorAction SilentlyContinue)
+Check 'effigi source: our patches are in the repo' ($patches.Count -ge 2) ([string]$patches.Count)
 
 if ($CatalogCab) {
     $xml = Expand-IbCab $CatalogCab (Join-Path $Work 'catalog')

@@ -1,0 +1,56 @@
+Effigi's copy tools: the source, and how they were built
+
+This folder is the complete corresponding source of the GPL and LGPL programs that
+Effigi (Copy to a new disk) runs. Our own patches are GPL, like the code they change.
+
+Files beside this folder (\ianitorpe\effigi\source on the stick):
+
+  ddrescue-1.30.tar.lz
+      GNU ddrescue 1.30, unchanged, from https://ftp.gnu.org/gnu/ddrescue/
+      -> ddrescue.exe (GPL 3 or later)
+
+  gptfdisk-1.0.10.2-e32052d.tar.gz
+      GPT fdisk, git https://git.code.sf.net/p/gptfdisk/code at commit
+      e32052d3d62852008691d04aece64f4ac830a579 (version 1.0.10.2)
+      plus ianitor\patches\gptfdisk-1.0.10.2-mingw-stat64.patch
+      -> sgdisk64.exe (GPL 2), linked statically with popt, the GCC C++ runtime and
+         the MinGW-w64 runtime (their notices are in the licences folder)
+
+  ntfs-3g-ff38bd6-rawdev.tar.gz
+      ntfs-3g, git https://github.com/tuxera/ntfs-3g at commit
+      ff38bd642136e0ed96bf9e6627245dd054c16703, with
+      ianitor\patches\ntfs-3g-cygwin-rawdev.patch already applied and autoreconf run
+      (the exact tree the tools were built from)
+      -> ntfscat.exe, ntfscluster.exe (GPL 2; libntfs-3g inside them is LGPL 2)
+
+  msys2-runtime-3.6.12-1.src-trimmed.tar.xz
+      MSYS2's source package msys2-runtime-3.6.12-1 (PKGBUILD, MSYS2's patches)
+      with its bundled git history replaced by the Cygwin tree at tag
+      cygwin-3.6.12; README-ianitor.txt inside says how they fit together
+      -> msys-2.0.dll (LGPL 3)
+
+  libiconv-1.19.1-1.src.tar.zst
+      MSYS2's source package -> msys-iconv-2.dll (LGPL 2.1)
+
+  gettext-0.22.5-1.src.tar.zst
+      MSYS2's source package -> msys-intl-8.dll (libintl, LGPL 2.1)
+
+The three DLLs are byte for byte the ones in MSYS2's binary packages
+msys2-runtime-3.6.12-1, libiconv-1.19.1-1 and libintl-0.22.5-1 (x86_64).
+msys-gcc_s-seh-1.dll and msys-stdc++-6.dll are the GCC 16.2.0 runtime, GPL 3 with
+the GCC Runtime Library Exception (texts in the licences folder).
+
+How they were built (details and every workaround: ianitor\BUILD-NOTES.md):
+
+  1. Install MSYS2. MSYS environment: base-devel gcc make autoconf automake libtool
+     pkg-config gettext-devel. UCRT64 environment: mingw-w64-ucrt-x86_64-gcc,
+     mingw-w64-ucrt-x86_64-make, mingw-w64-ucrt-x86_64-popt.
+  2. ddrescue: unpack, then in MSYSTEM=MSYS:  ./configure && make
+  3. sgdisk64: unpack, apply the gptfdisk patch (patch -p1), then in MSYSTEM=UCRT64:
+     mingw32-make -f Makefile.mingw64 CXX=g++ sgdisk
+  4. ntfscat, ntfscluster: unpack the ntfs-3g tree, then in MSYSTEM=MSYS run
+     ianitor\scripts\build-ntfsprogs.sh <tree> <empty build folder> <empty output folder>
+  5. Put each exe beside msys-2.0.dll, msys-iconv-2.dll, msys-intl-8.dll,
+     msys-gcc_s-seh-1.dll and msys-stdc++-6.dll from MSYS2's usr\bin.
+
+The ianitor folder holds our patches, the build script and the full build notes.
