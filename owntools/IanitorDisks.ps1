@@ -890,7 +890,9 @@ function Update-DmRunLayout([int]$W) {
 
 function New-DmActionButton {
     param([string]$Text, [scriptblock]$OnClick, [switch]$Disabled)
-    $b = New-IanitorButton -Text $Text -Width 150 -Height 30
+    # 150 px, wider when the text needs it (Erlend 4 Dec 2026: "Restore partition table..." was cut)
+    $tw = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $IanitorTheme.UiFont).Width + 24
+    $b = New-IanitorButton -Text $Text -Width ([Math]::Max(150, $tw)) -Height 30
     $b.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 2)
     if ($Disabled) { $b.Enabled = $false; $b.ForeColor = $IanitorTheme.TextDim } else { $b.Add_Click($OnClick) }
     return $b
