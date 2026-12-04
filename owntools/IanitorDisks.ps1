@@ -309,7 +309,7 @@ function Select-DmBackupDir($Disk) {
 function Invoke-DmTableBackup($Disk, [string]$Reason) {
     # 536A / 538A: @{ Go = go ahead or not; Note = for the status line }
     $msg = ''
-    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { $msg = 'A part of Disks is missing from this stick, so no backup can be made.' }
+    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { $msg = 'A part of Disk General is missing from this stick, so no backup can be made.' }
     else {
         $dirs = @(Get-DmBackupDirs)
         if ($dirs.Count) { $dir = [string]$dirs[0] } else { $dir = Select-DmBackupDir $Disk }
@@ -415,7 +415,7 @@ function Invoke-DmRestoreTable($Disk) {
     if (-not (Confirm-DmAdmin)) { return }
     $sw = Get-DmStickWarning $Disk
     if ($sw -like '*this disk is the IanitorPE stick*') { Set-DmStatus 'Not restored: this disk is the IanitorPE stick.' -Bad; return }
-    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disks is missing from this stick, so no backup can be made.' -Bad; return }
+    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disk General is missing from this stick, so no backup can be made.' -Bad; return }
     $noSerial = (-not $Disk.ImagePath -and -not $Disk.Serial)
     $list = @(Get-DmRestoreList $Disk)
     if (-not $list.Count) {
@@ -1419,7 +1419,7 @@ function New-DiskPanel {
     $script:DmStatus.Location = New-Object System.Drawing.Point(22, 114)
     $bottom.Controls.Add($script:DmStatus)
 
-    $credit = New-IanitorCredit -Text 'Disks uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm. For harder jobs, use Partition Expert (Macrorit), also on this stick.'
+    $credit = New-IanitorCredit -Text 'Disk General uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm. For harder jobs, use Partition Expert (Macrorit), also on this stick.'
     $credit.Location = New-Object System.Drawing.Point(22, 138)
     $bottom.Controls.Add($credit); $script:DmCredit = $credit
     $root.Controls.Add($bottom)
@@ -1428,7 +1428,7 @@ function New-DiskPanel {
     $top = New-Object System.Windows.Forms.Panel
     $top.Dock = 'Top'; $top.Height = 76; $top.BackColor = $IanitorTheme.Slate
 
-    $header = New-IanitorHeader -Text 'Disks'
+    $header = New-IanitorHeader -Text 'Disk General'   # 1207J (Erlend 4 Dec 2026: the heading too)
     $header.Location = New-Object System.Drawing.Point(20, 14); $top.Controls.Add($header)
 
     $sub = New-IanitorLabel -Text 'Click a partition, or a disk''s name line (or its free space) for whole-disk actions. Click it again to deselect.' -Dim
