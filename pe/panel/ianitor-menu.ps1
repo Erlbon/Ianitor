@@ -481,9 +481,8 @@ $Tools = @{
     # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
     # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Footgun" (the badge cut the long name).
     'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
-    # Fake drive check (3 Dec, 800A-807B): is this stick or card really as big as it says? 805A: on Data retrieval
-    # (where rescued files are copied out) and on Install (before an installer is written). Beta until a real fake stick.
-    'fakecheck'  = (& { $h = New-OwnTool 'Fake drive check' 'ianitor-fakecheck.ps1' 'Is this stick or card really as big as it says?'; $h.Status = 'beta'; $h.Missing = 'a real fake stick to test'; $h })
+    # Fake drive check (800A-807B): no tile since 1210A/1211A (Erlend 4 Dec 2026, "more a practical afterthought than a
+    # main function"). Disk General opens it from a USB stick or SD card's card ("Fake drive check..." button).
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
     # the second try. Beta until a real formatted disk has been read in the PE (raw disk reads untested).
     'unformat'   = (& { $h = New-OwnTool 'Recover formatted disk' 'ianitor-unformat.ps1' 'Get the files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a real formatted disk in the PE'; $h })
@@ -513,9 +512,9 @@ $Tabs = @(
     # Off the panel for Roda's Programs menu (1176B, 1188): Web browser, Tailscale, Remote desktop, PuTTY, VNC viewer,
     # Wi-Fi (Roda's top bar has the Wi-Fi item now). Their $Tools entries stay for the Programs menu's sake.
     @{ Name = 'Disks'; Groups = @(
-        # 1182B: two headed groups; Footgun last in the first (it destroys)
+        # 1182B: two headed groups; Footgun last in the first (it destroys). 1210A: the fake check is inside Disk General.
         @{ Title = 'Check or change the disk'; Sub = ''
-           Tools = @('diskshw', 'cdi', 'fakecheck', 'partexp', 'testdisk', 'footgun') },
+           Tools = @('diskshw', 'cdi', 'partexp', 'testdisk', 'footgun') },
         # 1182B, 1175, 1187A: the files group (Dossier and Find files here; no separate Files tab)
         @{ Title = 'Get the files off it'; Sub = ''
            Tools = @('bitlocker', 'dossier', 'findfiles', 'effigi', 'unformat', 'photorec', 'pluteus') }) },

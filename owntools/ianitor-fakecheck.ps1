@@ -10,7 +10,8 @@
 
   Modes:
     ianitor-fakecheck.ps1                       the window
-    ianitor-fakecheck.ps1 -DryRun               the window; buttons that would write say what they would do instead
+    ianitor-fakecheck.ps1 -Disk N               the window with disk N chosen (Disk General's "Fake drive check..." button)
+    ianitor-fakecheck.ps1 -DryRun              the window; buttons that would write say what they would do instead
     ianitor-fakecheck.ps1 -FakeDrives <json>    test drives whose "disk" is a FILE in the temp folder (never a real drive)
     ianitor-fakecheck.ps1 -FakeDrives <json> -RenderPng <png> [-RenderState list|confirm|probing|fake|real|filling|
                           filldone|fixconfirm|refused] [-RenderDrive N] [-TestWidth W] [-TestHeight H]
@@ -29,6 +30,8 @@ param(
     [ValidateSet('list', 'confirm', 'probing', 'fake', 'real', 'filling', 'filldone', 'fixconfirm', 'refused')]
     [string]$RenderState = 'list',
     [int]$RenderDrive = -1,
+    # 1210A/1211A: Disk General opens the check with this disk (its number) chosen; -1 = the first drive that can be tested
+    [int]$Disk = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
     # test only, needs -FakeDrives and -RenderPng: runs this job through the real window (job file, worker, status
@@ -322,7 +325,7 @@ function Reset-FcResults {
 }
 
 function Update-FcDrives {
-    $cur = $null; if ($script:Fc.Cur) { $cur = $script:Fc.Cur.Number }
+    $cur = $null; if ($script:Fc.Cur) { $cur = $script:Fc.Cur.Number } elseif ($Disk -ge 0) { $cur = $Disk }
     $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
     $err = ''
     try { $script:Fc.Drives = @(Get-FcDriveList) } catch { $script:Fc.Drives = @(); $err = ('Could not list the drives: ' + $_.Exception.Message) }
