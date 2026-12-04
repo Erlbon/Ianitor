@@ -1,0 +1,1068 @@
+<#
+  ianitor-testdisk.ps1 - TestDisk-I: TestDisk in an Ianitor window. Find lost partitions and write them back, and
+  mend a broken boot sector. Decisions (Erlend, 4 Dec 2026): skin first, B or C later (ROADMAP.md in the study
+  folder); 1390B the two guided jobs, the rest behind "Open the full TestDisk"; 1391A one window, steps top to bottom,
+  the boot sector mend as a button on its find; 1392A a confirm box with the table now and after, where the backup
+  goes, Write / Cancel; 1393A SMART first ("Copy it first" / "Search anyway"); 1394A on GPT our own mend from NTFS's
+  backup boot sector, on MBR TestDisk's; 1395B the full TestDisk in a console in Ianitor colours, Consolas, larger;
+  1396B tests on image files here plus one VM round; 1397A the GPL source follows Effigi's 1310/1317; 1398A the tile
+  is still called TestDisk, with a small raised amber "i" where we draw the name, "TestDisk-I" in plain text.
+
+  - The engine is TestDisk 7.2, unchanged, driven by IanitorTestDisk.ps1 (scripted /cmd mode, its log read back).
+  - Before anything is written the disk's partition table is saved with IanitorPartBackup.ps1 (to the stick's
+    \ianitorpe\partbackups); "Put the old table back" restores it. A disk that had no table has nothing to put back.
+  - The stick itself, the running Ianitor and its source disk are never offered. Outside the PE only image files.
+
+  Modes:
+    ianitor-testdisk.ps1                   the window (-Disk <n>: that disk chosen at the start)
+    Test only (never a real disk):
+    -Images <json>        patients whose "disk" is an image file: [{Number, Model, Bus, Media, Serial, Health,
+                          ReadUnc, Wear, Image, Size}]
+    -RenderPng <png> [-RenderState <state>] [-RenderPatient N] [-TestWidth W] [-TestHeight H]   draw one state, exit
+    -RenderAll <folder>   every state to <folder>\testdisk-<state>.png in ONE process (needs -Images)
+    -AutoJob write|mend   (with -Images -RenderPng) runs the real TestDisk through the window and writes
+                          <png>.json with what happened
+    -TestDisk <exe> -WorkDir <dir>
+
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorHealth.ps1, IanitorWipe.ps1,
+  IanitorPartBackup.ps1 and IanitorTestDisk.ps1. ASCII only.
+#>
+[CmdletBinding()]
+param(
+    [int]$Disk = -1,
+    [string]$Images,
+    [string]$RenderPng,
+    [ValidateSet('list', 'smartwarn', 'searching', 'found', 'files', 'confirm', 'written', 'healthy', 'bootbad', 'nothing', 'auto')]
+    [string]$RenderState = 'list',
+    [string]$RenderAll,
+    [int]$RenderPatient = -1,
+    [int]$TestWidth = 0,
+    [int]$TestHeight = 0,
+    [ValidateSet('', 'write', 'mend')]
+    [string]$AutoJob = '',
+    [string]$TestDisk,
+    [string]$WorkDir
+)
+if (($AutoJob -or $RenderAll) -and -not $Images) { throw '-AutoJob and -RenderAll are for tests: they need -Images.' }
+if ($AutoJob -and -not $RenderPng) { throw '-AutoJob needs -RenderPng.' }
+
+$ErrorActionPreference = 'Stop'
+$script:TdShared = $PSScriptRoot
+if (-not (Test-Path (Join-Path $script:TdShared 'IanitorTheme.ps1'))) { $script:TdShared = Join-Path (Split-Path -Parent $PSScriptRoot) 'owntools' }
+. (Join-Path $script:TdShared 'IanitorTheme.ps1')
+. (Join-Path $script:TdShared 'IanitorCommon.ps1')
+$hl = Join-Path $script:TdShared 'IanitorHealth.ps1'; if (Test-Path -LiteralPath $hl) { . $hl }
+. (Join-Path $script:TdShared 'IanitorPartBackup.ps1')
+. (Join-Path $script:TdShared 'IanitorTestDisk.ps1')
+$wipeLib = Join-Path $PSScriptRoot 'IanitorWipe.ps1'
+if (-not (Test-Path -LiteralPath $wipeLib)) { $wipeLib = Join-Path (Split-Path -Parent $PSScriptRoot) 'footgun\IanitorWipe.ps1' }
+. $wipeLib
+
+$script:Test = [bool]$Images
+if ($Images) { $Images = (Resolve-Path -LiteralPath $Images).Path }
+$script:IsPe = Test-FgIsPe
+if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-testdisk' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-testdisk' }) }
+$script:Work = $WorkDir
+if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
+$script:Inv = [System.Globalization.CultureInfo]::InvariantCulture
+$script:Exe = Get-TdExe $TestDisk
+$script:Title = 'TestDisk-I'
+
+# ---------------------------------------------------------------------------
+# Small helpers
+# ---------------------------------------------------------------------------
+
+function Format-TdSize([double]$B) {
+    if ($B -ge 1TB) { return ($B / 1TB).ToString('0.0', $script:Inv) + ' TB' }
+    if ($B -ge 1GB) { return ($B / 1GB).ToString('0.0', $script:Inv) + ' GB' }
+    if ($B -ge 1MB) { return ($B / 1MB).ToString('0', $script:Inv) + ' MB' }
+    if ($B -ge 1KB) { return ([Math]::Round($B / 1KB)).ToString($script:Inv) + ' kB' }
+    return ([int64]$B).ToString($script:Inv) + ' bytes'
+}
+
+function Get-TdStick { $s = $null; try { $s = Find-IanitorStick } catch { }; return $s }
+
+function Get-TdPartText($P, [int]$Sector) {
+    # 'NTFS  496 MB  "NEWVOL"  from 16 MB'
+    $t = $(if ($P.Fs) { $P.Fs } else { $P.Type })
+    $t += ('  ' + (Format-TdSize ([double]$P.Size * $Sector)))
+    if ($P.Label) { $t += ('  "' + $P.Label + '"') }
+    $t += ('  from ' + (Format-TdSize ([double]$P.Start * $Sector)))
+    return $t
+}
+
+# ---------------------------------------------------------------------------
+# Patients (as Recover formatted disk)
+# ---------------------------------------------------------------------------
+
+$script:TdExtra = New-Object System.Collections.Generic.List[object]   # image files added with "Open an image file"
+
+function New-TdImagePatient([string]$Path, [int]$Number, [string]$Model, [string]$Bus = 'Image', [string]$Media = '', [string]$Serial = '', [string]$Health = '', $ReadUnc = $null, $Wear = $null) {
+    $len = [int64](Get-Item -LiteralPath $Path).Length
+    return [pscustomobject]@{ Number = $Number; Model = $Model; Size = $len; Bus = $Bus; Media = $Media; Serial = $Serial
+        Source = $Path; Kind = 'image'; Refuse = @(); Health = $Health; ReadUnc = $ReadUnc; Wear = $Wear; CountersOk = ($null -ne $ReadUnc)
+        DiskId = $null; Parts = @(); Sector = 512 }
+}
+
+function Get-TdPatients {
+    $out = New-Object System.Collections.Generic.List[object]
+    if ($script:Test) {
+        $entries = Get-Content -LiteralPath $Images -Raw | ConvertFrom-Json
+        foreach ($e in $entries) {
+            $p = New-TdImagePatient -Path ([string]$e.Image) -Number ([int]$e.Number) -Model ([string]$e.Model) -Bus ([string]$e.Bus) -Media ([string]$e.Media) -Serial ([string]$e.Serial) -Health ([string]$e.Health) -ReadUnc $e.ReadUnc -Wear $e.Wear
+            if ($e.Size) { Add-Member -InputObject $p -NotePropertyName ShowSize -NotePropertyValue ([int64]$e.Size) }
+            $out.Add($p)
+        }
+    } else {
+        $health = @{}
+        if (Get-Command Get-HealthModel -ErrorAction SilentlyContinue) { try { foreach ($h in @(Get-HealthModel)) { $health[[string]$h.Number] = $h } } catch { } }
+        $ids = @{}; if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { $ids = Get-IanitorDiskIds }
+        $sec = @{}; try { foreach ($d in @(Get-Disk -ErrorAction Stop)) { $sec[[int]$d.Number] = [int]$d.LogicalSectorSize } } catch { }
+        foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
+            # Footgun's refusals are for wiping; here only the stick, the running Ianitor and its source disk are refused
+            $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } |
+                     ForEach-Object { $_ -replace 'It cannot be wiped from here\.', 'TestDisk-I does not change it.' -replace ', so Footgun cannot tell', ', so this tool cannot tell' })
+            if (-not $script:IsPe) { $ref += 'Outside Ianitor only image files can be used here: use "Open an image file".' }
+            $h = $health[[string]$d.Number]
+            $ss = 512; if ($sec[[int]$d.Number] -gt 0) { $ss = $sec[[int]$d.Number] }
+            $out.Add([pscustomobject]@{ Number = [int]$d.Number; Model = [string]$d.Model; Size = [int64]$d.Size; Bus = [string]$d.Bus
+                Media = [string]$d.Media; Serial = [string]$d.Serial; Source = ('\\.\PhysicalDrive' + [int]$d.Number); Kind = 'disk'
+                Refuse = $ref; Health = $(if ($h) { [string]$h.Health } else { '' }); ReadUnc = $(if ($h) { $h.ReadUnc } else { $null })
+                Wear = $(if ($h) { $h.Wear } else { $null }); CountersOk = $(if ($h) { [bool]$h.CountersOk } else { $false })
+                DiskId = $ids[[int]$d.Number]; Parts = @($d.Partitions); Sector = $ss })
+        }
+    }
+    foreach ($x in $script:TdExtra) { $out.Add($x) }
+    return $out.ToArray()
+}
+
+function Get-TdShowSize($P) { if ($P.PSObject.Properties['ShowSize']) { return [int64]$P.ShowSize }; return [int64]$P.Size }
+
+function Get-TdPatientLine($P) {
+    if ($P.Kind -eq 'image' -and -not $script:Test) { return ('Image ' + [System.IO.Path]::GetFileName($P.Source) + '  ' + (Format-TdSize $P.Size)) }
+    if ($P.Kind -eq 'image') { return ('Disk ' + $P.Number + '  "' + $P.Model + '"  ' + (Format-TdSize (Get-TdShowSize $P)) + '  ' + $P.Bus) }
+    return (Format-IanitorDiskLine -Number $P.Number -Model $P.Model -SizeText (Format-TdSize $P.Size) -Bus $P.Bus -Id $P.DiskId -Partitions $P.Parts -Serial ([string]$P.Serial))
+}
+
+function Get-TdHealth($P) {
+    # 1393A, as Recover formatted disk (811B): plain words from SMART. Level ok | warn | unknown | image
+    $lines = @()
+    if ($P.Health -and $P.Health -notin @('Healthy', 'OK')) { $lines += ('Windows reports this disk''s health as "' + $P.Health + '".') }
+    if ($null -ne $P.ReadUnc -and [int]$P.ReadUnc -gt 0) { $lines += ([string]$P.ReadUnc + ' read errors the disk could not correct (SMART).') }
+    if ($null -ne $P.Wear -and [int]$P.Wear -ge 90) { $lines += ([string]$P.Wear + ' % of its life is used (SMART).') }
+    if ($lines.Count) { return @{ Level = 'warn'; Lines = $lines } }
+    if ($P.Kind -eq 'image' -and -not $P.Health) { return @{ Level = 'image'; Lines = @('An image file: searching it cannot harm a disk.') } }
+    if (-not $P.Health) { return @{ Level = 'unknown'; Lines = @('Its health (SMART) could not be read. A deeper search reads the whole disk once.') } }
+    $t = 'Health (SMART): no warning signs.'; if (-not $P.CountersOk) { $t = 'Health: Windows says healthy (the detailed SMART counters could not be read).' }
+    return @{ Level = 'ok'; Lines = @($t) }
+}
+
+function Get-TdDev($P) { return (Get-TdDevice -Kind $P.Kind -Number $P.Number -Source $P.Source) }
+
+function Get-TdTableGuess($P) {
+    # what kind of table the disk has or had: 'gpt' | 'mbr' | '' (no trace). A GPT header in sector 1 or the last
+    # sector, or an MBR with a GPT-protective entry, is GPT; an MBR with entries is MBR.
+    $s = $null
+    try {
+        $s = Open-PbStream -Target $P.Source
+        $ss = [int]$P.Sector; if ($ss -le 0) { $ss = 512 }
+        $b0 = Read-TdSector $s 0 $ss; $b1 = Read-TdSector $s 1 $ss
+        $lastLba = [int64]([int64]$P.Size / $ss) - 1
+        $bl = $null; if ($lastLba -gt 1) { try { $bl = Read-TdSector $s $lastLba $ss } catch { } }
+        if ([System.Text.Encoding]::ASCII.GetString($b1, 0, 8) -eq 'EFI PART') { return 'gpt' }
+        if ($bl -and [System.Text.Encoding]::ASCII.GetString($bl, 0, 8) -eq 'EFI PART') { return 'gpt' }
+        if ($b0[510] -eq 0x55 -and $b0[511] -eq 0xAA) {
+            $any = $false
+            for ($i = 0; $i -lt 4; $i++) { $t = $b0[446 + 16 * $i + 4]; if ($t -eq 0xEE) { return 'gpt' }; if ($t -ne 0) { $any = $true } }
+            if ($any) { return 'mbr' }
+        }
+        return ''
+    } catch { return '' } finally { if ($s) { $s.Close() } }
+}
+
+# ---------------------------------------------------------------------------
+# Icons (16-unit grid; an icon beside every section and button)
+# ---------------------------------------------------------------------------
+
+$script:TdIcons = @{}
+function New-TdIcon {
+    param([string]$Kind, [int]$Size = 16, $Color = $null)
+    if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
+    $key = $Kind + ':' + $Size + ':' + $Color.ToArgb()
+    if ($script:TdIcons.ContainsKey($key)) { return $script:TdIcons[$key] }
+    $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.SmoothingMode = 'AntiAlias'
+    $k = $Size / 16.0
+    $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
+    $br = New-Object System.Drawing.SolidBrush($Color)
+    function P([double]$v) { return [float]($v * $k) }
+    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return [System.Drawing.PointF[]]$pts }
+    switch ($Kind) {
+        'disk' { $g.DrawRectangle($pen, (P 1.5), (P 3.5), (P 13), (P 9)); $g.DrawLine($pen, (P 1.5), (P 9.5), (P 14.5), (P 9.5)); $g.FillEllipse($br, (P 11), (P 10.4), (P 1.8), (P 1.8)) }
+        'image' { $g.DrawPolygon($pen, (Poly @(3, 1.5, 10, 1.5, 13, 4.5, 13, 14.5, 3, 14.5))); $g.DrawEllipse($pen, (P 5.5), (P 7), (P 5), (P 5)) }
+        'part' { $g.DrawRectangle($pen, (P 1.5), (P 4.5), (P 13), (P 7)); $g.DrawLine($pen, (P 6), (P 4.5), (P 6), (P 11.5)); $g.FillRectangle($br, (P 1.5), (P 4.5), (P 4.5), (P 7)) }
+        'heart' { $g.DrawPolygon($pen, (Poly @(8, 14, 2, 8, 2, 4.5, 4.5, 2.5, 8, 5, 11.5, 2.5, 14, 4.5, 14, 8))) }
+        'search' { $g.DrawEllipse($pen, (P 2), (P 2), (P 8.5), (P 8.5)); $g.DrawLine($pen, (P 9.5), (P 9.5), (P 14), (P 14)) }
+        'deeper' { $g.DrawEllipse($pen, (P 2), (P 2), (P 8.5), (P 8.5)); $g.DrawLine($pen, (P 9.5), (P 9.5), (P 14), (P 14)); $g.DrawLine($pen, (P 6.25), (P 4), (P 6.25), (P 8.5)); $g.DrawLine($pen, (P 4), (P 6.25), (P 8.5), (P 6.25)) }
+        'folder' { $g.DrawPolygon($pen, (Poly @(1.5, 3.5, 6, 3.5, 7.5, 5, 14.5, 5, 14.5, 13.5, 1.5, 13.5))) }
+        'file' { $g.DrawPolygon($pen, (Poly @(3.5, 1.5, 9.5, 1.5, 12.5, 4.5, 12.5, 14.5, 3.5, 14.5))); $g.DrawLine($pen, (P 5.5), (P 8), (P 10.5), (P 8)); $g.DrawLine($pen, (P 5.5), (P 11), (P 10.5), (P 11)) }
+        'write' { $g.DrawLine($pen, (P 3), (P 13), (P 12), (P 4)); $g.DrawLine($pen, (P 10.5), (P 2.5), (P 13.5), (P 5.5)); $g.DrawLine($pen, (P 2), (P 14), (P 5), (P 13.5)) }
+        'undo' { $g.DrawArc($pen, (P 3), (P 4), (P 11), (P 9), 180, 220); $g.DrawLine($pen, (P 3), (P 8.5), (P 3), (P 4)); $g.DrawLine($pen, (P 3), (P 8.5), (P 7), (P 8.5)) }
+        'mend' { $g.DrawLine($pen, (P 3), (P 13), (P 9), (P 7)); $g.DrawEllipse($pen, (P 8), (P 2), (P 6), (P 6)); $g.DrawLine($pen, (P 11), (P 2), (P 11), (P 5)) }
+        'copy' { $g.DrawRectangle($pen, (P 1.5), (P 4.5), (P 9), (P 10)); $g.DrawLines($pen, (Poly @(5, 4.5, 5, 1.5, 14.5, 1.5, 14.5, 11.5, 10.5, 11.5))) }
+        'console' { $g.DrawRectangle($pen, (P 1.5), (P 2.5), (P 13), (P 11)); $g.DrawLines($pen, (Poly @(4, 6, 6.5, 8, 4, 10))); $g.DrawLine($pen, (P 8), (P 10.5), (P 12), (P 10.5)) }
+        'ok' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 4.5), (P 8.5), (P 7), (P 11)); $g.DrawLine($pen, (P 7), (P 11), (P 11.5), (P 5)) }
+        'bad' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 5), (P 5), (P 11), (P 11)); $g.DrawLine($pen, (P 11), (P 5), (P 5), (P 11)) }
+        'warn' { $g.DrawPolygon($pen, (Poly @(8, 1.5, 15, 14.5, 1, 14.5))); $g.DrawLine($pen, (P 8), (P 6), (P 8), (P 10)); $g.FillEllipse($br, (P 7.2), (P 11.4), (P 1.6), (P 1.6)) }
+        'info' { $g.DrawEllipse($pen, (P 1.5), (P 1.5), (P 13), (P 13)); $g.DrawLine($pen, (P 8), (P 7), (P 8), (P 12)); $g.FillEllipse($br, (P 7.2), (P 3.8), (P 1.6), (P 1.6)) }
+        'refresh' { $g.DrawArc($pen, (P 2.5), (P 2.5), (P 11), (P 11), 30, 290); $g.DrawLine($pen, (P 13.5), (P 2.5), (P 13.5), (P 6.5)); $g.DrawLine($pen, (P 13.5), (P 6.5), (P 9.5), (P 6.5)) }
+        'stop' { $g.FillRectangle($br, (P 3), (P 3), (P 10), (P 10)) }
+        'play' { $g.FillPolygon($br, (Poly @(4, 2.5, 13, 8, 4, 13.5))) }
+        'save' { $g.DrawRectangle($pen, (P 2), (P 2), (P 12), (P 12)); $g.DrawRectangle($pen, (P 5), (P 2), (P 6), (P 4)); $g.DrawRectangle($pen, (P 4.5), (P 9), (P 7), (P 5)) }
+    }
+    $pen.Dispose(); $br.Dispose(); $g.Dispose()
+    $script:TdIcons[$key] = $bmp
+    return $bmp
+}
+
+# ---------------------------------------------------------------------------
+# Building blocks (as Recover formatted disk)
+# ---------------------------------------------------------------------------
+
+function Get-TdCardWidth { return [Math]::Max(420, $script:Page.Root.ClientSize.Width - 40) }
+
+function New-TdRow {
+    param([string]$Icon, [string]$Text, $Color = $null, $IconColor = $null, [switch]$Bold, [int]$Width = 0, [int]$Indent = 0)
+    if ($Width -le 0) { $Width = (Get-TdCardWidth) - 28 }
+    $row = New-Object System.Windows.Forms.Panel; $row.BackColor = $IanitorTheme.SlateRise
+    $row.Margin = New-Object System.Windows.Forms.Padding($Indent, 2, 0, 2)
+    $pic = New-Object System.Windows.Forms.PictureBox; $pic.Size = New-Object System.Drawing.Size(18, 18); $pic.Location = New-Object System.Drawing.Point(0, 1)
+    if ($Icon) { if ($null -eq $IconColor) { $IconColor = $Color }; $pic.Image = New-TdIcon $Icon 16 $IconColor }
+    $lab = New-IanitorLabel -Text $Text
+    if ($Bold) { $lab.Font = $IanitorTheme.UiFontBold }
+    if ($Color) { $lab.ForeColor = $Color }
+    $w = $Width - $Indent
+    $lab.MaximumSize = New-Object System.Drawing.Size(($w - 26), 0); $lab.Location = New-Object System.Drawing.Point(26, 0)
+    $h = $lab.GetPreferredSize((New-Object System.Drawing.Size(($w - 26), 0))).Height
+    $row.Size = New-Object System.Drawing.Size($w, [Math]::Max(20, $h + 2))
+    $row.Controls.Add($pic); $row.Controls.Add($lab)
+    return $row
+}
+
+function New-TdButton {
+    param([string]$Text, [string]$Icon, $IconColor = $null, [int]$Height = 32)
+    $w = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $IanitorTheme.UiFont).Width + 52
+    $b = New-IanitorButton -Text $Text -Width $w -Height $Height
+    if ($Icon) { $b.Image = New-TdIcon $Icon 16 $IconColor; $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText' }
+    $b.Padding = New-Object System.Windows.Forms.Padding(6, 0, 6, 0)
+    $b.Margin = New-Object System.Windows.Forms.Padding(0, 4, 8, 4)
+    return $b
+}
+
+function New-TdButtonRow([int]$Indent = 0) {
+    $f = New-Object System.Windows.Forms.FlowLayoutPanel
+    $f.FlowDirection = 'LeftToRight'; $f.WrapContents = $true; $f.AutoSize = $true; $f.AutoSizeMode = 'GrowAndShrink'
+    $f.BackColor = $IanitorTheme.SlateRise; $f.Margin = New-Object System.Windows.Forms.Padding($Indent, 2, 0, 2)
+    $f.MaximumSize = New-Object System.Drawing.Size(((Get-TdCardWidth) - 28 - $Indent), 0)
+    return $f
+}
+
+function New-TdCard {
+    param([string]$Title, [string]$Icon, [switch]$Off)
+    $c = New-Object System.Windows.Forms.FlowLayoutPanel
+    $c.FlowDirection = 'TopDown'; $c.WrapContents = $false; $c.AutoSize = $true; $c.AutoSizeMode = 'GrowAndShrink'
+    $c.BackColor = $IanitorTheme.SlateRise; $c.Padding = New-Object System.Windows.Forms.Padding(14, 8, 12, 10)
+    $c.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
+    $c.MinimumSize = New-Object System.Drawing.Size((Get-TdCardWidth), 0)
+    $c.Tag = $(if ($Off) { $IanitorTheme.Line } else { $IanitorTheme.Amber })
+    $c.Add_Paint({ param($s, $e) $b = New-Object System.Drawing.SolidBrush($s.Tag); $e.Graphics.FillRectangle($b, 0, 0, 3, $s.Height); $b.Dispose() })
+    $tc = $(if ($Off) { $IanitorTheme.TextDim } else { $IanitorTheme.WhiteWarm }); $ic = $(if ($Off) { $IanitorTheme.TextDim } else { $IanitorTheme.Amber })
+    $c.Controls.Add((New-TdRow -Icon $Icon -Text $Title -Bold -Color $tc -IconColor $ic))
+    return $c
+}
+
+function New-TdBar([int]$Pct, [int]$W) {
+    $bw = [Math]::Min(560, $W - 26)
+    $pb = New-Object System.Windows.Forms.Panel; $pb.Size = New-Object System.Drawing.Size($bw, 12); $pb.BackColor = $IanitorTheme.SlateDark
+    $pb.Margin = New-Object System.Windows.Forms.Padding(26, 6, 0, 4)
+    $fb = New-Object System.Windows.Forms.Panel; $fb.BackColor = $IanitorTheme.Amber; $fb.Location = New-Object System.Drawing.Point(0, 0)
+    $fb.Size = New-Object System.Drawing.Size([int]($bw * [Math]::Max(0, [Math]::Min(100, $Pct)) / 100), 12); $pb.Controls.Add($fb)
+    return $pb
+}
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
+
+$script:Td = @{ Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Table = 'gpt'; TableGuess = ''; SmartOk = $false
+                Result = $null; Kind = ''; Seconds = 0; Files = $null; FilesFor = ''; Backup = $null; Done = $null; Note = ''; NoteBad = $false
+                WentOffline = $false; Pending = $null; Boot = @{} }
+
+function Reset-TdPatient {
+    $script:Td.Step = 'idle'; $script:Td.Job = $null; $script:Td.SmartOk = $false; $script:Td.Result = $null; $script:Td.Kind = ''
+    $script:Td.Files = $null; $script:Td.FilesFor = ''; $script:Td.Backup = $null; $script:Td.Done = $null; $script:Td.Note = ''
+    $script:Td.NoteBad = $false; $script:Td.Pending = $null; $script:Td.Boot = @{}
+    $p = $script:Td.Cur
+    $script:Td.TableGuess = ''; $script:Td.Table = 'gpt'
+    if ($p -and -not @($p.Refuse).Count) {
+        $g = Get-TdTableGuess $p
+        $script:Td.TableGuess = $g; if ($g) { $script:Td.Table = $g }
+    }
+}
+
+function Update-TdPatients {
+    $cur = $null; if ($script:Td.Cur) { $cur = $script:Td.Cur.Source }
+    $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+    $err = ''
+    try { $script:Td.Patients = @(Get-TdPatients) } catch { $script:Td.Patients = @(); $err = ('Could not list the disks: ' + $_.Exception.Message) }
+    finally { [System.Windows.Forms.Cursor]::Current = $old }
+    $script:Combo.Items.Clear()
+    foreach ($p in $script:Td.Patients) {
+        $t = Get-TdPatientLine $p
+        if (@($p.Refuse).Count) { $t += '  (TestDisk-I does not change it)' }
+        [void]$script:Combo.Items.Add($t)
+    }
+    $mw = $script:Combo.Width
+    foreach ($it in $script:Combo.Items) { $mw = [Math]::Max($mw, [System.Windows.Forms.TextRenderer]::MeasureText([string]$it, $IanitorTheme.UiFont).Width + 24) }
+    $script:Combo.DropDownWidth = [Math]::Min(900, $mw)
+    $pick = -1
+    for ($i = 0; $i -lt $script:Td.Patients.Count; $i++) {
+        if ($cur -and $script:Td.Patients[$i].Source -eq $cur) { $pick = $i }
+        elseif (-not $cur -and $Disk -ge 0 -and $script:Td.Patients[$i].Number -eq $Disk) { $pick = $i }
+    }
+    if ($pick -lt 0) { for ($i = 0; $i -lt $script:Td.Patients.Count; $i++) { if (-not @($script:Td.Patients[$i].Refuse).Count) { $pick = $i; break } } }
+    if ($pick -lt 0 -and $script:Td.Patients.Count) { $pick = 0 }
+    $script:Muted = $true
+    if ($pick -ge 0) { $script:Combo.SelectedIndex = $pick; $script:Td.Cur = $script:Td.Patients[$pick] } else { $script:Td.Cur = $null }
+    $script:Muted = $false
+    Reset-TdPatient
+    if ($err) { $script:Td.Note = $err; $script:Td.NoteBad = $true }
+}
+
+function Get-TdBusy { return ($script:Td.Step -ne 'idle') }
+
+function Get-TdSearchGate {
+    # '' when a search may start, else why not
+    $p = $script:Td.Cur
+    if (-not $p -or @($p.Refuse).Count) { return 'TestDisk-I does not change this disk.' }
+    if (-not $script:Exe) { return 'TestDisk is not on this stick (X:\Program Files\TestDisk). Make the stick again with the builder.' }
+    if ((Get-TdDev $p) -eq '') { return 'TestDisk cannot reach this disk (disk numbers above 25).' }
+    $h = Get-TdHealth $p
+    if ($h.Level -eq 'warn' -and -not $script:Td.SmartOk) { return 'Choose "Copy it first" or "Search anyway" in step 1.' }
+    return ''
+}
+
+function Get-TdMissing {
+    # the proposed partitions that are not in the current table
+    $r = $script:Td.Result; if (-not $r) { return @() }
+    return @(@($r.Proposed) | Where-Object { $pp = $_; -not @(@($r.Current) | Where-Object { $_.Start -eq $pp.Start -and $_.Size -eq $pp.Size }).Count })
+}
+
+function Get-TdDropped {
+    # partitions in the current table that the proposed table would no longer hold
+    $r = $script:Td.Result; if (-not $r) { return @() }
+    return @(@($r.Current) | Where-Object { $cc = $_; -not @(@($r.Proposed) | Where-Object { $_.Start -eq $cc.Start -and $_.Size -eq $cc.Size }).Count })
+}
+
+function Get-TdCurrentNo($P) {
+    # the partition's number in the current table (TestDisk's "advanced,<n>"), or 0
+    $r = $script:Td.Result; if (-not $r) { return 0 }
+    $c = @(@($r.Current) | Where-Object { $_.Start -eq $P.Start -and $_.Size -eq $P.Size })
+    if ($c.Count -and $c[0].No -gt 0) { return [int]$c[0].No }
+    return 0
+}
+
+function Get-TdBootState($P) {
+    # cached read-only check of a find's NTFS boot sector
+    $k = [string]$P.Start + '/' + $P.Size
+    if (-not $script:Td.Boot.ContainsKey($k)) {
+        $ss = [int]$script:Td.Cur.Sector; if ($ss -le 0) { $ss = 512 }
+        $script:Td.Boot[$k] = Get-TdNtfsBootState -Target $script:Td.Cur.Source -Start $P.Start -Length $P.Size -Sector $ss
+    }
+    return $script:Td.Boot[$k]
+}
+
+# ---------------------------------------------------------------------------
+# Jobs
+# ---------------------------------------------------------------------------
+
+function Start-TdRun([string]$Job, [int]$Part = 1) {
+    $p = $script:Td.Cur
+    $script:Td.Job = Start-TdJob -Exe $script:Exe -Device (Get-TdDev $p) -Job $Job -WorkRoot $script:Work -Table $script:Td.Table -Part $Part
+    $script:Td.Step = $Job
+    $script:Timer.Start()
+}
+
+function Start-TdSearch([switch]$Deeper) {
+    $why = Get-TdSearchGate
+    if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = $true; Show-TdView; return }
+    $script:Td.Note = ''; $script:Td.Files = $null; $script:Td.FilesFor = ''; $script:Td.Done = $null; $script:Td.Boot = @{}
+    Start-TdRun $(if ($Deeper) { 'deeper' } else { 'quick' })
+    Show-TdView
+}
+
+function Start-TdFiles($P) {
+    # Show files: the first find before writing (TestDisk's scripted mode lists only that one), or a partition of the
+    # current table by its number
+    $no = Get-TdCurrentNo $P
+    $script:Td.FilesFor = [string]$P.Start + '/' + $P.Size; $script:Td.Files = $null
+    if ($no -gt 0) { Start-TdRun 'partlist' $no } else { Start-TdRun $(if ($script:Td.Kind -eq 'deeper') { 'listdeep' } else { 'list' }) }
+    Show-TdView
+}
+
+function Get-TdBackupDir {
+    # where the table backups go: the stick's \ianitorpe\partbackups; tests: under the work folder; no stick: a folder
+    # the user picks (never X:, never on the disk being changed)
+    if ($script:Test) { return (Join-Path $script:Work 'partbackups') }
+    $s = Get-TdStick
+    if ($s) { return (Get-IanitorPartBackupDir -StickRoot ($s + '\')) }
+    if ($script:BackupDir) { return $script:BackupDir }
+    $p = [string](Select-IanitorFolder -Owner $form -Title 'Where should the partition-table backup go?' -Note 'No IanitorPE stick found. Pick a folder on a disk that is not the one being changed.' -NoX)
+    if ($p) { $script:BackupDir = $p }
+    return $p
+}
+
+function Get-TdBackupLine {
+    if ($script:Test) { return ('The table on the disk now is saved first, to ' + (Join-Path $script:Work 'partbackups') + '.') }
+    $s = Get-TdStick
+    if ($s) { return ('The table on the disk now is saved first, to ' + (Get-IanitorPartBackupDir -StickRoot ($s + '\')) + '.') }
+    return 'The table on the disk now is saved first, to a folder you pick (no IanitorPE stick found).'
+}
+
+function Invoke-TdBackup([string]$Reason) {
+    # @{ Go; Backup } - the table saved, or the user chose to go on without
+    $dir = Get-TdBackupDir
+    $msg = ''
+    if (-not $dir) { $msg = 'no folder was chosen for it' }
+    else {
+        try { if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { }
+        $p = $script:Td.Cur
+        $sg = Join-Path $PSScriptRoot 'effigi\sgdisk64.exe'; if (-not (Test-Path -LiteralPath $sg)) { $sg = '' }
+        if ($p.Kind -eq 'image') { $r = Backup-IanitorPartTable -Path $p.Source -OutDir $dir -Reason $Reason -Sgdisk $sg -SectorSize ([int]$p.Sector) }
+        else { $r = Backup-IanitorPartTable -DiskNumber $p.Number -OutDir $dir -Reason $Reason -Sgdisk $sg }
+        if ($r.Ok) {
+            $can = $false
+            try { $chk = Test-IanitorPartBackup -Folder $r.Folder; $can = (@($chk.Info.Restore).Count -gt 0) } catch { }
+            return @{ Go = $true; Backup = [pscustomobject]@{ Folder = $r.Folder; CanRestore = $can } }
+        }
+        $msg = (([string]$r.Message) -replace '^Partition table NOT saved:\s*', '').TrimEnd('.')
+    }
+    if ($script:Auto) { return @{ Go = $false; Backup = $null } }
+    $a = [System.Windows.Forms.MessageBox]::Show(('The partition table could not be saved first (' + $msg + '). Without a saved copy you cannot put the old table back if something goes wrong. Continue without a backup?'), $script:Title, 'YesNo', 'Warning', 'Button2')
+    if ($a -eq 'Yes') { return @{ Go = $true; Backup = $null } }
+    return @{ Go = $false; Backup = $null }
+}
+
+function Start-TdWrite {
+    $p = $script:Td.Cur; $r = $script:Td.Result
+    if (-not $r -or -not @(Get-TdMissing).Count) { return }
+    if (-not $script:Auto) { if (-not (Show-TdConfirm)) { return } }
+    $b = Invoke-TdBackup 'TestDisk-I: before writing the partition table'
+    if (-not $b.Go) { $script:Td.Note = 'Nothing was written.'; $script:Td.NoteBad = $false; Show-TdView; return }
+    $script:Td.Backup = $b.Backup
+    $script:Td.Pending = [pscustomobject]@{ Proposed = @($r.Proposed); Kind = $script:Td.Kind }
+    try { $script:Td.WentOffline = $(if ($p.Kind -eq 'disk') { Enter-TdWrite $p.Number } else { $false }) }
+    catch { $script:Td.Note = ('Nothing was written: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
+    Start-TdRun $(if ($script:Td.Kind -eq 'deeper') { 'writedeep' } else { 'write' })
+    Show-TdView
+}
+
+function Start-TdMend($P) {
+    $cur = $script:Td.Cur
+    $ss = [int]$cur.Sector; if ($ss -le 0) { $ss = 512 }
+    $name = $(if ($P.Label) { '"' + $P.Label + '"' } else { 'at ' + (Format-TdSize ([double]$P.Start * $ss)) })
+    $dir = Get-TdBackupDir
+    if (-not $dir) { $script:Td.Note = 'Nothing was written: no folder was chosen for the saved sectors.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    $save = Join-Path $dir 'bootsectors'
+    if (-not $script:Auto) {
+        $a = [System.Windows.Forms.MessageBox]::Show(('Mend the boot sector of the NTFS partition ' + $name + '? NTFS keeps a backup copy of it in the partition''s last sector; that copy is put over the broken one. Both are saved first, to ' + $save + '.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+        if ($a -ne 'OK') { return }
+    }
+    if ($script:Td.Table -eq 'gpt' -or (Get-TdCurrentNo $P) -eq 0) {
+        # 1394A: our own step (GPT; and any disk where TestDisk cannot reach the partition by number)
+        $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+        try { $x = Repair-TdNtfsBoot -Target $cur.Source -Start $P.Start -Length $P.Size -Sector $ss -SaveDir $save -DiskNumber $(if ($cur.Kind -eq 'disk') { $cur.Number } else { -1 }) }
+        finally { [System.Windows.Forms.Cursor]::Current = $old }
+        $script:Td.Boot = @{}
+        $script:Td.Done = [pscustomobject]@{ Ok = [bool]$x.Ok; Text = [string]$x.Message; What = 'mend' }
+        if ($x.Ok) { Start-TdRun 'quick' } else { Show-TdView }
+        Show-TdView; return
+    }
+    # MBR: TestDisk's own boot menu (tested: advanced,<n>,boot,noconfirm,backupntfs)
+    New-Item -ItemType Directory -Force -Path $save | Out-Null
+    $s = Open-PbStream -Target $cur.Source
+    try { $before = Read-TdSector $s $P.Start $ss } finally { $s.Close() }
+    [System.IO.File]::WriteAllBytes((Join-Path $save ('bootsector-' + $P.Start + '-before-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bin')), $before)
+    try { $script:Td.WentOffline = $(if ($cur.Kind -eq 'disk') { Enter-TdWrite $cur.Number } else { $false }) }
+    catch { $script:Td.Note = ('Nothing was written: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
+    $script:Td.Pending = [pscustomobject]@{ Mend = $P; Save = $save }
+    Start-TdRun 'mendmbr' (Get-TdCurrentNo $P)
+    Show-TdView
+}
+
+function Start-TdUndo {
+    $p = $script:Td.Cur; $b = $script:Td.Backup
+    if (-not $b -or -not $b.CanRestore) { return }
+    $confirmed = $false
+    if (-not $script:Auto) {
+        if ($p.Kind -eq 'disk' -and -not ([string]$p.Serial).Trim()) {
+            # 560A: a disk with no serial: the user types its size first
+            $gb = [int][Math]::Round($p.Size / 1GB)
+            $t = Read-TdTyped ('This disk reports no serial number, so Ianitor cannot be sure it is the same disk. Type its size in GB (' + $gb + ') to put the old table back.') ([string]$gb)
+            if (-not $t) { return }
+            $confirmed = $true
+        } else {
+            $a = [System.Windows.Forms.MessageBox]::Show(('Put the old partition table back on ' + (Get-TdPatientLine $p) + '? The table as it is now is saved first.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+            if ($a -ne 'OK') { return }
+        }
+    }
+    $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+    try {
+        if ($p.Kind -eq 'image') { $x = Restore-IanitorPartTable -Folder $b.Folder -Path $p.Source }
+        else { $x = Restore-IanitorPartTable -Folder $b.Folder -DiskNumber $p.Number -NoSerialConfirmed:$confirmed }
+    } finally { [System.Windows.Forms.Cursor]::Current = $old }
+    $script:Td.Done = [pscustomobject]@{ Ok = [bool]$x.Ok; Text = [string]$x.Message; What = 'undo' }
+    $script:Td.Backup = $null
+    if ($x.Ok) { Start-TdRun 'quick' }
+    Show-TdView
+}
+
+function Stop-TdRun {
+    if ($script:Td.Job) { Stop-TdJob $script:Td.Job }
+}
+
+function Complete-TdRun {
+    # a run has ended: read its log and move on
+    $j = $script:Td.Job; $state = Test-TdJob $j
+    $script:Timer.Stop()
+    $p = $script:Td.Cur
+    if ($script:Td.Step -in @('write', 'writedeep', 'mendmbr') -and $p.Kind -eq 'disk') { Exit-TdWrite $p.Number $script:Td.WentOffline; $script:Td.WentOffline = $false }
+    $r = Read-TdLog -Path $j.Log
+    $secs = [int]((Get-Date) - $j.Started).TotalSeconds
+    $step = $script:Td.Step
+    $script:Td.Step = 'idle'; $script:Td.Job = $null
+    $why = ''
+    if ($state -eq 'timeout') { $why = 'TestDisk took too long and was stopped.' }
+    elseif ($state -eq 'stopped') { $why = 'Stopped.' }
+    elseif ($r.SyntaxError -or -not $r.Exited) { $why = ('TestDisk did not finish as expected (' + (($r.Errors) -join ' ') + ' Its log: ' + $j.Log + ').') }
+    switch ($step) {
+        { $_ -in @('quick', 'deeper') } {
+            if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); break }
+            $script:Td.Result = $r; $script:Td.Kind = $step; $script:Td.Seconds = $secs
+        }
+        { $_ -in @('list', 'listdeep', 'partlist') } {
+            if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); $script:Td.FilesFor = ''; break }
+            $script:Td.Files = @($r.Files)
+        }
+        { $_ -in @('write', 'writedeep') } {
+            $ok = ($r.Wrote -and -not $why)
+            $t = $(if ($ok) { 'TestDisk wrote the table. Reading the disk again to check it.' } else { 'The table was not written. ' + $why })
+            $script:Td.Done = [pscustomobject]@{ Ok = $ok; Text = $t; What = 'write'; Checked = $false }
+            if ($ok) { Start-TdRun 'quick'; $script:Td.Step = 'verify' }
+        }
+        'verify' {
+            $pend = $script:Td.Pending; $script:Td.Pending = $null
+            if ($why) { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('TestDisk wrote the table, but the disk could not be read again to check it. ' + $why); What = 'write'; Checked = $false }; break }
+            $script:Td.Result = $r; $script:Td.Kind = 'quick'; $script:Td.Seconds = $secs
+            $miss = @(@($pend.Proposed) | Where-Object { $pp = $_; -not @(@($r.Current) | Where-Object { $_.Start -eq $pp.Start -and $_.Size -eq $pp.Size }).Count })
+            if ($miss.Count) { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('TestDisk wrote a table, but read again it does not hold every partition it was to write (' + $miss.Count + ' missing). You can put the old table back.'); What = 'write'; Checked = $true } }
+            else { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = 'Written and read back: the partition table now holds every partition TestDisk found. Restart the PC from its own disk to check that Windows sees them.'; What = 'write'; Checked = $true } }
+        }
+        'mendmbr' {
+            $pend = $script:Td.Pending; $script:Td.Pending = $null; $script:Td.Boot = @{}
+            $st = Get-TdBootState $pend.Mend
+            if ($st.Primary -eq 'ok') { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = ('Boot sector mended from its backup copy (TestDisk) and checked. The old one is saved in ' + $pend.Save + '.'); What = 'mend' } }
+            else { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('The boot sector is still not sound (' + $st.Why + '). ' + $why + ' The old one is saved in ' + $pend.Save + '. Use the full TestDisk.'); What = 'mend' } }
+            Start-TdRun 'quick'
+        }
+    }
+    Show-TdView
+}
+
+function Update-TdStatus {
+    $j = $script:Td.Job
+    if (-not $j) { $script:Timer.Stop(); return }
+    if ((Test-TdJob $j) -ne 'running') { Complete-TdRun; return }
+    if ($script:ProgressRow) {
+        $pr = Get-TdProgress $j
+        $t = Get-TdBusyText $pr
+        if ($script:ProgressRow.Controls[1].Text -ne $t) { $script:ProgressRow.Controls[1].Text = $t }
+        if ($script:ProgressBar -and $pr) { $bw = $script:ProgressBar.Width; $script:ProgressBar.Controls[0].Width = [int]($bw * [Math]::Min(100, $pr.Pct) / 100) }
+    }
+}
+
+function Get-TdBusyText($Pr) {
+    $s = [int]((Get-Date) - $script:Td.Job.Started).TotalSeconds
+    $w = @{ quick = 'Quick search'; deeper = 'Deeper search (it reads the whole disk; this can take hours on a big disk)'; list = 'Reading the files of the first find'; listdeep = 'Searching deeper again, then reading the files of the first find'
+            partlist = 'Reading the files'; write = 'Writing the partition table'; writedeep = 'Searching deeper again (as before), then writing the table'; verify = 'Reading the disk again to check the table'; mendmbr = 'Mending the boot sector (TestDisk)' }[$script:Td.Step]
+    $t = $w + ', ' + $s + ' s'
+    if ($Pr) { $t += ('  -  ' + $Pr.Pct + ' %') }
+    return $t
+}
+
+# ---------------------------------------------------------------------------
+# The full TestDisk (1395B): its own console window in Ianitor colours, Consolas, larger
+# ---------------------------------------------------------------------------
+
+function Set-TdConsoleLook {
+    # the console keeps settings per window title under HKCU\Console\<title>; cmd's "start" gives the title
+    $k = 'HKCU:\Console\' + $script:Title
+    if (-not (Test-Path $k)) { [void](New-Item -Path $k -Force) }
+    $c = Get-TdConsoleColors
+    for ($i = 0; $i -lt 16; $i++) { Set-ItemProperty -Path $k -Name ('ColorTable{0:00}' -f $i) -Value $c[$i] -Type DWord }
+    Set-ItemProperty -Path $k -Name 'ScreenColors' -Value 0x07 -Type DWord      # text (7) on slate (0)
+    Set-ItemProperty -Path $k -Name 'PopupColors' -Value 0x60 -Type DWord       # slate on amber
+    Set-ItemProperty -Path $k -Name 'FaceName' -Value 'Consolas' -Type String
+    Set-ItemProperty -Path $k -Name 'FontFamily' -Value 0x36 -Type DWord
+    Set-ItemProperty -Path $k -Name 'FontWeight' -Value 400 -Type DWord
+    Set-ItemProperty -Path $k -Name 'FontSize' -Value 0x00140000 -Type DWord    # 20 px high
+    Set-ItemProperty -Path $k -Name 'WindowSize' -Value 0x00280078 -Type DWord  # 120 columns, 40 rows
+    Set-ItemProperty -Path $k -Name 'ScreenBufferSize' -Value 0x00280078 -Type DWord
+}
+
+function Open-TdFull {
+    if (-not $script:Exe) { $script:Td.Note = 'TestDisk is not on this stick.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    if ($script:Test) { $script:Td.Note = 'Test mode: the full TestDisk is not opened.'; Show-TdView; return }
+    try { Set-TdConsoleLook } catch { }
+    $dir = Split-Path -Parent $script:Exe
+    $logDir = Join-Path $script:Work 'full'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList @('/c', 'start', ('"' + $script:Title + '"'), '/d', ('"' + $logDir + '"'), ('"' + $script:Exe + '"'), '/log') -WindowStyle Hidden
+    $script:Td.Note = 'The full TestDisk is open in its own window. Its log goes to ' + $logDir + '.'; $script:Td.NoteBad = $false
+    Show-TdView
+}
+
+function Open-TdEffigi {
+    $p = $script:Td.Cur
+    $e = Join-Path $PSScriptRoot 'ianitor-effigi.ps1'
+    if ($script:Test -or -not (Test-Path -LiteralPath $e)) { $script:Td.Note = 'Effigi (copy to a new disk) is not on this stick.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $e + '"'), '-OldDisk', [string]$p.Number) -WindowStyle Hidden
+    $script:Td.Note = 'Effigi is open: copy this disk to a sound one, then search the copy here.'; $script:Td.NoteBad = $false
+    Show-TdView
+}
+
+# ---------------------------------------------------------------------------
+# Dialogs
+# ---------------------------------------------------------------------------
+
+function New-TdTableList([string]$Title, $Parts, [int]$Sector, $Mark = @()) {
+    $lines = @()
+    if (-not @($Parts).Count) { $lines += '(nothing)' }
+    foreach ($q in @($Parts)) { $lines += (Get-TdPartText $q $Sector) }
+    $l = New-IanitorLabel -Text ($Title + "`r`n" + ($lines -join "`r`n"))
+    return $l
+}
+
+function Show-TdConfirm([switch]$Render, [string]$Png = '') {
+    # 1392A: the table now and after, where the backup goes, Write / Cancel (Cancel is the default)
+    $p = $script:Td.Cur; $r = $script:Td.Result
+    $ss = [int]$p.Sector; if ($ss -le 0) { $ss = 512 }
+    $f = New-IanitorForm -Title ($script:Title + ' - Write the partition table') -Width 640 -Height 400
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
+    $f.StartPosition = $(if ($Render) { 'CenterScreen' } else { 'CenterParent' }); $f.ShowInTaskbar = [bool]$Render
+    $y = 16
+    $ic = New-Object System.Windows.Forms.PictureBox; $ic.Size = New-Object System.Drawing.Size(20, 20); $ic.Image = New-TdIcon 'warn' 20 $IanitorTheme.Amber
+    $ic.Location = New-Object System.Drawing.Point(18, ($y + 2)); $f.Controls.Add($ic)
+    $h = New-IanitorLabel -Text ('Write a new partition table to disk ' + $(if ($p.Kind -eq 'image' -and -not $script:Test) { [System.IO.Path]::GetFileName($p.Source) } else { [string]$p.Number }) + '?') -Heading
+    $h.Location = New-Object System.Drawing.Point(46, $y); $f.Controls.Add($h); $y += 34
+    $now = New-IanitorLabel -Text 'Now on the disk' -Dim; $now.Location = New-Object System.Drawing.Point(20, $y); $f.Controls.Add($now)
+    $aft = New-IanitorLabel -Text 'After writing' -Dim; $aft.Location = New-Object System.Drawing.Point(320, $y); $f.Controls.Add($aft); $y += 22
+    $nl = @(); foreach ($q in @($r.Current)) { $nl += (Get-TdPartText $q $ss) }; if (-not $nl.Count) { $nl = @('no partitions') }
+    $al = @(); foreach ($q in @($r.Proposed)) { $al += (Get-TdPartText $q $ss) }
+    $a = New-IanitorLabel -Text ($nl -join "`r`n"); $a.MaximumSize = New-Object System.Drawing.Size(290, 0); $a.Location = New-Object System.Drawing.Point(20, $y)
+    if (-not @($r.Current).Count) { $a.ForeColor = $IanitorTheme.Bad }
+    $f.Controls.Add($a)
+    $b = New-IanitorLabel -Text ($al -join "`r`n"); $b.MaximumSize = New-Object System.Drawing.Size(300, 0); $b.Location = New-Object System.Drawing.Point(320, $y); $b.ForeColor = $IanitorTheme.WhiteWarm; $f.Controls.Add($b)
+    $y += [Math]::Max($a.PreferredHeight, $b.PreferredHeight) + 16
+    $drop = @(Get-TdDropped)
+    if ($drop.Count) {
+        $dl = New-IanitorLabel -Text ('No longer in the table after writing: ' + (($drop | ForEach-Object { Get-TdPartText $_ $ss }) -join '; ') + '. Its data stays on the disk, but Windows will not see it.')
+        $dl.ForeColor = $IanitorTheme.Bad; $dl.MaximumSize = New-Object System.Drawing.Size(600, 0); $dl.Location = New-Object System.Drawing.Point(20, $y); $f.Controls.Add($dl); $y += $dl.PreferredHeight + 10
+    }
+    $txt = (Get-TdBackupLine) + ' The files themselves are not touched.'
+    if ($script:Td.Kind -eq 'deeper') { $txt += ' The deeper search runs once more before TestDisk writes (it takes about as long as the first time).' }
+    $bl = New-IanitorLabel -Text $txt -Dim; $bl.MaximumSize = New-Object System.Drawing.Size(600, 0); $bl.Location = New-Object System.Drawing.Point(20, $y); $f.Controls.Add($bl); $y += $bl.PreferredHeight + 18
+    $go = New-TdButton 'Write' 'write'; $go.FlatAppearance.BorderColor = $IanitorTheme.Amber; $go.Location = New-Object System.Drawing.Point(20, $y); $go.DialogResult = 'OK'; $f.Controls.Add($go)
+    $no = New-TdButton 'Cancel' ''; $no.Location = New-Object System.Drawing.Point(($go.Right + 8), $y); $no.DialogResult = 'Cancel'; $f.Controls.Add($no)
+    $f.AcceptButton = $no; $f.CancelButton = $no
+    $f.ClientSize = New-Object System.Drawing.Size(640, ($y + 52))
+    if ($Render) {
+        $f.Add_Shown({ [System.Windows.Forms.Application]::DoEvents()
+            $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height); $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
+            $bmp.Save($Png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $f.Close() }.GetNewClosure())
+        [void]$f.ShowDialog(); $f.Dispose(); return $false
+    }
+    $ans = $f.ShowDialog($form); $f.Dispose()
+    return ([string]$ans -eq 'OK')
+}
+
+function Read-TdTyped([string]$Text, [string]$Want) {
+    # a typed confirm (560A): $true only when the user typed $Want
+    $f = New-IanitorForm -Title $script:Title -Width 520 -Height 200
+    $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false; $f.StartPosition = 'CenterParent'
+    $l = New-IanitorLabel -Text $Text; $l.MaximumSize = New-Object System.Drawing.Size(480, 0); $l.Location = New-Object System.Drawing.Point(18, 16); $f.Controls.Add($l)
+    $tb = New-Object System.Windows.Forms.TextBox; $tb.Location = New-Object System.Drawing.Point(18, 90); $tb.Width = 120
+    $tb.BackColor = $IanitorTheme.SlateDark; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'; $f.Controls.Add($tb)
+    $go = New-TdButton 'Put it back' 'undo'; $go.Location = New-Object System.Drawing.Point(18, 130); $go.DialogResult = 'OK'; $f.Controls.Add($go)
+    $no = New-TdButton 'Cancel' ''; $no.Location = New-Object System.Drawing.Point(($go.Right + 8), 130); $no.DialogResult = 'Cancel'; $f.Controls.Add($no)
+    $f.CancelButton = $no
+    $ans = $f.ShowDialog($form); $typed = $tb.Text.Trim(); $f.Dispose()
+    return ([string]$ans -eq 'OK' -and $typed -eq $Want)
+}
+
+# ---------------------------------------------------------------------------
+# The page
+# ---------------------------------------------------------------------------
+
+function Show-TdView {
+    $list = $script:List
+    $list.SuspendLayout()
+    $list.Controls.Clear()
+    $script:ProgressRow = $null; $script:ProgressBar = $null
+    $w = (Get-TdCardWidth) - 28
+    $p = $script:Td.Cur
+    $busy = Get-TdBusy
+    $ss = 512; if ($p -and [int]$p.Sector -gt 0) { $ss = [int]$p.Sector }
+    if ($script:Td.Note) {
+        $n = New-TdRow -Icon $(if ($script:Td.NoteBad) { 'warn' } else { 'info' }) -Text $script:Td.Note -Color $(if ($script:Td.NoteBad) { $IanitorTheme.Bad } else { $IanitorTheme.Text }) -Width (Get-TdCardWidth)
+        $n.BackColor = $IanitorTheme.Slate; $n.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 8); $list.Controls.Add($n)
+    }
+
+    # 1  Disk
+    if (-not $p) {
+        $c = New-TdCard -Title '1  Disk: none found' -Icon 'disk'
+        $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Connect the disk, wait a few seconds, then press "Look again". Or open an image file of it.' -Width $w))
+        $list.Controls.Add($c); $list.ResumeLayout(); return
+    }
+    $c = New-TdCard -Title ('1  Disk: ' + (Get-TdPatientLine $p)) -Icon $(if ($p.Kind -eq 'image' -and -not $script:Test) { 'image' } else { 'disk' })
+    if (@($p.Refuse).Count) {
+        foreach ($why in @($p.Refuse)) { $c.Controls.Add((New-TdRow -Icon 'bad' -Text $why -Color $IanitorTheme.Bad -Width $w)) }
+        $list.Controls.Add($c); $list.ResumeLayout(); return
+    }
+    $h = Get-TdHealth $p
+    if ($h.Level -eq 'warn') {
+        foreach ($t in $h.Lines) { $c.Controls.Add((New-TdRow -Icon 'warn' -Text $t -Color $IanitorTheme.Bad -Width $w)) }
+        if (-not $script:Td.SmartOk) {
+            $c.Controls.Add((New-TdRow -Icon '' -Text 'This disk shows signs of failing. A deeper search reads the whole disk, which can make it worse. Copy it to a sound disk first and search the copy.' -Width $w))
+            $br = New-TdButtonRow 26
+            $b = New-TdButton 'Copy it first (Effigi)' 'copy'; $b.Enabled = (-not $busy); $b.Add_Click({ Open-TdEffigi }); $br.Controls.Add($b)
+            $b = New-TdButton 'Search anyway' 'play' $IanitorTheme.Warn; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Td.SmartOk = $true; Show-TdView }); $br.Controls.Add($b)
+            $c.Controls.Add($br)
+        } else { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Searching it anyway, as you chose.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+    } else {
+        $c.Controls.Add((New-TdRow -Icon 'heart' -Text ($h.Lines -join ' ') -Color $(if ($h.Level -eq 'ok') { $IanitorTheme.Good } else { $IanitorTheme.Text }) -IconColor $(if ($h.Level -eq 'ok') { $IanitorTheme.Good } else { $null }) -Width $w))
+    }
+    $list.Controls.Add($c)
+
+    # 2  Search
+    $gate = Get-TdSearchGate
+    $c = New-TdCard -Title '2  Search' -Icon 'search' -Off:([bool]$gate -and -not $busy)
+    $tr = New-TdButtonRow
+    $tl = New-IanitorLabel -Text 'Table kind:'; $tl.Margin = New-Object System.Windows.Forms.Padding(26, 10, 6, 0); $tl.BackColor = $IanitorTheme.SlateRise; $tr.Controls.Add($tl)
+    foreach ($k in @(@('gpt', 'GPT'), @('mbr', 'MBR'))) {
+        $b = New-TdButton $k[1] '' $null 30; $b.Tag = $k[0]
+        if ($script:Td.Table -eq $k[0]) { $b.BackColor = $IanitorTheme.SlateSel; $b.FlatAppearance.BorderColor = $IanitorTheme.Amber; $b.Font = $IanitorTheme.UiFontBold }
+        $b.Enabled = (-not $busy)
+        $b.Add_Click({ param($s, $e) if ($script:Td.Table -ne [string]$s.Tag) { $script:Td.Table = [string]$s.Tag; $script:Td.Result = $null; $script:Td.Files = $null; $script:Td.Done = $null }; Show-TdView })
+        $tr.Controls.Add($b)
+    }
+    $c.Controls.Add($tr)
+    $kt = $(switch ($script:Td.TableGuess) {
+        'gpt' { 'The disk shows a GPT table (or a trace of one).' }
+        'mbr' { 'The disk shows an MBR table.' }
+        default { 'No trace of a table is left. Most PCs since 2012 use GPT. An older PC that starts without UEFI, or a disk from one, may use MBR.' } })
+    $c.Controls.Add((New-TdRow -Icon '' -Text $kt -Color $IanitorTheme.TextDim -Width $w))
+    if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr')) {
+        $pr = Get-TdProgress $script:Td.Job
+        $script:ProgressRow = New-TdRow -Icon 'search' -Text (Get-TdBusyText $pr) -Width $w; $c.Controls.Add($script:ProgressRow)
+        $script:ProgressBar = New-TdBar $(if ($pr) { $pr.Pct } else { 0 }) $w; $c.Controls.Add($script:ProgressBar)
+        if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist')) {
+            $br = New-TdButtonRow 26
+            $b = New-TdButton 'Stop' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-TdRun }); $br.Controls.Add($b); $c.Controls.Add($br)
+        }
+    } else {
+        if ($gate) { $c.Controls.Add((New-TdRow -Icon 'info' -Text $gate -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        $br = New-TdButtonRow 26
+        $b = New-TdButton 'Search' 'play'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-TdSearch }); $br.Controls.Add($b)
+        $b = New-TdButton 'Search deeper' 'deeper'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-TdSearch -Deeper }); $br.Controls.Add($b)
+        $c.Controls.Add($br)
+        if ($script:Td.Result) {
+            $kn = $(if ($script:Td.Kind -eq 'deeper') { 'Deeper search' } else { 'Quick search' })
+            $c.Controls.Add((New-TdRow -Icon 'ok' -Text ($kn + ' done in ' + $script:Td.Seconds + ' s.') -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.Good -Width $w))
+        } else {
+            $c.Controls.Add((New-TdRow -Icon '' -Text 'Search takes seconds and finds most lost partitions. Search deeper reads the whole disk; use it when Search finds nothing or not all.' -Color $IanitorTheme.TextDim -Width $w))
+        }
+    }
+    $list.Controls.Add($c)
+
+    # 3  What was found
+    $r = $script:Td.Result
+    $c = New-TdCard -Title '3  What was found' -Icon 'part' -Off:(-not $r)
+    if (-not $r) {
+        $c.Controls.Add((New-TdRow -Icon '' -Text 'Press Search first.' -Color $IanitorTheme.TextDim -Width $w))
+    } else {
+        $miss = @(Get-TdMissing)
+        if (-not @($r.Proposed).Count) {
+            $t = $(if ($script:Td.Kind -eq 'deeper') { 'TestDisk found no partitions, also with the deeper search. To dig out single files, use PhotoRec, or try the full TestDisk.' } else { 'TestDisk found no partitions. Try "Search deeper", or the other table kind above.' })
+            $c.Controls.Add((New-TdRow -Icon 'info' -Text $t -Width $w))
+        } elseif (-not $miss.Count) {
+            $c.Controls.Add((New-TdRow -Icon 'ok' -Text 'Nothing is missing: every partition TestDisk found is already in the table.' -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width $w))
+        }
+        $first = $true
+        foreach ($q in @($r.Proposed)) {
+            $inTable = [bool](Get-TdCurrentNo $q)
+            $c.Controls.Add((New-TdRow -Icon 'part' -Text (Get-TdPartText $q $ss) -Bold -Color $IanitorTheme.WhiteWarm -Width $w))
+            $lines = @()
+            if ($inTable) { $c.Controls.Add((New-TdRow -Icon 'ok' -Text 'In the partition table.' -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width $w -Indent 26)) }
+            else { $c.Controls.Add((New-TdRow -Icon 'warn' -Text 'Missing from the partition table: step 4 writes it back.' -Color $IanitorTheme.Amber -Width $w -Indent 26)) }
+            $boot = $null
+            if ($q.Fs -eq 'NTFS' -or $q.BackupBoot) { $boot = Get-TdBootState $q }
+            $br = New-TdButtonRow 26
+            $canFiles = ($inTable -or $first)
+            if ($boot -and $boot.Primary -eq 'bad' -and $boot.Backup -eq 'ok') {
+                $c.Controls.Add((New-TdRow -Icon 'bad' -Text ('Its boot sector is broken (' + $boot.Why + '). NTFS''s backup copy of it is sound, so it can be mended.') -Color $IanitorTheme.Bad -Width $w -Indent 26))
+                $canMend = ($script:Td.Table -eq 'gpt' -or $inTable)
+                $b = New-TdButton 'Mend the boot sector' 'mend'; $b.Tag = $q; $b.Enabled = (-not $busy -and $canMend); $b.Add_Click({ param($s, $e) Start-TdMend $s.Tag }); $br.Controls.Add($b)
+                if (-not $canMend) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'On an MBR disk write the table first (step 4); then it can be mended here.' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                $canFiles = $false   # TestDisk cannot read its files until the boot sector is sound
+            } elseif ($boot -and $boot.Primary -eq 'bad') {
+                $c.Controls.Add((New-TdRow -Icon 'bad' -Text ('Its boot sector is broken, and its backup copy too. Use the full TestDisk (Advanced, Boot).') -Color $IanitorTheme.Bad -Width $w -Indent 26))
+                $canFiles = $false
+            }
+            if ($canFiles) {
+                $b = New-TdButton 'Show files' 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Start-TdFiles $s.Tag }); $br.Controls.Add($b)
+            }
+            if ($br.Controls.Count) { $c.Controls.Add($br) }
+            $key = [string]$q.Start + '/' + $q.Size
+            if ($script:Td.FilesFor -eq $key -and $null -ne $script:Td.Files) {
+                $fl = @($script:Td.Files)
+                if (-not $fl.Count) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'No files at the top of it (empty, or TestDisk could not read it).' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                foreach ($fi in ($fl | Sort-Object @{ Expression = { -not $_.Dir } }, Name | Select-Object -First 14)) {
+                    $c.Controls.Add((New-TdRow -Icon $(if ($fi.Dir) { 'folder' } else { 'file' }) -Text ($fi.Name + $(if (-not $fi.Dir) { '   ' + (Format-TdSize $fi.Size) } else { '' })) -IconColor $(if ($fi.Dir) { $IanitorTheme.Amber } else { $IanitorTheme.TextDim }) -Width $w -Indent 26))
+                }
+                if ($fl.Count -gt 14) { $c.Controls.Add((New-TdRow -Icon '' -Text ('and ' + ($fl.Count - 14) + ' more at the top') -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+            } elseif (-not $canFiles -and -not $inTable -and -not $first -and -not ($boot -and $boot.Primary -eq 'bad')) {
+                $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Its files can be shown after the table is written (TestDisk lists only the first find before that).' -Color $IanitorTheme.TextDim -Width $w -Indent 26))
+            }
+            $first = $false
+        }
+        $never = @(@($r.Found) | Where-Object { $_.CannotRecover })
+        if ($never.Count) {
+            $c.Controls.Add((New-TdRow -Icon 'info' -Text ('Also seen, but not usable (it would end past the end of the disk): ' + (($never | ForEach-Object { Get-TdPartText $_ $ss }) -join '; ') + '. Often a leftover of an older layout.') -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+        }
+    }
+    $list.Controls.Add($c)
+
+    # 4  Write back
+    $miss = @(Get-TdMissing)
+    $d = $script:Td.Done
+    $c = New-TdCard -Title '4  Write back' -Icon 'write' -Off:(-not $miss.Count -and -not $d -and -not $script:Td.Backup)
+    if ($d) {
+        $c.Controls.Add((New-TdRow -Icon $(if ($d.Ok) { 'ok' } else { 'bad' }) -Text $d.Text -Color $(if ($d.Ok) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -IconColor $(if ($d.Ok) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w))
+    }
+    if ($script:Td.Backup) {
+        $c.Controls.Add((New-TdRow -Icon 'save' -Text ('The table as it was before is saved in ' + $script:Td.Backup.Folder + '.') -Color $IanitorTheme.TextDim -Width $w))
+        if (-not $script:Td.Backup.CanRestore) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'The disk had no partition table before, so there is no old table to put back.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+    }
+    if ($miss.Count) {
+        $c.Controls.Add((New-TdRow -Icon '' -Text ((Get-TdBackupLine) + ' TestDisk then writes the table it found: ' + $miss.Count + ' partition' + $(if ($miss.Count -ne 1) { 's' } else { '' }) + ' back into it. The files are not touched.') -Color $IanitorTheme.TextDim -Width $w))
+        if (@(Get-TdDropped).Count) { $c.Controls.Add((New-TdRow -Icon 'warn' -Text ('The new table would no longer hold ' + @(Get-TdDropped).Count + ' partition(s) that are in it now; the confirm box names them.') -Color $IanitorTheme.Amber -Width $w)) }
+    } elseif (-not $d -and -not $script:Td.Backup) {
+        $c.Controls.Add((New-TdRow -Icon '' -Text 'Nothing to write yet.' -Color $IanitorTheme.TextDim -Width $w))
+    }
+    $br = New-TdButtonRow
+    $b = New-TdButton 'Write these partitions to the disk' 'write'; $b.Enabled = ($miss.Count -gt 0 -and -not $busy)
+    if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
+    $b.Add_Click({ Start-TdWrite }); $br.Controls.Add($b)
+    $b = New-TdButton 'Put the old table back' 'undo'; $b.Enabled = ([bool]$script:Td.Backup -and [bool]$script:Td.Backup.CanRestore -and -not $busy)
+    $b.Add_Click({ Start-TdUndo }); $br.Controls.Add($b)
+    $c.Controls.Add($br)
+    $list.Controls.Add($c)
+    $list.ResumeLayout()
+}
+
+# ---------------------------------------------------------------------------
+# The window
+# ---------------------------------------------------------------------------
+
+$fw = 820; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
+$form = New-IanitorForm -Title ('Ianitor - ' + $script:Title) -Width $fw -Height $fh
+$script:Page = New-IanitorScrollPage $form
+$root = $script:Page.Root
+# 1398A: "TestDisk" with a small raised amber "i" (drawn, not a character: PE scripts are ASCII)
+$h = New-IanitorHeader 'TestDisk'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
+$mark = New-Object System.Windows.Forms.Label; $mark.Text = 'i'; $mark.AutoSize = $true; $mark.BackColor = [System.Drawing.Color]::Transparent
+$mark.ForeColor = $IanitorTheme.Amber; $mark.Font = New-Object System.Drawing.Font($IanitorTheme.HeadFont.FontFamily, [float]([Math]::Max(8, $IanitorTheme.HeadFont.Size * 0.55)), [System.Drawing.FontStyle]::Bold)
+$mark.Location = New-Object System.Drawing.Point(($h.Right - 2), 10); $root.Controls.Add($mark)
+$h.Add_SizeChanged({ $mark.Location = New-Object System.Drawing.Point(($h.Right - 2), 10) }.GetNewClosure())
+$sub = New-IanitorLabel -Text 'Find lost partitions and write them back, or mend a broken boot sector. Nothing is written until you confirm it.' -Dim
+$sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
+$pick = New-Object System.Windows.Forms.PictureBox; $pick.Size = New-Object System.Drawing.Size(18, 18); $pick.Image = New-TdIcon 'disk' 16
+$pick.Location = New-Object System.Drawing.Point(20, 82); $root.Controls.Add($pick)
+$script:Combo = New-Object System.Windows.Forms.ComboBox; $script:Combo.DropDownStyle = 'DropDownList'; $script:Combo.Width = 400
+$script:Combo.BackColor = $IanitorTheme.SlateDark; $script:Combo.ForeColor = $IanitorTheme.Text; $script:Combo.FlatStyle = 'Flat'
+$script:Combo.Location = New-Object System.Drawing.Point(44, 79); $root.Controls.Add($script:Combo)
+$script:Combo.DrawMode = 'OwnerDrawFixed'; $script:Combo.ItemHeight = 22
+$script:Combo.Add_DrawItem({
+    param($s, $e)
+    if ($e.Index -lt 0) { return }
+    $sel = (($e.State -band [System.Windows.Forms.DrawItemState]::Selected) -ne 0)
+    $bg = $(if ($sel) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })
+    $b = New-Object System.Drawing.SolidBrush($bg); $e.Graphics.FillRectangle($b, $e.Bounds); $b.Dispose()
+    $fg = $IanitorTheme.Text; if ([string]$s.Items[$e.Index] -match 'does not change it') { $fg = $IanitorTheme.TextOff }
+    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$s.Items[$e.Index], $IanitorTheme.UiFont, $e.Bounds, $fg, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis'))
+})
+$again = New-TdButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(454, 74); $root.Controls.Add($again)
+$imgBtn = New-TdButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
+$script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
+$credit = 'Engine: TestDisk 7.2 by Christophe Grenier (GPL 2), unchanged. The window is Ianitor''s own.'
+[void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
+# 1391A: "Open the full TestDisk" in the foot, before the credit
+$script:FootCredit = $script:Page.Foot.Controls[0]
+$fullBtn = New-TdButton 'Open the full TestDisk' 'console'; $script:Page.Foot.Controls.Add($fullBtn)
+$fullBtn.Add_Click({ Open-TdFull })
+$fitFoot = {
+    $ft = $script:Page.Foot; $cr = $script:FootCredit
+    $cx = 22 + $fullBtn.Width + 14
+    $cw = [Math]::Max(200, $ft.ClientSize.Width - $cx - 160)
+    $cr.AutoSize = $false
+    $pref = $cr.GetPreferredSize((New-Object System.Drawing.Size($cw, 0)))
+    $cr.Size = New-Object System.Drawing.Size($cw, $pref.Height)
+    $nh = [Math]::Max(56, $pref.Height + 20)
+    if ($ft.Height -ne $nh) { $ft.Height = $nh }
+    $fullBtn.Location = New-Object System.Drawing.Point(22, [int](($ft.ClientSize.Height - $fullBtn.Height) / 2))
+    $cr.Location = New-Object System.Drawing.Point($cx, [int](($ft.ClientSize.Height - $cr.Height) / 2))
+}
+& $fitFoot; $script:Page.Foot.Add_Resize($fitFoot)
+
+$script:Muted = $false
+$script:Combo.Add_SelectedIndexChanged({
+    if ($script:Muted -or (Get-TdBusy)) { return }
+    $i = $script:Combo.SelectedIndex
+    if ($i -ge 0 -and $i -lt $script:Td.Patients.Count) { $script:Td.Cur = $script:Td.Patients[$i]; Reset-TdPatient; Show-TdView }
+})
+$again.Add_Click({ if (Get-TdBusy) { return }; Update-TdPatients; Show-TdView })
+$imgBtn.Add_Click({
+    if (Get-TdBusy) { return }
+    $dlg = New-Object System.Windows.Forms.OpenFileDialog
+    $dlg.Filter = 'Disk images (*.img;*.dd;*.raw;*.bin;*.001)|*.img;*.dd;*.raw;*.bin;*.001|All files (*.*)|*.*'
+    $dlg.Title = 'An image (a sector-by-sector copy) of the disk'
+    if ($dlg.ShowDialog() -ne 'OK') { return }
+    if ($dlg.FileName -match '\.vhdx?$') { $script:Td.Note = 'A .vhd or .vhdx is not a plain image. Attach it in Disk General first; it then shows as a disk here.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    $x = New-TdImagePatient -Path $dlg.FileName -Number (100 + $script:TdExtra.Count) -Model ([System.IO.Path]::GetFileName($dlg.FileName))
+    $script:TdExtra.Add($x); $script:Td.Cur = $x; Update-TdPatients; Show-TdView
+})
+$script:Timer = New-Object System.Windows.Forms.Timer; $script:Timer.Interval = 400
+$script:Timer.Add_Tick({ Update-TdStatus })
+$script:LastW = 0
+$form.Add_Resize({ $w = $script:Page.Root.ClientSize.Width; if ([Math]::Abs($w - $script:LastW) -gt 8) { $script:LastW = $w; Show-TdView } })
+$form.Add_FormClosing({
+    param($s, $e)
+    if ($RenderPng -or $RenderAll) { return }
+    if ($script:Td.Step -in @('write', 'writedeep', 'mendmbr', 'verify')) {
+        [void][System.Windows.Forms.MessageBox]::Show('TestDisk is writing to the disk. Wait until it has finished.', $script:Title)
+        $e.Cancel = $true; return
+    }
+    if (Get-TdBusy) {
+        $a = [System.Windows.Forms.MessageBox]::Show('A search is running. Stop it and close?', $script:Title, 'YesNo', 'Question')
+        if ($a -ne 'Yes') { $e.Cancel = $true; return }
+        Stop-TdRun
+    }
+    $script:Timer.Stop()
+})
+
+$script:Auto = [bool]$AutoJob
+Update-TdPatients
+Show-TdView
+
+# ---------------------------------------------------------------------------
+# Renders (tests only): one state, or all of them in one process. The states use the REAL TestDisk on the test
+# images, except "searching" (a run in progress is shown as it is drawn) and "written" (the message only).
+# ---------------------------------------------------------------------------
+
+function Invoke-TdWait([int]$Sec = 240) {
+    $until = (Get-Date).AddSeconds($Sec)
+    while ((Get-TdBusy) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents(); if ($script:Td.Job -and (Test-TdJob $script:Td.Job) -ne 'running') { Complete-TdRun } }
+}
+
+function Select-TdPatient([int]$Number) {
+    for ($i = 0; $i -lt $script:Td.Patients.Count; $i++) {
+        if ($script:Td.Patients[$i].Number -eq $Number) { $script:Muted = $true; $script:Combo.SelectedIndex = $i; $script:Td.Cur = $script:Td.Patients[$i]; $script:Muted = $false; Reset-TdPatient; return }
+    }
+}
+
+function Set-TdRenderState([string]$State) {
+    $n = @{ list = 1; smartwarn = 2; searching = 1; found = 1; files = 1; confirm = 1; written = 1; healthy = 4; bootbad = 3; nothing = 1 }[$State]
+    if ($RenderPatient -ge 0 -and $State -in @('list', 'auto')) { $n = $RenderPatient }
+    Select-TdPatient $n
+    switch ($State) {
+        'searching' { Start-TdSearch -Deeper; [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 900; Update-TdStatus; Show-TdView }
+        'found'     { Start-TdSearch; Invoke-TdWait }
+        'files'     { Start-TdSearch; Invoke-TdWait; Start-TdFiles @($script:Td.Result.Proposed)[0]; Invoke-TdWait }
+        'confirm'   { Start-TdSearch; Invoke-TdWait }
+        'written'   { Start-TdSearch; Invoke-TdWait
+                      $script:Td.Backup = [pscustomobject]@{ Folder = (Join-Path $script:Work 'partbackups\20261204-140211-disk1-lostgpt'); CanRestore = $false }
+                      $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = 'Written and read back: the partition table now holds every partition TestDisk found. Restart the PC from its own disk to check that Windows sees them.'; What = 'write'; Checked = $true }
+                      $script:Td.Result = [pscustomobject]@{ Current = @($script:Td.Result.Proposed | ForEach-Object { $x = $_.PSObject.Copy(); $x.No = 1; $x }); Proposed = @($script:Td.Result.Proposed); Found = @($script:Td.Result.Found) } }
+        'healthy'   { Start-TdSearch; Invoke-TdWait }
+        'bootbad'   { Start-TdSearch; Invoke-TdWait }
+        'nothing'   { Start-TdSearch; Invoke-TdWait; $script:Td.Result = [pscustomobject]@{ Current = @(); Proposed = @(); Found = @() }; $script:Td.Kind = 'deeper' }
+    }
+    Show-TdView
+}
+
+function Save-TdRender([string]$Png) {
+    [System.Windows.Forms.Application]::DoEvents()
+    $bmp = New-Object System.Drawing.Bitmap($form.Width, $form.Height)
+    $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $form.Width, $form.Height)))
+    $bmp.Save($Png, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
+}
+
+function Invoke-TdScrollTo([int]$Card) {
+    $cards = @($script:List.Controls | Where-Object { $_ -is [System.Windows.Forms.FlowLayoutPanel] })
+    if ($cards.Count -gt $Card) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $script:List.Top + $cards[$Card].Top - 10)) }
+}
+
+if ($RenderPng -or $RenderAll) {
+    $form.ShowInTaskbar = $false
+    $form.Add_Shown({
+      try {
+        if ($RenderAll) {
+            foreach ($st in @('list', 'smartwarn', 'searching', 'found', 'files', 'confirm', 'written', 'healthy', 'bootbad', 'nothing')) {
+                $root.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+                Set-TdRenderState $st; [System.Windows.Forms.Application]::DoEvents()
+                if ($st -eq 'searching') { Save-TdRender (Join-Path $RenderAll ('testdisk-' + $st + '.png')); Stop-TdRun; Invoke-TdWait 20; continue }
+                if ($st -eq 'confirm') { [void](Show-TdConfirm -Render -Png (Join-Path $RenderAll 'testdisk-confirm.png')); continue }
+                if ($st -in @('files', 'written', 'bootbad')) { Invoke-TdScrollTo 2 }
+                Save-TdRender (Join-Path $RenderAll ('testdisk-' + $st + '.png'))
+            }
+        } elseif ($AutoJob) {
+            Set-TdRenderState 'auto'
+            Start-TdSearch; Invoke-TdWait
+            $sum = [ordered]@{ Found = @(@($script:Td.Result.Proposed) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ' ' }
+            if ($AutoJob -eq 'write') {
+                Start-TdWrite; Invoke-TdWait
+                $sum.Wrote = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.Checked)
+                $sum.After = @(@($script:Td.Result.Current) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ' '
+                $sum.Backup = $(if ($script:Td.Backup) { $script:Td.Backup.Folder } else { '' })
+            } else {
+                $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.BackupBoot -or ((Get-TdBootState $_).Primary -eq 'bad') })[0]
+                if ($q) { Start-TdMend $q; Invoke-TdWait }
+                $sum.Mended = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.What -eq 'mend')
+                if ($q) { $sum.BootNow = (Get-TdNtfsBootState -Target $script:Td.Cur.Source -Start $q.Start -Length $q.Size).Primary }
+            }
+            $sum.Done = $(if ($script:Td.Done) { $script:Td.Done.Text } else { '' }); $sum.Note = $script:Td.Note
+            [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
+            Show-TdView; [System.Windows.Forms.Application]::DoEvents(); Invoke-TdScrollTo 2
+            Save-TdRender $RenderPng
+        } else {
+            Set-TdRenderState $RenderState; [System.Windows.Forms.Application]::DoEvents()
+            if ($RenderState -eq 'confirm') { [void](Show-TdConfirm -Render -Png $RenderPng) } else { Save-TdRender $RenderPng }
+            if (Get-TdBusy) { Stop-TdRun }
+        }
+      } catch { $ep = $(if ($RenderPng) { $RenderPng } else { Join-Path $RenderAll 'testdisk' }); [System.IO.File]::WriteAllText(($ep + '.error.txt'), ($_ | Out-String) + $_.ScriptStackTrace) }
+      $form.Close()
+    })
+    [void]$form.ShowDialog(); if ($RenderAll) { "wrote $RenderAll" } else { "wrote $RenderPng" }; return
+}
+
+[void]$form.ShowDialog()

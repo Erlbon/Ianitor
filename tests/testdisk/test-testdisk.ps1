@@ -1,0 +1,231 @@
+<#
+  test-testdisk.ps1 - host tests for TestDisk-I (IanitorTestDisk.ps1 + ianitor-testdisk.ps1), 1396B: image files
+  only, on this laptop. No disk is touched.
+
+  The test images are made under -Work from ONE source image (-Source: A-quick.vhd of the format test disks, a 512 MiB
+  GPT disk with a Microsoft reserved partition and one NTFS partition "NEWVOL"; made by Make-FormatTestDisks.ps1).
+  The source is only read. The images (raw, the VHD footer cut off) lie in a folder whose name has a space in it:
+    healthy.img       the disk as it is: TestDisk finds nothing missing
+    lost-gpt.img      MBR and both GPT copies zeroed: the NTFS partition must be found and written back
+    mbr.img           the same NTFS partition in an MBR table (type 07)
+    lost-mbr.img      mbr.img with its MBR zeroed
+    bootbad-gpt.img   healthy.img with the NTFS boot sector's size field broken (the backup copy is sound)
+    bootbad-mbr.img   mbr.img with the same damage
+
+  Then, with the real TestDisk (-TestDisk testdisk_win.exe, the build that ships): every tested command, what the
+  log reader makes of it, a write, both boot sector mends, the partition-table backup on an image, and (unless
+  -NoWindow) the window: every state drawn (-RenderAll), and a real find + write through it (-AutoJob).
+
+  Process starts: TestDisk about 14, PowerShell 2 (the window).
+  Usage: test-testdisk.ps1 -Work <scratch folder> -Source <A-quick.vhd> -TestDisk <testdisk_win.exe> [-NoWindow]
+  (no default paths: the repo keeps no private paths). Exit 0 = all passed.
+#>
+param(
+    [Parameter(Mandatory = $true)][string]$Work,
+    [Parameter(Mandatory = $true)][string]$Source,
+    [Parameter(Mandatory = $true)][string]$TestDisk,
+    [switch]$NoWindow
+)
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repo 'owntools\IanitorPartBackup.ps1')
+. (Join-Path $repo 'owntools\IanitorTestDisk.ps1')
+$script:Ok = 0; $script:Fail = 0
+function Check([bool]$C, [string]$What, [string]$Detail = '') {
+    if ($C) { $script:Ok++; Write-Host ('  OK   ' + $What) } else { $script:Fail++; Write-Host ('  FAIL ' + $What + $(if ($Detail) { '  (' + $Detail + ')' } else { '' })) -ForegroundColor Red }
+}
+
+$img = Join-Path $Work 'images with space'
+$runs = Join-Path $Work 'runs'
+New-Item -ItemType Directory -Force -Path $img, $runs | Out-Null
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The images
+# ---------------------------------------------------------------------------------------------------------------------
+function Write-At([string]$File, [int64]$Offset, [byte[]]$Bytes) {
+    $f = [System.IO.File]::Open($File, 'Open', 'ReadWrite')
+    try { $f.Position = $Offset; $f.Write($Bytes, 0, $Bytes.Length) } finally { $f.Close() }
+}
+function Read-At([string]$File, [int64]$Offset, [int]$Count) {
+    $f = [System.IO.File]::OpenRead($File)
+    try { $f.Position = $Offset; $b = New-Object byte[] $Count; [void]$f.Read($b, 0, $Count); return , $b } finally { $f.Close() }
+}
+Write-Host 'Images'
+$healthy = Join-Path $img 'healthy.img'
+$src = [System.IO.File]::OpenRead($Source)
+try {
+    $len = $src.Length - 512   # a fixed VHD: the disk, then a 512-byte footer
+    $dst = [System.IO.File]::Create($healthy)
+    try {
+        $buf = New-Object byte[] 1048576; $left = $len
+        while ($left -gt 0) { $n = $src.Read($buf, 0, [int][Math]::Min([int64]$buf.Length, $left)); if ($n -le 0) { break }; $dst.Write($buf, 0, $n); $left -= $n }
+    } finally { $dst.Close() }
+} finally { $src.Close() }
+$secs = (Get-Item -LiteralPath $healthy).Length / 512
+Check ($secs -eq 1048576) 'healthy.img is the 512 MiB disk without the VHD footer' ([string]$secs)
+$ntfsStart = [int64]32768; $ntfsLen = [int64]1015680
+$zero34 = New-Object byte[] (34 * 512); $zero33 = New-Object byte[] (33 * 512)
+
+$lostGpt = Join-Path $img 'lost-gpt.img'; Copy-Item -LiteralPath $healthy -Destination $lostGpt -Force
+Write-At $lostGpt 0 $zero34; Write-At $lostGpt (($secs - 33) * 512) $zero33
+
+$mbr = Join-Path $img 'mbr.img'; Copy-Item -LiteralPath $lostGpt -Destination $mbr -Force
+$s0 = New-Object byte[] 512
+[Array]::Copy([BitConverter]::GetBytes([uint32]0x1E131E13), 0, $s0, 440, 4)
+$e = [byte[]](0x00, 0xFE, 0xFF, 0xFF, 0x07, 0xFE, 0xFF, 0xFF)
+[Array]::Copy($e, 0, $s0, 446, 8)
+[Array]::Copy([BitConverter]::GetBytes([uint32]$ntfsStart), 0, $s0, 454, 4)
+[Array]::Copy([BitConverter]::GetBytes([uint32]$ntfsLen), 0, $s0, 458, 4)
+$s0[510] = 0x55; $s0[511] = 0xAA
+Write-At $mbr 0 $s0
+
+$lostMbr = Join-Path $img 'lost-mbr.img'; Copy-Item -LiteralPath $mbr -Destination $lostMbr -Force
+Write-At $lostMbr 0 (New-Object byte[] 512)
+
+$broken = [byte[]](0x11, 0x22, 0x33, 0x44)
+$bootGpt = Join-Path $img 'bootbad-gpt.img'; Copy-Item -LiteralPath $healthy -Destination $bootGpt -Force
+Write-At $bootGpt ($ntfsStart * 512 + 0x28) $broken
+$bootMbr = Join-Path $img 'bootbad-mbr.img'; Copy-Item -LiteralPath $mbr -Destination $bootMbr -Force
+Write-At $bootMbr ($ntfsStart * 512 + 0x28) $broken
+$goodField = Read-At $healthy ($ntfsStart * 512 + 0x28) 8
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The engine with the real TestDisk
+# ---------------------------------------------------------------------------------------------------------------------
+function Run([string]$Image, [string]$Job, [string]$Table = '', [int]$Part = 1) {
+    $dev = Get-TdDevice -Kind image -Source $Image
+    $j = Start-TdJob -Exe $TestDisk -Device $dev -Job $Job -WorkRoot $runs -Table $Table -Part $Part
+    $until = (Get-Date).AddSeconds(240)
+    while ((Test-TdJob $j) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    if ((Test-TdJob $j) -eq 'running') { Stop-TdJob $j }
+    $r = Read-TdLog -Path $j.Log
+    Add-Member -InputObject $r -NotePropertyName Job -NotePropertyValue $j
+    return $r
+}
+function Has($Parts, [int64]$Start, [int64]$Size) { return [bool](@(@($Parts) | Where-Object { $_.Start -eq $Start -and $_.Size -eq $Size }).Count) }
+
+Write-Host 'Commands'
+Check ((Get-TdCommand -Job quick -Table gpt) -eq 'partition_gpt,analyze') 'quick on GPT'
+Check ((Get-TdCommand -Job mendmbr -Table '' -Part 2) -eq 'advanced,2,boot,noconfirm,backupntfs') 'MBR boot mend of partition 2'
+Check ((Get-TdDevice -Kind disk -Number 1) -eq '/dev/sdb') 'disk 1 is /dev/sdb'
+$threw = $false; try { [void](Get-TdCommand -Job 'dump') } catch { $threw = $true }
+Check $threw 'an untested command is refused'
+
+Write-Host 'healthy.img'
+$r = Run $healthy 'quick'
+Check ($r.Exited -and -not $r.SyntaxError) 'TestDisk ran to the end' (($r.Errors) -join '; ')
+Check ($r.Table -eq 'EFI GPT') 'table type EFI GPT' $r.Table
+Check (Has $r.Current $ntfsStart $ntfsLen) 'the current table holds the NTFS partition'
+Check (Has $r.Proposed $ntfsStart $ntfsLen) 'the proposed table holds it too'
+$missing = @(@($r.Proposed) | Where-Object { -not (Has $r.Current $_.Start $_.Size) })
+Check ($missing.Count -eq 0) 'nothing missing: every proposed partition is already in the table'
+Check (@($r.Proposed | Where-Object { $_.Label -eq 'NEWVOL' -and $_.Fs -eq 'NTFS' }).Count -eq 1) 'the find is named: NTFS "NEWVOL"'
+
+Write-Host 'lost-gpt.img'
+$r = Run $lostGpt 'quick' 'gpt'
+Check (@($r.Current).Count -eq 0) 'no current table'
+Check (Has $r.Proposed $ntfsStart $ntfsLen) 'Quick Search finds the NTFS partition'
+$r = Run $lostGpt 'list' 'gpt'
+Check (@($r.Files | Where-Object { $_.Name -eq 'System Volume Information' -and $_.Dir }).Count -eq 1) 'Show files lists its top folder' ((@($r.Files) | ForEach-Object { $_.Name }) -join ', ')
+$r = Run $lostGpt 'deeper' 'gpt'
+Check (Has $r.Found $ntfsStart $ntfsLen) 'Deeper Search finds it too'
+Check (@($r.Found | Where-Object { $_.CannotRecover }).Count -ge 1) 'a find past the disk end is marked cannot be recovered'
+Check (-not (Has $r.Proposed 1048447 1015680)) 'that find is not in the proposed table'
+$pr = Get-TdProgress $r.Job
+Check ($null -ne $pr -and $pr.Pct -ge 90) 'the progress percent is read from the screen output' $(if ($pr) { [string]$pr.Pct } else { 'none' })
+$w = Join-Path $img 'write-gpt.img'; Copy-Item -LiteralPath $lostGpt -Destination $w -Force
+$bk = Join-Path $Work 'partbackups'
+$b = Backup-IanitorPartTable -Path $w -OutDir $bk -Reason 'test: before TestDisk writes'
+Check $b.Ok 'the table backup works on an image' $b.Message
+$chk = Test-IanitorPartBackup -Folder $b.Folder
+Check (@($chk.Info.Restore).Count -eq 0) 'a disk that had no table: the backup has nothing to put back'
+$r = Run $w 'write' 'gpt'
+Check $r.Wrote 'TestDisk wrote the table'
+$r = Run $w 'quick'
+Check ($r.Table -eq 'EFI GPT' -and (Has $r.Current $ntfsStart $ntfsLen)) 'read again: the NTFS partition is in a GPT table'
+
+Write-Host 'lost-mbr.img'
+# On MBR TestDisk rounds the end out to the cylinder boundary (1015808 sectors, not 1015680): the start must match
+# and the partition must hold the whole NTFS volume.
+function HasMbr($Parts) { return [bool](@(@($Parts) | Where-Object { $_.Start -eq $ntfsStart -and $_.Size -ge $ntfsLen -and $_.Size -le ($ntfsLen + 16065) }).Count) }
+$r = Run $lostMbr 'quick' 'mbr'
+Check (HasMbr $r.Proposed) 'Quick Search finds it; CHS turned into sectors' ((@($r.Proposed) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ', ')
+$w = Join-Path $img 'write-mbr.img'; Copy-Item -LiteralPath $lostMbr -Destination $w -Force
+$r = Run $w 'write' 'mbr'
+Check $r.Wrote 'TestDisk wrote the MBR table'
+$r = Run $w 'quick'
+Check ($r.Table -eq 'Intel' -and (HasMbr $r.Current)) 'read again: the NTFS partition is in the MBR' $r.Table
+
+Write-Host 'bootbad-gpt.img'
+$r = Run $bootGpt 'quick'
+$f = @($r.Found | Where-Object { $_.Start -eq $ntfsStart -and $_.Size -eq $ntfsLen })
+Check ($f.Count -eq 1 -and $f[0].BackupBoot) 'TestDisk finds it "using backup sector"'
+$st = Get-TdNtfsBootState -Target $bootGpt -Start $ntfsStart -Length $ntfsLen
+Check ($st.Primary -eq 'bad' -and $st.Backup -eq 'ok') 'our check: boot sector bad, backup sound' ($st.Primary + '/' + $st.Backup + ' ' + $st.Why)
+$st2 = Get-TdNtfsBootState -Target $healthy -Start $ntfsStart -Length $ntfsLen
+Check ($st2.Primary -eq 'ok' -and $st2.Backup -eq 'ok') 'our check: a sound disk is sound'
+$save = Join-Path $Work 'bootsaves'
+if (Test-Path -LiteralPath $save) { Remove-Item -LiteralPath $save -Recurse -Force }   # a rerun must start empty
+$x = Repair-TdNtfsBoot -Target $bootGpt -Start $ntfsStart -Length $ntfsLen -SaveDir $save
+Check $x.Ok 'GPT: our mend from the backup copy' $x.Message
+$now = Read-At $bootGpt ($ntfsStart * 512 + 0x28) 8
+Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($goodField)) 'the size field is right again'
+Check (@(Get-ChildItem -LiteralPath $save -Filter 'bootsector-*-before-*.bin').Count -eq 1) 'the broken sector was saved first'
+$x2 = Repair-TdNtfsBoot -Target $bootGpt -Start $ntfsStart -Length $ntfsLen -SaveDir $save
+Check (-not $x2.Ok -and $x2.Message -match 'sound') 'a second mend writes nothing'
+
+Write-Host 'bootbad-mbr.img'
+$r = Run $bootMbr 'mendmbr' '' 1
+$now = Read-At $bootMbr ($ntfsStart * 512 + 0x28) 8
+Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($goodField)) 'MBR: TestDisk copied the backup boot sector back'
+$st = Get-TdNtfsBootState -Target $bootMbr -Start $ntfsStart -Length $ntfsLen
+Check ($st.Primary -eq 'ok') 'our check agrees'
+
+Write-Host 'Log reader on made-up lines'
+$fake = Join-Path $Work 'fake.log'
+[System.IO.File]::WriteAllLines($fake, @('Disk x.img - 536 MB / 512 MiB - CHS 66 255 63, sector size=512', 'Partition table type: Intel', 'Syntax error in command line: dump'))
+$r = Read-TdLog -Path $fake
+Check ($r.SyntaxError -eq 'dump' -and -not $r.Exited -and @($r.Errors).Count -eq 2) 'a syntax error and an unfinished run are reported'
+$p = ConvertFrom-TdPartLine ' 2 * FAT32 LBA                0  32 33   12 223 19     204800 [SYSTEM]' ([pscustomobject]@{ H = 255; S = 63 })
+Check ($p -and $p.Start -eq 2048 -and $p.Size -eq 204800 -and $p.Type -eq 'FAT32 LBA' -and $p.Label -eq 'SYSTEM' -and $p.Status -eq '*') 'a bootable FAT32 MBR line' $(if ($p) { $p.Type + ' ' + $p.Start } else { 'none' })
+$p = ConvertFrom-TdPartLine ' 1 P MS Reserved                   34      32767      32734 [Microsoft reserved partition]' $null
+Check ($p -and $p.Start -eq 34 -and $p.Label -eq 'Microsoft reserved partition') 'a GPT line with its name'
+$c = Get-TdConsoleColors
+Check ($c.Count -eq 16 -and $c[0] -eq 0x271C17 -and $c[6] -eq 0x3DA3E8) 'console colours: slate and amber as 0x00BBGGRR'
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The window
+# ---------------------------------------------------------------------------------------------------------------------
+if (-not $NoWindow) {
+    Write-Host 'Window'
+    $window = Join-Path $repo 'owntools\ianitor-testdisk.ps1'
+    $pats = @(
+        [ordered]@{ Number = 1; Model = 'Lost GPT test disk'; Bus = 'SATA'; Media = 'SSD'; Serial = 'lostgpt'; Health = 'Healthy'; ReadUnc = 0; Wear = 3; Image = (Join-Path $img 'win-lost.img'); Size = 512110190592 },
+        [ordered]@{ Number = 2; Model = 'Failing test disk'; Bus = 'SATA'; Media = 'HDD'; Serial = 'smart'; Health = 'Warning'; ReadUnc = 12; Wear = $null; Image = $healthy },
+        [ordered]@{ Number = 3; Model = 'Boot sector test disk'; Bus = 'NVMe'; Media = 'SSD'; Serial = 'bootgpt'; Health = 'Healthy'; ReadUnc = 0; Wear = 1; Image = (Join-Path $img 'win-boot.img') },
+        [ordered]@{ Number = 4; Model = 'Healthy test disk'; Bus = 'USB'; Media = 'HDD'; Serial = 'healthy'; Health = 'Healthy'; ReadUnc = 0; Wear = $null; Image = $healthy })
+    Copy-Item -LiteralPath $lostGpt -Destination (Join-Path $img 'win-lost.img') -Force
+    Copy-Item -LiteralPath $healthy -Destination (Join-Path $img 'win-boot.img') -Force
+    Write-At (Join-Path $img 'win-boot.img') ($ntfsStart * 512 + 0x28) $broken
+    $json = Join-Path $Work 'patients.json'
+    [System.IO.File]::WriteAllText($json, ($pats | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+    $png = Join-Path $Work 'renders'; New-Item -ItemType Directory -Force -Path $png | Out-Null
+    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderAll $png 2>&1 | Out-String
+    $err = @(Get-ChildItem -LiteralPath $png -Filter '*.error.txt')
+    Check ($err.Count -eq 0) 'every state drawn without an error' $(if ($err.Count) { [System.IO.File]::ReadAllText($err[0].FullName).Substring(0, 300) } else { '' })
+    Check (@(Get-ChildItem -LiteralPath $png -Filter 'testdisk-*.png').Count -ge 8) 'the state pictures are there' ([string]@(Get-ChildItem -LiteralPath $png -Filter 'testdisk-*.png').Count)
+    $auto = Join-Path $png 'auto-write.png'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto -RenderPatient 1 -AutoJob write 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto + '.json') -Raw | ConvertFrom-Json } catch { }
+    Check ($sum -and $sum.Wrote -and $sum.After -match '32768/1015680') 'through the window: found, backed up, written, read back' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    $auto2 = Join-Path $png 'auto-mend.png'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto2 -RenderPatient 3 -AutoJob mend 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }
+    Check ($sum -and $sum.Mended) 'through the window: the GPT boot sector mended' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+}
+
+Write-Host ''
+Write-Host ('{0} passed, {1} failed' -f $script:Ok, $script:Fail)
+if ($script:Fail) { exit 1 }
+exit 0
