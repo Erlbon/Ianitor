@@ -972,6 +972,17 @@ function Add-DmDiskActions {
             } catch { Set-DmStatus ('Copy to a new disk did not start: ' + $_.Exception.Message) -Bad }
         }.GetNewClosure())))
     }
+    # 1210A/1211A (Erlend 4 Dec 2026): the Fake drive check is no tool of its own; a USB stick or SD card's card opens it
+    # with this disk chosen. Only when the build put the fake check in (it refuses the IanitorPE stick itself).
+    $fc = Join-Path $PSScriptRoot 'ianitor-fakecheck.ps1'
+    if ((Test-Path -LiteralPath $fc) -and (@('USB', 'SD', 'MMC') -contains [string]$Disk.BusType)) {
+        $script:DmActions.Controls.Add((New-DmActionButton -Text 'Fake drive check...' -OnClick ({
+            try {
+                Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $fc + '"'), '-Disk', [string]$Disk.Number)
+                Set-DmStatus ('Fake drive check opened for disk ' + $Disk.Number + '.') -Good
+            } catch { Set-DmStatus ('Fake drive check did not start: ' + $_.Exception.Message) -Bad }
+        }.GetNewClosure())))
+    }
 }
 
 function Get-DmLogDir {

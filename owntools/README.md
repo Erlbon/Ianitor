@@ -27,7 +27,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\Web\Ianitor\<file
 | Licence mover | save a text record of the PC (identity, Windows and Office keys, BitLocker keys, Wi-Fi profiles, installed programs) before a reinstall of this PC | `ianitor-keyfinder.ps1` |
 | Recover formatted disk | get files back from an NTFS disk that was quick-formatted by mistake (RecuperaBit, then PhotoRec) | `ianitor-unformat.ps1` |
 | Copy to a new disk | copy a failing disk onto a new one with ddrescue and make the copy ready to start | `ianitor-effigi.ps1` (helpers: `IanitorEffigi.ps1`, `IanitorEffigiWorker.ps1`) |
-| Fake drive check | find out whether a USB stick or SD card is really as big as it says | `ianitor-fakecheck.ps1` (helpers: `IanitorFakeCheck.ps1`, `IanitorFakeCheckWorker.ps1`) |
+| Fake drive check (no menu entry: Disk General's "Fake drive check..." button on a USB stick or SD card) | find out whether a USB stick or SD card is really as big as it says | `ianitor-fakecheck.ps1 -Disk N` (helpers: `IanitorFakeCheck.ps1`, `IanitorFakeCheckWorker.ps1`) |
 | Boot repair | rebuild the boot files of a Windows that will not start | `ianitor-bootfix.ps1` (helpers: `IanitorEfiBoot.ps1`, `IanitorUefiWrite.ps1`) |
 | Windows repair | run DISM and SFC on an installed Windows | `ianitor-winrepair.ps1` |
 | PEroxide dejunker | clean junk from an installed, offline Windows, after a preview and a typed confirm | `ianitor-peroxide.ps1` |

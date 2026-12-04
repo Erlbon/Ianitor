@@ -52,7 +52,8 @@ Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts,
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
 Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk General or CrystalDiskInfo. Is the PC too hot or unstable? ' +
-    'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader.')
+    'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader. ' +
+    'Is a USB stick or SD card really as big as it says? Pick it in Disk General and press Fake drive check.')   # 1210A
 
 Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
     'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +

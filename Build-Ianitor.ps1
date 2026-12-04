@@ -750,7 +750,7 @@ try {
         # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk General.
         'Disks: Check or change the disk' = @((Own 'Disk General' 'ianitor-disks-hardware.ps1'),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
-                               $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }),
+                               # 1210A/1211A: no Fake drive check entry; Disk General opens it from a USB/SD disk
                                (Prog 'macrorit' 'Partition Expert' ''), (Prog 'testdisk' 'TestDisk' ''),
                                (Own 'Footgun (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
         'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
