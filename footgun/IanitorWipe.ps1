@@ -22,6 +22,14 @@
 # Numbers always in the invariant culture: a Norwegian laptop writes a non-breaking space as the thousands separator,
 # which turns into "?" in the ASCII certificate (seen in the 1 Dec test). The PE is en-US, but the tests are not.
 $script:FgInv = [System.Globalization.CultureInfo]::InvariantCulture
+
+# the disk suite's shared logic (1421A, 4 Dec 2026): ONE IanitorPE stick finder for every tool. Beside this file on the
+# stick, owntools\ in the repo. A build that has not shipped it yet keeps the rule written here (NON-FATAL).
+$script:FgSharedLib = Join-Path $PSScriptRoot 'IanitorDiskShared.ps1'
+if (-not (Test-Path -LiteralPath $script:FgSharedLib)) { $script:FgSharedLib = Join-Path (Split-Path -Parent $PSScriptRoot) 'owntools\IanitorDiskShared.ps1' }
+$script:FgHaveShared = [bool](Get-Command Get-IanitorStickDisks -ErrorAction SilentlyContinue)
+if (-not $script:FgHaveShared -and (Test-Path -LiteralPath $script:FgSharedLib)) { . $script:FgSharedLib; $script:FgHaveShared = $true }
+
 function Format-FgNum { param([double]$N, [string]$F = 'N0') return $N.ToString($F, $script:FgInv) }
 
 function Format-FgSize {
@@ -50,9 +58,14 @@ function Get-FgStickLetters {
     # 300/253: EVERY drive that is an IanitorPE stick - Find-IanitorStick's rule (IanitorCommon.ps1: \ianitorpe\stick.id
     # from the builder, or \w11ppi\stick.id; never X:), but all of them, not only the first: the wipe tool refuses every
     # stick that is plugged in. The worker does not load IanitorCommon, so the same rule is also kept here.
+    # 1421A: the letters come from the shared finder (IanitorDiskShared.ps1) when it is there.
     $out = New-Object System.Collections.Generic.List[string]
     if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
         try { $s = Find-IanitorStick -Fresh; if ($s) { $out.Add(([string]$s).Substring(0, 1).ToUpper()) } } catch { }
+    }
+    if ($script:FgHaveShared) {
+        foreach ($one in @(Get-IanitorStickLetters)) { if (-not $out.Contains([string]$one)) { $out.Add([string]$one) } }
+        return $out.ToArray()
     }
     foreach ($ch in [char[]]'DEFGHIJKLMNOPQRSTUVWYZC') {
         $one = [string]$ch
@@ -85,6 +98,7 @@ function Get-FgLayoutKey {
 
 function Get-FgPeSourceLetter {
     # the drive the PE was started from: WinPE writes it as PEBootRamdiskSourceDrive (e.g. "D:\")
+    if ($script:FgHaveShared) { return (Get-IanitorWinPeSourceLetter) }
     try {
         $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEBootRamdiskSourceDrive' -ErrorAction Stop).PEBootRamdiskSourceDrive
         if ($v -and $v.Length -ge 1) { return ([string]$v).Substring(0, 1).ToUpper() }
@@ -545,13 +559,21 @@ function Get-FgDisks {
     $peSource = Get-FgPeSourceLetter
     # 253: the stick's (and the PE source's) disk NUMBER, found a second way: from the drive letter, not from the
     # disk's own partition list. A disk is refused when either way says it is the stick.
+    # 1421A: way 1 (from the letter) by the shared finder; way 2 (the disk's own letters) is in the loop below, with
+    # the partitions Footgun reads anyway. The shared finder's X: map is not used: Footgun refuses X: by letter.
     $stickDisks = @{}; $srcDisks = @{}
-    foreach ($sl in $stickLetters) { try { foreach ($p in @(Get-Partition -DriveLetter $sl -ErrorAction Stop)) { $stickDisks[[int]$p.DiskNumber] = $sl } } catch { } }
-    if ($peSource) { try { foreach ($p in @(Get-Partition -DriveLetter $peSource -ErrorAction Stop)) { $srcDisks[[int]$p.DiskNumber] = $peSource } } catch { } }
+    if ($script:FgHaveShared) {
+        $sf = Get-IanitorStickDisks -StickLetters $stickLetters -PeSourceLetter $peSource -NoPartitionScan
+        $stickDisks = $sf.Stick; $srcDisks = $sf.Source
+    } else {
+        foreach ($sl in $stickLetters) { try { foreach ($p in @(Get-Partition -DriveLetter $sl -ErrorAction Stop)) { $stickDisks[[int]$p.DiskNumber] = $sl } } catch { } }
+        if ($peSource) { try { foreach ($p in @(Get-Partition -DriveLetter $peSource -ErrorAction Stop)) { $srcDisks[[int]$p.DiskNumber] = $peSource } } catch { } }
+    }
     if (-not $script:FgNameCache) { $script:FgNameCache = @{} }
-    $phys = @{}; try { foreach ($p in @(Get-PhysicalDisk -ErrorAction Stop)) { $phys[[string]$p.DeviceId] = $p } } catch { }
+    $mediaMap = @{}
+    if ($script:FgHaveShared) { $mediaMap = Get-IanitorWinMediaMap } else { try { foreach ($p in @(Get-PhysicalDisk -ErrorAction Stop)) { $mediaMap[[string]$p.DeviceId] = [string]$p.MediaType } } catch { } }
     $out = @()
-    $all = @(); try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { }
+    $all = @(); if ($script:FgHaveShared) { $all = @(Get-IanitorWinDisks) } else { try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { } }
     foreach ($d in $all) {
         # 253: a disk whose partitions cannot be read is refused - without its letters nobody can tell it is not the
         # stick. A blank disk (RAW, or no partitions) answers "none found", which is not a failure.
@@ -580,7 +602,7 @@ function Get-FgDisks {
                 $windows += [pscustomobject]@{ Letter = $letter; ComputerName = $cn }
             }
         }
-        $media = ''; $pd = $phys[[string]$d.Number]; if ($pd) { $media = [string]$pd.MediaType }
+        $media = ''; if ($mediaMap.ContainsKey([string]$d.Number)) { $media = [string]$mediaMap[[string]$d.Number] }
         if ($d.BusType -eq 'NVMe' -and ($media -eq '' -or $media -eq 'Unspecified')) { $media = 'SSD' }
         $refuse = @()
         $isStick = $stickDisks.ContainsKey([int]$d.Number)

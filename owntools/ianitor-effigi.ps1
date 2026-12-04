@@ -31,8 +31,15 @@
   -Qemu: qemu-img.exe (default: effigi\qemu\qemu-img.exe beside this file). Render states pick-convert,
   confirm-convert, converting, done-convert and pick-foreign-to-disk need a .qcow2 in \Effigi images\ of a test volume.
 
-  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorEffigi.ps1,
-  IanitorEffigiWorker.ps1, IanitorPartBackup.ps1, IanitorProbe.ps1; the tools in X:\Windows\Web\Ianitor\effigi\.
+  Disk suite (1421A-1429A, 4 Dec 2026): the disk cards and lists are the shared ones (IanitorDiskCard.ps1); opened
+  with -OldDisk, the From column is folded to that disk with "Change disk..." (1425A); a To disk another tool is
+  working on is refused and a From disk in use is warned about (1426A, the worker writes the notes);
+    ianitor-effigi.ps1 -OldDisk N -From <tool> [-FromPid P]
+                                                 1427A: when the copy is done, one button back to <tool> (disk-general,
+                                                 testdisk, unformat) on the copy; Start-IanitorDiskTool passes -FromPid
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
+  IanitorDiskCard.ps1, IanitorEffigi.ps1, IanitorEffigiWorker.ps1, IanitorPartBackup.ps1, IanitorProbe.ps1; the tools
+  in X:\Windows\Web\Ianitor\effigi\.
 #>
 [CmdletBinding()]
 param(
@@ -49,7 +56,12 @@ param(
     [string]$Qemu = '',
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [switch]$AutoJob
+    [switch]$AutoJob,
+    # 1427A: the tool that sent the disk here ("Copy it first"); the done band offers one button back to it, on the copy.
+    # -FromPid: the sender's process (Start-IanitorDiskTool passes it), so a sender still open is not opened twice.
+    [ValidateSet('', 'disk-general', 'effigi', 'footgun', 'fakecheck', 'unformat', 'testdisk')]
+    [string]$From = '',
+    [int]$FromPid = 0
 )
 if ($AutoJob -and -not ($FakeJson -and $RenderPng)) { throw '-AutoJob is for tests: it needs -FakeJson and -RenderPng.' }
 
@@ -58,6 +70,8 @@ $script:EfShared = $PSScriptRoot
 if (-not (Test-Path (Join-Path $script:EfShared 'IanitorTheme.ps1'))) { $script:EfShared = Join-Path (Split-Path -Parent $PSScriptRoot) 'owntools' }
 . (Join-Path $script:EfShared 'IanitorTheme.ps1')
 . (Join-Path $script:EfShared 'IanitorCommon.ps1')
+. (Join-Path $script:EfShared 'IanitorDiskShared.ps1')   # 1421A 1426A 1427A: the disk suite's shared logic
+. (Join-Path $script:EfShared 'IanitorDiskCard.ps1')     # 1421A 1425A: the shared disk card and list
 . (Join-Path $PSScriptRoot 'IanitorEffigi.ps1')
 
 if ($FakeJson) { $FakeJson = (Resolve-Path -LiteralPath $FakeJson).Path }
@@ -200,7 +214,9 @@ $script:Ef = @{ Disks = @(); Old = $null; New = $null; Step = 'pick'; Resume = $
                 Blocks = @(); Domain = @(); MapRead = [DateTime]::MinValue; CloseAsked = $false
                 # image files (1355A): which kind each column holds; the To image's volume, path and kind
                 FromMode = 'disk'; ToMode = 'disk'; Volumes = @(); Images = @(); ToVol = $null; ToPath = ''; ToFormat = 'vhdx'
-                ToNeed = $null; FromWhy = '' }
+                ToNeed = $null; FromWhy = ''
+                # 1425A: opened with a disk, the From column shows only that one until "Change disk..." is pressed
+                FromFolded = ($OldDisk -ge 0) }
 $script:WinAttached = New-Object System.Collections.Generic.List[string]   # VHD/VHDX the window attached (read-only) to show
 $script:Live = $null
 $script:LiveTick = 0
@@ -222,6 +238,14 @@ function Get-EfConfirmCode($Disk) {
 
 function Get-EfDiskId($D) { return (ConvertTo-IanitorDiskId -Style ([string]$D.Style) -Guid ([string]$D.DiskGuid) -Signature $D.Signature) }
 
+function Get-EfInUseText($Disk, [bool]$ForWriting) {
+    # 1426A: another tool's note on this disk ('' = none). Image files have no disk number: never in use here.
+    if (-not $Disk -or $Disk.ImageFile -or [int]$Disk.Number -lt 0) { return '' }
+    if (-not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
+    $mine = 0; if ($script:Ef.Proc) { try { $mine = [int]$script:Ef.Proc.Id } catch { } }
+    try { return [string](Get-IanitorInUseText -Disk $Disk -ForWriting $ForWriting -ExceptProcessId $mine) } catch { return '' }
+}
+
 function Get-EfNewChoices {
     # every disk, with why it cannot be the To disk ('' = it can); the From disk stays in the list, marked (Erlend 4 Dec)
     $out = @()
@@ -230,6 +254,8 @@ function Get-EfNewChoices {
         $why = ''
         # only the first reason (Erlend 4 Dec: the stick says it is the stick, not also that it is too small)
         if ($script:Ef.Old) { $why = [string](@(Test-EffigiNewDisk -Old $script:Ef.Old -New $d) + @(''))[0] } else { $why = [string](@($d.Refuse) + @(''))[0] }
+        # 1426A: the To disk is written, so a disk another tool is working on is refused, and the text says by what
+        if (-not $why) { $why = Get-EfInUseText $d $true }
         $out += @{ Disk = $d; Why = $why }
     }
     return $out
@@ -410,45 +436,14 @@ function Set-EfImagePath([string]$Path) {
 # The two disk cards at the top (511B: both always on screen)
 # ---------------------------------------------------------------------------
 
-function Get-EfBarColor($Part) {
-    switch ([string]$Part.Kind) {
-        'efi' { return $IanitorTheme.Info }
-        'msr' { return $IanitorTheme.Line }
-        'recovery' { return $IanitorTheme.Gold }
-        default { if ($Part.IsNtfs) { return $IanitorTheme.Amber } else { return $IanitorTheme.LineSoft } }
-    }
-}
-
-function Get-EfPartShort($Part) {
-    $k = @{ efi = 'EFI'; msr = 'MSR'; recovery = 'Recovery'; data = ''; extended = 'Extended'; dynamic = 'Dynamic'; other = '' }[[string]$Part.Kind]
-    $n = ([string]$Part.Name).Trim(); $fs = [string]$Part.Fs
-    $t = $(if ($k) { $k } elseif ($n -and $n -notmatch '^Basic data') { $n } else { 'Data' })
-    if ($fs -and $fs -ne $k -and -not ($k -and $fs -like ($k + '*'))) { $t += (' ' + $fs) }
-    return ($t + '  ' + (Format-EfSize $Part.Size))
-}
-
-function Invoke-EfBarPaint($Ctl, $G, $Disk, [bool]$IsOld, [bool]$Off = $false) {
-    # the disk as a bar: partitions by place and size; on the From disk the copy drawn over it (525A): copied green,
-    # unreadable red, still to copy grey; parts not copied (free NTFS space, gaps) stay as they are. -Off: greyed.
+function Invoke-EfCopyStrip($Ctl, $G, $T) {
+    # the shared card's bar (IanitorDiskCard.ps1) is the disk; on the chosen From disk the copy is drawn over it (525A):
+    # copied green, unreadable red, still to copy grey; parts not copied (free NTFS space, gaps) stay as they are
+    $Disk = $T.Disk
+    if (-not ($T.IsOld -and $T.Chosen) -or -not $Disk -or [long]$Disk.Size -le 0) { return }
     $w = $Ctl.ClientSize.Width; $h = $Ctl.ClientSize.Height
-    $bg = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateDark); $G.FillRectangle($bg, 0, 0, $w, $h); $bg.Dispose()
-    if (-not $Disk -or [long]$Disk.Size -le 0) { return }
     $scale = [double]$w / [double]$Disk.Size
-    $font = New-Object System.Drawing.Font('Calibri', 9)
-    if (-not @($Disk.Partitions).Count) {
-        [System.Windows.Forms.TextRenderer]::DrawText($G, $(if ($Disk.TableNote) { 'No partitions that can be read' } else { 'Empty' }), $font, (New-Object System.Drawing.Rectangle(4, 0, ($w - 8), $h)), $IanitorTheme.TextDim, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine'))
-    }
-    foreach ($p in @($Disk.Partitions)) {
-        $x = [int]([double]$p.Offset * $scale); $pw = [Math]::Max(2, [int]([double]$p.Size * $scale))
-        $c = $(if ($Off) { $IanitorTheme.TextFaint } else { Get-EfBarColor $p })
-        $br = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(70, $c.R, $c.G, $c.B)); $G.FillRectangle($br, $x, 0, $pw, $h); $br.Dispose()
-        $pen = New-Object System.Drawing.Pen($c, 1); $G.DrawRectangle($pen, $x, 0, [Math]::Max(1, $pw - 1), $h - 1); $pen.Dispose()
-        if ($pw -gt 50) {
-            $r = New-Object System.Drawing.Rectangle(($x + 3), 0, ($pw - 6), ($h - 8))
-            [System.Windows.Forms.TextRenderer]::DrawText($G, (Get-EfPartShort $p), $font, $r, $(if ($Off) { $IanitorTheme.TextFaint } else { $IanitorTheme.Text }), ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine'))
-        }
-    }
-    if ($IsOld -and @($script:Ef.Domain).Count) {
+    if (@($script:Ef.Domain).Count) {
         # the copy strip along the bottom of the bar
         $sy = $h - 7
         $todo = New-Object System.Drawing.SolidBrush($IanitorTheme.TextFaint); $good = New-Object System.Drawing.SolidBrush($IanitorTheme.Good); $bad = New-Object System.Drawing.SolidBrush($IanitorTheme.Bad)
@@ -463,7 +458,6 @@ function Invoke-EfBarPaint($Ctl, $G, $Disk, [bool]$IsOld, [bool]$Off = $false) {
         }
         $todo.Dispose(); $good.Dispose(); $bad.Dispose()
     }
-    $font.Dispose()
 }
 
 function Get-EfAccent([bool]$IsOld) {
@@ -522,44 +516,16 @@ function Update-EfHead($Head, [bool]$IsOld) {
 function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$W, [bool]$Live) {
     # one disk as a card (511B side by side, Erlend 4 Dec): its kind, number, model, size; its partitions as a bar;
     # its size, sectors, ID and serial; why it cannot be used, in red. A click anywhere on a usable card picks it.
+    # 1421A: the shared card (IanitorDiskCard.ps1); Effigi adds its lines, the in-use warning (1426A), its accent and
+    # the copy drawn over the From disk's bar
     $off = [bool]$Why
     $accent = Get-EfAccent $IsOld
-    $tag = @{ Disk = $Disk; IsOld = $IsOld; Off = $off; Chosen = $Chosen; Accent = $accent }
-    $c = New-Object System.Windows.Forms.Panel; $c.Width = $W; $c.Tag = $tag
-    $c.BackColor = $(if ($Chosen) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise })
-    $c.Add_Paint({
-        param($s, $e)
-        $t = $s.Tag
-        # the edge (Erlend 4 Dec): chosen = the column's colour, cannot be chosen = red, otherwise a plain line
-        $col = $(if ($t.Chosen) { $t.Accent } elseif ($t.Off) { $IanitorTheme.Bad } else { $IanitorTheme.Line })
-        $b = New-Object System.Drawing.SolidBrush($col); $e.Graphics.FillRectangle($b, 0, 0, $(if ($t.Chosen -or $t.Off) { 5 } else { 3 }), $s.Height); $b.Dispose()
-        if ($t.Chosen) { $pen = New-Object System.Drawing.Pen($t.Accent, 1); $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)); $pen.Dispose() }
-    })
-    $kind = Get-IanitorDiskKind -Bus ([string]$Disk.Bus) -Media ([string]$Disk.Media)
-    if ($Disk.ImageFile) { $kind = @{ Kind = 'image'; Badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() }); Label = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($Disk.QemuFormat) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' }) } }
-    # the kind as a text badge: HDD, SSD, NVMe, USB, SD, VHD (Erlend 4 Dec)
-    $pic = New-Object System.Windows.Forms.Panel; $pic.Size = New-Object System.Drawing.Size(52, 22); $pic.Location = New-Object System.Drawing.Point(14, 8)
-    $pic.BackColor = [System.Drawing.Color]::Transparent
-    $pic.Tag = @{ Badge = $kind.Badge; Color = $(if ($off) { $IanitorTheme.TextFaint } else { $accent }) }
-    $pic.Add_Paint({ param($s, $e) Invoke-IanitorDiskBadge -G $e.Graphics -Text $s.Tag.Badge -X 1 -Y 1 -W 50 -H 20 -Color $s.Tag.Color })
-    $c.Controls.Add($pic)
-    $tt = 'Disk ' + $Disk.Number + '   ' + ([string]$Disk.Model).Trim() + '   ' + (Format-EfSize $Disk.Size)
-    if ($Disk.ImageFile) { $tt = [IO.Path]::GetFileName([string]$Disk.ImageFile) + '   ' + (Format-EfSize $Disk.Size) }
-    $title = New-IanitorLabel -Text $tt -Heading
-    $title.ForeColor = $(if ($off) { $IanitorTheme.TextOff } else { $IanitorTheme.Text })
-    $title.AutoSize = $true; $title.MaximumSize = New-Object System.Drawing.Size(($W - 90), 0); $title.Location = New-Object System.Drawing.Point(74, 8)
-    $c.Controls.Add($title)
-    $y = [Math]::Max(34, $title.Bottom + 2)
-    $kl = New-IanitorLabel -Text $kind.Label -Dim; $kl.Location = New-Object System.Drawing.Point(74, $y); $c.Controls.Add($kl)
-    $y = $kl.Bottom + 6
-    $bar = New-Object System.Windows.Forms.Panel; $bar.Location = New-Object System.Drawing.Point(14, $y); $bar.Size = New-Object System.Drawing.Size(($W - 28), 28)
-    New-EfDoubleBuffered $bar; $bar.Tag = $tag
-    $bar.Add_Paint({ param($s, $e) $t = $s.Tag; Invoke-EfBarPaint $s $e.Graphics $t.Disk ($t.IsOld -and $t.Chosen) $t.Off })
-    $c.Controls.Add($bar)
-    if ($IsOld -and $Chosen) { $script:OldBar = $bar }
-    $y = $bar.Bottom + 6
-    $lines = @((Get-EfDiskId $Disk).Short + ', ' + $Disk.SectorSize + '-byte sectors' + $(if ($Disk.SerialOk) { ', serial ' + $Disk.Serial } else { ', no usable serial' }))
+    $title = ''; $badge = ''; $kindLine = ''; $noId = $false; $lines = @(); $warn = @()
     if ($Disk.ImageFile) {
+        $badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() })
+        $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($Disk.QemuFormat) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
+        $title = [IO.Path]::GetFileName([string]$Disk.ImageFile) + '   ' + (Format-EfSize $Disk.Size)
+        $noId = $true
         $lines = @('In ' + (Split-Path -Parent ([string]$Disk.ImageFile)))
         $cvT = ($Disk.IsImageTarget -and (Test-EfConvert))
         if ($cvT -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'qemu-img writes the convert into this file.' }
@@ -571,21 +537,12 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
         if ($Disk.TableNote) { $lines += $Disk.TableNote }
         elseif (-not $IsOld -and @($Disk.Partitions).Count) { $lines += $(if (@($Disk.Partitions).Count -eq 1) { 'It holds 1 partition now; the copy replaces it.' } else { 'It holds ' + @($Disk.Partitions).Count + ' partitions now; the copy replaces them.' }) }
     }
-    $info = New-IanitorLabel -Text ($lines -join "`r`n") -Dim
-    $info.AutoSize = $true; $info.MaximumSize = New-Object System.Drawing.Size(($W - 28), 0); $info.Location = New-Object System.Drawing.Point(14, $y)
-    $c.Controls.Add($info); $y = $info.Bottom + 2
-    if ($off) {
-        $wl = New-IanitorLabel -Text $Why; $wl.ForeColor = $IanitorTheme.Bad
-        $wl.AutoSize = $true; $wl.MaximumSize = New-Object System.Drawing.Size(($W - 28), 0); $wl.Location = New-Object System.Drawing.Point(14, $y)
-        $c.Controls.Add($wl); $y = $wl.Bottom + 2
-    }
-    $c.Height = $y + 10
-    if ($Live -and -not $off) {
-        $c.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $pick = { param($s, $e) $script:PendingPick = $script:CardTags[[int]$s.Name]; [void]$script:Form.BeginInvoke([System.Windows.Forms.MethodInvoker] { Select-EfPick $script:PendingPick }) }
-        [void]$script:CardTags.Add($tag); $n = [string]($script:CardTags.Count - 1)
-        foreach ($x in @($c) + @($c.Controls)) { $x.Name = $n; $x.Cursor = [System.Windows.Forms.Cursors]::Hand; $x.Add_Click($pick) }
-    }
+    # 1426A: the From disk is only read, so another tool on it is a warning (the To disk is refused: Get-EfNewChoices)
+    if ($IsOld -and -not $Disk.ImageFile -and $script:Ef.Step -eq 'pick') { $iu = Get-EfInUseText $Disk $false; if ($iu) { $warn += $iu } }
+    $c = New-IanitorDiskCard -Disk $Disk -Width $W -Title $title -Badge $badge -KindLine $kindLine -NoIdLine:$noId -Lines $lines -Warn $warn `
+        -Why $Why -Accent $accent -Chosen:$Chosen -Live:$Live -OnClick { param($t) Select-EfPick $t } -Data @{ IsOld = $IsOld } `
+        -StripPaint { param($ctl, $g, $t) Invoke-EfCopyStrip $ctl $g $t }
+    if ($IsOld -and $Chosen) { $script:OldBar = $c.Tag.Strip }
     return $c
 }
 
@@ -714,31 +671,27 @@ function Update-EfLists {
         if ($imgLive) { $y = Add-EfImageColumn -List $list -IsOld $isOld -W $cw } else {
         $items = @()
         if ($isOld) {
-            if ($live) { foreach ($d in $script:Ef.Disks) { $items += , @($d, [string](@(Test-EffigiOldDisk $d) + @(''))[0]) } }
-            elseif ($script:Ef.Old) { $items += , @($script:Ef.Old, '') }
+            if ($live) { foreach ($d in $script:Ef.Disks) { $items += @{ Disk = $d; Why = [string](@(Test-EffigiOldDisk $d) + @(''))[0] } } }
+            elseif ($script:Ef.Old) { $items += @{ Disk = $script:Ef.Old; Why = '' } }
         } else {
-            if ($live) { foreach ($ch in $script:NewChoices) { $items += , @($ch.Disk, [string]$ch.Why) } }
-            elseif ($script:Ef.New) { $items += , @($script:Ef.New, '') }
+            if ($live) { foreach ($ch in $script:NewChoices) { $items += @{ Disk = $ch.Disk; Why = [string]$ch.Why } } }
+            elseif ($script:Ef.New) { $items += @{ Disk = $script:Ef.New; Why = '' } }
         }
-        # disks that cannot be picked are not cards; one dim list under the column names them and why (Erlend 4 Dec, A)
-        $offItems = @($items | Where-Object { $_[1] }); $items = @($items | Where-Object { -not $_[1] })
-        $y = 0
-        if (-not $items.Count) {
-            $msg = $(if ($isOld -and -not $offItems.Count) { 'No disk found. Plug one in and press Look again.' } elseif ($isOld) { 'No disk can be copied from.' } elseif ($script:Ef.Disks.Count -le 1) { 'Only one disk was found. Plug in the disk to copy to, then press Look again.' } else { 'No disk left to copy to. Plug one in and press Look again.' })
-            $l = New-IanitorLabel -Text $msg -Dim; $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size($cw, 0); $l.Location = New-Object System.Drawing.Point(4, 4)
-            $list.Controls.Add($l); $y = $l.Bottom + 8
-        }
-        foreach ($it in $items) {
-            $d = $it[0]
-            $chosen = $(if ($isOld) { [bool]($script:Ef.Old -and $script:Ef.Old.Number -eq $d.Number) } else { [bool]($script:Ef.New -and $script:Ef.New.Number -eq $d.Number) })
-            $card = New-EfPickCard -Disk $d -IsOld $isOld -Why $it[1] -Chosen $chosen -W $cw -Live $live
-            $card.Location = New-Object System.Drawing.Point(0, $y); $list.Controls.Add($card); $y += $card.Height + 8
-        }
-        if ($offItems.Count) {
-            $txt = 'Cannot be used:' + "`r`n" + ((@($offItems | ForEach-Object { 'Disk ' + $_[0].Number + '  ' + ([string]$_[0].Model).Trim() + ' (' + (Format-EfSize $_[0].Size) + '): ' + $_[1] })) -join "`r`n")
-            $l = New-IanitorLabel -Text $txt -Dim; $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(($cw - 8), 0); $l.Location = New-Object System.Drawing.Point(4, ($y + 2))
-            $list.Controls.Add($l); $y = $l.Bottom + 8
-        }
+        # 1421A: the shared list (IanitorDiskCard.ps1): usable disks as cards, the others in one dim list under the
+        # column, one reason each (Erlend 4 Dec, A). 1425A: opened with -OldDisk, the From column shows only that disk
+        # and "Change disk..." until it is pressed.
+        $hasOff = [bool]@($items | Where-Object { $_.Why }).Count
+        $msg = $(if ($isOld -and -not $hasOff) { 'No disk found. Plug one in and press Look again.' } elseif ($isOld) { 'No disk can be copied from.' } elseif ($script:Ef.Disks.Count -le 1) { 'Only one disk was found. Plug in the disk to copy to, then press Look again.' } else { 'No disk left to copy to. Plug one in and press Look again.' })
+        $fold = ($isOld -and $live -and $script:Ef.FromFolded -and $script:Ef.Old)
+        $script:EfColOld = $isOld; $script:EfColW = $cw; $script:EfColLive = $live
+        $y = Add-IanitorDiskList -List $list -Width $cw -Items $items -Empty $msg -Folded:$fold -ChosenNumber $(if ($script:Ef.Old) { [int]$script:Ef.Old.Number } else { -1 }) `
+            -OnUnfold { $script:Ef.FromFolded = $false; Show-EfAll } `
+            -NewCard {
+                param($it)
+                $d = $it.Disk; $o = $script:EfColOld
+                $chosen = $(if ($o) { [bool]($script:Ef.Old -and $script:Ef.Old.Number -eq $d.Number) } else { [bool]($script:Ef.New -and $script:Ef.New.Number -eq $d.Number) })
+                New-EfPickCard -Disk $d -IsOld $o -Why $it.Why -Chosen $chosen -W $script:EfColW -Live $script:EfColLive
+            }
         }   # end of the disk cards
         $list.Location = New-Object System.Drawing.Point($col[2], ($top + 32)); $list.Size = New-Object System.Drawing.Size($cw, [Math]::Max(1, $y))
         $list.ResumeLayout()
@@ -986,6 +939,8 @@ function Show-EfBand {
                 if ($n -and $n.IsImageTarget -and $step -ne 'failed') { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('Saved as: ' + $n.ImageFile) -Width $W)) }
                 if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ($(if ($cv) { 'Log folder: ' } else { 'Copy folder (progress, log, partition table backups): ' }) + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 $br = New-EfButtonRow
+                # 1427A: one button back to the tool that sent the disk here, on the copy (first: it is the next step)
+                if ($step -eq 'done') { $bt = Get-EfBackText; if ($bt) { $b = New-EfButton $bt $(if ($From -eq 'disk-general') { 'back' } else { 'next' }) -Primary; $b.Add_Click({ Invoke-EfBack }); $br.Controls.Add($b) } }
                 # a convert cannot go on: it starts again from the beginning
                 if ($step -in @('quiet', 'stopped')) { $b = New-EfButton $(if ($cv) { 'Convert again' } else { 'Go on' }) 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
@@ -997,6 +952,34 @@ function Show-EfBand {
         }
         if ($script:Ef.Note) { $band.Controls.Add((New-EfRow -Icon $(if ($script:Ef.NoteBad) { 'warn' } else { 'info' }) -Text $script:Ef.Note -Color $(if ($script:Ef.NoteBad) { $IanitorTheme.Warn } else { $IanitorTheme.TextDim }) -Width ((Get-EfBandWidth) - 4))) }
     } finally { $band.ResumeLayout() }
+}
+
+function Get-EfBackText {
+    # 1427A: the done band's button back to the sender ('' = none). Into an image file: TestDisk-I and Recover formatted
+    # disk work on disks, so no button; Disk General is still offered (it opens with nothing chosen).
+    if (-not $From) { return '' }
+    $t = Get-IanitorBackText $From
+    if (-not $t -or -not $script:Ef.New) { return '' }
+    if (($script:Ef.New.IsImageTarget -or (Test-EfConvert)) -and $From -ne 'disk-general') { return '' }
+    return $t
+}
+
+function Invoke-EfBack {
+    # Disk General still open (it sent us here): close, it looks at the disks again when Effigi ends (1428A).
+    # Otherwise the sender is opened with the copy's disk chosen.
+    $n = $script:Ef.New
+    $disk = $(if ($n -and -not $n.IsImageTarget) { [int]$n.Number } else { -1 })
+    $name = Get-IanitorDiskToolName $From
+    if ($From -eq 'disk-general' -and $FromPid -gt 0 -and (Test-IanitorProcessAlive -ProcessId $FromPid)) {
+        if (-not $RenderPng) { $script:Form.Close() }
+        return
+    }
+    if ($FakeJson) { $script:Ef.Note = ('Test disks: ' + $name + ' is not opened (it would get disk ' + $disk + ').'); $script:Ef.NoteBad = $false; Show-EfBand; return }
+    try {
+        [void](Start-IanitorDiskTool -Tool $From -Disk $disk)
+        $script:Ef.Note = ($name + ' is open' + $(if ($disk -ge 0) { ' with disk ' + $disk + ', the copy, chosen.' } else { '.' })); $script:Ef.NoteBad = $false
+    } catch { $script:Ef.Note = ($name + ' did not start: ' + $_.Exception.Message); $script:Ef.NoteBad = $true }
+    Show-EfBand
 }
 
 function Show-EfAll {

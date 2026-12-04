@@ -63,7 +63,23 @@ function Close-EfImages {
     $script:Attached.Clear()
 }
 
+$script:InUse = New-Object System.Collections.Generic.List[int]   # disks this run wrote an in-use note for (1426A)
+
+function Set-EfInUse($Disk, [string]$Doing, [bool]$Writes) {
+    # 1426A: the shared note (IanitorDiskShared.ps1) that this disk is in use; real disks only (an image file has no
+    # disk number other tools see). NON-FATAL: without the shared file no note is written.
+    if (-not $Disk -or $Disk.ImageFile -or [int]$Disk.Number -lt 0) { return }
+    if (-not (Get-Command Set-IanitorDiskInUse -ErrorAction SilentlyContinue)) { return }
+    try { [void](Set-IanitorDiskInUse -Tool 'effigi' -Doing $Doing -Writes $Writes -Disk $Disk); $script:InUse.Add([int]$Disk.Number); Write-Log ('in-use note: disk ' + $Disk.Number + ', ' + $Doing) } catch { Write-Log ('in-use note not written: ' + $_.Exception.Message) }
+}
+
+function Clear-EfInUse {
+    foreach ($n in @($script:InUse)) { try { Clear-IanitorDiskInUse -Tool 'effigi' -Number $n } catch { } }
+    $script:InUse.Clear()
+}
+
 function Exit-EfJob([string]$State, [string]$Msg) {
+    Clear-EfInUse
     Close-EfImages
     $script:St.State = $State; $script:St.Message = $Msg
     Write-Log ('END ' + $State + ': ' + $Msg)
@@ -217,6 +233,14 @@ try {
     if ($why.Count) { Exit-EfJob 'failed' ($why -join ' ') }
     $real = @($old); if (-not $newImg) { $real += $new }   # an image target is checked once it is made
     foreach ($d in $real) { $w = Test-EffigiStillSame $d; if ($w) { Exit-EfJob 'failed' $w } }
+    # 1426A: the To disk is written: another tool working on it stops the copy here, before anything is written (the
+    # window refused it already; this is the same check right before the work). Then this run's notes.
+    if (-not $newImg -and (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) {
+        $iu = ''; try { $iu = [string](Get-IanitorInUseText -Disk $new -ForWriting $true -ExceptProcessId $PID) } catch { }
+        if ($iu) { Exit-EfJob 'failed' ($iu + ' Nothing was done.') }
+    }
+    if (-not $oldImg) { Set-EfInUse $old 'copying from this disk' $false }
+    if (-not $newImg) { Set-EfInUse $new $(if ($old.QemuFormat) { 'writing an image file onto this disk' } else { 'copying onto this disk' }) $true }
 
     # ---- /dev/sdX of both, checked before every run (563A)
     $script:St.Phase = 'Checking that the disks are the ones you picked'; Write-Status -Force
@@ -398,6 +422,7 @@ try {
 } catch {
     $m = $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'
     Write-Log ('ERROR ' + $m)
+    try { Clear-EfInUse } catch { }
     try { Close-EfImages } catch { }
     $script:St.State = 'failed'; $script:St.Message = ('The copy stopped with an error: ' + ([string]$_.Exception.Message).TrimEnd('.') + '. Open the log for the details.'); Write-Status -Force
     exit 1
