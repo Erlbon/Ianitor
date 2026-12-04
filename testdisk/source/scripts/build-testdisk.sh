@@ -26,6 +26,8 @@
 #   Qt (QPhotoRec): not built here; it needs the MinGW toolchain
 #
 # Our patches (../patches/*.patch, in name order) are applied to the TestDisk source with patch -p1:
+#   photorec-image-min.patch    upstream PR 214 by AIVensk: minimum picture width, height, pixels and bytes for
+#                               JPG and PNG (options,image_min_width,N,...). All 0 by default, so nothing changes.
 #   photorec-status-file.patch  PhotoRec writes a status line to the file PHOTOREC_STATUS_FILE names, and stops
 #                               when <file>.stop appears (for PhotoRec-I). Nothing changes without the variable.
 #

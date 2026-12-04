@@ -20,7 +20,8 @@
   Get-PrExe [-Exe p]                         photorec_win.exe on the stick, or ''
   Get-PrDevice -Kind disk|image -Number -Source   \\.\PhysicalDriveN (PhotoRec's own Windows name) or the image's path
   Get-PrTypes -Kinds <names>                 the PhotoRec type names for kinds (pictures documents video music archives)
-  Get-PrCommand -Part n [-Kinds k | -Types t | -Everything] [-FreeOnly] [-Table gpt|mbr|'']   the /cmd string
+  Get-PrCommand -Part n [-Kinds k | -Types t | -Everything] [-FreeOnly] [-Table gpt|mbr|''] [-MinPixels n] [-MinBytes n]
+                                             the /cmd string (-MinPixels/-MinBytes: skip small JPG/PNG, photorec-image-min.patch)
   Read-PrPartitions -Path <photorec.log>     the partitions PhotoRec saw: No (its number for /cmd), Type, Start, Size, Fs, Label
   Test-PrFreeSpaceOk <part>                  1435C: "only the free space" possible (a file system PhotoRec can read)
   Get-PrPartitions -Exe -Device -Work        runs PhotoRec once to list them (no search), -> @{ Parts; Error }
@@ -77,12 +78,17 @@ function Get-PrTypes([string[]]$Kinds) {
 function Get-PrCommand {
     # the /cmd string: [table,]<part>,options,keep_corrupted_file_no,fileopt,(everything,enable | everything,disable,
     # <type>,enable ...),freespace|wholespace,search. Part = PhotoRec's own number of the partition (Read-PrPartitions).
+    # -MinPixels / -MinBytes (0 = off): skip small pictures, JPG and PNG only, with photorec-image-min.patch (upstream
+    # PR 214): options,...,image_min_pixels,N,image_min_bytes,N. A picture whose size cannot be read is kept.
     param([Parameter(Mandatory = $true)][int]$Part, [string[]]$Kinds = @(), [string[]]$Types = @(), [switch]$Everything,
-          [switch]$FreeOnly, [string]$Table = '')
+          [switch]$FreeOnly, [string]$Table = '', [int64]$MinPixels = 0, [int64]$MinBytes = 0)
     $o = @()
     if ($Table -eq 'gpt') { $o += 'partition_gpt' } elseif ($Table -eq 'mbr') { $o += 'partition_i386' }
     # 0 = the whole disk: PhotoRec numbers it 255 (NO_ORDER, src/common.h), and it is the first entry of its list
-    $o += @($(if ($Part -le 0) { '255' } else { [string]$Part }), 'options', 'keep_corrupted_file_no', 'fileopt')
+    $o += @($(if ($Part -le 0) { '255' } else { [string]$Part }), 'options', 'keep_corrupted_file_no')
+    if ($MinPixels -gt 0) { $o += @('image_min_pixels', [string]$MinPixels) }
+    if ($MinBytes -gt 0) { $o += @('image_min_bytes', [string]$MinBytes) }
+    $o += 'fileopt'
     if ($Everything) { $o += @('everything', 'enable') }
     else {
         $ts = @($Types); if (-not $ts.Count) { $ts = @(Get-PrTypes $Kinds) }

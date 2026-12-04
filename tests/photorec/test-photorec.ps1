@@ -15,7 +15,10 @@
   (compare-photorec.ps1); the files found must be the same. -OldPhotoRec <exe>: a build without the patch; the engine
   must still see the end of its run (by the folder, 817A).
 
-  Process starts: PhotoRec about 8 (+1 with -OldPhotoRec), PowerShell 3 (the window).
+  Skip small pictures (photorec-image-min.patch): a second image, made here, of 12 JPG and PNG pictures from 64 x 64
+  to 1024 x 768, dug without and with -MinPixels 100000.
+
+  Process starts: PhotoRec about 10 (+1 with -OldPhotoRec), PowerShell 3 (the window).
   Usage: test-photorec.ps1 -Work <scratch folder> -Source <A-quick.vhd> -PhotoRec <photorec_win.exe>
          [-Reference <hashes.txt>] [-OldPhotoRec <exe>] [-NoWindow]
   (no default paths: the repo keeps no private paths). Exit 0 = all passed.
@@ -168,6 +171,75 @@ Check ($j.Last -and $j.Last.State -eq 'stopped' -and -not $j.Killed) 'PhotoRec s
 Check ($r.Stopped -and $r.Total -ge 1) 'the result says stopped; the files found so far are there' ([string]$r.Total)
 Check (-not @(Get-PrRunning $j).Count) 'no photorec_win left'
 
+Write-Host 'Skip small pictures (photorec-image-min.patch, upstream PR 214)'
+# A raw image of 12 pictures, each at a 64 KiB boundary with zeros between, no partition table. Two JPGs carry three
+# 64 KiB APP15 blocks before their size (SOF beyond PhotoRec's 64 KiB header buffer, as a large EXIF block does).
+# Kept at 100,000 pixels: jpg 400x300, 400x250 (exactly 100,000: equal passes), 1024x768, 800x600 big; png 400x300,
+# 1024x768. Skipped: jpg 64x64, 200x150, 320x240, 200x150 big; png 64x64, 320x240.
+Add-Type -AssemblyName System.Drawing
+function New-TestPicture([int]$W, [int]$H, [string]$Fmt, [int]$BigApp = 0) {
+    $bmp = New-Object System.Drawing.Bitmap($W, $H)
+    try {
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        try {
+            $g.Clear([System.Drawing.Color]::FromArgb(40, 90, 160))
+            for ($i = 0; $i -lt 12; $i++) { $g.FillEllipse((New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(($i * 20) % 256, 200, (255 - $i * 15) % 256))), ($W * $i / 14), ($H * (($i * 7) % 12) / 14), [Math]::Max(4, $W / 5), [Math]::Max(4, $H / 5)) }
+        } finally { $g.Dispose() }
+        $ms = New-Object System.IO.MemoryStream
+        $f = $(if ($Fmt -eq 'png') { [System.Drawing.Imaging.ImageFormat]::Png } else { [System.Drawing.Imaging.ImageFormat]::Jpeg })
+        $bmp.Save($ms, $f); $b = $ms.ToArray()
+    } finally { $bmp.Dispose() }
+    if ($BigApp -gt 0) {
+        # after the APP0 (JFIF) block: $BigApp APP15 blocks of 65535 bytes each
+        $at = 4 + ([int]$b[4] * 256 + [int]$b[5])
+        $ins = New-Object System.Collections.Generic.List[byte]
+        for ($k = 0; $k -lt $BigApp; $k++) { $ins.AddRange([byte[]](0xFF, 0xEF, 0xFF, 0xFF)); $ins.AddRange((New-Object byte[] 65533)) }
+        $b = [byte[]]($b[0..($at - 1)] + $ins.ToArray() + $b[$at..($b.Length - 1)])
+    }
+    return ,$b
+}
+$pics = @(
+    @{ W = 64; H = 64; F = 'jpg'; Big = 0; Keep = $false }, @{ W = 200; H = 150; F = 'jpg'; Big = 0; Keep = $false },
+    @{ W = 320; H = 240; F = 'jpg'; Big = 0; Keep = $false }, @{ W = 400; H = 300; F = 'jpg'; Big = 0; Keep = $true },
+    @{ W = 400; H = 250; F = 'jpg'; Big = 0; Keep = $true }, @{ W = 1024; H = 768; F = 'jpg'; Big = 0; Keep = $true },
+    @{ W = 200; H = 150; F = 'jpg'; Big = 3; Keep = $false }, @{ W = 800; H = 600; F = 'jpg'; Big = 3; Keep = $true },
+    @{ W = 64; H = 64; F = 'png'; Big = 0; Keep = $false }, @{ W = 320; H = 240; F = 'png'; Big = 0; Keep = $false },
+    @{ W = 400; H = 300; F = 'png'; Big = 0; Keep = $true }, @{ W = 1024; H = 768; F = 'png'; Big = 0; Keep = $true })
+$smallImg = Join-Path $img 'small-and-large.img'
+$fs = [System.IO.File]::Create($smallImg)
+try {
+    $fs.Write((New-Object byte[] 65536), 0, 65536)
+    foreach ($p in $pics) {
+        $b = New-TestPicture $p.W $p.H $p.F $p.Big
+        $fs.Write($b, 0, $b.Length)
+        $pad = (65536 - ($fs.Position % 65536)) % 65536 + 65536
+        $fs.Write((New-Object byte[] $pad), 0, [int]$pad)
+    }
+    $fs.SetLength([Math]::Max($fs.Length, 8MB))
+} finally { $fs.Close() }
+function Get-FoundPictureSizes([string]$Out) {
+    # "WxH.ext" of every jpg/png PhotoRec wrote, sorted
+    $l = foreach ($f in @(Get-PrFoundFiles -Out $Out | Where-Object { $_.Extension -match '^\.(jpg|png)$' })) {
+        $im = [System.Drawing.Image]::FromFile($f.FullName); try { '{0}x{1}{2}' -f $im.Width, $im.Height, $f.Extension } finally { $im.Dispose() }
+    }
+    return @($l | Sort-Object)
+}
+$want = @($pics | Where-Object { $_.Keep } | ForEach-Object { '{0}x{1}.{2}' -f $_.W, $_.H, $_.F } | Sort-Object)
+$all = @($pics | ForEach-Object { '{0}x{1}.{2}' -f $_.W, $_.H, $_.F } | Sort-Object)
+Check ((Get-PrCommand -Part 0 -Kinds @('pictures') -MinPixels 100000) -eq ('255,options,keep_corrupted_file_no,image_min_pixels,100000,fileopt,everything,disable,' + ((Get-PrTypes @('pictures') | ForEach-Object { $_ + ',enable' }) -join ',') + ',wholespace,search')) 'the command carries image_min_pixels before fileopt'
+Check ((Get-PrCommand -Part 2 -Types @('jpg') -MinPixels 0 -MinBytes 10240) -eq '2,options,keep_corrupted_file_no,image_min_bytes,10240,fileopt,everything,disable,jpg,enable,wholespace,search') 'a byte minimum alone; 0 pixels means no pixel option'
+$keepDev = $dev; $dev = Get-PrDevice -Kind image -Source $smallImg
+try {
+    $j = Invoke-Dig 'pics-all' (Get-PrCommand -Part 0 -Kinds @('pictures'))
+    $got = @(Get-FoundPictureSizes $j.Out)
+    Check ($j.Last -and $j.Last.State -eq 'done' -and ($got -join ',') -eq ($all -join ',')) 'without the filter all 12 pictures come back' ($got -join ',')
+    $j = Invoke-Dig 'pics-min' (Get-PrCommand -Part 0 -Kinds @('pictures') -MinPixels 100000)
+    $got = @(Get-FoundPictureSizes $j.Out)
+    Check ($j.Last -and $j.Last.State -eq 'done' -and ($got -join ',') -eq ($want -join ',')) 'at 100,000 pixels the 6 large ones come back, 400x250 (equal) among them' ($got -join ',')
+    Check (($got -contains '800x600.jpg') -and -not ($got -contains '200x150.jpg')) 'a size beyond the 64 KiB header buffer is read: large kept, small skipped'
+    Check ((Get-Content -LiteralPath $j.Log -Raw) -match 'pixels=100000') 'photorec.log names the minimum'
+} finally { $dev = $keepDev }
+
 if ($OldPhotoRec) {
     Write-Host 'A build without the patch'
     $j = Invoke-Dig 'old' (Get-PrCommand -Part 2 -Kinds @('pictures', 'documents', 'video')) $OldPhotoRec
@@ -198,6 +270,8 @@ if (-not $NoWindow) {
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Total -eq 55 -and $sum.Sorted -eq 55 -and -not $sum.Error -and -not $sum.Stopped) 'through the window: dug, 55 files, sorted' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
     Check ($sum -and (Test-Path -LiteralPath (Join-Path ([string]$sum.Out) 'Pictures'))) 'through the window: the Pictures folder is there'
+    $wl = $(if ($sum) { Join-Path ([string]$sum.Out) 'photorec.log' } else { '' })
+    Check ($wl -and (Test-Path -LiteralPath $wl) -and ((Get-Content -LiteralPath $wl -Raw) -match 'pixels=100000')) 'through the window: "Skip small pictures" is ticked at the start and reaches PhotoRec (1464A)'
     $auto2 = Join-Path $png 'auto-stop.png'
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -PhotoRec $PhotoRec -WorkDir $wd -RenderPng $auto2 -RenderPatient 1 -AutoJob stop 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }

@@ -4,13 +4,23 @@ This folder is the complete corresponding source of the TestDisk build in
 X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
 TestDisk is upstream's development code at git commit 02941e1 of 15 Nov 2026
 (version 7.3-WIP), newer than the last release (7.2, Feb 2024).
-Ianitor built them from the upstream source below with ONE patch of its own,
-ianitor\patches\photorec-status-file.patch (4 Dec 2026). It changes PhotoRec only, and
-only when the environment variable PHOTOREC_STATUS_FILE is set (PhotoRec-I sets it):
-PhotoRec then writes a one-line status (pass, position, files found) to that file,
-stops cleanly when <file>.stop appears, and ends the run instead of asking a question
-on the console. Without the variable PhotoRec behaves as upstream's. The patch file
-says what each change does; TestDisk and fidentify are not changed.
+Ianitor built them from the upstream source below with TWO patches, applied in this
+order. Both change PhotoRec only; TestDisk and fidentify are not changed. Each patch
+file says what each change does.
+
+  ianitor\patches\photorec-image-min.patch (4 Dec 2026)
+      Minimum picture size for JPG and PNG: width, height, pixels and bytes
+      (options,image_min_pixels,N,... in /cmd, and the Options screen). Taken unchanged
+      from upstream pull request 214 by AIVensk (github.com/cgsecurity/testdisk/pull/214,
+      GPL 2 or later); its Linux test files are left out. All four are 0 (off) unless
+      set, so PhotoRec then behaves as upstream's. PhotoRec-I sets image_min_pixels to
+      100,000 when "Skip small pictures" is ticked.
+
+  ianitor\patches\photorec-status-file.patch (4 Dec 2026), Ianitor's own
+      Only when the environment variable PHOTOREC_STATUS_FILE is set (PhotoRec-I sets
+      it): PhotoRec writes a one-line status (pass, position, files found) to that file,
+      stops cleanly when <file>.stop appears, and ends the run instead of asking a
+      question on the console. Without the variable PhotoRec behaves as upstream's.
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.
@@ -20,7 +30,7 @@ Files beside this folder (\ianitorpe\testdisk\source on the stick):
   testdisk-02941e1.tar.gz
       TestDisk & PhotoRec by Christophe Grenier, git commit
       02941e1b0fce14a33932724de85cbe8385bb70d0 (15 Nov 2026), the archive unchanged (the
-      patch is applied by the build script), from
+      patches are applied by the build script), from
       https://codeload.github.com/cgsecurity/testdisk/tar.gz/02941e1b0fce14a33932724de85cbe8385bb70d0
       (GPL 2 or later). A git snapshot: the build script runs autoreconf first.
 
@@ -54,11 +64,11 @@ How they were built (details and every workaround: ianitor\BUILD-NOTES.md):
   2. Put the four archives (testdisk, e2fsprogs, libjpeg-turbo, ntfs-3g) in one folder,
      then with MSYSTEM=MSYS run
      ianitor\scripts\build-testdisk.sh <archives> <empty build folder> <empty output folder>
-     It checks each archive's SHA-256, applies ianitor\patches\*.patch to the TestDisk
-     source, runs autoreconf, builds libjpeg-turbo, the e2fsprogs libraries and
+     It checks each archive's SHA-256, applies ianitor\patches\*.patch (in name order)
+     to the TestDisk source, runs autoreconf, builds libjpeg-turbo, the e2fsprogs libraries and
      libntfs-3g as static libraries, then TestDisk with them.
   3. ianitor\scripts\assemble-testdisk.sh puts the exes beside msys-2.0.dll and
      msys-iconv-2.dll (the very files Effigi ships), msys-ncursesw6.dll and msys-z.dll
      from the build machine's MSYS2, 63\cygwin and the licence texts.
 
-The ianitor folder holds the build scripts, the patch and the full build notes.
+The ianitor folder holds the build scripts, the patches and the full build notes.
