@@ -49,6 +49,12 @@ $script:EfGptMsr = 'E3C9E316-0B5C-4DB8-817D-F92DF00215AE'
 $script:EfGptRec = 'DE94BBA4-06D1-4D40-A16A-BFD50179D6AC'
 $script:EfGptData = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
 $script:EfGptLdm = @('5808C8AA-7E8F-42E0-85D2-E1E90434CFB3', 'AF9B60A0-1431-4F62-BC68-3311714A69AD')
+# image formats (1360A: all six); qemu-img's names for them; the ones Windows cannot open by itself (1362C)
+$script:EfFormats = @('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi')
+$script:EfQemuNames = @{ vhdx = 'vhdx'; vhd = 'vpc'; img = 'raw'; qcow2 = 'qcow2'; vmdk = 'vmdk'; vdi = 'vdi' }
+$script:EfForeign = @('qcow2', 'vmdk', 'vdi')
+$script:EfRawAlso = @('raw', 'dd', 'bin', 'iso')   # 1366A: raw images under other endings, read as .img
+$script:EfQemuPath = ''
 
 # ---------------------------------------------------------------------------
 # Tools and small helpers
@@ -124,7 +130,9 @@ function Format-EfSize([double]$Bytes) {
 }
 
 function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
-    # native read (GENERIC_READ only, IanitorPartBackup.ps1) of a disk or an image file
+    # native read (GENERIC_READ only, IanitorPartBackup.ps1) of a disk or an image file; a qcow2, vmdk or vdi file
+    # through qemu-img (1362C: its bytes on disk are not the disk it holds)
+    if ((Get-EfImageFormat $Target) -in $script:EfForeign) { return (Read-EfQemuBytes $Target $Offset $Count) }
     $s = Open-PbStream -Target $Target
     try { return (Read-PbBytes $s $Offset $Count) } finally { $s.Close() }
 }
@@ -236,6 +244,9 @@ function Test-EfIsPe { return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control
 function Add-EfPartitionIds($Disk) {
     # what each partition holds (IanitorProbe.ps1, read only); for real disks also Windows' partition number by offset
     $src = $null
+    # a qcow2, vmdk or vdi file: the probe reads the file's own bytes, not the disk inside, so what each partition
+    # holds is not read (its partitions are copied whole anyway)
+    if ($Disk.QemuFormat) { return }
     if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
     $winParts = @()
     if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
@@ -282,12 +293,13 @@ function Get-EfBaseDisk {
     # (1350-1357): ImageFile = the image file this disk stands for (a raw .img, or a VHD/VHDX attached as a disk);
     # ImageFormat img | vhd | vhdx; ImageAttached = attached by Effigi (detach when done); IsImageTarget = the copy
     # goes INTO this image (1354A: nothing changed inside it); WholeOnly = copy every byte (a raw .img as the From
-    # disk: ntfs-3g cannot read a partition inside a file without copying it out first).
+    # disk: ntfs-3g cannot read a partition inside a file without copying it out first). QemuFormat = a qcow2, vmdk
+    # or vdi file as the From disk (1362C): read, and written to a disk, through qemu-img.
     return @{ Number = -1; Model = ''; Serial = ''; Size = [long]0; SectorSize = 512; PhysSector = 512; Bus = ''; Style = 'RAW'
               UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
               IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
-              ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false }
+              ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = '' }
 }
 
 function Get-EffigiDisks {
@@ -361,6 +373,8 @@ function Test-EffigiStillSame {
     # right before anything is read for the copy or written: the disk with that number is still the one picked
     param($Disk, [string]$FakeJson = '')
     if ($Disk.IsImage) {
+        # a qcow2, vmdk or vdi file is smaller than the disk it holds: there, the file only has to be there
+        if ($Disk.QemuFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
         if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
         return ''
     }
@@ -1091,7 +1105,126 @@ function New-EffigiVhdx {
 }
 
 function Get-EfImageFormat([string]$Path) {
-    switch ([IO.Path]::GetExtension($Path).ToLowerInvariant()) { '.vhdx' { return 'vhdx' } '.vhd' { return 'vhd' } '.img' { return 'img' } default { return '' } }
+    # the format by the file name: vhdx | vhd | img | qcow2 | vmdk | vdi, '' = not an image (1360A)
+    # 1366A: .raw, .dd, .bin and .iso are raw images under other endings: read as img (sources only; a result
+    # keeps one of the six endings, Test-EffigiImageTarget)
+    $e = ''; try { $e = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
+    if ($script:EfFormats -contains $e) { return $e }
+    if ($script:EfRawAlso -contains $e) { return 'img' }
+    return ''
+}
+
+function Get-EfFormatText([string]$Format) {
+    # what each format opens in, for its button and its card (1360)
+    return @{ vhdx = 'VHDX: Windows and Hyper-V'; vhd = 'VHD: old Hyper-V, Azure'; img = '.img: raw, for Linux tools'
+              qcow2 = 'qcow2: QEMU, KVM, Proxmox'; vmdk = 'vmdk: VMware'; vdi = 'vdi: VirtualBox' }[$Format]
+}
+
+# ---------------------------------------------------------------------------
+# qemu-img (1357A, 1359-1365): reading the formats Windows cannot open, converting, writing them to a disk
+# ---------------------------------------------------------------------------
+
+function Set-EffigiQemu([string]$Path) { $script:EfQemuPath = $Path }
+
+function Get-EffigiQemu {
+    # qemu-img.exe: the one set with Set-EffigiQemu, else the stick's (X:\Windows\Web\Ianitor\effigi\qemu). '' = none.
+    foreach ($p in @($script:EfQemuPath, (Join-Path $PSScriptRoot 'effigi\qemu\qemu-img.exe'))) {
+        if ($p -and (Test-Path -LiteralPath $p)) { return (Get-Item -LiteralPath $p).FullName }
+    }
+    return ''
+}
+
+$script:EfNoQemu = 'qemu-img is missing from this stick, so this kind of image cannot be used. Make the stick again with the Ianitor builder.'
+
+function Get-EfQemuFormat([string]$Format) { return [string]$script:EfQemuNames[$Format] }
+
+function Get-EfQemuRange([string]$Path, [string]$Format, [long]$Offset, [long]$Size) {
+    # an --image-opts string for the bytes Offset .. Offset+Size of the disk inside an image file, or of a disk
+    # (Format '' or img; a \\.\ path is a disk). A comma in a path is written twice (qemu's option syntax).
+    $p = $Path -replace ',', ',,'
+    $range = 'driver=raw,offset=' + $Offset + ',size=' + $Size
+    if (-not $Format -or $Format -eq 'img') { return ($range + ',file.driver=' + $(if ($Path.StartsWith('\\.\')) { 'host_device' } else { 'file' }) + ',file.filename=' + $p) }
+    return ($range + ',file.driver=' + (Get-EfQemuFormat $Format) + ',file.file.driver=file,file.file.filename=' + $p)
+}
+
+function Read-EfQemuBytes([string]$Path, [long]$Offset, [int]$Count) {
+    # bytes of the disk inside an image file, read by qemu-img into a small temporary file
+    $q = Get-EffigiQemu; if (-not $q) { throw $script:EfNoQemu }
+    $tmp = Join-Path ([IO.Path]::GetTempPath()) ('effigi-read-' + [guid]::NewGuid().ToString('N') + '.bin')
+    try {
+        $r = Invoke-EfNative $q @('convert', '-q', '--image-opts', (Get-EfQemuRange $Path (Get-EfImageFormat $Path) $Offset $Count), '-O', 'raw', $tmp)
+        if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $tmp)) { throw ('qemu-img could not read ' + $Path + ': ' + $r.Text) }
+        return ,([IO.File]::ReadAllBytes($tmp))
+    } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
+}
+
+function Get-EfQemuJson([string[]]$Arguments) {
+    # a qemu-img command with --output=json: the parsed answer, or a string (why not)
+    $q = Get-EffigiQemu; if (-not $q) { return $script:EfNoQemu }
+    $r = Invoke-EfNative $q $Arguments
+    if ($r.Code -ne 0) { return ('qemu-img: ' + ((@($r.Out | Where-Object { $_ -match '\S' }) | Select-Object -Last 1) -replace '^.*?qemu-img(\.exe)?: ', '')) }
+    try { return ($r.Text | ConvertFrom-Json) } catch { return ('qemu-img gave an answer Effigi cannot read.') }
+}
+
+function Get-EffigiConvertNeed {
+    # 1363A: the room a converted file takes, in bytes. qcow2: qemu-img measure (exact). The others: the data in the
+    # source (qemu-img map) plus a margin for the format's own tables. A .img: the data (sparse on NTFS); on a volume
+    # that is not NTFS, the whole disk. @{ Bytes; Exact }
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Format, [string]$FileSystem = 'NTFS')
+    $info = Get-EffigiImageInfo $Path
+    $size = [long]$info.DiskSize
+    if ($Format -eq 'img' -and $FileSystem -ne 'NTFS') { return @{ Bytes = $size; Exact = $true } }
+    $sf = Get-EfQemuFormat $info.Format
+    if ($Format -eq 'qcow2') {
+        $m = Get-EfQemuJson @('measure', '--output=json', '-f', $sf, '-O', 'qcow2', $Path)
+        if ($m -isnot [string] -and $m.required) { return @{ Bytes = [long]$m.required; Exact = $true } }
+    }
+    $data = $size
+    $map = Get-EfQemuJson @('map', '--output=json', '-f', $sf, $Path)
+    if ($map -isnot [string]) { $data = [long]0; foreach ($x in @($map)) { if ($x.data) { $data += [long]$x.length } } }
+    if ($Format -eq 'img') { return @{ Bytes = [long]([math]::Min([double]$size, [double]$data + 1MB)); Exact = $true } }
+    # vhdx and vdi keep whole blocks (32 MiB and 1 MiB), vmdk and vhd smaller ones: 1 % and 40 MiB cover the tables
+    $need = [long]($data + [math]::Ceiling($data / 100) + 40MB)
+    return @{ Bytes = [long]([math]::Min([double]$need, [double]$size + 48MB)); Exact = $false }
+}
+
+function Get-EffigiConvertArgs {
+    # qemu-img convert, a whole image into another format (-p: percent on stdout; -r: TEST ONLY rate cap)
+    param([string]$From, [string]$To, [string]$Rate = '')
+    $a = @('convert', '-p', '-f', (Get-EfQemuFormat (Get-EfImageFormat $From)), '-O', (Get-EfQemuFormat (Get-EfImageFormat $To)))
+    # a VHD: exactly the disk's size (without force_size qemu-img rounds it up to whole cylinders, 4 Dec test)
+    if ((Get-EfImageFormat $To) -eq 'vhd') { $a += @('-o', 'force_size=on') }
+    if ($Rate) { $a += @('-r', $Rate) }
+    return @($a + @($From, $To))
+}
+
+function Get-EffigiAreaArgs {
+    # 1362C: one area of Effigi's plan, from an image file onto a disk, by qemu-img (-n: the disk is there already).
+    # -Compare: the same two ranges compared instead.
+    param($Old, $New, $Area, [string]$Rate = '', [switch]$Compare)
+    $from = Get-EfQemuRange ([string]$Old.ImageFile) ([string]$Old.QemuFormat) ([long]$Area.InPos) ([long]$Area.Size)
+    $to = Get-EfQemuRange ([string]$New.Target) '' ([long]$Area.OutPos) ([long]$Area.Size)
+    if ($Compare) { return @('compare', '-p', '--image-opts', $from, $to) }
+    $a = @('convert', '-p', '-n'); if ($Rate) { $a += @('-r', $Rate) }
+    return @($a + @('--image-opts', $from, '--target-image-opts', $to))
+}
+
+function Start-EffigiQemu {
+    # starts qemu-img hidden; returns the Process (the worker polls it; Stop kills it). Output to <OutBase>.out.txt / .err.txt.
+    param([string[]]$Arguments, [string]$OutBase)
+    $q = Get-EffigiQemu; if (-not $q) { throw $script:EfNoQemu }
+    $qa = @($Arguments | ForEach-Object { if ($_ -match '[\s"]') { '"' + ($_ -replace '"', '\"') + '"' } else { $_ } })
+    $p = Start-Process -FilePath $q -ArgumentList ($qa -join ' ') -NoNewWindow -PassThru -RedirectStandardOutput ($OutBase + '.out.txt') -RedirectStandardError ($OutBase + '.err.txt')
+    $null = $p.Handle   # PS 5.1: the handle taken now, or ExitCode is empty later (as for ddrescue)
+    return $p
+}
+
+function Read-EffigiQemuPct([string]$OutBase) {
+    # the last "(42.00/100%)" qemu-img -p printed, 0..100
+    $t = ''; try { $fs = [IO.File]::Open(($OutBase + '.out.txt'), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { return 0.0 }
+    $m = [regex]::Matches($t, '\((\d+(?:\.\d+)?)/100%\)')
+    if (-not $m.Count) { return 0.0 }
+    return [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Get-EffigiImageInfo {
@@ -1112,6 +1245,11 @@ function Get-EffigiImageInfo {
             if ($r -ne 0) { $i.Message = ('Windows cannot read this image: ' + (Get-EfVdError $r)); return $i }
             $i.DiskSize = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 8); $i.SectorSize = [Runtime.InteropServices.Marshal]::ReadInt32($buf, 28)
         } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf); [void]$api::CloseHandle($o.Handle) }
+    } elseif ($i.Format -in $script:EfForeign) {
+        # qcow2, vmdk, vdi: qemu-img says how big the disk inside is
+        $j = Get-EfQemuJson @('info', '--output=json', '-f', (Get-EfQemuFormat $i.Format), $Path)
+        if ($j -is [string]) { $i.Message = ('This image cannot be read: ' + $j); return $i }
+        $i.DiskSize = [long]$j.'virtual-size'
     } else { $i.DiskSize = $i.FileSize }
     $i.Ok = ($i.DiskSize -gt 0)
     if (-not $i.Ok -and -not $i.Message) { $i.Message = 'The image is empty.' }
@@ -1165,14 +1303,16 @@ function Get-EffigiImageSource {
     # every byte, see Get-EfBaseDisk); a VHD/VHDX is attached read-only and read like a disk. Returns the disk object
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
+    # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
+    if (-not (Get-EfImageFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk and .vdi files (and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
-    if (-not $info.Format) { return 'Effigi reads .vhdx, .vhd and .img files. Convert this one first.' }
     $h = Get-EfBaseDisk
     $h.Model = [IO.Path]::GetFileNameWithoutExtension($Path); $h.ImageFile = [IO.Path]::GetFullPath($Path); $h.ImageFormat = $info.Format
-    if ($info.Format -eq 'img') {
+    if ($info.Format -eq 'img' -or $info.Format -in $script:EfForeign) {
         $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
         $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        if ($info.Format -ne 'img') { $h.QemuFormat = $info.Format }
         $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
         return $d
     }
@@ -1280,11 +1420,13 @@ function Get-EffigiVolumeOf {
 function Get-EffigiImagePath {
     # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
     # one of the same disk on the same day gets " (2)", " (3)" ...
-    param($Old, $Volume, [ValidateSet('vhdx', 'img')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    # A convert (1359A): the source file's own name with the new format's ending.
+    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
     $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
     if (-not $model) { $model = 'Disk' }
     $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
     $name = $When.ToString('yyyy-MM-dd') + ' ' + $model + $(if ($s.Length -ge 6 -and $Old.SerialOk) { ' ' + $s.Substring($s.Length - 6) } else { '' })
+    if ($Old.ImageFile) { $name = [IO.Path]::GetFileNameWithoutExtension([string]$Old.ImageFile) }
     $dir = Join-Path ([string]$Volume.Root) $script:EfImageDir
     $p = Join-Path $dir ($name + '.' + $Format); $i = 2
     while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($name + ' (' + $i + ').' + $Format); $i++ }
@@ -1334,11 +1476,17 @@ function Get-EffigiImageNeed {
 function Test-EffigiImageTarget {
     # @() = the image can be made at -Path for this From disk; else the reasons, in plain words. -Need: the bytes
     # it takes (Get-EffigiImageNeed). -GoingOn: the file is the one a stopped copy left (517A): it is taken again.
-    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn)
+    # -AnyFormat: a convert (1359A), whose result may have any of the six formats (1360A); a disk becomes .vhdx or
+    # .img only (1361A)
+    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn, [switch]$AnyFormat)
     $why = @()
     $fmt = Get-EfImageFormat $Path
     if (-not $Path) { return @('Type where the image file goes.') }
-    if ($fmt -notin @('vhdx', 'img')) { $why += 'The file name must end in .vhdx or .img.' }
+    # a result has one of the six endings itself (.dd, .raw, .bin, .iso are read, never made: 1366A)
+    $ext = ''; try { $ext = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
+    if ($script:EfFormats -notcontains $ext) { $fmt = '' }
+    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk or .vdi.' }
+    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img')) { $why += 'The file name must end in .vhdx or .img.' }
     $v = Get-EffigiVolumeOf -Path $Path -Volumes $Volumes
     if (-not $v) { return @($why + @('This folder is not on a volume Effigi can see. Pick one of the volumes.')) }
     $vn = Get-EfVolumeName $v

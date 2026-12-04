@@ -25,6 +25,11 @@
     ... -RenderPng <png> -AutoJob                TEST ONLY: runs a real copy of the fake disks through the window (job
                                                  file, worker, status file), waits for the end and draws the result
   -Bin / -NtfsBin: where the copy tools are (default: beside this file, then effigi\ beside it).
+  Convert (1359-1365, 4 Dec 2026): both switches on Image file = qemu-img turns the image into another format (all six,
+  1360A), then compares the two (1365A); the source is kept (1364A). A disk becomes .vhdx or .img only (1361A). A qcow2,
+  vmdk or vdi file can be written to a disk: qemu-img writes it area by area as Effigi's plan says (1362C).
+  -Qemu: qemu-img.exe (default: effigi\qemu\qemu-img.exe beside this file). Render states pick-convert,
+  confirm-convert, converting, done-convert and pick-foreign-to-disk need a .qcow2 in \Effigi images\ of a test volume.
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorEffigi.ps1,
   IanitorEffigiWorker.ps1, IanitorPartBackup.ps1, IanitorProbe.ps1; the tools in X:\Windows\Web\Ianitor\effigi\.
@@ -37,9 +42,11 @@ param(
     [string]$Bin = '',
     [string]$NtfsBin = '',
     [string]$RenderPng,
-    [ValidateSet('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed', 'pick-image-to', 'pick-image-from', 'confirm-image', 'done-image')]
+    [ValidateSet('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed', 'pick-image-to', 'pick-image-from', 'confirm-image', 'done-image',
+                 'pick-convert', 'confirm-convert', 'converting', 'done-convert', 'pick-foreign-to-disk')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
+    [string]$Qemu = '',
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
     [switch]$AutoJob
@@ -60,6 +67,7 @@ $script:Work = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-effigi' } else { J
 if ($FakeJson) { $script:Work = Join-Path (Split-Path -Parent $FakeJson) 'effigi-window' }   # test disks: everything beside them
 if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
 $script:EfToolsBin = $Bin; $script:EfToolsNtfs = $NtfsBin
+if ($Qemu) { Set-EffigiQemu ((Resolve-Path -LiteralPath $Qemu).Path) }
 if (-not $script:EfToolsBin -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'effigi\ddrescue.exe'))) { $script:EfToolsBin = Join-Path $PSScriptRoot 'effigi' }
 
 # ---------------------------------------------------------------------------
@@ -252,7 +260,7 @@ function Set-EfChoices([int]$KeepNew = -1) {
 function Update-EfResume {
     # 517A + VM run 1: the copy folder of this pair, if any; the band says "going on from <date>" with Start fresh
     $script:Ef.Resume = $null; $script:Ef.Fresh = $false
-    if (-not $script:Ef.Old -or -not $script:Ef.New) { return }
+    if (-not $script:Ef.Old -or -not $script:Ef.New -or (Test-EfConvert)) { return }   # a convert starts from the beginning
     if ($script:Ef.New.IsImageTarget -and -not (Test-Path -LiteralPath $script:Ef.New.ImageFile)) { return }   # nothing to go on in
     try { $f = Find-EffigiCopyFolder -Root (Get-EfRoot) -Old $script:Ef.Old -New $script:Ef.New; if ($f) { $script:Ef.Resume = Get-EffigiCopyInfo $f } } catch { }
 }
@@ -261,12 +269,28 @@ function Update-EfResume {
 # Image files (1350-1357)
 # ---------------------------------------------------------------------------
 
+function Test-EfConvert {
+    # 1359A: an image file on both sides = a convert by qemu-img
+    return [bool]($script:Ef.ToMode -eq 'image' -and $script:Ef.FromMode -eq 'image' -and $script:Ef.Old -and $script:Ef.Old.ImageFile)
+}
+
+function Get-EfFormats {
+    # the formats the To image can have: all six for a convert (1360A), .vhdx and .img for a disk (1361A)
+    if (Test-EfConvert) { return $script:EfFormats }
+    return @('vhdx', 'img')
+}
+
 function Get-EfNeed([string]$Format, [string]$FileSystem) {
-    # the room the image takes, estimated before the copy reads the used space (the worker checks it exactly)
+    # the room the image takes, estimated before the copy reads the used space (the worker checks it exactly);
+    # a convert: qemu-img's own count (1363A)
     if (-not $script:Ef.Old) { return $null }
     if (-not $script:Ef.NeedCache) { $script:Ef.NeedCache = @{} }
-    $k = $Format + '|' + $FileSystem
-    if (-not $script:Ef.NeedCache.ContainsKey($k)) { $script:Ef.NeedCache[$k] = Get-EffigiImageNeed -Old $script:Ef.Old -Format $Format -FileSystem $FileSystem }
+    $cv = Test-EfConvert
+    $k = $Format + '|' + $FileSystem + '|' + $cv
+    if (-not $script:Ef.NeedCache.ContainsKey($k)) {
+        if ($cv) { $script:Ef.NeedCache[$k] = Get-EffigiConvertNeed -Path ([string]$script:Ef.Old.ImageFile) -Format $Format -FileSystem $FileSystem }
+        else { $script:Ef.NeedCache[$k] = Get-EffigiImageNeed -Old $script:Ef.Old -Format $Format -FileSystem $FileSystem }
+    }
     return $script:Ef.NeedCache[$k]
 }
 
@@ -274,6 +298,11 @@ function Update-EfToImage {
     # the image the copy will make: the path proposed on the chosen volume (1351B) until it is typed over
     $script:Ef.New = $null; $script:Ef.ToNeed = $null
     $o = $script:Ef.Old; $v = $script:Ef.ToVol
+    # 1361A: a format only a convert can make goes back to VHDX when the From side is a disk
+    if ((Get-EfFormats) -notcontains $script:Ef.ToFormat) {
+        $script:Ef.ToFormat = 'vhdx'
+        if ($script:Ef.ToPath) { $script:Ef.ToPath = [IO.Path]::ChangeExtension($script:Ef.ToPath, 'vhdx') }
+    }
     if (-not $o -or -not $v) { return }
     if (-not $script:Ef.ToPath -or $script:Ef.ToPathAuto) { $script:Ef.ToPath = Get-EffigiImagePath -Old $o -Volume $v -Format $script:Ef.ToFormat; $script:Ef.ToPathAuto = $true }
     $script:Ef.ToNeed = Get-EfNeed $script:Ef.ToFormat ([string]$v.FileSystem)
@@ -286,7 +315,7 @@ function Get-EfVolWhy($Vol) {
     if (-not $o) { return [string](@(Test-EffigiImageTarget -Old (New-Object psobject -Property @{ Number = -9; ImageFile = ''; Size = 0 }) -Path (Join-Path ([string]$Vol.Root) 'x.vhdx') -Volumes @($Vol)) + @(''))[0] }
     $p = Get-EffigiImagePath -Old $o -Volume $Vol -Format $script:Ef.ToFormat
     $need = Get-EfNeed $script:Ef.ToFormat ([string]$Vol.FileSystem)
-    return [string](@(Test-EffigiImageTarget -Old $o -Path $p -Volumes $script:Ef.Volumes -Need $(if ($need) { $need.Bytes } else { 0 })) + @(''))[0]
+    return [string](@(Test-EffigiImageTarget -Old $o -Path $p -Volumes $script:Ef.Volumes -Need $(if ($need) { $need.Bytes } else { 0 }) -AnyFormat:(Test-EfConvert)) + @(''))[0]
 }
 
 function Get-EfPairWhy {
@@ -295,9 +324,10 @@ function Get-EfPairWhy {
     if (-not $o -or -not $n) { return @() }
     $why = @(Test-EffigiOldDisk $o) + @(Test-EffigiNewDisk -Old $o -New $n)
     if ($n.IsImageTarget) {
-        $going = [bool]($script:Ef.Resume -and -not $script:Ef.Fresh)
+        $cv = Test-EfConvert
+        $going = [bool]($script:Ef.Resume -and -not $script:Ef.Fresh -and -not $cv)   # a convert never goes on
         $need = $(if ($script:Ef.ToNeed) { [long]$script:Ef.ToNeed.Bytes } else { 0 })
-        $why += @(Test-EffigiImageTarget -Old $o -Path $n.ImageFile -Volumes $script:Ef.Volumes -Need $need -GoingOn:$going)
+        $why += @(Test-EffigiImageTarget -Old $o -Path $n.ImageFile -Volumes $script:Ef.Volumes -Need $need -GoingOn:$going -AnyFormat:$cv)
     }
     return @($why | Select-Object -Unique)
 }
@@ -328,7 +358,7 @@ function Select-EfImage([string]$Path) {
 function Open-EfOtherImage {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = 'Effigi: the image file to copy from'
-    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img)|*.vhdx;*.vhd;*.img|All files (*.*)|*.*'
+    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
     if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.FileName }
 }
 
@@ -366,7 +396,7 @@ function Set-EfFormat([string]$Format) {
 function Set-EfImagePath([string]$Path) {
     # the path box typed in: the band follows at once; the volume cards follow when the box is left
     $script:Ef.ToPath = $Path.Trim(); $script:Ef.ToPathAuto = $false
-    $f = Get-EfImageFormat $script:Ef.ToPath; if ($f -in @('vhdx', 'img')) { $script:Ef.ToFormat = $f }
+    $f = Get-EfImageFormat $script:Ef.ToPath; if ($f -and (Get-EfFormats) -contains $f) { $script:Ef.ToFormat = $f }
     $o = $script:Ef.Old
     $script:Ef.New = $null
     if ($o -and $script:Ef.ToPath) { try { $script:Ef.New = New-EffigiImageStub -Old $o -Path $script:Ef.ToPath } catch { } }
@@ -506,7 +536,7 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
         if ($t.Chosen) { $pen = New-Object System.Drawing.Pen($t.Accent, 1); $e.Graphics.DrawRectangle($pen, 0, 0, ($s.Width - 1), ($s.Height - 1)); $pen.Dispose() }
     })
     $kind = Get-IanitorDiskKind -Bus ([string]$Disk.Bus) -Media ([string]$Disk.Media)
-    if ($Disk.ImageFile) { $kind = @{ Kind = 'image'; Badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() }); Label = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' }) } }
+    if ($Disk.ImageFile) { $kind = @{ Kind = 'image'; Badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() }); Label = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($Disk.QemuFormat) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' }) } }
     # the kind as a text badge: HDD, SSD, NVMe, USB, SD, VHD (Erlend 4 Dec)
     $pic = New-Object System.Windows.Forms.Panel; $pic.Size = New-Object System.Drawing.Size(52, 22); $pic.Location = New-Object System.Drawing.Point(14, 8)
     $pic.BackColor = [System.Drawing.Color]::Transparent
@@ -531,7 +561,10 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
     $lines = @((Get-EfDiskId $Disk).Short + ', ' + $Disk.SectorSize + '-byte sectors' + $(if ($Disk.SerialOk) { ', serial ' + $Disk.Serial } else { ', no usable serial' }))
     if ($Disk.ImageFile) {
         $lines = @('In ' + (Split-Path -Parent ([string]$Disk.ImageFile)))
-        if ($Disk.IsImageTarget -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'The copy is written into this file.' }
+        $cvT = ($Disk.IsImageTarget -and (Test-EfConvert))
+        if ($cvT -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'qemu-img writes the convert into this file.' }
+        elseif ($cvT) { $lines += 'A new file, made when the convert starts.' }
+        elseif ($Disk.IsImageTarget -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'The copy is written into this file.' }
         elseif ($Disk.IsImageTarget) { $lines += $(if (Test-Path -LiteralPath $Disk.ImageFile) { 'The file a stopped copy left: the copy goes on in it.' } else { 'A new file, made when the copy starts.' }) }
         else { $lines += ('A disk of ' + (Format-EfSize $Disk.Size) + ', ' + $Disk.SectorSize + '-byte sectors' + $(if (@($Disk.Partitions).Count) { ', ' + (Get-EfDiskId $Disk).Short } else { '' })) }
     } elseif (-not $off) {
@@ -596,21 +629,29 @@ function Add-EfImageFileBox($List, [int]$Y, [int]$W) {
     $tb.Add_TextChanged({ param($s, $e) if ($s.Focused) { Set-EfImagePath $s.Text } })
     $tb.Add_Leave({ param($s, $e) $v = Get-EffigiVolumeOf -Path $script:Ef.ToPath -Volumes $script:Ef.Volumes; if ($v -and (-not $script:Ef.ToVol -or $v.Letter -ne $script:Ef.ToVol.Letter)) { $script:Ef.ToVol = $v; [void]$script:Form.BeginInvoke([System.Windows.Forms.MethodInvoker] { Show-EfAll }) } })
     $List.Controls.Add($tb); $Y = $tb.Bottom + 6
-    $x = 4
-    foreach ($k in @(@('vhdx', 'VHDX: opens in Windows and Hyper-V'), @('img', '.img: raw, for Linux tools'))) {
-        $b = New-Object System.Windows.Forms.Button; $b.Text = $k[1]; $b.Tag = $k[0]; $b.FlatStyle = 'Flat'; $b.Font = $IanitorTheme.UiFont
-        $b.Size = New-Object System.Drawing.Size(([System.Windows.Forms.TextRenderer]::MeasureText($k[1], $IanitorTheme.UiFont).Width + 18), 28)
-        if ($x + $b.Width -gt $W -and $x -gt 4) { $x = 4; $Y += 34 }   # a narrow column: the second one goes under
+    # the six formats (1360A), each with what it opens in; from a disk only .vhdx and .img can be picked (1361A)
+    $x = 4; $allowed = @(Get-EfFormats); $cv = Test-EfConvert
+    $shown = $(if ($cv -or ($script:Ef.Old -and -not $script:Ef.Old.ImageFile)) { $script:EfFormats } else { @('vhdx', 'img') })
+    foreach ($k in $shown) {
+        $txt = Get-EfFormatText $k
+        $b = New-Object System.Windows.Forms.Button; $b.Text = $txt; $b.Tag = $k; $b.FlatStyle = 'Flat'; $b.Font = $IanitorTheme.UiFont
+        $b.Size = New-Object System.Drawing.Size(([System.Windows.Forms.TextRenderer]::MeasureText($txt, $IanitorTheme.UiFont).Width + 18), 28)
+        if ($x + $b.Width -gt $W -and $x -gt 4) { $x = 4; $Y += 34 }   # a narrow column: the next one goes under
         $b.Location = New-Object System.Drawing.Point($x, $Y); $x += $b.Width + 6
-        $on = ($script:Ef.ToFormat -eq $k[0])
-        $b.BackColor = $(if ($on) { $script:EfTeal } else { $IanitorTheme.SlateRise }); $b.ForeColor = $(if ($on) { $IanitorTheme.Slate } else { $IanitorTheme.Text })
-        $b.FlatAppearance.BorderColor = $IanitorTheme.Line; $b.FlatAppearance.MouseOverBackColor = $b.BackColor; $b.Cursor = [System.Windows.Forms.Cursors]::Hand
-        $b.Add_Click({ param($s, $e) Set-EfFormat ([string]$s.Tag) })
+        $on = ($script:Ef.ToFormat -eq $k); $can = ($allowed -contains $k)
+        $b.BackColor = $(if ($on) { $script:EfTeal } else { $IanitorTheme.SlateRise }); $b.ForeColor = $(if ($on) { $IanitorTheme.Slate } elseif ($can) { $IanitorTheme.Text } else { $IanitorTheme.TextOff })
+        $b.FlatAppearance.BorderColor = $IanitorTheme.Line; $b.FlatAppearance.MouseOverBackColor = $b.BackColor
+        if ($can) { $b.Cursor = [System.Windows.Forms.Cursors]::Hand; $b.Add_Click({ param($s, $e) Set-EfFormat ([string]$s.Tag) }) } else { $b.Enabled = $false }
         $List.Controls.Add($b)
     }
     $Y += 34
+    if (-not $cv -and $shown.Count -gt 2) {
+        $hl = New-IanitorLabel -Text 'VHD, qcow2, vmdk and vdi: copy the disk into a .vhdx first, then convert that file (From and To both on Image file).' -Dim
+        $hl.AutoSize = $true; $hl.MaximumSize = New-Object System.Drawing.Size(($W - 8), 0); $hl.Location = New-Object System.Drawing.Point(4, $Y); $List.Controls.Add($hl); $Y = $hl.Bottom + 6
+    }
     $nd = $script:Ef.ToNeed
-    $txt = $(if ($nd) { 'Needs about ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free). The copy checks it again once it has read what is used.' } else { 'Pick the From disk first: the room the image needs is then shown here.' })
+    $txt = $(if ($nd -and $cv) { 'Needs about ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free)' + $(if ($nd.Exact) { '.' } else { ': the data in the source and room for the format''s own tables.' }) }
+             elseif ($nd) { 'Needs about ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free). The copy checks it again once it has read what is used.' } else { 'Pick the From disk first: the room the image needs is then shown here.' })
     $nl = New-IanitorLabel -Text $txt -Dim; $nl.AutoSize = $true; $nl.MaximumSize = New-Object System.Drawing.Size(($W - 8), 0); $nl.Location = New-Object System.Drawing.Point(4, $Y)
     $List.Controls.Add($nl)
     return ($nl.Bottom + 8)
@@ -632,7 +673,7 @@ function Invoke-EfArrowPaint($Ctl, $G) {
     $G.FillPolygon($b, $pts); $b.Dispose()
     $f = New-Object System.Drawing.Font('Segoe UI', 8.5); $tb = New-Object System.Drawing.SolidBrush($IanitorTheme.TextDim)
     $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = [System.Drawing.StringAlignment]::Center
-    $G.DrawString('copies to', $f, $tb, (New-Object System.Drawing.RectangleF(0, ($cy + $hh + 4), $w, 20)), $sf)
+    $G.DrawString($(if (Test-EfConvert) { 'converts to' } else { 'copies to' }), $f, $tb, (New-Object System.Drawing.RectangleF(0, ($cy + $hh + 4), $w, 20)), $sf)
     $f.Dispose(); $tb.Dispose(); $sf.Dispose()
 }
 
@@ -784,7 +825,7 @@ function Get-EfPlanPreview {
     $i = 0
     foreach ($p in $order) {
         $i++
-        $what = $(if ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
+        $what = $(if ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
         if ($moves -and $p.Index -eq $last.Index) { $what += ', to the end of the To disk' }
         $rows += ([string]$i + '. ' + (Get-EfPartLabel $p) + ', ' + (Format-EfSize $p.Size) + ': ' + $what)
     }
@@ -801,8 +842,15 @@ function Show-EfBand {
         $step = $script:Ef.Step
         switch ($step) {
             'pick' {
-                $c = New-EfBand 'What will be copied' 'copy'
-                if (-not $o -or -not $n) {
+                $cv = Test-EfConvert
+                $c = New-EfBand $(if ($cv) { 'What will be made' } else { 'What will be copied' }) 'copy'
+                if ($cv -and $n -and -not @(Get-EfPairWhy).Count) {
+                    # 1359A: a convert, in the same screen
+                    $tf = Get-EfImageFormat $n.ImageFile
+                    $c.Controls.Add((New-EfRow -Icon '' -Text ('1. qemu-img converts ' + [IO.Path]::GetFileName([string]$o.ImageFile) + ' (' + ([string]$o.ImageFormat).ToUpper() + ', a disk of ' + (Format-EfSize $o.Size) + ') into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + ').') -Width $W))
+                    $c.Controls.Add((New-EfRow -Icon '' -Text '2. The two files are compared, byte for byte: the result must hold the same disk as the source. This takes about as long as the convert.' -Width $W))
+                    $c.Controls.Add((New-EfRow -Icon 'info' -Text 'The source file is only read and is kept. Nothing inside the disk is changed: the result keeps its disk IDs and partitions.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                } elseif (-not $o -or -not $n) {
                     $left = $(if ($script:Ef.FromMode -eq 'image') { 'the image file to copy from on the left' } else { 'the From disk on the left' })
                     $right = $(if ($script:Ef.ToMode -eq 'image') { 'the volume for the image file on the right' } else { 'the To disk on the right' })
                     $c.Controls.Add((New-EfRow -Icon 'info' -Text ('Pick ' + $left + ' and ' + $right + '. Both stay on screen the whole time. Each column''s switch (Disk / Image file) copies into, or from, an image file instead of a disk.') -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
@@ -813,6 +861,7 @@ function Show-EfBand {
                     } else {
                         foreach ($r in (Get-EfPlanPreview)) { $c.Controls.Add((New-EfRow -Icon '' -Text $r -Width $W)) }
                         # 1354A: an image is the From disk exactly; the other steps run when it is written to a disk
+                        if ($o.QemuFormat) { $c.Controls.Add((New-EfRow -Icon 'info' -Text ('qemu-img writes each area of the ' + $o.QemuFormat + ' file onto the To disk, then each area is compared with the file. The whole of each partition is written, also its empty space.') -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                         $after = $(if ($n.IsImageTarget) { 'Afterwards: the image''s partition table is checked and any damaged files are listed. Nothing inside the image is changed: it keeps the From disk''s own disk IDs. A new disk ID, a bigger Windows partition and start files come when the image is written to a disk.' } else { 'Afterwards: a new disk ID (so Windows does not hide the copy), the Windows partition made bigger, start files written, and a list of any damaged files.' })
                         $c.Controls.Add((New-EfRow -Icon 'info' -Text $after -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                         $rs = $script:Ef.Resume
@@ -845,13 +894,14 @@ function Show-EfBand {
             'confirm' {
               if ($n.IsImageTarget) {
                 # a new file erases nothing: no code to type (516A is for a disk that is overwritten); the countdown stays
-                $c = New-EfBand 'Confirm the image file' 'key'
+                $cv = Test-EfConvert
+                $c = New-EfBand $(if ($cv) { 'Confirm the convert' } else { 'Confirm the image file' }) 'key'
                 $vol = Get-EffigiVolumeOf -Path $n.ImageFile -Volumes $script:Ef.Volumes
                 $going = [bool]($script:Ef.Resume -and -not $script:Ef.Fresh)
-                $t = $(if ($going) { 'The copy goes on in ' + $n.ImageFile + '.' } else { 'The image file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($script:Ef.ToNeed) { ', about ' + (Format-EfSize $script:Ef.ToNeed.Bytes) } else { '' }) + '. Nothing else on that volume is changed.' })
+                $t = $(if ($cv) { 'qemu-img makes ' + $n.ImageFile + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($script:Ef.ToNeed) { ', about ' + (Format-EfSize $script:Ef.ToNeed.Bytes) } else { '' }) + ', and then compares it with the source. Nothing else on that volume is changed.' } elseif ($going) { 'The copy goes on in ' + $n.ImageFile + '.' } else { 'The image file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($script:Ef.ToNeed) { ', about ' + (Format-EfSize $script:Ef.ToNeed.Bytes) } else { '' }) + '. Nothing else on that volume is changed.' })
                 $c.Controls.Add((New-EfRow -Icon 'info' -Text ($t + ' ' + (Get-EfName $o).Substring(0, 1).ToUpper() + (Get-EfName $o).Substring(1) + ' itself is only read.') -Width $W))
                 $br = New-EfButtonRow
-                $go = New-EfButton $(if ($going) { 'Go on with the image' } else { 'Make the image' }) 'go' -Primary
+                $go = New-EfButton $(if ($cv) { 'Convert' } elseif ($going) { 'Go on with the image' } else { 'Make the image' }) 'go' -Primary
                 $go.Add_Click({ $script:Ef.Count = 10; $script:Ef.Step = 'countdown'; Show-EfAll; $script:CountTimer.Start() })
                 $bk = New-EfButton 'Back' 'back'; $bk.Add_Click({ $script:Ef.Step = 'pick'; Show-EfAll })
                 $br.Controls.Add($go); $br.Controls.Add($bk); $c.Controls.Add($br)
@@ -878,10 +928,11 @@ function Show-EfBand {
                 $script:FocusMe = $tb
             }
             'countdown' {
-                $c = New-EfBand 'Starting the copy' 'clock'
+                $c = New-EfBand $(if (Test-EfConvert) { 'Starting the convert' } else { 'Starting the copy' }) 'clock'
                 $row = New-EfRow -Icon 'clock' -Text ' ' -Bold -Width $W; $c.Controls.Add($row)
                 $nm = Get-EfName $o
                 $c.Controls.Add((New-EfRow -Icon '' -Text ($nm.Substring(0, 1).ToUpper() + $nm.Substring(1) + $(if ($n.IsImageTarget) { ' into ' } else { ' onto ' }) + (Get-EfName $n) + '. Press Stop if this is wrong; nothing has been written yet.') -Color $IanitorTheme.TextDim -Width $W))
+                $script:Ef.CountWord = $(if (Test-EfConvert) { 'convert' } else { 'copy' })
                 $br = New-EfButtonRow
                 $st = New-EfButton 'Stop' 'stop' -IconColor $IanitorTheme.Bad -Height 40; $st.Add_Click({ $script:CountTimer.Stop(); $script:Ef.Step = 'pick'; Show-EfAll })
                 $br.Controls.Add($st); $c.Controls.Add($br)
@@ -890,7 +941,8 @@ function Show-EfBand {
                 Update-EfLive
             }
             'copying' {
-                $c = New-EfBand 'Copying' 'copy'
+                $cv = Test-EfConvert
+                $c = New-EfBand $(if ($cv) { 'Converting' } else { 'Copying' }) 'copy'
                 $bw = [Math]::Min(620, $W - 26)
                 $pb = New-Object System.Windows.Forms.Panel; $pb.Size = New-Object System.Drawing.Size($bw, 12); $pb.BackColor = $IanitorTheme.SlateDark
                 $pb.Margin = New-Object System.Windows.Forms.Padding(26, 6, 0, 4); New-EfDoubleBuffered $pb
@@ -906,19 +958,20 @@ function Show-EfBand {
                 $main = New-EfRow -Icon 'copy' -Text ' ' -Width $W; $c.Controls.Add($main)
                 $amt = New-EfRow -Icon 'disk' -Text ' ' -Width $W; $c.Controls.Add($amt)
                 $time = New-EfRow -Icon 'clock' -Text ' ' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W; $c.Controls.Add($time)
-                $hint = $(if ($n.IsImageTarget) { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. The image file grows as the copy goes on.' } else { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. While copying, the To disk is hidden from Windows (set offline). It comes back when the copy is finished.' })
+                $hint = $(if ($cv) { 'qemu-img reads the source and writes the new file, then reads both to compare them. The source is not changed.' } elseif ($n.IsImageTarget) { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. The image file grows as the copy goes on.' } else { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. While copying, the To disk is hidden from Windows (set offline). It comes back when the copy is finished.' })
                 $c.Controls.Add((New-EfRow -Icon 'info' -Text $hint -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                 $br = New-EfButtonRow
-                $st = New-EfButton 'Stop and keep what is copied' 'stop' -IconColor $IanitorTheme.Bad; $st.Add_Click({ Stop-EfJob })
+                $st = New-EfButton $(if ($cv) { 'Stop (the half file is deleted)' } else { 'Stop and keep what is copied' }) 'stop' -IconColor $IanitorTheme.Bad; $st.Add_Click({ Stop-EfJob })
                 $br.Controls.Add($st); $c.Controls.Add($br)
                 $band.Controls.Add($c)
-                $script:Live = @{ Bar = $pb; Main = $main; Amount = $amt; Time = $time; Frac = -1.0 }
+                $script:Live = @{ Bar = $pb; Main = $main; Amount = $amt; Time = $time; Frac = -1.0; Convert = $cv }
                 Update-EfLive
             }
             default {
                 # quiet | stopped | done | failed: the end of a run
                 $s = $script:Ef.Status
-                $title = @{ quiet = 'The From disk stopped answering'; stopped = 'Stopped'; done = 'The copy is ready'; failed = 'The copy did not finish' }[$step]
+                $cv = Test-EfConvert
+                $title = @{ quiet = 'The From disk stopped answering'; stopped = 'Stopped'; done = $(if ($cv) { 'The convert is ready' } else { 'The copy is ready' }); failed = $(if ($cv) { 'The convert did not finish' } else { 'The copy did not finish' }) }[$step]
                 $icon = @{ quiet = 'snow'; stopped = 'stop'; done = 'ok'; failed = 'bad' }[$step]
                 $c = New-EfBand $title $icon
                 $col = @{ quiet = $IanitorTheme.Warn; stopped = $IanitorTheme.Text; done = $IanitorTheme.Good; failed = $IanitorTheme.Bad }[$step]
@@ -931,9 +984,10 @@ function Show-EfBand {
                 }
                 $folder = $(if ($s -and $s.Folder) { [string]$s.Folder } else { '' })
                 if ($n -and $n.IsImageTarget -and $step -ne 'failed') { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('Saved as: ' + $n.ImageFile) -Width $W)) }
-                if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ('Copy folder (progress, log, partition table backups): ' + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
+                if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ($(if ($cv) { 'Log folder: ' } else { 'Copy folder (progress, log, partition table backups): ' }) + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 $br = New-EfButtonRow
-                if ($step -in @('quiet', 'stopped')) { $b = New-EfButton 'Go on' 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
+                # a convert cannot go on: it starts again from the beginning
+                if ($step -in @('quiet', 'stopped')) { $b = New-EfButton $(if ($cv) { 'Convert again' } else { 'Go on' }) 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'effigi.log'))) { $b = New-EfButton 'Open the log' 'log'; $b.Tag = (Join-Path $folder 'effigi.log'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 $b = New-EfButton 'Pick other disks' 'back'; $b.Add_Click({ $script:Ef.Step = 'pick'; $script:Ef.Status = $null; $script:Ef.Domain = @(); $script:Ef.Blocks = @(); Update-EfDisks; Show-EfAll }); $br.Controls.Add($b)
@@ -975,14 +1029,17 @@ function Update-EfMap {
 
 function Update-EfLive {
     $lv = $script:Live; if (-not $lv) { return }
-    if ($script:Ef.Step -eq 'countdown') { Set-EfRowText $lv.Count ('The copy starts in ' + $script:Ef.Count + ' s.'); return }
+    if ($script:Ef.Step -eq 'countdown') { Set-EfRowText $lv.Count ('The ' + $(if ($script:Ef.CountWord) { $script:Ef.CountWord } else { 'copy' }) + ' starts in ' + $script:Ef.Count + ' s.'); return }
     $s = $script:Ef.Status
     $ph = 'Getting ready'; $area = ''; $pct = 0; $dom = [long]0
     if ($s) { if ($s.Phase) { $ph = [string]$s.Phase }; $area = [string]$s.Area; $pct = [int]$s.Pct; $dom = [long]$s.Domain }
     $lv.Frac = $(if ($dom -gt 0) { [Math]::Max(0, [Math]::Min(100, $pct)) / 100.0 } else { -1.0 })
     $t = $ph; if ($area) { $t += (': ' + $area) }; if ($dom -gt 0) { $t += ('  (' + $pct + '%)') }
     Set-EfRowText $lv.Main $t
-    if ($s -and $dom -gt 0) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + ' copied, ' + (Format-EfSize $s.Bad) + ' unreadable') }
+    if ($s -and $dom -gt 0 -and $lv.Convert) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' compared' } else { ' converted' })) }
+    elseif ($s -and $dom -gt 0 -and $script:Ef.Old -and $script:Ef.Old.QemuFormat) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' written; now comparing each area' } else { ' written' })) }
+    elseif ($lv.Convert) { Set-EfRowText $lv.Amount 'qemu-img is starting' }
+    elseif ($s -and $dom -gt 0) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + ' copied, ' + (Format-EfSize $s.Bad) + ' unreadable') }
     else { Set-EfRowText $lv.Amount 'Reading what is used on the From disk (once; it is kept on the stick)' }
     $tt = 'Running'
     if ($script:Ef.JobStart) { $tt = ('Running for ' + (Format-EfDuration ((Get-Date) - $script:Ef.JobStart).TotalSeconds)) }
@@ -1012,6 +1069,7 @@ function Start-EfJob {
         Phase = 'all'; FakeJson = [string]$FakeJson; FakeVolumes = [string]$FakeVolumes
         # image files (1350-1357): the worker opens them itself (a VHDX is attached for the copy, then detached)
         OldImage = $(if ($o.ImageFile) { [string]$o.ImageFile } else { '' }); NewImage = $(if ($n.IsImageTarget) { [string]$n.ImageFile } else { '' })
+        Qemu = (Get-EffigiQemu)   # 1359-1365: converting, and a qcow2/vmdk/vdi written to a disk
     }
     if ($o.ImageFile) { $job.OldNumber = -1 }
     if ($n.IsImageTarget) { $job.NewNumber = -1 }
@@ -1031,7 +1089,7 @@ function Start-EfJob {
 
 function Stop-EfJob {
     if ($script:Ef.Job) { try { [System.IO.File]::WriteAllText($script:Ef.Job.StopPath, 'stop') } catch { } }
-    $script:Ef.Note = 'Stopping the copy. What is already copied is kept.'; $script:Ef.NoteBad = $false
+    $script:Ef.Note = $(if (Test-EfConvert) { 'Stopping the convert. The half file will be deleted.' } elseif ($script:Ef.Old -and $script:Ef.Old.QemuFormat) { 'Stopping. The areas already written are kept.' } else { 'Stopping the copy. What is already copied is kept.' }); $script:Ef.NoteBad = $false
     Show-EfBand
 }
 
@@ -1163,6 +1221,31 @@ if ($RenderPng) {
             $im = @($script:Ef.Images | Where-Object { -not $_.Why })[0]
             if ($im) { $src = Get-EffigiImageSource -Path $im.Path -NoAttach; if ($src -isnot [string]) { $script:Ef.Old = $src } }
             Set-EfChoices $NewDisk; $rstate = 'pick'
+        } elseif ($rstate -in @('pick-convert', 'confirm-convert', 'converting', 'done-convert', 'pick-foreign-to-disk')) {
+            # 1359-1365: the first qcow2 in the image list is the source (a convert to VHDX; or written to a disk)
+            $script:Ef.FromMode = 'image'
+            $im = @($script:Ef.Images | Where-Object { -not $_.Why -and $_.Format -eq 'qcow2' })[0]
+            if ($im) { $src = Get-EffigiImageSource -Path $im.Path -NoAttach; if ($src -isnot [string]) { $script:Ef.Old = $src } }
+            if ($rstate -eq 'pick-foreign-to-disk') { Set-EfChoices $NewDisk; $rstate = 'pick' }
+            else {
+                $script:Ef.ToMode = 'image'; $script:Ef.ToFormat = 'vhdx'; $script:Ef.NeedCache = @{}
+                $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
+                Set-EfChoices -1
+                $sz = $(if ($script:Ef.Old) { [long]$script:Ef.Old.Size } else { [long]0 })
+                switch ($rstate) {
+                    'pick-convert' { $rstate = 'pick' }
+                    'confirm-convert' { $script:Ef.Step = 'confirm'; $rstate = 'none' }
+                    'converting' {
+                        $script:Ef.Step = 'copying'; $script:Ef.JobStart = (Get-Date).AddSeconds(-95); $rstate = 'none'
+                        $script:Ef.Status = [pscustomobject]@{ Phase = 'Converting'; Area = 'qcow2 to vhdx'; Pct = 42; Rescued = [long]($sz * 0.42); Bad = 0; Domain = $sz; Updated = (Get-Date).ToString('o') }
+                    }
+                    'done-convert' {
+                        $script:Ef.Step = 'done'; $rstate = 'none'
+                        $cs = @(@{ Step = 'Converted'; Ok = $true; Message = 'into vhdx (VHDX: Windows and Hyper-V); the file takes 182 MB' }, @{ Step = 'Compared'; Ok = $true; Message = 'the result holds the same disk as the source, byte for byte' }, @{ Step = 'Source file'; Ok = $true; Message = 'kept, not changed' })
+                        $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = 'Converted into vhdx and compared: the result holds the same disk as the source. The source file is kept.'; Folder = ((Get-EfRoot) + '\20261204-1530-convert-proxmox-vm101'); Steps = $cs }
+                    }
+                }
+            }
         }
         if ($AutoJob) {
             Start-EfJob

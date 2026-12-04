@@ -26,7 +26,8 @@
      again read-only, then VHDX to disk
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Old,
-      [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin)
+      [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin,
+      [string]$Qemu = '')   # qemu-img.exe: image to image is a convert by qemu-img since 1359A (section 8 SKIPs without it)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $worker = Join-Path $repo 'owntools\IanitorEffigiWorker.ps1'
@@ -64,7 +65,7 @@ function Start-Worker([hashtable]$job, [string]$name, [switch]$NoWait) {
 }
 function Get-St([string]$f) { try { return (Get-Content -LiteralPath $f -Raw | ConvertFrom-Json) } catch { return $null } }
 function New-Job([hashtable]$more) {
-    $j = @{ OldNumber = 1; NewNumber = -1; CopiesRoot = $copies; Bin = $Bin; NtfsBin = $NtfsBin; StatusPath = $st; StopPath = $stop
+    $j = @{ OldNumber = 1; NewNumber = -1; CopiesRoot = $copies; Bin = $Bin; NtfsBin = $NtfsBin; Qemu = $Qemu; StatusPath = $st; StopPath = $stop
             FakeJson = $fake; FakeVolumes = $fakeVol; TimeoutSec = 0 }
     foreach ($k in $more.Keys) { $j[$k] = $more[$k] }
     return $j
@@ -214,10 +215,14 @@ Check '7d a .img as From is copied whole (its NTFS not read for used space)' ($l
 
 # ---- 8 image to image
 $img3 = Join-Path $VolOf['E'].Root 'Effigi images\converted.img'
-[void](Start-Worker (New-Job @{ OldImage = $img; OldNumber = -1; NewImage = $img3 }) 'job-img-to-img')
-$s = Get-St $st
-Check ('8a image to image: state ' + $s.State + ' - ' + $s.Message) ($s.State -eq 'done')
-Check '8b byte for byte the same image' ((Test-Path -LiteralPath $img3) -and (Get-RangeHash $img 0 (Get-Item $img).Length) -eq (Get-RangeHash $img3 0 (Get-Item $img3).Length))
+if ($Qemu) {
+    # since 1359A a convert by qemu-img (test-effigi-convert.ps1 checks it in full)
+    $env:TEMP = $w; $env:TMP = $w
+    [void](Start-Worker (New-Job @{ OldImage = $img; OldNumber = -1; NewImage = $img3 }) 'job-img-to-img')
+    $s = Get-St $st
+    Check ('8a image to image: state ' + $s.State + ' - ' + $s.Message) ($s.State -eq 'done')
+    Check '8b byte for byte the same image' ((Test-Path -LiteralPath $img3) -and (Get-RangeHash $img 0 (Get-Item $img).Length) -eq (Get-RangeHash $img3 0 (Get-Item $img3).Length))
+} else { Write-Host 'SKIP 8a/8b image to image: no -Qemu'; Copy-Item -LiteralPath $img -Destination $img3 }   # 10a lists it
 $x = Why $img 100MB (Get-EffigiImageSource -Path $img)
 Check ('8c the From image itself refused as the To image: ' + $x) ($x -match 'This is the From image file itself\.')
 
@@ -242,7 +247,7 @@ Check '10b only image files are listed' (-not @($found | Where-Object { -not $_.
 # ---- 11 not an image
 $txt = Join-Path $w 'notes.txt'; Set-Content -LiteralPath $txt -Value 'x' -Encoding Ascii
 $x = Get-EffigiImageSource -Path $txt
-Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd and \.img')
+Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk and \.vdi files')
 
 # ---- 12 ADMINISTRATOR ONLY: VHDX attached, copied, detached
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
