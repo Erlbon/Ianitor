@@ -147,7 +147,7 @@ function Set-AuStatus([string]$t, [string]$kind) {
 }
 
 function Confirm-Type([string]$prompt, [string]$want, [string]$warning) {
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = 'Confirm'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg

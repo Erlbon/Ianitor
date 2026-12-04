@@ -420,7 +420,7 @@ function Set-WrStatus([string]$Text, [string]$Kind) {
 
 function Show-WrPrompt([string]$Title, [string[]]$Lines, [string]$OkText, [string]$Default) {
     # a themed question with a text box; returns the text typed, or $null on Cancel
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
@@ -452,7 +452,7 @@ function Confirm-WrType([string]$Title, [string[]]$Lines, [string]$Want, [string
 }
 
 function Show-WrInfo([string]$Title, [string[]]$Lines) {
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg

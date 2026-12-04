@@ -30,7 +30,34 @@ function New-IanitorForm {
     $f.Font = $IanitorTheme.UiFont
     $f.MinimumSize = New-Object System.Drawing.Size(420, 320)
     Set-IanitorIcon $f
+    # TEST WINDOWS NEVER SHOW ON SCREEN (Erlend 4 Dec 2026: Effigi -AutoJob test windows refreshed on his desktop
+    # every few seconds for an hour). In test mode (the tool's -RenderPng, or IANITOR_TEST_OFFSCREEN=1 for a test
+    # that drives a window another way) every window made here opens far off screen, fully transparent and out of
+    # the taskbar. The tests take their pictures with DrawToBitmap, which draws the window itself, not the screen,
+    # so the PNGs come out the same. A Shown handler puts the window back off screen if the tool re-centres it.
+    Set-IanitorOffscreen $f
     return $f
+}
+
+function Set-IanitorOffscreen($Form) {
+    # the test-mode guard above, for a dialog made with New-Object System.Windows.Forms.Form: call it right after.
+    # Does nothing outside test mode.
+    if (-not $Form -or -not (Test-IanitorOffscreen)) { return }
+    $Form.StartPosition = 'Manual'
+    $Form.Location = New-Object System.Drawing.Point(-20000, -20000)
+    $Form.ShowInTaskbar = $false
+    $Form.Opacity = 0
+    $Form.Add_Shown({ param($s, $e) try { $s.Opacity = 0; $s.Location = New-Object System.Drawing.Point(-20000, -20000) } catch { } })
+}
+
+function Test-IanitorOffscreen {
+    # True when the running tool is in test mode: its -RenderPng or -RenderAll is set (found through the caller
+    # scopes, as every tool dot-sources this file) or the environment says so. Real use is never affected.
+    if ($env:IANITOR_TEST_OFFSCREEN -eq '1') { return $true }
+    foreach ($n in @('RenderPng', 'RenderAll')) {
+        if ([bool](Get-Variable -Name $n -ValueOnly -ErrorAction SilentlyContinue)) { return $true }
+    }
+    return $false
 }
 
 function Set-IanitorIcon($Form) {

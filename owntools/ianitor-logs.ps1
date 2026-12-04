@@ -1215,7 +1215,7 @@ function Update-LgTip($Pt) {
 # ---------------------------------------------------------------- dialogs ---------------------------------------------
 
 function Show-LgPrompt([string]$Title, [string[]]$Lines, [string]$OkText, [string]$Default) {
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
@@ -1243,7 +1243,7 @@ function Show-LgPrompt([string]$Title, [string[]]$Lines, [string]$OkText, [strin
 function Show-LgBundle {
     $all = Get-LgAllItems
     if ($all.Count -eq 0) { Set-LgLine 'No logs were found, so there is nothing to bundle.' 'warn'; return }
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = 'Save a bundle'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
@@ -1300,7 +1300,7 @@ function Show-LgClear {
     $files = Get-LgCustomerFiles
     if ($files.Count -eq 0) { Set-LgLine ('Nothing to clear: ' + $s + '\ianitorpe\logs, \reports, \bundles and \copies are empty.') 'good'; return }
     $total = [long]0; foreach ($f in $files) { $total += $f.Length }
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = 'Clear customer files'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
