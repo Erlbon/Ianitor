@@ -527,7 +527,7 @@ try {
     if ($Plan) {
         # 273: the skin files a real build copies for these tools
         if ($tools['sumatra'] -and -not (Test-Path -LiteralPath (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'))) { Add-IbNote ('The colour settings file for SumatraPDF was not found: ' + (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt') + '. Check that the theming folder is complete.') }
-        if ($tools['testdisk'] -and -not (Test-Path -LiteralPath (Join-Path $src.Theming 'qt\ianitor-qt.qss'))) { Add-IbNote ('The colour settings file for TestDisk was not found: ' + (Join-Path $src.Theming 'qt\ianitor-qt.qss') + '. Check that the theming folder is complete.') }
+        # 1430B (4 Dec 2026): our TestDisk build has no QPhotoRec, so no Qt stylesheet goes with it
     }
     if ($placed['sumatra']) {
         $sumSet = Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'
@@ -537,7 +537,6 @@ try {
             New-Item -ItemType Directory -Force -Path $sumLocal | Out-Null; Copy-Item -LiteralPath $sumSet -Destination $sumLocal -Force
         }
     }
-    if ($placed['testdisk'] -and -not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Theming 'qt\ianitor-qt.qss') -Destination (Join-Path $pf 'TestDisk') -Force }
     # 40A: CrystalDiskInfo's own settings, captured in the VM 2 Dec 2026 (Theme Dark, Calibri; portable: beside the exe).
     # NON-FATAL: a build without the file or without CrystalDiskInfo goes on.
     if ($placed['crystaldiskinfo']) {
@@ -633,6 +632,7 @@ try {
                      'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Fake drive check (800A)
                      'ianitor-unformat.ps1',      # Recover formatted disk (808A); its engine is a stick part (recuperabit)
                      'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
+                     'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Recover formatted disk (1439A)
                      'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1')) {   # Effigi, Copy to a new disk (504)
         try {
             $p = Join-Path $src.OwnTools $f
@@ -720,6 +720,9 @@ try {
     $newTool.testdisk = [bool]($newIn['ianitor-testdisk.ps1'] -and $newIn['IanitorTestDisk.ps1'] -and $placed['testdisk'] -and
                                (Test-Path -LiteralPath (Join-Path $src.OwnTools 'IanitorPartBackup.ps1')))
     if (-not $newTool.testdisk -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-testdisk.ps1') -Force -ErrorAction SilentlyContinue }
+    # PhotoRec-I: the same, over PhotoRec from the same TestDisk folder; without it the bare console PhotoRec (1430B)
+    $newTool.photorec = [bool]($newIn['ianitor-photorec.ps1'] -and $newIn['IanitorPhotoRec.ps1'] -and $newIn['IanitorTestDisk.ps1'] -and $placed['testdisk'])
+    if (-not $newTool.photorec -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-photorec.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.effigi -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-effigi.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.unformat -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-unformat.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.fakecheck -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-fakecheck.ps1') -Force -ErrorAction SilentlyContinue }
@@ -815,7 +818,8 @@ try {
                                $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
                                $(if ($newTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
                                $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
-                               $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }))
+                               # 1430B: our build has no QPhotoRec; "PhotoRec-I" (our window) or the bare console PhotoRec
+                               $(if ($newTool.photorec) { (Own 'PhotoRec-I' 'ianitor-photorec.ps1') } elseif ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\photorec_win.exe', '') }))
         'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
                                $(if ($newTool.startupdoctor) { (Own 'Startup doctor' 'ianitor-startupdoctor.ps1') }),
                                $(if ($newTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
@@ -1102,6 +1106,8 @@ try {
             }
             # 1315C: our patches, build script and BUILD.txt beside the pinned upstream source
             if ($id -eq 'effigi-source') { Copy-IbTree (Join-Path $S.RepoRoot 'effigi\source') (Join-Path $stage ($t.stick + '\ianitor')) @() }
+            # 1433A: TestDisk's build scripts, notes and BUILD.txt beside its pinned source, the same way
+            if ($id -eq 'testdisk-source') { Copy-IbTree (Join-Path $S.RepoRoot 'testdisk\source') (Join-Path $stage ($t.stick + '\ianitor')) @() }
             Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
         } catch { Add-IbNote ('Left out: ' + $t.name + ' is not on the stick (' + $_.Exception.Message + ').') }
     }

@@ -442,9 +442,15 @@ $Tools = @{
                         @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
                            Desc = 'Find lost partitions and make a disk start again' }
                     })
-    'photorec'   = @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\qphotorec_win.exe')
-                      Args = @('-stylesheet', ('"' + (Join-Path $Pf 'TestDisk\ianitor-qt.qss') + '"'))
-                      Desc = 'Dig photos and documents out of a damaged disk or card' }
+    # 1430B (4 Dec 2026): our TestDisk build has no QPhotoRec. The tile keeps the name PhotoRec and opens our window
+    # (ianitor-photorec.ps1, PhotoRec-I) with the raised "i"; a build without it keeps the bare console PhotoRec.
+    'photorec'   = $(if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-photorec.ps1')) {
+                        $h = New-OwnTool 'PhotoRec' 'ianitor-photorec.ps1' 'Dig photos and documents out of a damaged disk or card'
+                        $h.Status = 'beta'; $h.Missing = 'a VM round'; $h.Mark = 'i'; $h
+                    } else {
+                        @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\photorec_win.exe'); Console = $true
+                           Desc = 'Dig photos and documents out of a damaged disk or card' }
+                    })
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
                       Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
     'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')

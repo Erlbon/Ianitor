@@ -66,6 +66,9 @@ $hl = Join-Path $script:UfShared 'IanitorHealth.ps1'; if (Test-Path -LiteralPath
 $wipeLib = Join-Path $PSScriptRoot 'IanitorWipe.ps1'
 if (-not (Test-Path -LiteralPath $wipeLib)) { $wipeLib = Join-Path (Split-Path -Parent $PSScriptRoot) 'footgun\IanitorWipe.ps1' }
 . $wipeLib
+# 1439A: the PhotoRec engine shared with PhotoRec-I (step 5). Without it step 5 says PhotoRec is not in this build.
+$script:PrLib = Join-Path $script:UfShared 'IanitorPhotoRec.ps1'
+if (Test-Path -LiteralPath $script:PrLib) { . $script:PrLib } else { $script:PrLib = '' }
 
 $script:Test = [bool]$Images
 if ($Images) { $Images = (Resolve-Path -LiteralPath $Images).Path }
@@ -100,6 +103,7 @@ function Get-UfWorker {
 }
 
 function Get-UfPhotoRec {
+    if (-not $script:PrLib) { return '' }   # no engine, no step 5
     if ($PhotoRec) { return $PhotoRec }
     foreach ($p in @('X:\Program Files\TestDisk\photorec_win.exe')) { if (Test-Path -LiteralPath $p) { return $p } }
     return ''
@@ -866,7 +870,11 @@ function Show-UfView {
     $prx = Get-UfPhotoRec
     if ($script:Uf.Step -eq 'photorec') {
         $j = $script:Uf.PrJob
-        $c.Controls.Add((New-UfRow -Icon 'clock' -Text ('PhotoRec: searching partition ' + $j.Part + ' (' + $j.Found + $(if ([int]$j.Found -eq 1) { ' file' } else { ' files' }) + ' found)' + $(if ($j.Waiting) { '. It has stopped; waiting until its last files are written.' } else { '.' })) -Width $w))
+        # the patched PhotoRec says how far it is (IanitorPhotoRec.ps1); the drawn test state is a plain hashtable
+        $pg = $null; if ($j -isnot [hashtable]) { $pg = Get-PrProgress $j }
+        $at = ''; if ($pg -and $pg.Phase -eq 'main') { $at = ', ' + [int][Math]::Floor($pg.Pct) + ' %'; if ($pg.Left -ge 0) { $at += ', ' + (Format-UfLeft $pg.Left) } }
+        $c.Controls.Add((New-UfRow -Icon 'clock' -Text ('PhotoRec: searching partition ' + $j.Part + ' (' + $j.Found + $(if ([int]$j.Found -eq 1) { ' file' } else { ' files' }) + ' found' + $at + ')' + $(if ($j.Waiting) { '. It has stopped; waiting until its last files are written.' } else { '.' })) -Width $w))
+        if ($pg) { $c.Controls.Add((New-UfBar ([int]$pg.Pct) $w)) }
         $br = New-UfButtonRow; $b = New-UfButton 'Stop PhotoRec' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfPhotoRec }); $br.Controls.Add($b); $c.Controls.Add($br)
     } else {
         $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Second try for missing files. PhotoRec recognises file types by their content and saves them without names or folders.' -Width $w))
@@ -874,7 +882,8 @@ function Show-UfView {
         if ($res) {
             if ($res.Error) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text $res.Error -Color $IanitorTheme.Bad -Width $w)) }
             else {
-                $c.Controls.Add((New-UfRow -Icon $(if ($res.Total) { 'ok' } else { 'bad' }) -Text ('PhotoRec found ' + $res.Total + ' files, ' + (Format-UfSize $res.Bytes) + $(if ($res.Stopped) { ' (stopped before the end)' } else { '' }) + '.') -Bold -Color $(if ($res.Total) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w))
+                $c.Controls.Add((New-UfRow -Icon $(if ($res.Total) { 'ok' } else { 'bad' }) -Text ('PhotoRec found ' + $res.Total + ' files, ' + (Format-UfSize $res.Bytes) + $(if ($res.Stopped -and -not $res.Full) { ' (stopped before the end)' } else { '' }) + '.') -Bold -Color $(if ($res.Total) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w))
+                if ($res.Full) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text 'The place the files go is full, so PhotoRec stopped before the end. The files found so far are saved.' -Color $IanitorTheme.Bad -Width $w)) }
                 $c.Controls.Add((New-UfRow -Icon 'picture' -Text ('Pictures ' + $res.Kinds.pictures + ',  documents ' + $res.Kinds.documents + ',  video ' + $res.Kinds.video + ',  other ' + $res.Kinds.other) -Width $w))
                 $c.Controls.Add((New-UfRow -Icon 'folder' -Text ([string]$res.Out) -Width $w))
                 $br = New-UfButtonRow; $b = New-UfButton 'Open in Dossier' 'folder'; $b.Add_Click({ Open-UfFolder ([string]$script:Uf.Pr.Out) }); $br.Controls.Add($b); $c.Controls.Add($br)
@@ -1046,24 +1055,19 @@ function Open-UfFolder([string]$Dir) {
 # PhotoRec (817A): the right partition, the common types, wait until it has really finished
 # ---------------------------------------------------------------------------
 
-# PhotoRec's own names for the file families (checked against photorec 7.2: a name it does not know stops it with
-# "Syntax error in command line"; 'heic' is one). doc = old Office, zip = new Office/odt/zip, mov = mp4/mov/3gp,
-# riff = avi, asf = wmv, tif = most camera raw files.
+# 1439A: the run itself is the shared PhotoRec engine (IanitorPhotoRec.ps1, as PhotoRec-I); this step keeps its own
+# choice of types and partition. PhotoRec's own names for the file families (checked against photorec git 02941e1: a name it
+# does not know stops it with "Syntax error in command line"; 'heic' is one). doc = old Office, zip = new Office/odt/zip,
+# mov = mp4/mov/3gp, riff = avi, asf = wmv, tif = most camera raw files.
 $script:PrTypes = @('jpg', 'png', 'gif', 'bmp', 'tif', 'psd', 'pdf', 'doc', 'zip', 'txt', 'mov', 'mkv', 'riff', 'asf', 'mpg')
 
-function Get-UfPrOptions([int]$Part) {
-    $o = @([string]$Part, 'options', 'keep_corrupted_file_no', 'fileopt', 'everything', 'disable')
-    foreach ($t in $script:PrTypes) { $o += @($t, 'enable') }
-    $o += @('wholespace', 'search')
-    return ($o -join ',')
-}
+function Get-UfPrOptions([int]$Part) { return (Get-PrCommand -Part $Part -Types $script:PrTypes) }
 
 function Get-UfKindOfExt([string]$Ext) {
-    $e = $Ext.TrimStart('.').ToLower()
-    if ($e -in @('jpg', 'jpeg', 'png', 'gif', 'bmp', 'tif', 'tiff', 'psd', 'cr2', 'nef', 'arw', 'dng', 'orf', 'rw2', 'heic')) { return 'pictures' }
-    if ($e -in @('doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'pdf', 'txt', 'rtf', 'csv', 'html', 'xml')) { return 'documents' }
-    if ($e -in @('mov', 'mp4', 'm4v', '3gp', 'avi', 'mkv', 'wmv', 'asf', 'mpg', 'mpeg', 'webm')) { return 'video' }
-    return 'other'
+    # this step shows four kinds: music and archives count as other here
+    $k = Get-PrKindOfExt $Ext
+    if ($k -in @('music', 'archives')) { return 'other' }
+    return $k
 }
 
 function Start-UfPhotoRec {
@@ -1079,55 +1083,41 @@ function Start-UfPhotoRec {
     $out = Join-Path $base 'PhotoRec'
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'HHmmss') }
     [void](New-Item -ItemType Directory -Path $out -Force)
-    $dev = $(if ($p.Kind -eq 'disk') { '\\.\PhysicalDrive' + $p.Number } else { [string]$p.Source })
-    $opts = Get-UfPrOptions ([int]$mp.number)
-    $j = @{ Out = $out; Part = [int]$mp.number; Started = Get-Date; Found = 0; Last = ''; Same = 0; Waiting = $false; Proc = $null; Stopped = $false }
-    # it runs in its output folder, so photorec.log lands beside the files
-    $j.Proc = Start-UfProcess $exe @('/log', '/d', (Join-Path $out 'rec'), '/cmd', $dev, $opts) $out
+    $dev = Get-PrDevice -Kind $p.Kind -Number $(if ($p.Kind -eq 'disk') { [int]$p.Number } else { -1 }) -Source ([string]$p.Source)
+    # it runs in its output folder, so photorec.log lands beside the files (Start-PrJob)
+    $j = Start-PrJob -Exe $exe -Device $dev -Command (Get-UfPrOptions ([int]$mp.number)) -Out $out -Work $script:Work
+    Add-Member -InputObject $j -NotePropertyName Part -NotePropertyValue ([int]$mp.number)
+    Add-Member -InputObject $j -NotePropertyName Waiting -NotePropertyValue $false
     $script:Uf.PrJob = $j; $script:Uf.Pr = $null; $script:Uf.Step = 'photorec'; $script:Uf.Note = ''
     $script:PrTick = 0
     $script:Timer.Start()
     Show-UfView
 }
 
-function Get-UfPrRunning {
-    # every photorec_win started since our job began (the Cygwin build can hand over to a second process)
-    $j = $script:Uf.PrJob
-    return @(Get-Process photorec_win -ErrorAction SilentlyContinue | Where-Object { try { $_.StartTime -ge $j.Started.AddSeconds(-2) } catch { $true } })
-}
-
 function Update-UfPhotoRec {
     $j = $script:Uf.PrJob; if (-not $j) { return }
     $script:PrTick++
-    if ($script:PrTick % 2) { return }   # every second, not every half second: counting files costs
-    $files = @(Get-ChildItem -LiteralPath $j.Out -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -notin @('photorec.log', 'report.xml') })
-    $j.Found = $files.Count
-    $running = @(Get-UfPrRunning).Count
-    $now = ('{0}/{1}/{2}' -f $files.Count, ($files | Measure-Object Length -Sum).Sum, $running)
-    # 817A: done only when no photorec_win runs AND the folder has not changed for 3 s (it returns before its files are written)
-    if ($running -eq 0) { $j.Waiting = $true; if ($now -eq $j.Last) { $j.Same++ } else { $j.Same = 0 } } else { $j.Same = 0 }
-    $j.Last = $now
-    if ($running -eq 0 -and $j.Same -ge 3) {
+    if ($script:PrTick % 2) { return }   # every second: PhotoRec writes its status once a second; counting files costs
+    # 817A: done only when no photorec_win runs and its last files are written (the engine knows how)
+    $st = Update-PrJob $j
+    $j.Waiting = ($st -in @('finishing', 'stopping'))
+    if ($st -eq 'done') {
         $script:Timer.Stop()
+        $r = Get-PrResult $j
         $kinds = @{ pictures = 0; documents = 0; video = 0; other = 0 }
-        foreach ($f in $files) { $kinds[(Get-UfKindOfExt $f.Extension)]++ }
-        $res = @{ Total = $files.Count; Bytes = [double](($files | Measure-Object Length -Sum).Sum); Kinds = $kinds; Out = $j.Out; Stopped = $j.Stopped; Error = '' }
-        $log = Join-Path $j.Out 'photorec.log'
-        if (Test-Path -LiteralPath $log) {
-            $lt = Get-Content -LiteralPath $log -Raw -ErrorAction SilentlyContinue
-            if ($lt -match 'Syntax error in command line') { $res.Error = ('PhotoRec did not accept its settings (see ' + $log + '). Nothing was searched.') }
-            elseif ($lt -match 'Unable to open|No harddisk found') { $res.Error = ('PhotoRec could not open the disk (see ' + $log + ').') }
-        }
+        foreach ($f in @(Get-PrFoundFiles $j.Out)) { $kinds[(Get-UfKindOfExt $f.Extension)]++ }
+        $res = @{ Total = $r.Total; Bytes = $r.Bytes; Kinds = $kinds; Out = $j.Out; Stopped = $r.Stopped; Full = $r.Full; Error = $r.Error }
         $script:Uf.Pr = $res; $script:Uf.PrJob = $null; $script:Uf.Step = 'idle'
     }
     Show-UfView
 }
 
 function Stop-UfPhotoRec {
+    param([switch]$Now)
     $j = $script:Uf.PrJob; if (-not $j) { return }
-    $j.Stopped = $true
-    foreach ($pp in @(Get-UfPrRunning)) { try { $pp.Kill() } catch { } }
-    $script:Uf.Note = 'PhotoRec stopped; the files it had found stay.'; $script:Uf.NoteBad = $false; Show-UfView
+    if ($j -is [hashtable]) { return }   # a drawn state (tests), not a run
+    Stop-PrJob $j -Now:$Now
+    $script:Uf.Note = 'PhotoRec is stopping; the files it had found stay.'; $script:Uf.NoteBad = $false; Show-UfView
 }
 
 # ---------------------------------------------------------------------------
@@ -1275,7 +1265,9 @@ $form.Add_FormClosing({
     } elseif ($script:Uf.Step -eq 'photorec') {
         $a = [System.Windows.Forms.MessageBox]::Show('PhotoRec is running. Stop it and close? Files already found stay.', 'Recover formatted disk', 'YesNo', 'Question')
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
-        Stop-UfPhotoRec
+        # the patched PhotoRec stops by itself once asked (it finishes its file); nothing watches an unpatched one after this
+        $j = $script:Uf.PrJob
+        Stop-UfPhotoRec -Now:($j -and $j -isnot [hashtable] -and -not $j.Patched)
     }
     $script:Timer.Stop()
 })

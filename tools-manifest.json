@@ -48,7 +48,23 @@
     {
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/", "gplGap": "1317A: its source is not on the stick yet (Effigi GPL thread, 4 Dec 2026)"
+      "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/",
+      "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 02941e1 (15 Nov 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source."
+    },
+    {
+      "id": "testdisk-source", "name": "TestDisk and PhotoRec: source (GPL Corresponding Source)", "licence": "GPL-2.0-or-later (TestDisk), LGPL-2.0 (libext2fs, libntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\testdisk\\source", "page": "https://github.com/cgsecurity/testdisk, https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/, https://github.com/libjpeg-turbo/libjpeg-turbo, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
+      "sourceOf": "testdisk", "subName": "its source (GPL): TestDisk git 02941e1, e2fsprogs, libjpeg-turbo, ntfs-3g, MSYS2 runtime",
+      "pin": {
+        "testdisk-02941e1.tar.gz": "ee2da7666a7a61f2f032595789b9e7dc29617a44f0c5b90c84e1dca6d7ecfbb4",
+        "e2fsprogs-1.47.4.tar.xz": "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b",
+        "libjpeg-turbo-3.2.1.tar.gz": "c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f",
+        "ntfs-3g-ff38bd6-rawdev.tar.gz": "c7a634ede5363d3430ca28e91a9e5c7f58c76125277cb4741d982786a10976c7",
+        "msys2-runtime-3.6.12-1.src-trimmed.tar.xz": "86af9cadc8caa41afa70b1f0cc8fbbf7ec597d223c33b6a872842f27dd7685c2",
+        "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0"
+      },
+      "note": "1433A: about 24 MB on the stick's data partition, never boot.wim; its own folder, the two MSYS2 archives copied from Effigi's set so it is complete without Effigi. A local folder only (ToolPaths: testdisk-source), each file pinned by SHA-256; the repo's testdisk\\source (build scripts, notes, BUILD.txt) goes beside them in ianitorpe\\testdisk\\source\\ianitor. The TestDisk archive is unchanged (GitHub's archive of commit 02941e1, our own SHA-256: a commit has no published one); our patch is in ianitor\\patches and applied by the build script."
     },
     {
       "id": "crystaldiskinfo", "name": "CrystalDiskInfo", "licence": "MIT", "closed": false, "default": true,

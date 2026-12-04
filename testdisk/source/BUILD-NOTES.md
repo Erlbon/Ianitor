@@ -1,0 +1,144 @@
+# TestDisk build notes
+
+Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-04 on Windows 11 with MSYS2 at `C:\msys64`, from
+upstream's source with one patch of ours to PhotoRec (below). The script `scripts/build-testdisk.sh` does every
+step below; these notes say why.
+
+## Which TestDisk (1460A, 4 Dec 2026)
+
+Upstream's git code at commit 02941e1 (15 Nov 2026, version string 7.3-WIP), not the 7.2 release of 22 Feb 2024.
+Upstream has one line of development (master) and no maintenance branch: no fix made since Feb 2024 reaches 7.2,
+and no date for 7.3 is known. Since 7.2 there are 80 commits: among them bounds checks when reading NTFS attributes
+(Aug 2026), a fix for PhotoRec's free-space search on NTFS (Apr 2025), new file types and better size detection.
+Erlend: "We have downloaded, we have built the code. We know it is safe, and if something happens, we can develop it
+further ourselves." The comparison (dates, sizes, features, test results) was a report on the build machine, outside this repo.
+
+A newer upstream commit: put its GitHub archive in ARCHIVES and set `TD_ARCHIVE=<its name> TD_SHA256=<its sum>`
+before the script (or change the two defaults in it). A git snapshot has no `configure`; the script runs
+`autoreconf -fi` first. Then run every test again before it goes on a stick.
+
+## Toolchain
+
+MSYS environment (`gcc -dumpmachine` = `x86_64-pc-msys`, a Cygwin fork), not MinGW:
+
+- TestDisk-I (`owntools\IanitorTestDisk.ps1`) names disks `/dev/sda`, `/dev/sdb` ... the way CGSecurity's own
+  Cygwin build does. A MinGW build would want `\\.\PhysicalDriveN` and other code paths.
+- The MSYS runtime (`msys-2.0.dll`) is the one Effigi's tools already ship, with its source.
+
+Packages (pacman, MSYS environment): `gcc make autoconf automake libtool pkgconf ncurses-devel zlib-devel
+libiconv-devel gettext-devel patch tar bzip2 xz cmake`. Versions used on 4 Dec 2026: gcc 15.2.0-1,
+msys2-runtime 3.6.9-2 (build time), ncurses 6.6-2, zlib 1.3.2-1, libiconv 1.19-1, cmake (MSYS).
+
+Run it with `MSYSTEM=MSYS` set explicitly (see Effigi's notes: a login shell may default to UCRT64):
+
+```
+MSYSTEM=MSYS /c/msys64/usr/bin/bash.exe -l <repo>/testdisk/source/scripts/build-testdisk.sh ARCHIVES BUILD OUT
+```
+
+Never edit the script while it runs: bash reads it as it goes, and a run on 4 Dec failed that way.
+
+## Pinned source
+
+| Archive | SHA-256 | Checked against |
+|---|---|---|
+| testdisk-02941e1.tar.gz | ee2da766...c84e1dca6d7ecfbb4 | our own sum of GitHub's archive of the commit (codeload.github.com); a commit has no published sum, and the folder name in it says 02941e1 |
+| e2fsprogs-1.47.4.tar.xz | fd5bf388...0108653e8db0b | kernel.org sha256sums.asc (v1.47.4) |
+| libjpeg-turbo-3.2.1.tar.gz | c27ad72a...c4fdac8cece7f | MSYS2's mingw-w64-libjpeg-turbo PKGBUILD |
+| ntfs-3g-ff38bd6-rawdev.tar.gz | c7a634ed...0b4741d982786a10976c7 | Effigi's pin (our patched tree) |
+
+The full sums are in the script.
+
+## Our patch (PhotoRec only)
+
+`patches/photorec-status-file.patch` (4 Dec 2026), applied by the script with `patch -p1` right after unpacking,
+before configure. It exists so PhotoRec-I (`owntools\ianitor-photorec.ps1`) can show a real percent and time left,
+stop PhotoRec cleanly, and never leave a question waiting on a console nobody sees. Nothing changes unless the
+environment variable `PHOTOREC_STATUS_FILE` names a file; the full PhotoRec (from the menu or "Open the full
+PhotoRec") runs without it, as upstream's.
+
+- `src/phnc.c`: `photorec_status_file()` writes one line to `<file>.tmp` and renames it over `<file>`, so a reader
+  sees a whole line or the previous one:
+  `PHOTOREC-STATUS 1 state=S phase=P pass=N sector=X total=Y files=F elapsed=E dest=D`.
+  state: running, done, stopped, nospace, noaccess. phase: blocksize, unformat, main, bruteforce, save-everything,
+  end. sector/total: the position in the partition (or whole disk), in sectors. Called from
+  `photorec_progressbar()`, which PhotoRec already calls about once a second in every pass. The last line (not
+  running) is retried for up to 2 s in case a reader holds the file. `photorec_status_stop()`: when `<file>.stop`
+  exists it sets `need_to_stop`, the flag Ctrl+C sets, so PhotoRec finishes the file it is writing, saves its
+  session and quits.
+- `src/phrecn.c`: a line at the start of each pass; the last line after every file and `report.xml` are closed;
+  and with the variable set, a full target (ENOSPC), a folder it cannot write (EACCES) and a failed session save
+  end the run instead of opening a question on the console.
+- `src/fat_unformat.c`: the FAT unformat pass draws its own progress; it gets the same line and stop check.
+- `src/phnc.h`: the three declarations.
+
+The patch is made against commit 02941e1.
+Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
+leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
+
+## Libraries, and why each
+
+- **ncurses** (MSYS2 package, DLL): TestDisk's whole interface. MIT licence. TestDisk sets TERMINFO_DIRS to its
+  own folder, so the terminfo entry `63/cygwin` (from MSYS2's ncurses) goes beside the exe.
+- **ntfs-3g** (our pinned tree, static `libntfs-3g.a`): listing and copying files on NTFS ("Show files"),
+  NTFS undelete. CGSecurity's Windows build uses the old ntfsprogs 2.0.0 libntfs instead; libntfs-3g is the
+  maintained one and is already on the stick with its source. LGPL 2.
+- **e2fsprogs 1.47.4** (static `libext2fs.a`, `libcom_err.a`, `libuuid.a`): listing ext2/3/4 partitions, and
+  `libuuid` gives TestDisk real GUIDs when it writes a GPT entry or header (see the uuid fix below).
+  CGSecurity's build has ext2fs 1.45.3 and no uuid. libext2fs LGPL 2, libuuid BSD, com_err MIT.
+- **libjpeg-turbo 3.2.1** (static, no SIMD so no nasm, no TurboJPEG API): PhotoRec checks recovered JPEGs with
+  it. CGSecurity's build has libjpeg-turbo 1.5.3. BSD-style / IJG.
+- **zlib, libiconv** (MSYS2 packages, DLLs): as in CGSecurity's build.
+- **libewf: left out.** It reads E01/EWF forensic images. A rescue stick works on real disks and raw images.
+- **reiserfs: left out**, as in CGSecurity's build.
+- **Qt (QPhotoRec): not built here.** It needs the MinGW toolchain and Qt; a separate step.
+
+## Workarounds
+
+1. **e2fsprogs RELEASE-NOTES**: a symlink to a file further on in the archive; MSYS tar cannot make it and
+   stops. Excluded on unpacking (not part of the build).
+2. **e2fsprogs getsize.c**: under `__CYGWIN__` it takes a Windows branch that calls `_get_osfhandle` without
+   including `<io.h>` (an error with gcc 15). Built with `CFLAGS="-O2 -include io.h"`. TestDisk reads ext2
+   through its own I/O, so this path is not used by it.
+3. **ntfs-3g**: as for Effigi, `--target=x86_64-unknown-linux-gnu` keeps configure away from the stale
+   `win32_io.c` backend, and `HAVE_WINDOWS_H` is taken out of `config.h`. Installed with
+   `rootlibdir=<libdir>`, or the install hook tries to move a shared library to `/lib` and fails.
+4. **uuid**: TestDisk's `configure.ac` calls `AC_CHECK_LIB(uuid_generate, uuid)` with the library and function
+   swapped, so it never finds libuuid; `src/partgptw.c` then compiles `efi_generate_uuid()` as a no-op and
+   new GPT entries and headers get no fresh GUID. Passing `LIBS=-luuid` makes the later
+   `AC_CHECK_FUNCS([uuid_generate])` succeed, so `HAVE_UUID_GENERATE` is set. No source change.
+5. `-static-libgcc`: no `msys-gcc_s-seh-1.dll` needed for these C programs.
+6. **libiconv as a DLL**: since Aug 2026 upstream's configure finds iconv with gettext's AM_ICONV macros. Their
+   host table does not know MSYS (`acl_cv_shlibext=so`), so they miss the import library `libiconv.dll.a` and
+   write MSYS2's static `/usr/lib/libiconv.a` into the link lines: libiconv (LGPL) inside each exe, about 1 MB more
+   each. The script changes that path to `-liconv` in `src/Makefile` after configure, so the exes load
+   msys-iconv-2.dll (the DLL Effigi ships, with its source), and checks the import with
+   objdump. Setting `acl_cv_shlibext=dll.a` for configure did not help.
+
+## The runtime that ships
+
+Built against msys2-runtime 3.6.9-2 (what `C:\msys64` had on 4 Dec), shipped with the msys-2.0.dll 3.6.12-1 and
+msys-iconv-2.dll 1.19.1-1 that Effigi ships (`assemble-testdisk.sh`, checked by SHA-256). The Cygwin ABI is
+backward compatible, and every test below ran on the assembled folder, with those DLLs. No msys-intl-8.dll is
+needed. The assembled folder is about 7.8 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
+1.40 MB, testdisk_win.exe 0.89 MB, fidentify_win.exe 0.62 MB.
+
+## Tested (4 Dec 2026, on image files only)
+
+The build of commit 02941e1 with our patch, made from clean folders by the script as it stands (no overrides),
+then assembled:
+
+- `tests\testdisk\test-testdisk.ps1`: 48 passed, 0 failed. Among them: the MBR write is byte for byte the same as
+  CGSecurity's official build's. The GPT write differs only where it should: the partition's unique GUID is a
+  fresh one (the official build writes zeros there), plus the CRCs. The disk GUID after a wiped GPT is a fresh
+  one too (1434A, done by TestDisk-I, as TestDisk copies the old header's GUID).
+- `tests\photorec\test-photorec.ps1` (PhotoRec-I's engine and window): 45 passed, 0 failed. Among them:
+  - the status line updates about once a second, and the last line says `done` and counts every file in the folder;
+  - partition 2 gives the same 55 files byte for byte as the official build;
+  - the whole disk is order 255, and its total is the disk in sectors;
+  - a stop file ends the run as `stopped`, with no kill;
+  - a target folder named with Norwegian letters works, and the status line names it intact (UTF-8);
+  - an unpatched build still ends cleanly (no status file, the end seen by the folder).
+- `tests\unformat\test-unformat.ps1` (Recover formatted disk, whose step 5 runs on the same PhotoRec engine):
+  30 OK, 0 failed.
+- On the whole image with every file type, the 7.2 release and 02941e1 recover the same 5343 files, byte for byte.
+- Not tested: a target that really fills up (ENOSPC). Only the reading of a made-up `state=nospace` line is tested.
