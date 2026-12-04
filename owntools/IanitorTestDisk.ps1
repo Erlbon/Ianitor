@@ -6,7 +6,7 @@
   ASCII only.
 
   How TestDisk is driven (the TestDisk skin study's FINDINGS.md, 4 Dec):
-  - TestDisk 7.2 is NOT changed. It runs in its scripted mode, "testdisk_win.exe /log /cmd <device> <commands>",
+  - TestDisk (our build of upstream git 02941e1) is NOT changed. It runs in its scripted mode, "testdisk_win.exe /log /cmd <device> <commands>",
     one run per job, each in a fresh folder, so its testdisk.log there belongs to that run alone.
   - What it found is read from that log (Read-TdLog). Its screen output (stdout, curses escape codes) is only read
     for the progress percent ("Analyse cylinder 12/65: 18%"), never for results.
@@ -31,7 +31,9 @@
   Get-TdNtfsBootState -Target -Start -Length [-Sector]   -> @{ Primary; Backup; Why } (read only)
   Repair-TdNtfsBoot -Target -Start -Length [-Sector] -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
   Enter-TdWrite / Exit-TdWrite -DiskNumber n      offline before a write, online + reread after
+  Set-TdGptDiskGuid -Target [-Sector] [-SaveDir] [-DiskNumber n]   1434A: a fresh disk GUID where TestDisk left zero
   Get-TdConsoleColors                              1395B: the console colour table for the full TestDisk
+  Set-TdConsoleLook -Title t / Start-TdConsole -Exe -Title -LogDir   the full TestDisk or PhotoRec in that look
 #>
 
 $script:TdInv = [System.Globalization.CultureInfo]::InvariantCulture
@@ -378,6 +380,62 @@ function Repair-TdNtfsBoot {
     }
 }
 
+function Set-TdGptDiskGuid {
+    # 1434A: after TestDisk has written a GPT. TestDisk copies the old header's disk GUID (src/partgptw.c), so a disk
+    # whose GPT was wiped gets an all-zero one; two such disks look like the same disk to Windows. When the written
+    # primary header has a zero disk GUID, give it a fresh one, in the primary and the backup header, each with its
+    # checksum recomputed. Both headers are saved in $SaveDir first (when given), both are read back. A header whose
+    # GUID is not zero is left alone. -> @{ Ok; Changed; Message }
+    param([Parameter(Mandatory = $true)][string]$Target, [int]$Sector = 512, [string]$SaveDir = '', [int]$DiskNumber = -1)
+    $s = $null; $off = $false
+    try {
+        $r = Open-PbStream -Target $Target
+        try {
+            $h1 = Read-TdSector $r 1 $Sector
+            if ([Text.Encoding]::ASCII.GetString($h1, 0, 8) -ne 'EFI PART') { return @{ Ok = $true; Changed = $false; Message = 'No GPT header; nothing to do.' } }
+            $zero = $true; for ($i = 56; $i -lt 72; $i++) { if ($h1[$i] -ne 0) { $zero = $false; break } }
+            if (-not $zero) { return @{ Ok = $true; Changed = $false; Message = 'The disk already has its own GUID.' } }
+            $alt = [int64][BitConverter]::ToUInt64($h1, 32)
+            $h2 = Read-TdSector $r $alt $Sector
+            if ([Text.Encoding]::ASCII.GetString($h2, 0, 8) -ne 'EFI PART') { throw ('no backup GPT header at sector ' + $alt) }
+        } finally { $r.Close() }
+        if ($SaveDir) {
+            New-Item -ItemType Directory -Force -Path $SaveDir | Out-Null
+            $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+            [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('gpt-header-1-before-guid-' + $stamp + '.bin')), $h1)
+            [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('gpt-header-' + $alt + '-before-guid-' + $stamp + '.bin')), $h2)
+        }
+        $g = [guid]::NewGuid().ToByteArray()   # the mixed-endian layout GPT stores on disk
+        $new = @{}
+        foreach ($pair in @(@(1, $h1), @($alt, $h2))) {
+            $h = [byte[]]$pair[1].Clone()
+            [Array]::Copy($g, 0, $h, 56, 16)
+            $hs = [int][BitConverter]::ToUInt32($h, 12)
+            if ($hs -lt 92 -or $hs -gt $Sector) { throw ('odd GPT header size ' + $hs) }
+            for ($i = 16; $i -lt 20; $i++) { $h[$i] = 0 }
+            [Array]::Copy([BitConverter]::GetBytes([uint32](Get-PbCrc32 $h 0 $hs)), 0, $h, 16, 4)
+            $new[[int64]$pair[0]] = $h
+        }
+        $off = Enter-TdWrite $DiskNumber
+        $s = Open-PbStream -Target $Target -Write
+        foreach ($lba in @($new.Keys)) { $s.Position = $lba * $Sector; $s.Write($new[$lba], 0, $Sector) }
+        $s.Flush(); $s.Close(); $s = $null
+        $r = Open-PbStream -Target $Target
+        try {
+            foreach ($lba in @($new.Keys)) {
+                $now = Read-TdSector $r $lba $Sector
+                for ($i = 0; $i -lt $Sector; $i++) { if ($now[$i] -ne $new[$lba][$i]) { throw ('read back differs at sector ' + $lba) } }
+            }
+        } finally { $r.Close() }
+        return @{ Ok = $true; Changed = $true; Message = ('The disk got a fresh GUID ' + ([guid]$g).ToString() + ' (TestDisk had left it at zero).') }
+    } catch {
+        return @{ Ok = $false; Changed = $false; Message = ('The disk GUID could not be set: ' + $_.Exception.Message + '.') }
+    } finally {
+        if ($s) { $s.Close() }
+        if ($DiskNumber -ge 0) { Exit-TdWrite $DiskNumber $off }
+    }
+}
+
 function Get-TdConsoleColors {
     # 1395B: the console colour table (ColorTable00..15, as 0x00BBGGRR) for the full TestDisk's window, in the
     # Ianitor palette. TestDisk draws with black (0), white (7) and bright white (15), and its selected line in
@@ -391,4 +449,29 @@ function Get-TdConsoleColors {
         $out += [int]($r + ($g * 256) + ($b * 65536))
     }
     return , $out
+}
+
+function Set-TdConsoleLook([string]$Title) {
+    # 1395B: the console keeps settings per window title under HKCU\Console\<title>; cmd's "start" gives the title.
+    # Ianitor colours, Consolas, larger. Used for the full TestDisk (TestDisk-I) and the full PhotoRec (1430B).
+    $k = 'HKCU:\Console\' + $Title
+    if (-not (Test-Path $k)) { [void](New-Item -Path $k -Force) }
+    $c = Get-TdConsoleColors
+    for ($i = 0; $i -lt 16; $i++) { Set-ItemProperty -Path $k -Name ('ColorTable{0:00}' -f $i) -Value $c[$i] -Type DWord }
+    Set-ItemProperty -Path $k -Name 'ScreenColors' -Value 0x07 -Type DWord      # text (7) on slate (0)
+    Set-ItemProperty -Path $k -Name 'PopupColors' -Value 0x60 -Type DWord       # slate on amber
+    Set-ItemProperty -Path $k -Name 'FaceName' -Value 'Consolas' -Type String
+    Set-ItemProperty -Path $k -Name 'FontFamily' -Value 0x36 -Type DWord
+    Set-ItemProperty -Path $k -Name 'FontWeight' -Value 400 -Type DWord
+    Set-ItemProperty -Path $k -Name 'FontSize' -Value 0x00140000 -Type DWord    # 20 px high
+    Set-ItemProperty -Path $k -Name 'WindowSize' -Value 0x00280078 -Type DWord  # 120 columns, 40 rows
+    Set-ItemProperty -Path $k -Name 'ScreenBufferSize' -Value 0x00280078 -Type DWord
+}
+
+function Start-TdConsole([string]$Exe, [string]$Title, [string]$LogDir) {
+    # the full TestDisk or PhotoRec in its own console window titled $Title, in Ianitor colours; its log (/log) goes to
+    # $LogDir, the folder it runs in
+    try { Set-TdConsoleLook $Title } catch { }
+    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList @('/c', 'start', ('"' + $Title + '"'), '/d', ('"' + $LogDir + '"'), ('"' + $Exe + '"'), '/log') -WindowStyle Hidden
 }

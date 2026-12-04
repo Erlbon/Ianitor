@@ -1,0 +1,256 @@
+Ianitor patch for PhotoRec: a status file for PhotoRec-I (4 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP). Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+Upstream's own /logjson (Sep 2025) also logs progress, but cannot stop PhotoRec from outside and still asks its
+questions on the console; this patch does both, and is independent of /logjson.
+Nothing changes unless the environment variable PHOTOREC_STATUS_FILE names a file. When it does:
+
+- About once a second (where PhotoRec redraws its progress), and at the start of each pass, PhotoRec writes
+  one line to <file>.tmp and renames it over <file>:
+    PHOTOREC-STATUS 1 state=S phase=P pass=N sector=X total=Y files=F elapsed=E dest=D
+  state: running, done, stopped, nospace, noaccess (the last line, written after every file and report.xml
+  are closed). phase: blocksize, unformat, main, bruteforce, save-everything, end. sector/total: position in
+  the partition, in sectors. files: files found (during blocksize: headers found, of 10). elapsed: seconds.
+  dest: the recup_dir being written, the rest of the line.
+- If <file>.stop exists, PhotoRec stops as after Ctrl+C: it finishes the file it is writing, saves its
+  session and quits.
+- No question waits on the console: a full target (nospace), a folder it cannot write (noaccess) and a
+  failed session save end the run instead of asking.
+
+Files: src/phnc.c (the writer, the stop check), src/phnc.h, src/phrecn.c (pass start, no questions, the
+last line), src/fat_unformat.c (the FAT unformat pass). GPL 2 or later, as TestDisk.
+
+diff -uN testdisk.orig/src/fat_unformat.c testdisk/src/fat_unformat.c
+--- testdisk.orig/src/fat_unformat.c
++++ testdisk/src/fat_unformat.c
+@@ -53,6 +53,7 @@
+ #include "pnext.h"
+ #include "setdate.h"
+ #include "fat_common.h"
++#include "phnc.h"
+ #include <assert.h>
+ 
+ #ifndef DISABLED_FOR_FRAMAC
+@@ -379,7 +380,8 @@
+ 	    }
+ 	  }
+ 	  wrefresh(stdscr);
+-	  if(check_enter_key_or_s(stdscr))
++	  photorec_status_file(params, "running", params->pass, offset, current_time);
++	  if(check_enter_key_or_s(stdscr) || photorec_status_stop())
+ 	  {
+ 	    log_info("PhotoRec has been stopped\n");
+ 	    params->offset=offset;
+diff -uN testdisk.orig/src/phnc.c testdisk/src/phnc.c
+--- testdisk.orig/src/phnc.c
++++ testdisk/src/phnc.c
+@@ -36,6 +36,10 @@
+ #ifdef HAVE_STRING_H
+ #include <string.h>
+ #endif
++#ifdef HAVE_UNISTD_H
++#include <unistd.h>	/* usleep, unlink */
++#endif
++#include <time.h>
+ #include "types.h"
+ #include "common.h"
+ #include "intrf.h"
+@@ -78,10 +82,120 @@
+   free(new_file_stats);
+ }
+ 
++/* Ianitor: a plain status line for a window that runs PhotoRec (PhotoRec-I).
++   Only when the environment variable PHOTOREC_STATUS_FILE names a file; nothing changes otherwise.
++   One line, written to <file>.tmp and renamed over <file>, so a reader sees a whole line or the old one:
++   PHOTOREC-STATUS 1 state=S phase=P pass=N sector=X total=Y files=F elapsed=E dest=D
++   state: running, done, stopped, nospace, noaccess. phase: blocksize, unformat, main, bruteforce,
++   save-everything. sector and total in sectors of the partition. files: files found so far (during
++   phase blocksize: headers found, of 10). elapsed: seconds since PhotoRec started. dest: the recup_dir
++   being written (the rest of the line). */
++static const char *photorec_status_phase(const photorec_status_t status)
++{
++  switch(status)
++  {
++    case STATUS_FIND_OFFSET:
++      return "blocksize";
++    case STATUS_UNFORMAT:
++      return "unformat";
++    case STATUS_EXT2_ON_BF:
++    case STATUS_EXT2_OFF_BF:
++      return "bruteforce";
++    case STATUS_EXT2_ON_SAVE_EVERYTHING:
++    case STATUS_EXT2_OFF_SAVE_EVERYTHING:
++      return "save-everything";
++    case STATUS_EXT2_ON:
++    case STATUS_EXT2_OFF:
++      return "main";
++    case STATUS_QUIT:
++    default:
++      return "end";
++  }
++}
++
++void photorec_status_file(const struct ph_param *params, const char *state, const unsigned int pass, const uint64_t offset, const time_t current_time)
++{
++  const char *name=getenv("PHOTOREC_STATUS_FILE");
++  const partition_t *partition=params->partition;
++  const unsigned int sector_size=(params->disk!=NULL && params->disk->sector_size>0?params->disk->sector_size:512);
++  char *tmp;
++  FILE *f;
++  int tries;
++  int written=0;
++  unsigned long long sector=0;
++  unsigned long long total=0;
++  unsigned long elapsed=0;
++  if(name==NULL || name[0]=='\0')
++    return ;
++  if(partition!=NULL)
++  {
++    if(offset!=PH_INVALID_OFFSET && offset > partition->part_offset)
++      sector=(offset-partition->part_offset)/sector_size;
++    total=partition->part_size/sector_size;
++  }
++  if(current_time > params->real_start_time)
++    elapsed=(unsigned long)(current_time - params->real_start_time);
++  tmp=(char *)MALLOC(strlen(name)+5);
++  strcpy(tmp, name);
++  strcat(tmp, ".tmp");
++  /* the final line must land even if a reader holds the file a moment: try again for up to 2 seconds */
++  for(tries=0; written==0 && tries<(strcmp(state,"running")==0?1:20); tries++)
++  {
++    if(tries>0)
++      usleep(100000);
++    f=fopen(tmp, "w");
++    if(f==NULL)
++      continue;
++    fprintf(f, "PHOTOREC-STATUS 1 state=%s phase=%s pass=%u sector=%llu total=%llu files=%u elapsed=%lu dest=%s\n",
++	state, photorec_status_phase(params->status), pass, sector, total, params->file_nbr, elapsed,
++	(params->recup_dir!=NULL?params->recup_dir:""));
++    if(fclose(f)!=0)
++      continue;
++    if(rename(tmp, name)==0)
++      written=1;
++  }
++  if(written==0)
++    unlink(tmp);
++  free(tmp);
++}
++
++/* Ianitor: the window asks PhotoRec to stop by making <PHOTOREC_STATUS_FILE>.stop. PhotoRec then stops as
++   after Ctrl+C (need_to_stop): it finishes the file it is writing, saves its session and quits, with no
++   question on the console. Returns 1 when asked. */
++extern int need_to_stop;
++int photorec_status_stop(void)
++{
++  const char *name=getenv("PHOTOREC_STATUS_FILE");
++  char *stop;
++  int asked;
++  if(name==NULL || name[0]=='\0')
++    return 0;
++  if(need_to_stop!=0)
++    return 1;
++  stop=(char *)MALLOC(strlen(name)+6);
++  strcpy(stop, name);
++  strcat(stop, ".stop");
++  asked=(access(stop, F_OK)==0);
++  free(stop);
++  if(asked)
++    need_to_stop=1;
++  return asked;
++}
++
++/* Ianitor: when the window runs PhotoRec (PHOTOREC_STATUS_FILE set), no question may wait on the console */
++int photorec_status_no_questions(void)
++{
++  const char *name=getenv("PHOTOREC_STATUS_FILE");
++  return (name!=NULL && name[0]!='\0');
++}
++
+ pstatus_t photorec_progressbar(WINDOW *window, const unsigned int pass, const struct ph_param *params, const uint64_t offset, const time_t current_time)
+ {
+   const partition_t *partition=params->partition;
+   const unsigned int sector_size=params->disk->sector_size;
++  photorec_status_file(params, "running", params->pass, offset, current_time);
++  if(photorec_status_stop()!=0)
++    return PSTATUS_STOP;
+   if(params->status!=STATUS_FIND_OFFSET)
+   {
+     wmove(window,8,0);
+diff -uN testdisk.orig/src/phnc.h testdisk/src/phnc.h
+--- testdisk.orig/src/phnc.h
++++ testdisk/src/phnc.h
+@@ -34,6 +34,13 @@
+   @ ensures  \result == PSTATUS_OK || \result == PSTATUS_STOP;
+   @*/
+ pstatus_t photorec_progressbar(WINDOW *window, const unsigned int pass, const struct ph_param *params, const uint64_t offset, const time_t current_time);
++
++/* Ianitor: writes the status line to the file PHOTOREC_STATUS_FILE names, if it is set (phnc.c says how) */
++void photorec_status_file(const struct ph_param *params, const char *state, const unsigned int pass, const uint64_t offset, const time_t current_time);
++/* Ianitor: 1 when <PHOTOREC_STATUS_FILE>.stop exists (then need_to_stop is set too) */
++int photorec_status_stop(void);
++/* Ianitor: 1 when PHOTOREC_STATUS_FILE is set: no question may wait on the console */
++int photorec_status_no_questions(void);
+ #endif
+ #ifdef __cplusplus
+ } /* closing brace for extern "C" */
+diff -uN testdisk.orig/src/phrecn.c testdisk/src/phrecn.c
+--- testdisk.orig/src/phrecn.c
++++ testdisk/src/phrecn.c
+@@ -320,6 +320,7 @@
+     waddstr(stdscr, "  Stop  ");
+     wattroff(stdscr, A_REVERSE);
+     wrefresh(stdscr);
++    photorec_status_file(params, "running", params->pass, PH_INVALID_OFFSET, time(NULL));
+ #endif
+     switch(params->status)
+     {
+@@ -374,6 +375,11 @@
+ #ifdef HAVE_NCURSES
+ 	  char dst_directory[4096];
+ 	  char *res;
++	  if(photorec_status_no_questions()!=0)
++	  { /* Ianitor: the window says the target is full; no folder question on the console */
++	    params->status=STATUS_QUIT;
++	    break;
++	  }
+ 	  strncpy(dst_directory, params->recup_dir, sizeof(dst_directory)-1);
+ 	  dst_directory[4095]='\0';
+ 	  res=strrchr(dst_directory, '/');
+@@ -399,6 +405,13 @@
+ 	}
+ 	break;
+       case PSTATUS_EACCES:
++#ifdef HAVE_NCURSES
++	if(photorec_status_no_questions()!=0)
++	{ /* Ianitor: the window says it; no question on the console */
++	  params->status=STATUS_QUIT;
++	  break;
++	}
++#endif
+ 	if(interface_cannot_create_file()!=0)
+ 	  params->status=STATUS_QUIT;
+ 	break;
+@@ -407,7 +420,7 @@
+ 	{
+ 	  /* Failed to save the session! */
+ #ifdef HAVE_NCURSES
+-	  if(ask_confirmation("PhotoRec has been unable to save its session status. Answer Y to really Quit, N to resume the recovery")!=0)
++	  if(photorec_status_no_questions()!=0 || ask_confirmation("PhotoRec has been unable to save its session status. Answer Y to really Quit, N to resume the recovery")!=0)
+ #endif
+ 	    params->status=STATUS_QUIT;
+ 	}
+@@ -498,6 +511,14 @@
+   xml_shutdown();
+   xml_close();
+ #endif
++#ifdef HAVE_NCURSES
++  /* Ianitor: the last status line, written once every file and report.xml are closed */
++  photorec_status_file(params,
++      (ind_stop==PSTATUS_OK?"done":
++       ind_stop==PSTATUS_ENOSPC?"nospace":
++       ind_stop==PSTATUS_EACCES?"noaccess":"stopped"),
++      params->pass, PH_INVALID_OFFSET, time(NULL));
++#endif
+   return 0;
+ }
+ 

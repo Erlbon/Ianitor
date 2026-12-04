@@ -143,6 +143,25 @@ $r = Run $w 'write' 'gpt'
 Check $r.Wrote 'TestDisk wrote the table'
 $r = Run $w 'quick'
 Check ($r.Table -eq 'EFI GPT' -and (Has $r.Current $ntfsStart $ntfsLen)) 'read again: the NTFS partition is in a GPT table'
+# 1434A: TestDisk leaves the wiped GPT's disk GUID at zero; Set-TdGptDiskGuid gives both headers the same fresh one
+function Get-DiskGuidHex([string]$File, [int64]$Lba) { return ((Read-At $File ($Lba * 512 + 56) 16) | ForEach-Object { $_.ToString('x2') }) -join '' }
+function Test-HdrCrc([string]$File, [int64]$Lba) {
+    $h = Read-At $File ($Lba * 512) 512; $hs = [int][BitConverter]::ToUInt32($h, 12); $want = [BitConverter]::ToUInt32($h, 16)
+    for ($i = 16; $i -lt 20; $i++) { $h[$i] = 0 }
+    return ((Get-PbCrc32 $h 0 $hs) -eq $want)
+}
+$altLba = [int64][BitConverter]::ToUInt64((Read-At $w 512 512), 32)
+$zeroG = ('0' * 32)
+$gs = Join-Path $Work 'guidsaves'; if (Test-Path -LiteralPath $gs) { Remove-Item -LiteralPath $gs -Recurse -Force }
+$gx = Set-TdGptDiskGuid -Target $w -SaveDir $gs
+$g1 = Get-DiskGuidHex $w 1; $g2 = Get-DiskGuidHex $w $altLba
+Check ($gx.Ok -and $gx.Changed -and $g1 -ne $zeroG -and $g1 -eq $g2) 'a zero disk GUID gets a fresh one, the same in both headers' ($g1 + ' / ' + $g2 + ' ' + $gx.Message)
+Check ((Test-HdrCrc $w 1) -and (Test-HdrCrc $w $altLba)) 'both GPT header checksums are right after it'
+Check (@(Get-ChildItem -LiteralPath $gs -Filter 'gpt-header-*-before-guid-*.bin').Count -eq 2) 'both headers were saved first'
+$gx2 = Set-TdGptDiskGuid -Target $w
+Check ($gx2.Ok -and -not $gx2.Changed -and (Get-DiskGuidHex $w 1) -eq $g1) 'a disk that has its own GUID keeps it'
+$r = Run $w 'quick'
+Check ($r.Table -eq 'EFI GPT' -and (Has $r.Current $ntfsStart $ntfsLen)) 'TestDisk still reads the table after the new GUID'
 
 Write-Host 'lost-mbr.img'
 # On MBR TestDisk rounds the end out to the cylinder boundary (1015808 sectors, not 1015680): the start must match
@@ -219,6 +238,8 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto -RenderPatient 1 -AutoJob write 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Wrote -and $sum.After -match '32768/1015680') 'through the window: found, backed up, written, read back' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    $wl = Join-Path $img 'win-lost.img'
+    Check ((Get-DiskGuidHex $wl 1) -ne $zeroG -and (Test-HdrCrc $wl 1)) 'through the window: the written disk has its own GUID (1434A)' (Get-DiskGuidHex $wl 1)
     $auto2 = Join-Path $png 'auto-mend.png'
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto2 -RenderPatient 3 -AutoJob mend 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }

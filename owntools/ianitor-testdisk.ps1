@@ -8,7 +8,7 @@
   1396B tests on image files here plus one VM round; 1397A the GPL source follows Effigi's 1310/1317; 1398A the tile
   is still called TestDisk, with a small raised amber "i" where we draw the name, "TestDisk-I" in plain text.
 
-  - The engine is TestDisk 7.2, unchanged, driven by IanitorTestDisk.ps1 (scripted /cmd mode, its log read back).
+  - The engine is TestDisk from our build (upstream git 02941e1, 1460A), unchanged, driven by IanitorTestDisk.ps1 (scripted /cmd mode, its log read back).
   - Before anything is written the disk's partition table is saved with IanitorPartBackup.ps1 (to the stick's
     \ianitorpe\partbackups); "Put the old table back" restores it. A disk that had no table has nothing to put back.
   - The stick itself, the running Ianitor and its source disk are never offered. Outside the PE only image files.
@@ -557,6 +557,13 @@ function Complete-TdRun {
         { $_ -in @('write', 'writedeep') } {
             $ok = ($r.Wrote -and -not $why)
             $t = $(if ($ok) { 'TestDisk wrote the table. Reading the disk again to check it.' } else { 'The table was not written. ' + $why })
+            if ($ok -and $script:Td.Table -eq 'gpt') {
+                # 1434A: TestDisk leaves a wiped GPT's disk GUID at zero; give it a fresh one before the read-back
+                $ss = [int]$p.Sector; if ($ss -le 0) { $ss = 512 }
+                $sv = $(if ($script:Td.Backup -and $script:Td.Backup.Folder) { [string]$script:Td.Backup.Folder } else { '' })
+                $gx = Set-TdGptDiskGuid -Target $p.Source -Sector $ss -SaveDir $sv -DiskNumber $(if ($p.Kind -eq 'disk') { $p.Number } else { -1 })
+                $script:Td.GuidNote = $(if ($gx.Changed -or -not $gx.Ok) { [string]$gx.Message } else { '' })
+            } else { $script:Td.GuidNote = '' }
             $script:Td.Done = [pscustomobject]@{ Ok = $ok; Text = $t; What = 'write'; Checked = $false }
             if ($ok) { Start-TdRun 'quick'; $script:Td.Step = 'verify' }
         }
@@ -567,6 +574,7 @@ function Complete-TdRun {
             $miss = @(@($pend.Proposed) | Where-Object { $pp = $_; -not @(@($r.Current) | Where-Object { $_.Start -eq $pp.Start -and $_.Size -eq $pp.Size }).Count })
             if ($miss.Count) { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('TestDisk wrote a table, but read again it does not hold every partition it was to write (' + $miss.Count + ' missing). You can put the old table back.'); What = 'write'; Checked = $true } }
             else { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = 'Written and read back: the partition table now holds every partition TestDisk found. Restart the PC from its own disk to check that Windows sees them.'; What = 'write'; Checked = $true } }
+            if ($script:Td.GuidNote) { $script:Td.Done.Text = $script:Td.Done.Text + ' ' + $script:Td.GuidNote }
         }
         'mendmbr' {
             $pend = $script:Td.Pending; $script:Td.Pending = $null; $script:Td.Boot = @{}
@@ -604,29 +612,12 @@ function Get-TdBusyText($Pr) {
 # The full TestDisk (1395B): its own console window in Ianitor colours, Consolas, larger
 # ---------------------------------------------------------------------------
 
-function Set-TdConsoleLook {
-    # the console keeps settings per window title under HKCU\Console\<title>; cmd's "start" gives the title
-    $k = 'HKCU:\Console\' + $script:Title
-    if (-not (Test-Path $k)) { [void](New-Item -Path $k -Force) }
-    $c = Get-TdConsoleColors
-    for ($i = 0; $i -lt 16; $i++) { Set-ItemProperty -Path $k -Name ('ColorTable{0:00}' -f $i) -Value $c[$i] -Type DWord }
-    Set-ItemProperty -Path $k -Name 'ScreenColors' -Value 0x07 -Type DWord      # text (7) on slate (0)
-    Set-ItemProperty -Path $k -Name 'PopupColors' -Value 0x60 -Type DWord       # slate on amber
-    Set-ItemProperty -Path $k -Name 'FaceName' -Value 'Consolas' -Type String
-    Set-ItemProperty -Path $k -Name 'FontFamily' -Value 0x36 -Type DWord
-    Set-ItemProperty -Path $k -Name 'FontWeight' -Value 400 -Type DWord
-    Set-ItemProperty -Path $k -Name 'FontSize' -Value 0x00140000 -Type DWord    # 20 px high
-    Set-ItemProperty -Path $k -Name 'WindowSize' -Value 0x00280078 -Type DWord  # 120 columns, 40 rows
-    Set-ItemProperty -Path $k -Name 'ScreenBufferSize' -Value 0x00280078 -Type DWord
-}
-
 function Open-TdFull {
     if (-not $script:Exe) { $script:Td.Note = 'TestDisk is not on this stick.'; $script:Td.NoteBad = $true; Show-TdView; return }
     if ($script:Test) { $script:Td.Note = 'Test mode: the full TestDisk is not opened.'; Show-TdView; return }
-    try { Set-TdConsoleLook } catch { }
-    $dir = Split-Path -Parent $script:Exe
-    $logDir = Join-Path $script:Work 'full'; New-Item -ItemType Directory -Force -Path $logDir | Out-Null
-    Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\cmd.exe') -ArgumentList @('/c', 'start', ('"' + $script:Title + '"'), '/d', ('"' + $logDir + '"'), ('"' + $script:Exe + '"'), '/log') -WindowStyle Hidden
+    # the console look and the start are in the engine (Start-TdConsole), shared with the full PhotoRec (1430B)
+    $logDir = Join-Path $script:Work 'full'
+    Start-TdConsole -Exe $script:Exe -Title $script:Title -LogDir $logDir
     $script:Td.Note = 'The full TestDisk is open in its own window. Its log goes to ' + $logDir + '.'; $script:Td.NoteBad = $false
     Show-TdView
 }
@@ -914,7 +905,7 @@ $script:Combo.Add_DrawItem({
 $again = New-TdButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(454, 74); $root.Controls.Add($again)
 $imgBtn = New-TdButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: TestDisk 7.2 by Christophe Grenier (GPL 2), unchanged. The window is Ianitor''s own.'
+$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), unchanged. The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # 1391A: "Open the full TestDisk" in the foot, before the credit
 $script:FootCredit = $script:Page.Foot.Controls[0]

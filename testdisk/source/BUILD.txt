@@ -1,0 +1,64 @@
+TestDisk and PhotoRec on this stick: the source, and how they were built
+
+This folder is the complete corresponding source of the TestDisk build in
+X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
+TestDisk is upstream's development code at git commit 02941e1 of 15 Nov 2026
+(version 7.3-WIP), newer than the last release (7.2, Feb 2024).
+Ianitor built them from the upstream source below with ONE patch of its own,
+ianitor\patches\photorec-status-file.patch (4 Dec 2026). It changes PhotoRec only, and
+only when the environment variable PHOTOREC_STATUS_FILE is set (PhotoRec-I sets it):
+PhotoRec then writes a one-line status (pass, position, files found) to that file,
+stops cleanly when <file>.stop appears, and ends the run instead of asking a question
+on the console. Without the variable PhotoRec behaves as upstream's. The patch file
+says what each change does; TestDisk and fidentify are not changed.
+
+The build is reproducible from this folder: the scripts check every archive's SHA-256.
+Two builds have not been compared byte for byte.
+
+Files beside this folder (\ianitorpe\testdisk\source on the stick):
+
+  testdisk-02941e1.tar.gz
+      TestDisk & PhotoRec by Christophe Grenier, git commit
+      02941e1b0fce14a33932724de85cbe8385bb70d0 (15 Nov 2026), the archive unchanged (the
+      patch is applied by the build script), from
+      https://codeload.github.com/cgsecurity/testdisk/tar.gz/02941e1b0fce14a33932724de85cbe8385bb70d0
+      (GPL 2 or later). A git snapshot: the build script runs autoreconf first.
+
+  e2fsprogs-1.47.4.tar.xz
+      from https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/
+      -> libext2fs (LGPL 2), libcom_err (MIT-style), libuuid (BSD-style), linked in statically
+
+  libjpeg-turbo-3.2.1.tar.gz
+      from https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.1
+      -> libjpeg (IJG and BSD-style licences), linked into photorec_win.exe statically
+
+  ntfs-3g-ff38bd6-rawdev.tar.gz
+      the same ntfs-3g tree Effigi ships (git https://github.com/tuxera/ntfs-3g at commit
+      ff38bd642136e0ed96bf9e6627245dd054c16703, with Effigi's patch applied)
+      -> libntfs-3g (LGPL 2), linked in statically
+
+  msys2-runtime-3.6.12-1.src-trimmed.tar.xz, libiconv-1.19.1-1.src.tar.zst
+      MSYS2's source packages of msys-2.0.dll (LGPL 3) and msys-iconv-2.dll (LGPL 2.1),
+      the same files as in \ianitorpe\effigi\source (see BUILD.txt there)
+
+msys-ncursesw6.dll (ncurses 6.6, MSYS2 package ncurses 6.6-2) and msys-z.dll
+(zlib 1.3.2, MSYS2 package zlib 1.3.2-1) are under permissive licences (texts in
+X:\Program Files\TestDisk\licenses). The terminfo entry 63\cygwin is from the same
+ncurses package.
+
+How they were built (details and every workaround: ianitor\BUILD-NOTES.md):
+
+  1. Install MSYS2. MSYS environment: gcc make autoconf automake libtool pkgconf
+     ncurses-devel zlib-devel libiconv-devel gettext-devel patch tar bzip2 xz cmake
+     binutils.
+  2. Put the four archives (testdisk, e2fsprogs, libjpeg-turbo, ntfs-3g) in one folder,
+     then with MSYSTEM=MSYS run
+     ianitor\scripts\build-testdisk.sh <archives> <empty build folder> <empty output folder>
+     It checks each archive's SHA-256, applies ianitor\patches\*.patch to the TestDisk
+     source, runs autoreconf, builds libjpeg-turbo, the e2fsprogs libraries and
+     libntfs-3g as static libraries, then TestDisk with them.
+  3. ianitor\scripts\assemble-testdisk.sh puts the exes beside msys-2.0.dll and
+     msys-iconv-2.dll (the very files Effigi ships), msys-ncursesw6.dll and msys-z.dll
+     from the build machine's MSYS2, 63\cygwin and the licence texts.
+
+The ianitor folder holds the build scripts, the patch and the full build notes.
