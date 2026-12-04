@@ -73,6 +73,96 @@ function Exit-EfJob([string]$State, [string]$Msg) {
 
 function Test-StopAsked { return ([string]$script:Wj.StopPath -and (Test-Path -LiteralPath ([string]$script:Wj.StopPath))) }
 
+function Wait-EfQemu($Proc, [string]$Base, [scriptblock]$OnTick) {
+    # polls qemu-img until it ends or Stop is asked (then kills it). @{ Stopped; Code; Err (its last lines) }
+    $stopped = $false
+    while (-not $Proc.HasExited) {
+        Start-Sleep -Milliseconds 400
+        & $OnTick (Read-EffigiQemuPct $Base); Write-Status
+        if (Test-StopAsked) { try { Stop-Process -Id $Proc.Id -Force } catch { }; $stopped = $true; break }
+    }
+    try { $Proc.WaitForExit() } catch { }
+    $code = $null; try { $code = $Proc.ExitCode } catch { }
+    $err = ''; foreach ($x in @(($Base + '.err.txt'), ($Base + '.out.txt'))) { try { $err += [IO.File]::ReadAllText($x) } catch { } }
+    $last = ((@(($err -replace '\r', "`n") -split "`n") | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*\(\d' }) | Select-Object -Last 3) -join ' / '
+    return @{ Stopped = $stopped; Code = $code; Err = $last.Trim() }
+}
+
+function Remove-EfHalfFile([string]$Path) {
+    for ($i = 0; $i -lt 10 -and (Test-Path -LiteralPath $Path); $i++) { try { Remove-Item -LiteralPath $Path -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 300 } }
+    Write-Log ('half file ' + $Path + $(if (Test-Path -LiteralPath $Path) { ' could NOT be deleted' } else { ' deleted' }))
+}
+
+function Invoke-EfConvertJob {
+    # 1359A: both columns on Image file = a convert by qemu-img, the whole image into another format (1360A).
+    # The source is only read and kept (1364A); the result is compared with it, byte for byte (1365A); Stop deletes
+    # the half file (a convert cannot go on). No copy folder of a pair: the log goes in <copies>\<time>-convert-<name>.
+    $from = [IO.Path]::GetFullPath([string]$script:Wj.OldImage); $to = [IO.Path]::GetFullPath([string]$script:Wj.NewImage)
+    $script:St.Phase = 'Checking the image file'; $script:St.Image = $to; Write-Status -Force
+    $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
+    if (-not $root) { Exit-EfJob 'failed' 'The Ianitor stick was not found. The convert keeps its log on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
+    $folder = Join-Path $root ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-convert-' + (Get-EfSafeName ([IO.Path]::GetFileNameWithoutExtension($from))))
+    New-Item -ItemType Directory -Force -Path $folder | Out-Null
+    $script:LogFile = Join-Path $folder 'effigi.log'; $script:St.Folder = $folder
+    Write-Log ('START convert ' + $from + ' -> ' + $to)
+    $q = Get-EffigiQemu
+    if (-not $q) { Exit-EfJob 'failed' ($script:EfNoQemu + ' Nothing was written.') }
+    Write-Log ('tool qemu-img ' + $q + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $q).Hash)
+    $info = Get-EffigiImageInfo $from
+    if (-not $info.Ok) { Exit-EfJob 'failed' ('The From image cannot be read: ' + $info.Message + ' Nothing was written.') }
+    $tf = Get-EfImageFormat $to
+    $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
+    $vol = Get-EffigiVolumeOf -Path $to -Volumes $vols
+    $need = Get-EffigiConvertNeed -Path $from -Format $tf -FileSystem $(if ($vol) { [string]$vol.FileSystem } else { 'NTFS' })
+    Write-Log ('source: ' + $info.Format + ', a disk of ' + $info.DiskSize + ' bytes; the result (' + $tf + ') needs ' + $need.Bytes + ' bytes' + $(if ($vol) { ', ' + $vol.Free + ' free on ' + (Get-EfVolumeName $vol) } else { '' }))
+    $src = [pscustomobject]@{ Number = -2; ImageFile = $from; Size = [long]$info.DiskSize }
+    $why = @(Test-EffigiImageTarget -Old $src -Path $to -Volumes $vols -Need $need.Bytes -AnyFormat)
+    if ($why.Count) { Exit-EfJob 'failed' (($why -join ' ') + ' Nothing was written.') }
+    $dir = Split-Path -Parent $to; if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $size = [long]$info.DiskSize; $script:St.Domain = $size
+
+    # ---- the convert
+    $script:St.Phase = 'Converting'; $script:St.Area = ($info.Format + ' to ' + $tf); Write-Status -Force
+    $a = Get-EffigiConvertArgs -From $from -To $to -Rate ([string]$script:Wj.MaxRate)
+    Write-Log ('qemu-img ' + ($a -join ' '))
+    $base = Join-Path $folder 'qemu-convert'
+    $r = Wait-EfQemu (Start-EffigiQemu -Arguments $a -OutBase $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
+    Write-Log ('  exit ' + $r.Code + $(if ($r.Err) { ': ' + $r.Err } else { '' }))
+    if ($r.Stopped) { Remove-EfHalfFile $to; Exit-EfJob 'stopped' 'Stopped. The half file was deleted; nothing else was changed. A convert cannot go on from where it stopped: press Next to start it again.' }
+    if ($r.Code -ne 0) { Remove-EfHalfFile $to; Exit-EfJob 'failed' ('qemu-img could not convert the image' + $(if ($r.Err) { ': ' + $r.Err } else { '' }) + '. The half file was deleted.') }
+    $made = (Get-Item -LiteralPath $to).Length
+    $steps = @(@{ Step = 'Converted'; Ok = $true; Message = ('into ' + $tf + ' (' + (Get-EfFormatText $tf) + '); the file takes ' + (Format-EfSize $made)) })
+
+    # ---- 1365A: compared with the source, byte for byte
+    $script:St.Phase = 'Comparing'; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    # the result's disk must be exactly as big as the source's: qemu-img compare forgives a bigger one (the extra is
+    # zeros), and its strict mode (-s) also fails on blocks stored differently with the same bytes (4 Dec test)
+    $ri = Get-EffigiImageInfo $to
+    Write-Log ('result: a disk of ' + $ri.DiskSize + ' bytes' + $(if ($ri.Message) { ' (' + $ri.Message + ')' } else { '' }))
+    if (-not $ri.Ok -or [long]$ri.DiskSize -ne $size) {
+        $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('the result holds a disk of ' + $ri.DiskSize + ' bytes, the source ' + $size) }))
+        Exit-EfJob 'failed' ('The result holds a disk of a different size (' + $ri.DiskSize + ' bytes, the source ' + $size + '). Do not use it. It was kept at ' + $to + ' so it can be looked at.')
+    }
+    $c = @('compare', '-p', '-f', (Get-EfQemuFormat $info.Format), '-F', (Get-EfQemuFormat $tf), $from, $to)
+    Write-Log ('qemu-img ' + ($c -join ' '))
+    $base = Join-Path $folder 'qemu-compare'
+    $r = Wait-EfQemu (Start-EffigiQemu -Arguments $c -OutBase $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
+    $said = ''; try { $said = (([IO.File]::ReadAllText($base + '.out.txt')) -replace '\(\d+(\.\d+)?/100%\)', '' -replace '\s+', ' ').Trim() } catch { }
+    Write-Log ('  exit ' + $r.Code + ': ' + $said + $(if ($r.Err) { ' / ' + $r.Err } else { '' }))
+    if ($r.Stopped) { Remove-EfHalfFile $to; Exit-EfJob 'stopped' 'Stopped while comparing. The result was not proved, so the half-checked file was deleted. Press Next to convert it again.' }
+    if ($r.Code -eq 1) {
+        $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('the result differs from the source: ' + $said) }))
+        Exit-EfJob 'failed' ('The result differs from the source (' + $said + '). Do not use it. It was kept at ' + $to + ' so it can be looked at.')
+    }
+    if ($r.Code -ne 0) {
+        $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('qemu-img could not compare the two files: ' + $r.Err) }))
+        Exit-EfJob 'failed' ('The result could not be compared with the source (' + $r.Err + '). Do not trust it until it has been compared.')
+    }
+    $script:St.Pct = 100; $script:St.Rescued = $size
+    $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $true; Message = 'the result holds the same disk as the source, byte for byte' }), @{ Step = 'Source file'; Ok = $true; Message = 'kept, not changed' })
+    Exit-EfJob 'done' ('Converted into ' + $tf + ' and compared: the result holds the same disk as the source. The source file is kept.')
+}
+
 function Update-Progress($Plan, [string]$Map) {
     $p = Get-EffigiProgress -Map $Map -DomainFile $Plan.DomainFile -Areas $Plan.Areas
     $script:St.Pct = $p.Pct; $script:St.Rescued = $p.Rescued; $script:St.Bad = $p.Bad; $script:St.Domain = $p.Domain
@@ -80,6 +170,8 @@ function Update-Progress($Plan, [string]$Map) {
 }
 
 try {
+    if ([string]$script:Wj.Qemu) { Set-EffigiQemu ([string]$script:Wj.Qemu) }
+    if ([string]$script:Wj.OldImage -and [string]$script:Wj.NewImage) { Invoke-EfConvertJob }   # ends the job
     $fake = [string]$script:Wj.FakeJson
     $tools = Get-EffigiTools -Bin ([string]$script:Wj.Bin) -NtfsBin ([string]$script:Wj.NtfsBin)
     if (-not $tools.Ok) { Exit-EfJob 'failed' ('The copy programs are missing from this stick (' + (($tools.Missing | ForEach-Object { ([string]$_).ToLower() }) -join ', ') + '). Make the stick again with the Ianitor builder.') }
@@ -129,6 +221,8 @@ try {
     # ---- /dev/sdX of both, checked before every run (563A)
     $script:St.Phase = 'Checking that the disks are the ones you picked'; Write-Status -Force
     foreach ($d in $real) {
+        # a qcow2, vmdk or vdi file is read by qemu-img, never by ddrescue: there is no device name to check
+        if ($d.QemuFormat) { Write-Log ('device check: not needed, ' + $d.ImageFile + ' is read by qemu-img'); continue }
         $c = Test-EffigiDeviceMap -Disk $d -Tools $tools -WorkDir $folder
         Write-Log ('device check: ' + $c.Message)
         if (-not $c.Ok) { Exit-EfJob 'failed' $c.Message }
@@ -144,6 +238,7 @@ try {
         foreach ($pair in @(@($old, 'old disk, before the copy'), @($new, 'new disk, before the copy'))) {
             $d = $pair[0]
             if ($d.IsImageTarget) { continue }   # an image Effigi makes holds nothing before the copy
+            if ($d.QemuFormat) { Write-Log ('table backup (' + $pair[1] + '): not needed, the image file is only read and stays as it is'); continue }
             if (@(Get-ChildItem -LiteralPath $tb -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName ('effigi-' + $(if ($d -eq $old) { 'old' } else { 'new' }) + '.txt')) }).Count) { continue }
             if ($d.IsImage) { $b = Backup-IanitorPartTable -Path $d.Target -OutDir $tb -Reason ('Effigi: ' + $pair[1]) -Sgdisk $tools.Sgdisk -SectorSize $d.SectorSize }
             else { $b = Backup-IanitorPartTable -DiskNumber $d.Number -OutDir $tb -Reason ('Effigi: ' + $pair[1]) -Sgdisk $tools.Sgdisk }
@@ -191,6 +286,64 @@ try {
         $off = Set-EffigiNewDiskOffline $new
         Write-Log ('new disk offline: ' + $off.Message)
         if (-not $off.Ok) { Exit-EfJob 'failed' $off.Message }
+        if ($old.QemuFormat) {
+            # ---- 1362C: a qcow2, vmdk or vdi file onto the disk, by qemu-img, area by area as the plan says (the
+            # recovery partition to the end like any copy). Areas written are listed in qemu-done.txt: Go on skips
+            # them; the area that was stopped is written again from its start. The map (copy.map) marks them copied.
+            $doneFile = Join-Path $folder 'qemu-done.txt'
+            $done = @(); if (Test-Path -LiteralPath $doneFile) { $done = @(Get-Content -LiteralPath $doneFile | Where-Object { $_ }) }
+            $doneAreas = New-Object System.Collections.Generic.List[object]
+            foreach ($a in $plan.Areas) { if ($done -contains ([string]$a.InPos + '+' + [string]$a.Size)) { $doneAreas.Add($a) } }
+            $total = [long]$plan.DomainBytes; $script:St.Domain = $total
+            $sumDone = { $t = [long]0; foreach ($x in $doneAreas) { $t += [long]$x.Size }; $t }
+            [void](Write-EffigiDomain -Areas $doneAreas.ToArray() -DiskSize $old.Size -File $map)
+            $i = 0
+            foreach ($a in $plan.Areas) {
+                $i++
+                $key = [string]$a.InPos + '+' + [string]$a.Size
+                if ($done -contains $key) { Write-Log ('area ' + $a.Name + ': already written, skipped'); continue }
+                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. The areas written so far are kept; press Go on to write the rest.' }
+                $script:St.Phase = 'Writing'; $script:St.Area = $a.Name; Write-Status -Force
+                $base0 = & $sumDone
+                $qa = Get-EffigiAreaArgs -Old $old -New $new -Area $a -Rate ([string]$script:Wj.MaxRate)
+                Write-Log ('qemu-img ' + ($qa -join ' '))
+                $base = Join-Path $folder ('qemu-write-' + $i)
+                $sz = [long]$a.Size
+                $r = Wait-EfQemu (Start-EffigiQemu -Arguments $qa -OutBase $base) $base { param($pct) $script:St.Rescued = [long]($base0 + $sz * $pct / 100); $script:St.Pct = $(if ($total -gt 0) { [int][math]::Floor(100.0 * $script:St.Rescued / $total) } else { 0 }) }
+                Write-Log ('  exit ' + $r.Code + $(if ($r.Err) { ': ' + $r.Err } else { '' }))
+                if ($r.Stopped) { $script:St.Rescued = $base0; Exit-EfJob 'stopped' 'Stopped. The areas written so far are kept; press Go on to write the rest (the area that was stopped is written again from its start). The To disk stays hidden from Windows until it is finished.' }
+                if ($r.Code -ne 0) { Exit-EfJob 'failed' ('qemu-img could not write ' + $a.Name + $(if ($r.Err) { ': ' + $r.Err } else { '' }) + '. Open the log for the details.') }
+                [IO.File]::AppendAllText($doneFile, $key + "`r`n", (New-Object Text.ASCIIEncoding))
+                $doneAreas.Add($a); $done += $key
+                [void](Write-EffigiDomain -Areas $doneAreas.ToArray() -DiskSize $old.Size -File $map)
+                $script:St.Rescued = & $sumDone; Write-Status -Force
+            }
+            # ---- 1365A: every area compared with the image, before anything else is changed on the disk
+            $i = 0; $cmpOk = 0
+            foreach ($a in $plan.Areas) {
+                $i++
+                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped while comparing. Everything is written; press Go on to compare it and finish.' }
+                $script:St.Phase = 'Comparing'; $script:St.Area = $a.Name; Write-Status -Force
+                $qa = Get-EffigiAreaArgs -Old $old -New $new -Area $a -Compare
+                Write-Log ('qemu-img ' + ($qa -join ' '))
+                $base = Join-Path $folder ('qemu-compare-' + $i)
+                $r = Wait-EfQemu (Start-EffigiQemu -Arguments $qa -OutBase $base) $base { param($pct) }
+                $said = ''; try { $said = (([IO.File]::ReadAllText($base + '.out.txt')) -replace '\(\d+(\.\d+)?/100%\)', '' -replace '\s+', ' ').Trim() } catch { }
+                Write-Log ('  compare exit ' + $r.Code + ': ' + $said + $(if ($r.Err) { ' / ' + $r.Err } else { '' }))
+                if ($r.Stopped) { Exit-EfJob 'stopped' 'Stopped while comparing. Everything is written; press Go on to compare it and finish.' }
+                if ($r.Code -ne 0) {
+                    # what was written does not match: written again from its start on Go on
+                    $keep = @(Get-Content -LiteralPath $doneFile | Where-Object { $_ -and $_ -ne ([string]$a.InPos + '+' + [string]$a.Size) })
+                    [IO.File]::WriteAllLines($doneFile, [string[]]$keep, (New-Object Text.ASCIIEncoding))
+                    Exit-EfJob 'failed' ($a.Name + ' on the To disk is not the same as in the image' + $(if ($said) { ' (' + $said + ')' } else { '' }) + '. Press Go on to write it again, or open the log.')
+                }
+                $cmpOk++
+            }
+            $script:St.Compared = @{ Step = 'Compared'; Ok = $true; Message = ('all ' + $cmpOk + ' areas on the To disk are the same as in the image, byte for byte') }
+            $script:St.Pct = 100; $script:St.Rescued = $total
+            Write-Log ('written by qemu-img: ' + $total + ' bytes in ' + $plan.Areas.Count + ' areas, all compared')
+            if ($phase -eq 'copy') { Exit-EfJob 'done' ((Format-EfSize $total) + ' written.') }
+        } else {
         # ---- the copy: the fast pass over every area in plan order, then the retries (512A)
         foreach ($pass in @('Fast', 'Retry')) {
             $i = 0
@@ -226,11 +379,13 @@ try {
         $p = Update-Progress $plan $map
         Write-Log ('copy done: ' + $p.Rescued + ' bytes copied, ' + $p.Bad + ' bytes unreadable, ' + $p.Todo + ' bytes not tried')
         if ($phase -eq 'copy') { Exit-EfJob 'done' ((Format-EfSize $p.Rescued) + ' copied.' + $(if ([long]$p.Bad -gt 0) { ' ' + (Format-EfSize $p.Bad) + ' could not be read.' } else { '' })) }
+        }   # end of the ddrescue copy
     }
 
     # ---- after the copy (on the new disk only)
     $script:St.Phase = 'Getting ready to copy'; $script:St.Area = ''; Write-Status -Force
     $steps = Invoke-EffigiAfter -Old $old -New $new -Plan $plan -Tools $tools -Folder $folder -Map $map -Log { param($s) Write-Log $s }
+    if ($old.QemuFormat -and $script:St.Compared) { $steps = @($script:St.Compared) + @($steps) }
     $script:St.Steps = @($steps)
     if (-not $newImg) {
         $newAfter = @(Get-EffigiDisks -FakeJson $fake | Where-Object { $_.Number -eq $new.Number })[0]

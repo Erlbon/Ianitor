@@ -9,7 +9,8 @@
   ASCII only. The work folder must be on the same drive as the images (sgdisk64).
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Old,
-      [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin)
+      [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin,
+      [string]$Qemu = '')   # qemu-img.exe: with it, the Convert states (1359-1365) are drawn too (a qcow2 made from -Old)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $win = Join-Path $repo 'owntools\ianitor-effigi.ps1'
@@ -28,7 +29,13 @@ $vjson = Join-Path $w 'volumes.json'
 New-Item -ItemType Directory -Force -Path (Join-Path $w 'vol-e\Effigi images') | Out-Null
 Copy-Item -LiteralPath $Old -Destination (Join-Path $w 'vol-e\Effigi images\2026-12-03 Old Disk WD10 123456.img')
 $ps = Join-Path $PSHOME 'powershell.exe'
-function Invoke-Win([string[]]$More) { & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -FakeVolumes $vjson -OldDisk 1 -NewDisk 2 -Bin $Bin -NtfsBin $NtfsBin @More | Out-Null }
+$qArgs = @()
+if ($Qemu) {
+    $env:TEMP = $w; $env:TMP = $w   # Effigi's small reads through qemu-img stay in the work folder
+    & $Qemu convert -f raw -O qcow2 (Join-Path $w 'old.img') (Join-Path $w 'vol-e\Effigi images\proxmox-vm101.qcow2') 2>&1 | Out-Null
+    $qArgs = @('-Qemu', $Qemu)
+}
+function Invoke-Win([string[]]$More) { & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -FakeVolumes $vjson -OldDisk 1 -NewDisk 2 -Bin $Bin -NtfsBin $NtfsBin @qArgs @More | Out-Null }
 
 # 1. every made-up state draws (the image ones too: a column switched to Image file, 1355A)
 foreach ($st in @('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed', 'pick-image-to', 'pick-image-from', 'confirm-image', 'done-image')) {
@@ -36,6 +43,14 @@ foreach ($st in @('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 
     Invoke-Win @('-RenderPng', $png, '-RenderState', $st)
     Check ('1 state ' + $st + ' draws') ((Test-Path -LiteralPath $png) -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
 }
+# 1a. the Convert states (1359-1365), with qemu-img
+if ($Qemu) {
+    foreach ($st in @('pick-convert', 'confirm-convert', 'converting', 'done-convert', 'pick-foreign-to-disk')) {
+        $png = Join-Path $w ('state-' + $st + '-1024.png')
+        Invoke-Win @('-RenderPng', $png, '-RenderState', $st, '-TestWidth', '1008', '-TestHeight', '688')
+        Check ('1a state ' + $st + ' draws at 1008x688') ((Test-Path -LiteralPath $png) -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+    }
+} else { Write-Host 'SKIP 1a the Convert states: no -Qemu' }
 # 1b. at 1024x768's work area (a 1008 x 688 client)
 foreach ($st in @('pick', 'pick-image-to', 'pick-image-from')) {
     $png = Join-Path $w ('state-' + $st + '-1024.png'); Invoke-Win @('-RenderPng', $png, '-RenderState', $st, '-TestWidth', '1008', '-TestHeight', '688')
