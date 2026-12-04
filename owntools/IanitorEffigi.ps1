@@ -40,6 +40,8 @@
 
 if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorProbe.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorProbe.ps1') }
+# the disk suite's shared logic (1421A 1426A): the one stick finder, the in-use notes
+if (-not (Get-Command Get-IanitorStickDisks -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorDiskShared.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorDiskShared.ps1') }
 
 $script:EfMiB = 1048576
 $script:EfTimeoutSec = 300        # 526A: "the disk stopped answering". PROVISIONAL: the time is to be set by a test.
@@ -221,7 +223,14 @@ function Read-EffigiTable {
 function Get-EfStickDisks {
     # the IanitorPE stick(s), the PE's own source drive and X: as disk numbers -> @{ <number> = 'why' }. The rule of
     # Footgun's Get-FgStickLetters (every drive holding \ianitorpe\stick.id or \w11ppi\stick.id), found by letter.
+    # 1421A: the shared finder (IanitorDiskShared.ps1), both ways of 253 (the letter's disk, and each disk's own
+    # letters); the code below it only when a build has not shipped that file.
     $out = @{}
+    if (Get-Command Get-IanitorStickDisks -ErrorAction SilentlyContinue) {
+        $f = Get-IanitorStickDisks
+        foreach ($m in @($f.Stick, $f.Source, $f.Running)) { foreach ($k in @($m.Keys)) { $out[[int]$k] = 'This is the Ianitor stick you started from.' } }
+        return $out
+    }
     $letters = @()
     foreach ($ch in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
         foreach ($m in @('ianitorpe\stick.id', 'w11ppi\stick.id')) {
@@ -325,9 +334,12 @@ function Get-EffigiDisks {
     }
     $sticks = Get-EfStickDisks
     $isPe = Test-EfIsPe
-    $all = @(); try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { return @() }
+    $shared = [bool](Get-Command Get-IanitorWinDisks -ErrorAction SilentlyContinue)
+    $all = @()
+    if ($shared) { $all = @(Get-IanitorWinDisks); if (-not $all.Count) { return @() } } else { try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { return @() } }
     # HDD or SSD, for the disk's picture (4 Dec 2026). NON-FATAL: without it the picture is a plain disk.
-    $media = @{}; try { foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) { $media[[string]$pd.DeviceId] = [string]$pd.MediaType } } catch { }
+    $media = @{}
+    if ($shared) { $media = Get-IanitorWinMediaMap } else { try { foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) { $media[[string]$pd.DeviceId] = [string]$pd.MediaType } } catch { } }
     foreach ($g in $all) {
         $h = $base.Clone()
         if ($media.ContainsKey([string]$g.Number)) { $h.Media = $media[[string]$g.Number] }
