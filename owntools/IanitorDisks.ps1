@@ -614,7 +614,7 @@ function Format-DmBackupItem($B) {
 
 function Show-DmRestorePick($Disk, $List) {
     # 540A: pick one backup (newest first, ticked). Returns the backup or $null.
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; if (Get-Command Set-IanitorOffscreen -ErrorAction SilentlyContinue) { Set-IanitorOffscreen $dlg }   # tests: never on screen
     $dlg.Text = 'Restore the partition table'; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
@@ -728,7 +728,7 @@ function Get-DmSelectedPartition {
 
 function Show-DmConfirm {
     param([string]$Title, [string[]]$Lines, [string]$TypeToConfirm, [string]$OkText = 'Proceed', [switch]$CancelDefault)
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; if (Get-Command Set-IanitorOffscreen -ErrorAction SilentlyContinue) { Set-IanitorOffscreen $dlg }   # tests: never on screen
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont
@@ -784,7 +784,7 @@ function Show-DmConfirm {
 function Show-DmInput {
     param([string]$Title, [string]$Prompt, [string]$Default = '')
     if ($script:DmConfirmPng) { return $Default }   # TEST ONLY (-RenderConfirm): take the default, so the confirm after it is drawn
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; if (Get-Command Set-IanitorOffscreen -ErrorAction SilentlyContinue) { Set-IanitorOffscreen $dlg }   # tests: never on screen
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont

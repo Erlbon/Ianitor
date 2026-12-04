@@ -534,7 +534,7 @@ function Set-PxLabel($Label, [string]$Text, [string]$Kind) {
 function Get-PxLabelHeight($Label, [int]$Width) { return $Label.GetPreferredSize((New-Object System.Drawing.Size($Width, 0))).Height }
 
 function Show-PxPrompt([string]$Title, [string[]]$Lines, [string]$OkText) {
-    $dlg = New-Object System.Windows.Forms.Form
+    $dlg = New-Object System.Windows.Forms.Form; Set-IanitorOffscreen $dlg   # tests: never on screen
     $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'
     $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
