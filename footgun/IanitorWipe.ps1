@@ -41,6 +41,14 @@ function Format-FgSize {
     return '0'
 }
 
+function Format-FgDiskSize {
+    # 1506: a disk size in the window (cards, lines, confirm): the one shared format, '59.6 GB'. The certificate and the
+    # worker keep Format-FgSize (already invariant); a build without the shared file keeps it for the window too.
+    param([double]$Bytes)
+    if ($script:FgHaveShared -and (Get-Command Format-IanitorDiskSize -ErrorAction SilentlyContinue)) { return (Format-IanitorDiskSize -Bytes $Bytes) }
+    return (Format-FgSize $Bytes)
+}
+
 function Format-FgDuration {
     param([double]$Seconds)
     if ($Seconds -lt 0) { $Seconds = 0 }
@@ -550,6 +558,16 @@ function Get-FgProbe {
     return $res
 }
 
+function Get-FgWord([string]$Reason, [string]$Old) {
+    # 1507: the refusal words of every disk tool (Get-IanitorWhy, "the IanitorPE stick") when the shared file is there;
+    # the worker loads this file alone on an older build, and then keeps the old words. WHAT is refused is unchanged.
+    if ($script:FgHaveShared -and (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue)) {
+        $w = Get-IanitorWhy -Reason $Reason -Doing wipe
+        if ($w) { return [string]$w }
+    }
+    return $Old
+}
+
 function Get-FgDisks {
     # every disk, with what the card shows and the reasons it may not be wiped. -NoProbe skips the identify commands,
     # -NoHive skips reading computer names (both for tests).
@@ -575,6 +593,7 @@ function Get-FgDisks {
         if ($peSource) { try { foreach ($p in @(Get-Partition -DriveLetter $peSource -ErrorAction Stop)) { $srcDisks[[int]$p.DiskNumber] = $peSource } } catch { } }
     }
     if (-not $script:FgNameCache) { $script:FgNameCache = @{} }
+    $haveWinOn = ($script:FgHaveShared -and [bool](Get-Command Get-IanitorWindowsOn -ErrorAction SilentlyContinue))
     $mediaMap = @{}
     if ($script:FgHaveShared) { $mediaMap = Get-IanitorWinMediaMap } else { try { foreach ($p in @(Get-PhysicalDisk -ErrorAction Stop)) { $mediaMap[[string]$p.DeviceId] = [string]$p.MediaType } } catch { } }
     $out = @()
@@ -596,9 +615,14 @@ function Get-FgDisks {
             $fs = ''; $label = ''
             try { $v = $p | Get-Volume -ErrorAction Stop; if ($v) { $fs = [string]@($v)[0].FileSystem; $label = [string]@($v)[0].FileSystemLabel } } catch { }
             $pOut += [pscustomobject]@{ Number = [int]$p.PartitionNumber; Letter = $letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = $fs; Label = $label }
-            if ($letter -and $letter -ne 'X' -and (Test-FgWindowsOn $letter)) {
-                # 289: the computer name is read once per disk and partition (a reg load per Windows on every refresh
-                # froze the window and a running wipe's progress)
+            if ($letter -and $letter -ne 'X' -and $haveWinOn) {
+                # 1502: the shared reading (IanitorDiskShared.ps1), cached per disk, partition and letter (289: a reg load
+                # per Windows on every refresh froze the window and a running wipe's progress)
+                $ck = [string]$d.UniqueId + '|' + [string]$d.Size + '|' + [string]$p.Offset
+                foreach ($wf in @(Get-IanitorWindowsOn -Letters @($letter) -CacheKey $ck -NoHive:$skipHive)) { $windows += [pscustomobject]@{ Letter = [string]$wf.Letter; ComputerName = [string]$wf.ComputerName } }
+            }
+            elseif ($letter -and $letter -ne 'X' -and (Test-FgWindowsOn $letter)) {
+                # a build without the shared file: the old reading, kept for the worker that loads this file alone
                 $cn = ''
                 if (-not $skipHive) {
                     $ck = [string]$d.UniqueId + '|' + [string]$d.Size + '|' + [string]$p.Offset + '|' + $letter
@@ -612,12 +636,12 @@ function Get-FgDisks {
         $refuse = @()
         $isStick = $stickDisks.ContainsKey([int]$d.Number)
         foreach ($l in $letters) { if ($stickLetters -contains $l) { $isStick = $true } }
-        if ($isStick) { $refuse += 'This is the IanitorPE stick. It cannot be wiped from here.' }
+        if ($isStick) { $refuse += (Get-FgWord 'stick' 'This is the IanitorPE stick. It cannot be wiped from here.') }
         if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Footgun cannot tell whether this is the IanitorPE stick. Press "Look again".') }
-        if ($peSource -and (($letters -contains $peSource) -or $srcDisks.ContainsKey([int]$d.Number)) -and -not $isStick) { $refuse += 'Ianitor was started from this disk. It cannot be wiped from here.' }
-        if ($letters -contains 'X') { $refuse += 'This holds the running Ianitor (X:).' }
-        if ($d.IsBoot -or $d.IsSystem) { $refuse += 'This is the disk the running system started from.' }
-        if (-not $isPe -and [string]$d.BusType -ne 'File Backed Virtual') { $refuse += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be wiped.' }
+        if ($peSource -and (($letters -contains $peSource) -or $srcDisks.ContainsKey([int]$d.Number)) -and -not $isStick) { $refuse += (Get-FgWord 'source' 'Ianitor was started from this disk. It cannot be wiped from here.') }
+        if ($letters -contains 'X') { $refuse += (Get-FgWord 'running' 'This holds the running Ianitor (X:).') }
+        if ($d.IsBoot -or $d.IsSystem) { $refuse += (Get-FgWord 'system' 'This is the disk the running system started from.') }
+        if (-not $isPe -and [string]$d.BusType -ne 'File Backed Virtual') { $refuse += (Get-FgWord 'outside' 'Outside Ianitor only virtual test disks (VHD/VHDX) can be wiped.') }
         if ([uint64]$d.Size -lt 1MB) { $refuse += 'No media in this drive.' }
         $sn = ([string]$d.SerialNumber).Trim()
         $disk = [pscustomobject]@{
@@ -796,7 +820,7 @@ function Get-FgSamplePlan {
 function Get-FgDiskLine {
     # one plain line naming the disk, for confirms and the certificate
     param($Disk)
-    $s = 'Disk ' + $Disk.Number + ': ' + $Disk.Model + ', ' + (Format-FgSize $Disk.Size)
+    $s = 'Disk ' + $Disk.Number + ': ' + $Disk.Model + ', ' + (Format-FgDiskSize $Disk.Size)
     if ($Disk.Bus) { $s += ', ' + $Disk.Bus }
     if (@($Disk.Windows).Count) {
         $w = @($Disk.Windows)[0]; $s += ', with Windows'; if ($w.ComputerName) { $s += ' "' + $w.ComputerName + '"' }

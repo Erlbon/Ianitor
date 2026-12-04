@@ -15,7 +15,7 @@
     "Number": 1, "Model": "SanDisk Ultra (test)", "Serial": "4C530001230908117463", "Size": 62277025792,
     "Bus": "USB", "Media": "Unspecified", "Style": "MBR", "Target": "",
     "Partitions": [ { "Number": 1, "Letter": "D", "Size": 62276000000, "Type": "IFS", "FileSystem": "NTFS", "Label": "IANITOR" } ],
-    "Refuse": ["This is the Ianitor stick. It cannot be wiped from here."]
+    "Refuse": ["This is the IanitorPE stick."]
   },
   {
     "Number": 2, "Model": "WDC WD10EZEX-08WN4A0 (test)", "Serial": "WD-WCC6Y1KPL2NE", "Size": 67108864,

@@ -11,8 +11,12 @@
 
   Usage:
     ianitor-disks-hardware.ps1             # the window
-    ianitor-disks-hardware.ps1 -Disk N     # 1425A: disk N chosen, the other disks folded away ("Change disk...");
-                                           # Effigi's "Back to Disk General" and the other disk tools open it so
+    ianitor-disks-hardware.ps1 -Disk N [-DiskKey K] [-From effigi]
+                                           # 1425A: disk N chosen, the other disks folded away ("Change disk...");
+                                           # Effigi's "Back to Disk General" and the other disk tools open it so.
+                                           # 1500 1501: a disk that cannot be used, or is another disk by now (-DiskKey
+                                           # differs), is shown folded on its greyed card and NOT chosen; a missing
+                                           # one: every disk, a red line
     ianitor-disks-hardware.ps1 -Probe      # no UI: both reports to the console
     ianitor-disks-hardware.ps1 -Save <f>   # no UI: both reports to a file
     ianitor-disks-hardware.ps1 -RenderPng <f>  # draw the window to a PNG and exit
@@ -33,7 +37,9 @@ param(
     [ValidateSet('Disks','Health')]
     [string]$Tab = 'Disks',
     [int]$Disk = -1,              # 1425A: open with this disk chosen (Start-IanitorDiskTool -Tool disk-general -Disk N)
-    [string]$FakeDisks,           # test only: disks from this JSON (Get-DmFakeModel); every change is refused
+    [string]$DiskKey = '',        # 1501: the key of the disk the sender meant (Get-IanitorDiskKeyArg): another disk under that number is not chosen
+    [string]$From = '',           # 1500: the sender's tool ('effigi'), for the line on top ("Disk 2 was chosen in Effigi.")
+    [string]$FakeDisks,          # test only: disks from this JSON (Get-DmFakeModel); every change is refused
     [string]$Select,              # test only, with -RenderPng: 'disk:partition' to select first (partition 0 = whole disk)
     [string]$RenderChange         # test only, with -RenderPng -FakeDisks: read the disks again from this JSON, draw after
 )
@@ -64,7 +70,10 @@ if ($Save) {
 }
 
 # ---- window ----
-$form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 760 -Height 640   # 1207J (4 Dec 2026), rule 318
+# 1518: tall enough for three disk cards: 820 or more, else the screen's height less the taskbar and the title bar
+$wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+$winH = [Math]::Min(960, $wa.Height - 56); if ($winH -lt 600) { $winH = 600 }
+$form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 760 -Height $winH   # 1207J (4 Dec 2026), rule 318
 $form.MinimumSize = New-Object System.Drawing.Size(640, 480)
 
 # tab strip
@@ -78,7 +87,7 @@ $content.Dock = 'Fill'; $content.BackColor = $IanitorTheme.Slate
 $form.Controls.Add($content)
 $content.BringToFront()
 
-$diskPanel = New-DiskPanel -Owner $form -Disk $Disk
+$diskPanel = New-DiskPanel -Owner $form -Disk $Disk -DiskKey $DiskKey -From $From
 if ($FakeDisks) { $script:DmIsAdmin = $true; Set-DmStatus 'Test disks from a file: nothing on any disk is read or changed.' }   # changes are refused by Invoke-DiskAction
 $healthPanel = New-HealthPanel -Owner $form
 $content.Controls.Add($diskPanel)
@@ -122,7 +131,7 @@ $strip.Controls.Add((New-TabButton -Name 'Health' -X 148 -Text 'Disk health'))
 Set-ActiveTab $Tab
 
 function Save-DgPng([string]$Path) {
-    $wd = $form.ClientSize.Width; $ht = $form.ClientSize.Height
+    $wd = $form.Width; $ht = $form.Height   # the whole form, title bar included (the client size cut the last 35 px off the picture)
     $bmp = New-Object System.Drawing.Bitmap($wd, $ht)
     $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $wd, $ht)))
     $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
@@ -139,9 +148,19 @@ if ($RenderPng) {
         }
         Save-DgPng $RenderPng
         ('status: ' + $script:DmStatus.Text) | Out-Host
-        ('buttons: ' + (@($script:DmActions.Controls | ForEach-Object { $_.Text + $(if ($_.Enabled) { '' } else { ' (greyed)' }) }) -join ' | ')) | Out-Host
+        ('buttons: ' + (@($script:DmActions.Controls | Where-Object { $_ -is [System.Windows.Forms.Button] } | ForEach-Object { $_.Text + $(if ($_.Enabled) { '' } else { ' (greyed)' }) + $(if ($_.Image) { '' } else { ' (NO ICON)' }) }) -join ' | ')) | Out-Host
+        ('groups: ' + (@($script:DmActions.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object { $_.Text }) -join ' | ')) | Out-Host
         ('detail: ' + ($script:DmDetail.Text -replace "`r`n", ' / ')) | Out-Host
         ('cards: ' + (@($script:DmCards.Keys | Sort-Object) -join ',')) | Out-Host
+        ('windows: ' + (@($script:DmCards.Keys | Sort-Object | ForEach-Object { $k = $_; @($script:DmCards[$k].Controls | Where-Object { $_.Text -like 'Windows found on*' } | ForEach-Object { 'disk ' + $k + ': ' + $_.Text }) }) -join ' / ')) | Out-Host   # 1502
+        ('handoff: ' + $(if ($script:DmHand) { [string]$script:DmHand.State + ' | ' + [string]$script:DmHand.Line } else { 'none' })) | Out-Host
+        ('size: ' + $form.ClientSize.Width + 'x' + $form.ClientSize.Height) | Out-Host   # 1518
+        ('bar: height ' + $script:DmBottom.Height + ', credit bottom ' + $script:DmCredit.Bottom + ' (' + $script:DmCredit.Height + ' high), bar top ' + $script:DmBottom.Top + ', panel height ' + $script:DmBottom.Parent.Height) | Out-Host   # nothing may be cut off
+        $cv = $null; try { $cv = $script:DmList.VerticalScroll.Value } catch { }
+        ('scroll: ' + $cv) | Out-Host   # 1512: the chosen card is in view
+        $cc = $script:DmCards[[string]$script:DmSelDisk]
+        if ($cc) { ('chosen card: top ' + ($cc.Top + $script:DmList.AutoScrollPosition.Y) + ' bottom ' + ($cc.Bottom + $script:DmList.AutoScrollPosition.Y) + ' of ' + $script:DmList.ClientSize.Height) | Out-Host }
+        ('changes: ' + $(if ($script:DmChangeBox -and $script:DmChangeBox.Visible) { (@($script:DmChangeBox.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object { $_.Text }) -join ' / ') } else { 'none' })) | Out-Host   # 1516
         if ($RenderChange -and $FakeDisks) {
             # 1428A: as if a disk came or went: the same re-read the watch timer does, from the second file
             $script:DmFake = [System.IO.Path]::GetFullPath($RenderChange)
@@ -150,6 +169,7 @@ if ($RenderPng) {
             ('after status: ' + $script:DmStatus.Text) | Out-Host
             ('after chosen: ' + $script:DmSelDisk) | Out-Host
             ('after cards: ' + (@($script:DmCards.Keys | Sort-Object) -join ',')) | Out-Host
+            ('after changes: ' + $(if ($script:DmChangeBox -and $script:DmChangeBox.Visible) { (@($script:DmChangeBox.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object { $_.Text }) -join ' / ') } else { 'none' })) | Out-Host   # 1516
         }
         $form.Close()
     })   # no closure: $Select and the $script: selection must be this script's own

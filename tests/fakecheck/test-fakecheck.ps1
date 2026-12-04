@@ -3,6 +3,7 @@
 # No real drive is opened. Exit code 0 = all passed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+. (Join-Path $repo 'owntools\IanitorDiskShared.ps1')   # 1506: Format-FcSize is the shared format, decimal (the worker and the window load it too)
 . (Join-Path $repo 'owntools\IanitorFakeCheck.ps1')
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-fakecheck-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
@@ -155,7 +156,7 @@ try {
     $drive = [pscustomobject]@{ Number = 3; Model = 'SanDisk Extreme (test)'; Serial = '4C5300012309'; Size = [int64]2TB; Bus = 'USB' }
     $probe = [pscustomobject]@{ Verdict = 'fake'; Claimed = [int64]2TB; Real = [int64]32MB; Kind = 'wrap'; Module = [int64]32MB; Tests = 40; Seconds = 3.2; RestoreNote = 'Put back 42 saved blocks; all read back the same.'; Log = @('x') }
     $txt = Format-FcReport -Drive $drive -Probe $probe -Fill $null -Fix $null
-    Check 'report: verdict FAKE with both sizes' ($txt -match 'VERDICT:\s+FAKE' -and $txt -match '2\.20 TB' -and $txt -match '34 MB')
+    Check 'report: verdict FAKE with both sizes' ($txt -match 'VERDICT:\s+FAKE' -and $txt -match '2\.2 TB' -and $txt -match '34 MB')
     Check 'report: ASCII only' (-not ($txt.ToCharArray() | Where-Object { [int]$_ -gt 126 -and [int]$_ -ne 13 -and [int]$_ -ne 10 }))
     Check 'report name' ((Get-FcReportName $drive) -match '^fakecheck-4C5300012309-\d{8}-\d{6}\.txt$')
     $d1 = Add-FcRefusals ([pscustomobject]@{ Bus = 'SATA'; IsReadOnly = $false; Refuse = @() })

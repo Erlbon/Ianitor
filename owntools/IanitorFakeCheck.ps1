@@ -732,6 +732,9 @@ function Get-FcFixPlan {
 # ---------------------------------------------------------------------------
 
 function Format-FcSize([double]$B) {
+    # 1506 1523: this tool sets a size against what is printed on the drive, so DECIMAL units (1 GB = 1000 MB), through the
+    # one shared format (-Decimal). The old own code stays for a build that has not shipped the shared file.
+    if (Get-Command Format-IanitorDiskSize -ErrorAction SilentlyContinue) { return (Format-IanitorDiskSize -Bytes $B -Decimal) }
     $inv = [System.Globalization.CultureInfo]::InvariantCulture
     if ($B -ge 1e12) { return ($B / 1e12).ToString('0.00', $inv) + ' TB' }
     if ($B -ge 1e9) { return ($B / 1e9).ToString('0.0', $inv) + ' GB' }
@@ -829,7 +832,10 @@ $script:FcBuses = @('USB', 'SD', 'MMC', 'File Backed Virtual')
 function Add-FcRefusals {
     # adds this tool's own rule to a Footgun-style disk card
     param($Disk)
-    $r = @($Disk.Refuse)
+    # 1507: Footgun's list words every refusal for a wipe; here the "outside" one is about a test (the shared words)
+    $r = @(foreach ($x in @($Disk.Refuse)) {
+        if ([string]$x -match 'only virtual test disks \(VHD/VHDX\) can be wiped\.$' -and (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue)) { Get-IanitorWhy -Reason outside -Doing test } else { $x }
+    })
     if ($script:FcBuses -notcontains [string]$Disk.Bus) {
         $r += ('This is an internal disk (' + $Disk.Bus + '). The Fake drive check tests USB sticks and SD cards only; a doubtful SSD can go in a USB box.')
     }
