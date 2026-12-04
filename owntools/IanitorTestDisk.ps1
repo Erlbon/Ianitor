@@ -1,0 +1,394 @@
+<#
+  IanitorTestDisk.ps1 - the engine for TestDisk-I, TestDisk in an Ianitor window (Erlend 4 Dec 2026: "A with a
+  roadmap to do B or C"; answers 1390B 1391A 1392A 1393A 1394A 1395B 1396B 1397A 1398A).
+
+  PURE LIBRARY - dot-source it after IanitorPartBackup.ps1; no window code, runs nothing on load. PowerShell 5.1,
+  ASCII only.
+
+  How TestDisk is driven (the TestDisk skin study's FINDINGS.md, 4 Dec):
+  - TestDisk 7.2 is NOT changed. It runs in its scripted mode, "testdisk_win.exe /log /cmd <device> <commands>",
+    one run per job, each in a fresh folder, so its testdisk.log there belongs to that run alone.
+  - What it found is read from that log (Read-TdLog). Its screen output (stdout, curses escape codes) is only read
+    for the progress percent ("Analyse cylinder 12/65: 18%"), never for results.
+  - Only the command strings in $script:TdCommands run: each was tried on test images. Others can wait for a key
+    (boot,dump hung). Every job has a time limit except the deeper search, which the user can stop.
+  - In scripted mode only the FIRST find can be listed before writing (TestDisk's ask_structure_cli, intrface.c),
+    and a write writes exactly the table TestDisk proposes (its interface_write() block). Anything else is the full
+    TestDisk's job.
+  - Writes: the disk is taken offline while TestDisk (or this file) writes, as Restore-IanitorPartTable does (558A),
+    and brought back online after, with Windows told to read it again.
+  - 1394A: on a GPT disk TestDisk's scripted mode does not reach its boot sector menu when the NTFS boot sector is
+    broken. Repair-TdNtfsBoot does that one step itself: it copies NTFS's own backup boot sector (the partition's
+    last sector) over the broken one, after checking the backup, saving both sectors first, and reading it back.
+    On an MBR disk TestDisk does it ("advanced,<n>,boot,noconfirm,backupntfs", tested).
+
+  Get-TdExe [-Exe <path>]                         testdisk_win.exe on the stick, or ''
+  Get-TdDevice -Kind disk|image -Number n -Source p   what TestDisk is given: an image's full path, /dev/sdX for disk n
+  Get-TdCommand -Job <job> [-Table gpt|mbr|''] [-Part n]   the tested command string for a job
+  Start-TdJob -Exe -Device -Job -WorkRoot [-Table] [-Part]   -> job object; Test-TdJob, Stop-TdJob, Get-TdProgress
+  Read-TdLog -Path <testdisk.log>                 -> what TestDisk wrote: table type, current, finds, proposed, files
+  Compare-TdTables -A <parts> -B <parts>          -> $true when both hold the same partitions (start and size)
+  Get-TdNtfsBootState -Target -Start -Length [-Sector]   -> @{ Primary; Backup; Why } (read only)
+  Repair-TdNtfsBoot -Target -Start -Length [-Sector] -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
+  Enter-TdWrite / Exit-TdWrite -DiskNumber n      offline before a write, online + reread after
+  Get-TdConsoleColors                              1395B: the console colour table for the full TestDisk
+#>
+
+$script:TdInv = [System.Globalization.CultureInfo]::InvariantCulture
+
+# job -> command (format: {0} = the partition-table prefix, {1} = the partition number). Every one tried on images.
+$script:TdCommands = @{
+    quick     = '{0}analyze'                              # current table + Quick Search; nothing written
+    deeper    = '{0}analyze,search'                       # + Deeper Search
+    list      = '{0}analyze,list'                         # the files at the top of the first find
+    listdeep  = '{0}analyze,search,list'
+    write     = '{0}analyze,noconfirm,write'              # writes what Quick Search proposes
+    writedeep = '{0}analyze,search,noconfirm,write'       # writes what Deeper Search proposes
+    partlist  = '{0}advanced,{1},list'                    # the files at the top of partition n of the current table
+    mendmbr   = '{0}advanced,{1},boot,noconfirm,backupntfs'   # MBR: NTFS backup boot sector over the boot sector
+}
+# seconds; 0 = no limit (the deeper search can take hours; the user can stop it)
+$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300 }
+
+function Get-TdExe([string]$Exe = '') {
+    if ($Exe -and (Test-Path -LiteralPath $Exe)) { return $Exe }
+    foreach ($p in @((Join-Path $env:SystemDrive 'Program Files\TestDisk\testdisk_win.exe'), 'X:\Program Files\TestDisk\testdisk_win.exe')) {
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return ''
+}
+
+function Get-TdDevice {
+    # TestDisk's Windows build (Cygwin) names disk 0 /dev/sda, disk 1 /dev/sdb ... An image file goes by its full path.
+    param([string]$Kind, [int]$Number = -1, [string]$Source = '')
+    if ($Kind -eq 'image') { return [System.IO.Path]::GetFullPath($Source) }
+    if ($Number -lt 0 -or $Number -gt 25) { return '' }
+    return ('/dev/sd' + [char](97 + $Number))
+}
+
+function Get-TdCommand {
+    param([Parameter(Mandatory = $true)][string]$Job, [string]$Table = '', [int]$Part = 1)
+    if (-not $script:TdCommands.ContainsKey($Job)) { throw ('No tested TestDisk command for "' + $Job + '".') }
+    $pre = ''
+    if ($Table -eq 'gpt') { $pre = 'partition_gpt,' } elseif ($Table -eq 'mbr') { $pre = 'partition_i386,' }
+    return ($script:TdCommands[$Job] -f $pre, $Part)
+}
+
+function Start-TdJob {
+    # one TestDisk run in a new folder under $WorkRoot. Returns the job: Proc, Dir, Log, Screen, Job, Command, Started.
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device,
+          [Parameter(Mandatory = $true)][string]$Job, [Parameter(Mandatory = $true)][string]$WorkRoot,
+          [string]$Table = '', [int]$Part = 1)
+    $cmd = Get-TdCommand -Job $Job -Table $Table -Part $Part
+    $dir = Join-Path $WorkRoot ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Job + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4))
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    $screen = Join-Path $dir 'screen.txt'
+    $dev = $Device; if ($dev -match '\s') { $dev = '"' + $dev + '"' }
+    # testdisk_win.exe asks for elevation in its manifest. In the PE everything already runs as administrator; on the
+    # laptop (tests on image files) RunAsInvoker lets it start without. Set for this one start only.
+    $old = $env:__COMPAT_LAYER; $env:__COMPAT_LAYER = 'RunAsInvoker'
+    try {
+        $p = Start-Process -FilePath $Exe -ArgumentList @('/log', '/cmd', $dev, $cmd) -WorkingDirectory $dir -WindowStyle Hidden -RedirectStandardOutput $screen -PassThru
+    } finally { $env:__COMPAT_LAYER = $old }
+    $to = 0; if ($script:TdTimeouts.ContainsKey($Job)) { $to = [int]$script:TdTimeouts[$Job] }
+    return [pscustomobject]@{ Proc = $p; Dir = $dir; Log = (Join-Path $dir 'testdisk.log'); Screen = $screen; Job = $Job
+                              Command = $cmd; Device = $Device; Table = $Table; Part = $Part; Started = (Get-Date); Timeout = $to; Killed = '' }
+}
+
+function Test-TdJob($J) {
+    # 'running' | 'done' | 'timeout' | 'stopped'
+    if ($J.Killed) { return $J.Killed }
+    if ($J.Proc.HasExited) { return 'done' }
+    if ($J.Timeout -gt 0 -and ((Get-Date) - $J.Started).TotalSeconds -gt $J.Timeout) {
+        try { $J.Proc.Kill() } catch { }
+        $J.Killed = 'timeout'; return 'timeout'
+    }
+    return 'running'
+}
+
+function Stop-TdJob($J) {
+    if (-not $J) { return }
+    if (-not $J.Proc.HasExited) { try { $J.Proc.Kill() } catch { } }
+    if (-not $J.Killed) { $J.Killed = 'stopped' }
+    try { [void]$J.Proc.WaitForExit(5000) } catch { }
+}
+
+function Get-TdProgress($J) {
+    # the last "a/b: n%" TestDisk drew on its screen, or $null
+    if (-not $J -or -not (Test-Path -LiteralPath $J.Screen)) { return $null }
+    $txt = ''
+    try {
+        $fs = [System.IO.File]::Open($J.Screen, 'Open', 'Read', 'ReadWrite')
+        try {
+            $len = $fs.Length; $take = [int][Math]::Min([long]8192, $len)
+            $fs.Position = $len - $take; $b = New-Object byte[] $take; $n = $fs.Read($b, 0, $take)
+            $txt = [System.Text.Encoding]::ASCII.GetString($b, 0, $n)
+        } finally { $fs.Close() }
+    } catch { return $null }
+    $ms = [regex]::Matches($txt, '(\d+)/(\d+): (\d+)%')
+    if (-not $ms.Count) { return $null }
+    $m = $ms[$ms.Count - 1]
+    $pct = [int]$m.Groups[3].Value
+    if ($txt.LastIndexOf('Search') -gt $txt.LastIndexOf('Analyse')) { $what = 'Searching deeper' } else { $what = 'Searching' }
+    return [pscustomobject]@{ Pct = $pct; At = [int64]$m.Groups[1].Value; Of = [int64]$m.Groups[2].Value; What = $what }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Reading TestDisk's log
+# ---------------------------------------------------------------------------------------------------------------------
+
+function ConvertFrom-TdPartLine([string]$Line, $Geo) {
+    # ' 1 P MS Data                    32768    1048447    1015680 [NEWVOL]'        (GPT: start, end, size in sectors)
+    # ' 1 P HPFS - NTFS              2  10  9    65  67  2    1015680'                (MBR: start CHS, end CHS, size)
+    # '     MS Data                    32768    1048447    1015680 [NEWVOL]'          (a find: no number, no status)
+    # GPT lines from the current table carry the partition's name too: '[Basic data partition] [NEWVOL]'.
+    $m = [regex]::Match($Line, '^\s*(?:(\d+)\s+([*PLED])\s+)?(\S.*?)\s+(\d+(?:\s+\d+){2,8})(\s+\[.*\])?\s*$')
+    if (-not $m.Success) { return $null }
+    $nums = @($m.Groups[4].Value.Trim() -split '\s+' | ForEach-Object { [int64]$_ })
+    $type = $m.Groups[3].Value.Trim()
+    if ($nums.Count -ge 7 -and $Geo -and $Geo.H -gt 0 -and $Geo.S -gt 0) {
+        if ($nums.Count -gt 7) { $type = ($type + ' ' + (($nums[0..($nums.Count - 8)]) -join ' ')).Trim(); $nums = $nums[($nums.Count - 7)..($nums.Count - 1)] }
+        $start = ($nums[0] * $Geo.H + $nums[1]) * $Geo.S + ($nums[2] - 1)
+        $end = ($nums[3] * $Geo.H + $nums[4]) * $Geo.S + ($nums[5] - 1)
+        $size = $nums[6]
+    } elseif ($nums.Count -ge 3) {
+        if ($nums.Count -gt 3) { $type = ($type + ' ' + (($nums[0..($nums.Count - 4)]) -join ' ')).Trim(); $nums = $nums[($nums.Count - 3)..($nums.Count - 1)] }
+        $start = $nums[0]; $end = $nums[1]; $size = $nums[2]
+    } else { return $null }
+    $label = ''; $pname = ''
+    $br = $m.Groups[5].Value.Trim()
+    if ($br) {
+        $parts = @([regex]::Matches($br, '\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value })
+        if ($parts.Count -ge 2) { $pname = $parts[0]; $label = $parts[$parts.Count - 1] } elseif ($parts.Count -eq 1) { $label = $parts[0] }
+    }
+    $no = 0; if ($m.Groups[1].Success) { $no = [int]$m.Groups[1].Value }
+    return [pscustomobject]@{ No = $no; Status = $m.Groups[2].Value; Type = $type; Start = [int64]$start; End = [int64]$end; Size = [int64]$size
+                              Label = $label; PartName = $pname; Fs = ''; Info = ''; BackupBoot = $false; CannotRecover = $false; PastEnd = $false }
+}
+
+function Read-TdLog {
+    # what one TestDisk run wrote in its log. Returns Table, Geo, Sector, Current, Found, Proposed, Files, Wrote,
+    # SyntaxError, Exited, NoneFound, Errors. Partitions as ConvertFrom-TdPartLine gives them.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $r = [pscustomobject]@{ Table = ''; Geo = $null; Sector = 512; Current = @(); Found = @(); Proposed = @(); Files = @()
+                            Wrote = $false; SyntaxError = ''; Exited = $false; NoneFound = $false; Errors = @(); Lines = 0 }
+    if (-not (Test-Path -LiteralPath $Path)) { $r.Errors = @('TestDisk wrote no log.'); return $r }
+    # TestDisk can still hold its log for a moment after it has exited: read it shared, and try again for 3 s
+    $lines = $null
+    for ($try = 0; $try -lt 15 -and $null -eq $lines; $try++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+            try { $sr = New-Object System.IO.StreamReader($fs); $lines = $sr.ReadToEnd() -split "`r?`n" } finally { $fs.Close() }
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if ($null -eq $lines) { $r.Errors = @('The log of TestDisk could not be read.'); return $r }
+    $r.Lines = $lines.Count
+    $cur = New-Object System.Collections.Generic.List[object]
+    $found = New-Object System.Collections.Generic.List[object]
+    $prop = New-Object System.Collections.Generic.List[object]
+    $files = New-Object System.Collections.Generic.List[object]
+    $norec = New-Object System.Collections.Generic.List[string]
+    $sec = 'head'; $last = $null
+    foreach ($raw in $lines) {
+        $l = $raw.TrimEnd()
+        if (-not $r.Geo) {
+            $g = [regex]::Match($l, 'CHS (\d+) (\d+) (\d+)')
+            if ($g.Success) { $r.Geo = [pscustomobject]@{ C = [int64]$g.Groups[1].Value; H = [int64]$g.Groups[2].Value; S = [int64]$g.Groups[3].Value } }
+        }
+        $ss = [regex]::Match($l, 'sector size=(\d+)'); if ($ss.Success) { $r.Sector = [int]$ss.Groups[1].Value }
+        if ($l -match '^Partition table type: (.+)$') { $r.Table = $Matches[1].Trim(); continue }
+        if ($l -eq 'Current partition structure:') { $sec = 'current'; $last = $null; continue }
+        if ($l -eq 'search_part()') { $sec = 'search'; $last = $null; continue }
+        if ($l -eq 'interface_write()') { $sec = 'write'; $prop.Clear(); $last = $null; continue }
+        if ($l -match "^The following partitions? can't be recovered:") { $sec = 'norec'; $last = $null; continue }
+        if ($l -eq 'write!') { $r.Wrote = $true; continue }
+        if ($l -match '^Syntax error in command line: (.*)$') { $r.SyntaxError = $Matches[1]; continue }
+        if ($l -eq 'TestDisk exited normally.') { $r.Exited = $true; continue }
+        if ($l -match 'No partition found or selected for recovery') { $r.NoneFound = $true; continue }
+        if ($l -match '^Directory /') { $sec = 'dir'; continue }
+        if ($l -eq 'This partition ends after the disk limits.') { if ($last) { $last.PastEnd = $true }; continue }
+        if ($sec -eq 'dir') {
+            $d = [regex]::Match($l, '^\s*\d+\s+([d-])[rwx-]{9}\s+\d+\s+\d+\s+(\d+)\s+(\d{1,2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2})\s(.+)$')
+            if ($d.Success) {
+                $nm = $d.Groups[4].Value
+                if ($nm -ne '.' -and $nm -ne '..') { $files.Add([pscustomobject]@{ Name = $nm; Dir = ($d.Groups[1].Value -eq 'd'); Size = [int64]$d.Groups[2].Value; Date = $d.Groups[3].Value }) }
+                continue
+            }
+            if ($l.Trim()) { $sec = 'after' }
+            continue
+        }
+        if ($sec -notin @('current', 'search', 'write', 'norec')) { continue }
+        # disk lines end in three numbers too ('Disk ... - CHS 66 255 63'): never a partition
+        if ($l -match '^(Disk |Analyse |Check |The hard disk|Geometry )') { $last = $null; continue }
+        # an information line under a partition: '     NTFS, blocksize=4096, 520 MB / 495 MiB'
+        $inf = [regex]::Match($l, '^\s{3,}([A-Za-z][A-Za-z0-9+]*)( found using backup sector)?(,.*)?$')
+        if ($inf.Success -and $last -and -not ($l -match '\d+\s+\d+\s+\d+')) {
+            $last.Fs = $inf.Groups[1].Value; $last.Info = $l.Trim()
+            if ($inf.Groups[2].Success) { $last.BackupBoot = $true }
+            continue
+        }
+        $p = ConvertFrom-TdPartLine $l $r.Geo
+        if (-not $p) { continue }
+        $last = $p
+        switch ($sec) {
+            'current' { if (-not @($cur | Where-Object { $_.Start -eq $p.Start -and $_.Size -eq $p.Size }).Count) { $cur.Add($p) } else { $last = @($cur | Where-Object { $_.Start -eq $p.Start -and $_.Size -eq $p.Size })[0] } }
+            'search'  { $found.Add($p) }
+            'write'   { $prop.Add($p) }
+            'norec'   { $norec.Add(([string]$p.Start + '/' + $p.Size)) }
+        }
+    }
+    # one find per place: a find seen in both searches keeps what either said (its file system, the backup-sector flag)
+    $uniq = New-Object System.Collections.Generic.List[object]
+    foreach ($f in $found) {
+        $same = @($uniq | Where-Object { $_.Start -eq $f.Start -and $_.Size -eq $f.Size })
+        if ($same.Count) {
+            $u = $same[0]
+            if ($f.BackupBoot) { $u.BackupBoot = $true }
+            if (-not $u.Fs -and $f.Fs) { $u.Fs = $f.Fs; $u.Info = $f.Info }
+            if (-not $u.Label -and $f.Label) { $u.Label = $f.Label }
+            if ($f.PastEnd) { $u.PastEnd = $true }
+        } else { $uniq.Add($f) }
+    }
+    foreach ($u in $uniq) { if ($norec.Contains(([string]$u.Start + '/' + $u.Size)) -or $u.PastEnd) { $u.CannotRecover = $true } }
+    # the proposed table gets the finds' file system, label and backup flag
+    foreach ($p in $prop) {
+        $f = @($uniq | Where-Object { $_.Start -eq $p.Start -and $_.Size -eq $p.Size })
+        if ($f.Count) { if (-not $p.Fs) { $p.Fs = $f[0].Fs; $p.Info = $f[0].Info }; if (-not $p.Label) { $p.Label = $f[0].Label }; $p.BackupBoot = $f[0].BackupBoot }
+    }
+    $r.Current = $cur.ToArray(); $r.Found = $uniq.ToArray(); $r.Proposed = $prop.ToArray(); $r.Files = $files.ToArray()
+    if ($r.SyntaxError) { $r.Errors += ('TestDisk did not understand the command at "' + $r.SyntaxError + '".') }
+    if (-not $r.Exited) { $r.Errors += 'TestDisk did not finish normally.' }
+    return $r
+}
+
+function Compare-TdTables {
+    # $true when A and B hold the same partitions (by start and size; order and status do not matter)
+    param($A, $B)
+    $ka = @(@($A) | Where-Object { $_ } | ForEach-Object { [string]$_.Start + '/' + $_.Size } | Sort-Object)
+    $kb = @(@($B) | Where-Object { $_ } | ForEach-Object { [string]$_.Start + '/' + $_.Size } | Sort-Object)
+    if ($ka.Count -ne $kb.Count) { return $false }
+    for ($i = 0; $i -lt $ka.Count; $i++) { if ($ka[$i] -ne $kb[$i]) { return $false } }
+    return $true
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The NTFS boot sector (1394A): checked by us, mended by us on GPT
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Test-TdNtfsSector {
+    # '' when $B (one sector) is a sound NTFS boot sector for a partition of $Length sectors, else why not
+    param([byte[]]$B, [int64]$Length, [int]$Sector = 512)
+    if (-not $B -or $B.Length -lt 512) { return 'too short' }
+    if ([System.Text.Encoding]::ASCII.GetString($B, 3, 8) -ne 'NTFS    ') { return 'no NTFS mark' }
+    if ($B[510] -ne 0x55 -or $B[511] -ne 0xAA) { return 'no end mark' }
+    $bps = [BitConverter]::ToUInt16($B, 0x0B)
+    if ($bps -ne $Sector) { return ('sector size ' + $bps + ', the disk has ' + $Sector) }
+    $spc = [int]$B[0x0D]
+    if (-not ($spc -in @(1, 2, 4, 8, 16, 32, 64, 128) -or $spc -ge 0xF4)) { return ('sectors per cluster ' + $spc) }
+    $tot = [BitConverter]::ToInt64($B, 0x28)
+    if ($tot -le 0 -or $tot -gt $Length) { return ('size ' + $tot + ' sectors, the partition has ' + $Length) }
+    $clus = $(if ($spc -ge 0xF4) { [int64][Math]::Pow(2, 256 - $spc) / $Sector } else { [int64]$spc })
+    if ($clus -le 0) { $clus = 1 }
+    $mft = [BitConverter]::ToInt64($B, 0x30); $mir = [BitConverter]::ToInt64($B, 0x38)
+    if ($mft -le 0 -or ($mft * $clus) -ge $tot -or $mir -le 0 -or ($mir * $clus) -ge $tot) { return 'its MFT lies outside the partition' }
+    return ''
+}
+
+function Read-TdSector($Stream, [int64]$Lba, [int]$Sector) {
+    $Stream.Position = $Lba * $Sector
+    $b = New-Object byte[] $Sector; $n = 0
+    while ($n -lt $Sector) { $r = $Stream.Read($b, $n, $Sector - $n); if ($r -le 0) { break }; $n += $r }
+    if ($n -ne $Sector) { throw ('short read at sector ' + $Lba) }
+    return , $b
+}
+
+function Get-TdNtfsBootState {
+    # read only. Primary / Backup: 'ok' | 'bad'. Why: what is wrong with the primary. BackupLba: where the backup is.
+    param([Parameter(Mandatory = $true)][string]$Target, [int64]$Start, [int64]$Length, [int]$Sector = 512)
+    $s = $null
+    try {
+        $s = Open-PbStream -Target $Target
+        $p = Read-TdSector $s $Start $Sector
+        $bl = $Start + $Length - 1
+        $b = Read-TdSector $s $bl $Sector
+        $wp = Test-TdNtfsSector -B $p -Length $Length -Sector $Sector
+        $wb = Test-TdNtfsSector -B $b -Length $Length -Sector $Sector
+        return [pscustomobject]@{ Primary = $(if ($wp) { 'bad' } else { 'ok' }); Backup = $(if ($wb) { 'bad' } else { 'ok' }); Why = $wp; BackupWhy = $wb; BackupLba = $bl }
+    } catch {
+        return [pscustomobject]@{ Primary = 'unknown'; Backup = 'unknown'; Why = $_.Exception.Message; BackupWhy = ''; BackupLba = -1 }
+    } finally { if ($s) { $s.Close() } }
+}
+
+function Enter-TdWrite([int]$DiskNumber) {
+    # 558A, as Restore-IanitorPartTable: offline while writing, so Windows lets go of every volume on the disk.
+    # Returns $true when this call took it offline (Exit-TdWrite then brings it back).
+    if ($DiskNumber -lt 0) { return $false }
+    $d = Get-Disk -Number $DiskNumber -ErrorAction Stop
+    if ($d.IsBoot -or $d.IsSystem) { throw 'Windows is running from this disk.' }
+    if ($d.IsReadOnly) { throw 'The disk is read-only.' }
+    if ($d.IsOffline) { return $false }
+    Set-Disk -Number $DiskNumber -IsOffline $true -ErrorAction Stop
+    return $true
+}
+
+function Exit-TdWrite([int]$DiskNumber, [bool]$WentOffline) {
+    if ($DiskNumber -lt 0) { return }
+    if ($WentOffline) { try { Set-Disk -Number $DiskNumber -IsOffline $false -ErrorAction Stop } catch { } }
+    $h = $null
+    try {
+        $api = Initialize-PbNative
+        $h = Open-PbStream -Target ('\\.\PhysicalDrive' + $DiskNumber)
+        $ret = [uint32]0
+        [void]$api::DeviceIoControl($h.SafeFileHandle, [uint32]0x00070140, $null, 0, $null, 0, [ref]$ret, [IntPtr]::Zero)   # IOCTL_DISK_UPDATE_PROPERTIES
+    } catch { } finally { if ($h) { $h.Close() } }
+    try { Update-HostStorageCache -ErrorAction SilentlyContinue } catch { }
+}
+
+function Repair-TdNtfsBoot {
+    # 1394A: copy the NTFS backup boot sector (the partition's last sector) over a broken boot sector. Only when the
+    # boot sector is bad and the backup is sound. Both sectors are saved in $SaveDir first; the written sector is read
+    # back. A disk ($DiskNumber >= 0, $Target \\.\PhysicalDriveN) is offline while it is written.
+    param([Parameter(Mandatory = $true)][string]$Target, [int64]$Start, [int64]$Length, [int]$Sector = 512,
+          [Parameter(Mandatory = $true)][string]$SaveDir, [int]$DiskNumber = -1)
+    $st = Get-TdNtfsBootState -Target $Target -Start $Start -Length $Length -Sector $Sector
+    if ($st.Primary -eq 'ok') { return @{ Ok = $false; Message = 'The boot sector is sound; nothing was written.' } }
+    if ($st.Backup -ne 'ok') { return @{ Ok = $false; Message = ('The backup boot sector is not sound either (' + $st.BackupWhy + '). Nothing was written; use the full TestDisk.') } }
+    $s = $null; $off = $false; $wrote = $false
+    try {
+        New-Item -ItemType Directory -Force -Path $SaveDir | Out-Null
+        $r = Open-PbStream -Target $Target
+        try { $old = Read-TdSector $r $Start $Sector; $bak = Read-TdSector $r $st.BackupLba $Sector } finally { $r.Close() }
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('bootsector-' + $Start + '-before-' + $stamp + '.bin')), $old)
+        [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('bootsector-' + $Start + '-backup-' + $stamp + '.bin')), $bak)
+        $off = Enter-TdWrite $DiskNumber
+        $s = Open-PbStream -Target $Target -Write
+        $s.Position = $Start * $Sector; $s.Write($bak, 0, $Sector); $wrote = $true; $s.Flush(); $s.Close(); $s = $null
+        $r = Open-PbStream -Target $Target
+        try { $now = Read-TdSector $r $Start $Sector } finally { $r.Close() }
+        for ($i = 0; $i -lt $Sector; $i++) { if ($now[$i] -ne $bak[$i]) { throw ('read back differs at byte ' + $i) } }
+        return @{ Ok = $true; Message = ('Boot sector mended from its backup copy and read back OK. The old one is saved in ' + $SaveDir + '.') }
+    } catch {
+        $m = 'The boot sector could not be mended: ' + $_.Exception.Message + '.'
+        if ($wrote) { $m += ' The sector was written; the old one is saved in ' + $SaveDir + '.' } else { $m += ' Nothing was written.' }
+        return @{ Ok = $false; Message = $m }
+    } finally {
+        if ($s) { $s.Close() }
+        if ($DiskNumber -ge 0) { Exit-TdWrite $DiskNumber $off }
+    }
+}
+
+function Get-TdConsoleColors {
+    # 1395B: the console colour table (ColorTable00..15, as 0x00BBGGRR) for the full TestDisk's window, in the
+    # Ianitor palette. TestDisk draws with black (0), white (7) and bright white (15), and its selected line in
+    # reverse video; red, green and yellow for status. So: 0 = slate, 7 = text, 15 = warm white, 4 = bad, 2 = good,
+    # 6 = amber, 8 = slate-sel, 1/3/5 = slate shades and info.
+    $rgb = @('171C27', '313B4F', '7FB98A', '6AB0C4', 'D9776B', '2A3344', 'E8A33D', 'E6E9EF',
+             '8A93A3', '6AB0C4', '7FB98A', '6AB0C4', 'D9776B', 'F6C76A', 'E8A33D', 'FFF6E2')
+    $out = @()
+    foreach ($h in $rgb) {
+        $r = [Convert]::ToInt32($h.Substring(0, 2), 16); $g = [Convert]::ToInt32($h.Substring(2, 2), 16); $b = [Convert]::ToInt32($h.Substring(4, 2), 16)
+        $out += [int]($r + ($g * 256) + ($b * 65536))
+    }
+    return , $out
+}

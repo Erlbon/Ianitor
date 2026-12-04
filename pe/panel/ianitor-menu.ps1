@@ -433,8 +433,15 @@ $Tools = @{
                       Desc = 'Type PowerShell commands (for experts)' }
     'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
                       Desc = 'Windows settings in the registry (for experts)' }
-    'testdisk'   = @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
-                      Desc = 'Find lost partitions and make a disk start again' }
+    # 1398A (4 Dec 2026): the tile keeps the name TestDisk and opens our window (ianitor-testdisk.ps1), marked with a
+    # small raised amber "i" (Mark). A build without our window keeps the bare console tile.
+    'testdisk'   = $(if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-testdisk.ps1')) {
+                        $h = New-OwnTool 'TestDisk' 'ianitor-testdisk.ps1' 'Find lost partitions and make a disk start again'
+                        $h.Status = 'beta'; $h.Missing = 'a VM round (1396B)'; $h.Mark = 'i'; $h
+                    } else {
+                        @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
+                           Desc = 'Find lost partitions and make a disk start again' }
+                    })
     'photorec'   = @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\qphotorec_win.exe')
                       Args = @('-stylesheet', ('"' + (Join-Path $Pf 'TestDisk\ianitor-qt.qss') + '"'))
                       Desc = 'Dig photos and documents out of a damaged disk or card' }
@@ -1365,7 +1372,17 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         }
         # a name still too long for the tile ("Recover formatted disk") is drawn one size smaller instead of being cut
         $nf = $F.TName; if ((Measure-W $row.Title $nf) * 1.06 -gt $nw) { $nf = $F.TNameS }   # 1.06: DrawString needs more than GenericTypographic
-        $g.DrawString($row.Title, $nf, $nameB, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + ($nh - $nf.GetHeight($g)) / 2, $nw, $nh), $clip)
+        $ny = $r.Y + 10 * $s + ($nh - $nf.GetHeight($g)) / 2
+        $g.DrawString($row.Title, $nf, $nameB, [System.Drawing.RectangleF]::new($tx, $ny, $nw, $nh), $clip)
+        if ($row.Tool -and $row.Tool.Mark) {
+            # 1398A: an Ianitor window over another program's engine ("TestDisk" + a small raised amber "i"). Drawn here
+            # because the PE scripts are ASCII; plain-text places write "TestDisk-I".
+            $mx = $tx + (Measure-W $row.Title $nf) * 1.06 + 2 * $s
+            $mw = (Measure-W $row.Tool.Mark $F.TMark) * 1.2 + 2 * $s
+            if ($mx + $mw -le $tx + $nw) {
+                $g.DrawString($row.Tool.Mark, $F.TMark, $brush.Amber, [System.Drawing.RectangleF]::new($mx, $ny - 3 * $s, $mw, $F.TMark.GetHeight($g) + 2), $clip)
+            }
+        }
         $lh = $F.TDesc.GetHeight($g)
         if ($Ui.Compact) {
             # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
@@ -1405,7 +1422,7 @@ function Update-Layout {
     $Ui.Fonts = @{ Title = (New-F 32); Sub = (New-F 20); Key = (New-F 30 -Bold); Link = (New-F 24); Hint = (New-F 20)
                   Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
                   TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22)
-                  BTitle = (New-F 21 -Bold); TBadge = (New-F 14); TNameS = (New-F 19 -Bold) }
+                  BTitle = (New-F 21 -Bold); TBadge = (New-F 14); TNameS = (New-F 19 -Bold); TMark = (New-F 15 -Bold) }
     # 954A: the keyboard screen's one-line header text must fit the panel (the rows' own sub-lines are empty now)
     if ($Ui.Screen -eq 'keyboard') { $kw = $MeasureG.MeasureString($KbdSubText, $Ui.Fonts.Sub).Width * 1.03; if ($kw -gt $bw) { $bw = $kw } }
     # 957A: the install list's hint line is longer now; the panel grows to hold it on one line

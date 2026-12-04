@@ -26,6 +26,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\Web\Ianitor\<file
 | Logs | every log of Ianitor and of this PC's Windows in one place | `ianitor-logs.ps1` |
 | Licence mover | save a text record of the PC (identity, Windows and Office keys, BitLocker keys, Wi-Fi profiles, installed programs) before a reinstall of this PC | `ianitor-keyfinder.ps1` |
 | Recover formatted disk | get files back from an NTFS disk that was quick-formatted by mistake (RecuperaBit, then PhotoRec) | `ianitor-unformat.ps1` |
+| TestDisk-I (tile: "TestDisk" with a small raised amber "i") | find lost partitions and write them back, or mend a broken NTFS boot sector; our window drives the unchanged TestDisk 7.2 by scripted runs (`/log /cmd`), and its foot opens the full TestDisk console in Ianitor colours | `ianitor-testdisk.ps1` (helpers: `IanitorTestDisk.ps1`, `IanitorPartBackup.ps1`; tests: `..\tests\testdisk\test-testdisk.ps1`) |
 | Copy to a new disk | copy a failing disk onto a new one with ddrescue and make the copy ready to start | `ianitor-effigi.ps1` (helpers: `IanitorEffigi.ps1`, `IanitorEffigiWorker.ps1`) |
 | Fake drive check (no menu entry: Disk General's "Fake drive check..." button on a USB stick or SD card) | find out whether a USB stick or SD card is really as big as it says | `ianitor-fakecheck.ps1 -Disk N` (helpers: `IanitorFakeCheck.ps1`, `IanitorFakeCheckWorker.ps1`) |
 | Boot repair | rebuild the boot files of a Windows that will not start | `ianitor-bootfix.ps1` (helpers: `IanitorEfiBoot.ps1`, `IanitorUefiWrite.ps1`) |

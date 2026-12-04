@@ -603,6 +603,7 @@ try {
                      'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1',      # Boot repair's firmware boot entries (550C)
                      'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Fake drive check (800A)
                      'ianitor-unformat.ps1',      # Recover formatted disk (808A); its engine is a stick part (recuperabit)
+                     'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
                      'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1')) {   # Effigi, Copy to a new disk (504)
         try {
             $p = Join-Path $src.OwnTools $f
@@ -666,6 +667,11 @@ try {
         # Effigi (504): window + engine + worker + the pinned copy tools (IanitorPartBackup / IanitorProbe are helpers above)
         effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
     }
+    # TestDisk-I (1398A): our window drives the unchanged TestDisk, so it needs TestDisk itself and the table backup helper;
+    # without our window the panel and the menu keep the bare TestDisk console
+    $newTool.testdisk = [bool]($newIn['ianitor-testdisk.ps1'] -and $newIn['IanitorTestDisk.ps1'] -and $placed['testdisk'] -and
+                               (Test-Path -LiteralPath (Join-Path $src.OwnTools 'IanitorPartBackup.ps1')))
+    if (-not $newTool.testdisk -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-testdisk.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.effigi -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-effigi.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.unformat -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-unformat.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.fakecheck -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-fakecheck.ps1') -Force -ErrorAction SilentlyContinue }
@@ -752,7 +758,9 @@ try {
         'Disks: Check or change the disk' = @((Own 'Disk General' 'ianitor-disks-hardware.ps1'),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                # 1210A/1211A: no Fake drive check entry; Disk General opens it from a USB/SD disk
-                               (Prog 'macrorit' 'Partition Expert' ''), (Prog 'testdisk' 'TestDisk' ''),
+                               (Prog 'macrorit' 'Partition Expert' ''),
+                               # 1398A: "TestDisk-I" in plain text (the menu cannot draw the raised "i")
+                               $(if ($newTool.testdisk) { (Own 'TestDisk-I' 'ianitor-testdisk.ps1') } else { (Prog 'testdisk' 'TestDisk' '') }),
                                (Own 'Footgun (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
         'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
