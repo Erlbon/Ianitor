@@ -970,8 +970,8 @@ function Add-DmDiskActions {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Copy to a new disk...' -OnClick ({
             try {
                 Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $ef + '"'), '-OldDisk', [string]$Disk.Number)
-                Set-DmStatus ('Copy to a new disk opened with disk ' + $Disk.Number + ' as the old disk.') -Good
-            } catch { Set-DmStatus ('Copy to a new disk did not start: ' + $_.Exception.Message) -Bad }
+                Set-DmStatus ('Effigi opened with disk ' + $Disk.Number + ' as the old disk.') -Good
+            } catch { Set-DmStatus ('Effigi did not start: ' + $_.Exception.Message) -Bad }
         }.GetNewClosure())))
     }
     # 1210A/1211A (Erlend 4 Dec 2026): the Fake drive check is no tool of its own; a USB stick or SD card's card opens it

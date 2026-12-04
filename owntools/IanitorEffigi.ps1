@@ -282,7 +282,7 @@ function Get-EffigiDisks {
     $base = @{ Number = -1; Model = ''; Serial = ''; Size = [long]0; SectorSize = 512; PhysSector = 512; Bus = ''; Style = 'RAW'
                UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
                IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
-               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false }
+               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = '' }
     if ($FakeJson) {
         $dir = Split-Path -Parent ([IO.Path]::GetFullPath($FakeJson))
         $list = Get-Content -LiteralPath $FakeJson -Raw | ConvertFrom-Json   # PS 5.1: never @( ... | ConvertFrom-Json) (one item: the array)
@@ -290,6 +290,7 @@ function Get-EffigiDisks {
             $h = $base.Clone()
             $img = [IO.Path]::GetFullPath((Join-Path $dir ([string]$f.Image)))
             $h.Number = [int]$f.Number; $h.Model = [string]$f.Model; $h.Serial = [string]$f.Serial; $h.Bus = 'File'
+            if ($f.Bus) { $h.Bus = [string]$f.Bus }; if ($f.Media) { $h.Media = [string]$f.Media }   # test renders: how a real disk looks
             $h.Size = [long](Get-Item -LiteralPath $img).Length; $h.Target = $img; $h.Device = $img; $h.IsImage = $true
             $h.UniqueId = 'IMAGE-' + $img
             if ($f.SectorSize) { $h.SectorSize = [int]$f.SectorSize; $h.PhysSector = [int]$f.SectorSize }
@@ -301,8 +302,11 @@ function Get-EffigiDisks {
     $sticks = Get-EfStickDisks
     $isPe = Test-EfIsPe
     $all = @(); try { $all = @(Get-Disk -ErrorAction Stop | Sort-Object Number) } catch { return @() }
+    # HDD or SSD, for the disk's picture (4 Dec 2026). NON-FATAL: without it the picture is a plain disk.
+    $media = @{}; try { foreach ($pd in @(Get-PhysicalDisk -ErrorAction Stop)) { $media[[string]$pd.DeviceId] = [string]$pd.MediaType } } catch { }
     foreach ($g in $all) {
         $h = $base.Clone()
+        if ($media.ContainsKey([string]$g.Number)) { $h.Media = $media[[string]$g.Number] }
         $h.Number = [int]$g.Number; $h.Model = ([string]$g.FriendlyName).Trim(); $h.Serial = ([string]$g.SerialNumber).Trim()
         $h.Size = [long]$g.Size; $h.Bus = [string]$g.BusType; $h.UniqueId = [string]$g.UniqueId
         $ss = [int]$g.LogicalSectorSize; if ($ss -le 0) { $ss = 512 }; $h.SectorSize = $ss
@@ -333,11 +337,11 @@ function Test-EffigiNewDisk {
     param($Old, $New)
     $why = @()
     $why += @($New.Refuse)
-    if ($New.Identity -eq $Old.Identity -or $New.Target -eq $Old.Target -or ($New.Number -eq $Old.Number -and $New.IsImage -eq $Old.IsImage)) { $why += 'This is the old disk.' }
-    if ([long]$New.Size -lt [long]$Old.Size) { $why += ('The new disk is smaller than the old one (' + (Format-EfSize $New.Size) + ' against ' + (Format-EfSize $Old.Size) + '). It must be at least as big.') }
+    if ($New.Identity -eq $Old.Identity -or $New.Target -eq $Old.Target -or ($New.Number -eq $Old.Number -and $New.IsImage -eq $Old.IsImage)) { $why += 'This is the From disk.' }
+    if ([long]$New.Size -lt [long]$Old.Size) { $why += ('Too small: ' + (Format-EfSize $New.Size) + ', the From disk is ' + (Format-EfSize $Old.Size) + '. The To disk must be at least as big.') }
     if ([int]$New.SectorSize -ne [int]$Old.SectorSize) { $why += ('The two disks use different sector sizes (' + $New.SectorSize + '-byte against ' + $Old.SectorSize + '-byte), so the copy cannot be started.') }
     if ($New.IsReadOnly) { $why += 'It is write-protected: unlock it first.' }
-    if (-not $New.IsImage -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the new disk.' }
+    if (-not $New.IsImage -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the To disk.' }
     return $why
 }
 
@@ -506,7 +510,7 @@ function Get-EffigiPlan {
     $why = @(Test-EffigiNewDisk -Old $Old -New $New)
     if ($why.Count) { $plan.Message = ($why -join ' '); return $plan }
     if ($Old.Style -eq 'RAW' -or -not @($Old.Partitions).Count) {
-        $plan.Notes += 'The old disk has no partition table that can be read: the whole disk is copied.'
+        $plan.Notes += 'The From disk has no partition table that can be read: the whole disk is copied.'
     }
     if (@($Old.Partitions | Where-Object { $_.Kind -eq 'dynamic' }).Count) { $plan.Notes += 'Dynamic disk: copied whole, partition by partition as Windows recorded them.' }
     $ss = [long]$Old.SectorSize
@@ -540,19 +544,19 @@ function Get-EffigiPlan {
         foreach ($p in $order) {
             $a = [pscustomobject]@{ Name = (Get-EfPartLabel $p); Kind = 'part'; PartIndex = $p.Index; InPos = [long]$p.Offset; Size = [long]$p.Size
                 OutPos = [long]$p.Offset; UsedOnly = $false; Runs = @(); Used = [long]$p.Size; Note = 'copied whole' }
-            if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.OutPos = $moveTo; $a.Note = 'copied whole, to the end of the new disk' }
+            if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.OutPos = $moveTo; $a.Note = 'copied whole, to the end of the To disk' }
             if ($p.IsNtfs) {
                 $u = Get-EffigiUsedRuns -Disk $Old -Part $p -Tools $Tools -Folder $Folder
                 if ($u.Ok) { $a.UsedOnly = $true; $a.Runs = $u.Runs; $a.Used = $u.Used }
                 $a.Note = $u.Message
-                if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.Note += ', to the end of the new disk' }
+                if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.Note += ', to the end of the To disk' }
             } elseif ($p.Fs -and $p.Kind -ne 'msr') { $a.Note = $p.Fs + ': copied whole' }
             $areas.Add($a)
         }
     }
     foreach ($a in $areas) {
         if ([long]$a.InPos % $ss -or [long]$a.Size % $ss -or [long]$a.OutPos % $ss) { $plan.Message = ($a.Name + ' is laid out in a way this tool cannot copy (it does not line up with the disk''s sector size). Nothing was written.'); return $plan }
-        if ([long]$a.OutPos + [long]$a.Size -gt [long]$New.Size) { $plan.Message = ($a.Name + ' would go past the end of the new disk. Choose a bigger disk. Nothing was written.'); return $plan }
+        if ([long]$a.OutPos + [long]$a.Size -gt [long]$New.Size) { $plan.Message = ($a.Name + ' would go past the end of the To disk. Choose a bigger disk. Nothing was written.'); return $plan }
     }
     $plan.Areas = $areas.ToArray()
     $plan.DomainBytes = Write-EffigiDomain -Areas $plan.Areas -DiskSize $Old.Size -File $plan.DomainFile
@@ -657,8 +661,8 @@ function Set-EffigiNewDiskOffline {
             $g = Get-Disk -Number $New.Number -ErrorAction Stop
         }
         if ($g.IsOffline) { return @{ Ok = $true; Message = ('disk ' + $New.Number + ' offline: none of its volumes are mounted') } }
-        return @{ Ok = $false; Message = ('Windows is still using the new disk (disk ' + $New.Number + '), so it cannot be copied to. Nothing was written. Close any program that uses it, or unplug it and plug it in again.') }
-    } catch { return @{ Ok = $false; Message = ('Windows is still using the new disk (disk ' + $New.Number + '), so it cannot be copied to. Nothing was written. Close any program that uses it, or unplug it and plug it in again.') } }
+        return @{ Ok = $false; Message = ('Windows is still using the To disk (disk ' + $New.Number + '), so it cannot be copied to. Nothing was written. Close any program that uses it, or unplug it and plug it in again.') }
+    } catch { return @{ Ok = $false; Message = ('Windows is still using the To disk (disk ' + $New.Number + '), so it cannot be copied to. Nothing was written. Close any program that uses it, or unplug it and plug it in again.') } }
 }
 
 function Set-EffigiPairNewIdentity([string]$Folder, $New) {

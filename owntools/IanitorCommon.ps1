@@ -219,6 +219,39 @@ function Invoke-IanitorRoleIcon {
     $pen.Dispose(); $G.SmoothingMode = $old
 }
 
+function Get-IanitorDiskKind {
+    # 4 Dec 2026 (Erlend): what kind of disk it is, as a short text badge and a word. From the bus first (NVMe, USB, SD,
+    # a virtual disk), then the media type Windows reports (HDD / SSD). A disk in a USB case says USB: that is what is
+    # known for sure. Returns @{ Kind; Badge; Label }.
+    param([string]$Bus, [string]$Media)
+    $b = ([string]$Bus).Trim(); $m = ([string]$Media).Trim()
+    if ($b -eq 'NVMe') { return @{ Kind = 'nvme'; Badge = 'NVMe'; Label = 'NVMe SSD' } }
+    if ($b -eq 'USB') { return @{ Kind = 'usb'; Badge = 'USB'; Label = $(if ($m -eq 'SSD') { 'USB (an SSD inside)' } elseif ($m -eq 'HDD') { 'USB (a hard disk inside)' } else { 'USB' }) } }
+    if ($b -in @('SD', 'MMC')) { return @{ Kind = 'sd'; Badge = 'SD'; Label = 'SD card' } }
+    if ($b -in @('File Backed Virtual', 'File', 'Virtual')) { return @{ Kind = 'virtual'; Badge = 'VHD'; Label = 'Virtual disk' } }
+    $bus = $(if ($b -and $b -notin @('Unknown', 'Spaces')) { ' (' + $b + ')' } else { '' })
+    if ($m -eq 'HDD') { return @{ Kind = 'hdd'; Badge = 'HDD'; Label = ('Hard disk' + $bus) } }
+    if ($m -eq 'SSD') { return @{ Kind = 'ssd'; Badge = 'SSD'; Label = ('SSD' + $bus) } }
+    return @{ Kind = 'disk'; Badge = 'Disk'; Label = $(if ($b -and $b -ne 'Unknown') { $b + ' disk' } else { 'Disk' }) }
+}
+
+function Invoke-IanitorDiskBadge {
+    # the badge for Get-IanitorDiskKind (Erlend 4 Dec: text, not pictures): the short name in a rounded box, the same in
+    # every language. Drawn in the rectangle ($X, $Y, $W, $H).
+    param($G, [string]$Text, [float]$X, [float]$Y, [float]$W, [float]$H, $Color = $null)
+    if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
+    $old = $G.SmoothingMode; $G.SmoothingMode = 'AntiAlias'
+    $r = [float]6; $path = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $path.AddArc($X, $Y, $r, $r, 180, 90); $path.AddArc(($X + $W - $r), $Y, $r, $r, 270, 90)
+    $path.AddArc(($X + $W - $r), ($Y + $H - $r), $r, $r, 0, 90); $path.AddArc($X, ($Y + $H - $r), $r, $r, 90, 90); $path.CloseFigure()
+    $pen = New-Object System.Drawing.Pen($Color, 1.5); $G.DrawPath($pen, $path)
+    $f = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold); $b = New-Object System.Drawing.SolidBrush($Color)
+    $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
+    $G.TextRenderingHint = 'ClearTypeGridFit'
+    $G.DrawString($Text, $f, $b, (New-Object System.Drawing.RectangleF($X, $Y, $W, $H)), $sf)
+    $pen.Dispose(); $path.Dispose(); $f.Dispose(); $b.Dispose(); $sf.Dispose(); $G.SmoothingMode = $old
+}
+
 function Set-IanitorClipboard {
     param([string]$Text)
     try { [System.Windows.Forms.Clipboard]::SetText($Text); return $true }
@@ -254,14 +287,28 @@ function Add-IanitorPageFoot {
     # footnote + Close in the page's bottom bar. Close is placed from the bar's real size on every resize (an
     # Anchor=Right set while a docked panel is still unsized captures a wrong margin). The mouse wheel goes to the focused
     # control (Close), so it is passed on to the page.
-    param($Page, $Form, [string]$Credit)
+    # -LinkText / -LinkAction (4 Dec 2026): the first LinkText in the credit becomes a link that runs LinkAction.
+    param($Page, $Form, [string]$Credit, [string]$LinkText = '', [scriptblock]$LinkAction = $null)
     $foot = $Page.Foot; $root = $Page.Root
-    $c = New-IanitorCredit -Text $Credit
+    $at = $(if ($LinkText -and $LinkAction) { $Credit.IndexOf($LinkText) } else { -1 })
+    if ($at -ge 0) {
+        $c = New-Object System.Windows.Forms.LinkLabel
+        $c.Text = $Credit; $c.AutoSize = $true; $c.BackColor = [System.Drawing.Color]::Transparent
+        $c.Font = (New-Object System.Drawing.Font('Calibri', 9)); $c.ForeColor = $IanitorTheme.TextDim
+        $c.LinkArea = New-Object System.Windows.Forms.LinkArea($at, $LinkText.Length)
+        $c.LinkColor = $IanitorTheme.Amber; $c.ActiveLinkColor = $IanitorTheme.Amber; $c.VisitedLinkColor = $IanitorTheme.Amber
+        $c.LinkBehavior = 'HoverUnderline'
+        $c.Add_LinkClicked($LinkAction)
+    } else { $c = New-IanitorCredit -Text $Credit }
+    # the credit runs up to Close, following the window's width (Erlend 4 Dec: a fixed 560 px cap wrapped it short)
     $c.MaximumSize = New-Object System.Drawing.Size(560, 0); $c.Location = New-Object System.Drawing.Point(22, 10)
     $foot.Controls.Add($c)
     $btn = New-IanitorButton -Text 'Close' -Width 110 -Height 30
     $btn.Add_Click({ $Form.Close() }.GetNewClosure()); $foot.Controls.Add($btn)
-    $place = { $btn.Location = New-Object System.Drawing.Point(($foot.ClientSize.Width - 136), ($foot.ClientSize.Height - 42)) }.GetNewClosure()
+    $place = {
+        $btn.Location = New-Object System.Drawing.Point(($foot.ClientSize.Width - 136), ($foot.ClientSize.Height - 42))
+        $c.MaximumSize = New-Object System.Drawing.Size([Math]::Max(300, $foot.ClientSize.Width - 22 - 136 - 24), 0)
+    }.GetNewClosure()
     & $place; $foot.Add_Resize($place)
     $wheel = { param($s, $e)
         $y = -$root.AutoScrollPosition.Y - $e.Delta
