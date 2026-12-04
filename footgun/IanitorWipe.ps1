@@ -553,6 +553,11 @@ function Get-FgProbe {
 function Get-FgDisks {
     # every disk, with what the card shows and the reasons it may not be wiped. -NoProbe skips the identify commands,
     # -NoHive skips reading computer names (both for tests).
+    # Disk suite (4 Dec 2026, part 2b): this stays here, unchanged in what it refuses. Its shared pieces (the stick
+    # finder, Get-Disk, the media map) are already in IanitorDiskShared.ps1 (part 1). The rest is Footgun's own disk
+    # object and refusal words, called by name by the Fake drive check and Recover formatted, and by the wipe worker
+    # right before it writes; the worker loads only this file, and must keep every refusal even on a build that has not
+    # shipped the shared file. Moving it would change nothing it refuses, only add a way for it to go missing.
     param([switch]$NoProbe, [switch]$NoHive)
     $isPe = Test-FgIsPe
     $stickLetters = @(Get-FgStickLetters)

@@ -7,6 +7,8 @@ $worker = Join-Path $repo 'owntools\IanitorFakeCheckWorker.ps1'
 . (Join-Path $repo 'owntools\IanitorFakeCheck.ps1')
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-fakecheck-worker-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [void](New-Item -ItemType Directory -Path $tmp)
+# 1426A: the "in use" notes go to this test's own folder (the workers inherit it)
+$env:IANITOR_INUSE_DIR = Join-Path $tmp 'inuse'
 $script:fail = 0; $script:ok = 0
 function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
     if ($Pass) { $script:ok++; '{0,-4} {1}' -f 'OK', $Name } else { $script:fail++; '{0,-4} {1}  {2}' -f 'FAIL', $Name, $Detail }
@@ -81,6 +83,32 @@ try {
     $s = Invoke-Job @{ Mode = 'restore'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-missing.bin'); WorkerLog = $wlog2 }
     Check 'worker: an uncaught error ends in "failed" with the message' ($s.State -eq 'failed' -and $s.Message -match 'stopped on an error') ($s.State + ' ' + $s.Message)
     Check 'worker: the error is in the log' ((Test-Path -LiteralPath $wlog2) -and ((Get-Content -LiteralPath $wlog2 -Raw) -match 'ERROR:'))
+
+    # 1426A: every job above removed its own note at the end (done, stopped, failed, the error trap)
+    Check 'worker in use: no note left after the jobs above' (@(Get-ChildItem -LiteralPath $env:IANITOR_INUSE_DIR -Filter 'disk*.json' -ErrorAction SilentlyContinue).Count -eq 0)
+    # a drive another tool is using (a note with this test's own live process): nothing is written
+    . (Join-Path $repo 'owntools\IanitorDiskShared.ps1')
+    $f4 = New-TestFile 'inuse.bin' 64MB; $h4 = (Get-FileHash $f4).Hash
+    $note = Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying from this disk' -Writes $false -Disk ([pscustomobject]@{ Number = 3; UniqueId = ''; Serial = '4C5300012309' })
+    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f4; Real = 64MB; Module = 64MB; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-inuse.bin') }
+    Check 'worker in use: refused, says by what, nothing written' ($s.State -eq 'failed' -and $s.Message -match 'Nothing was written\. In use: Effigi is copying from this disk' -and (Get-FileHash $f4).Hash -eq $h4) ($s.State + ' ' + $s.Message)
+    Remove-Item -LiteralPath $note -Force
+    # the same number, another drive (another serial): not stopped
+    $note = Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying from this disk' -Writes $false -Disk ([pscustomobject]@{ Number = 3; UniqueId = ''; Serial = 'SOMEOTHERDRIVE' })
+    $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = @{ File = $f4; Real = 64MB; Module = 64MB; Cache = 0 }; JournalPath = (Join-Path $tmp 'j-inuse2.bin') }
+    Check 'worker in use: a note for another drive on that number does not stop it' ($s.State -eq 'done') ($s.State + ' ' + $s.Message)
+    Remove-Item -LiteralPath $note -Force
+    # while a fill runs, its own note is there (the fake check, writing, its process)
+    $j = @{ Mode = 'fill'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; FileBytes = 4MB; Probe = @{ Verdict = 'real' } }
+    $j.StatusPath = Join-Path $tmp 'status-note.json'; $j.StopPath = Join-Path $tmp 'stop-note.flag'; $j.ReportDir = Join-Path $tmp 'reports'
+    $jp = Join-Path $tmp 'job-note.json'; ($j | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
+    $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jp + '"')) -WindowStyle Hidden -PassThru
+    $nf = Join-Path $env:IANITOR_INUSE_DIR 'disk5-fakecheck.json'; $seen = $false
+    while (-not $p.HasExited) {
+        if (-not $seen -and (Test-Path -LiteralPath $nf)) { try { $n = Get-Content -LiteralPath $nf -Raw | ConvertFrom-Json; $seen = ([bool]$n.Writes -and [int]$n.Pid -eq $p.Id -and $n.Doing -like 'filling*') } catch { } }
+        Start-Sleep -Milliseconds 30
+    }
+    Check 'worker in use: its own note while it works, gone at the end' ($seen -and -not (Test-Path -LiteralPath $nf)) ('seen ' + $seen)
 
     Check 'worker: no stray ".tmp" status file in the current folder' (-not (Test-Path -LiteralPath (Join-Path (Get-Location).Path '.tmp')))
     foreach ($p in @('owntools\IanitorFakeCheckWorker.ps1', 'owntools\ianitor-fakecheck.ps1')) {

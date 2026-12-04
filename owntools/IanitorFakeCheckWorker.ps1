@@ -14,6 +14,9 @@
   same drive (serial, size, unique id), must pass Footgun's refusals (not the IanitorPE stick, not the running system,
   outside Ianitor only virtual test disks) and this tool's own (USB and SD only, not write-protected).
   The report goes to the stick by itself at the end of every job (807B).
+  1426A (4 Dec 2026): every job writes to the drive, so the worker writes the disk suite's "in use" note
+  (IanitorDiskShared.ps1) when it starts and removes it when it ends, also on a failure or a stop; a drive another tool
+  is using gets nothing written (asked before the note is written and again after it, test drives too).
 #>
 param([Parameter(Mandatory = $true)][string]$Job)
 
@@ -43,7 +46,29 @@ trap {
     $script:St.Message = ('The check stopped on an error: ' + $_.Exception.Message)
     if ($script:Wj.WorkerLog) { $script:St.Message += (' (log: ' + [string]$script:Wj.WorkerLog + ')') }
     Write-Status -Force
+    Clear-InUse
     exit 1
+}
+
+# 1426A: the "in use" note (the shared file is loaded by IanitorWipe.ps1; a build without it has no notes)
+$script:InUseOn = $false
+$script:InUseDisk = [pscustomobject]@{ Number = [int]$script:Wj.Drive.Number; UniqueId = [string]$script:Wj.Drive.UniqueId; Serial = [string]$script:Wj.Drive.Serial }
+function Set-InUse {
+    if (-not (Get-Command Set-IanitorDiskInUse -ErrorAction SilentlyContinue)) { return }
+    $doing = @{ probe = 'checking its real size (it writes test blocks and puts them back)'; fill = 'filling it with test files'
+                fix = 'making it usable at its real size (this erases it)'; restore = 'putting saved blocks back on it' }[[string]$script:Wj.Mode]
+    if (-not $doing) { $doing = 'testing this drive' }
+    try { [void](Set-IanitorDiskInUse -Tool 'fakecheck' -Doing $doing -Writes $true -Disk $script:InUseDisk); $script:InUseOn = $true }
+    catch { Write-Log ('could not write the in-use note: ' + $_.Exception.Message) }
+}
+function Clear-InUse {
+    if (-not $script:InUseOn) { return }
+    try { Clear-IanitorDiskInUse -Tool 'fakecheck' -Number ([int]$script:Wj.Drive.Number) } catch { }
+    $script:InUseOn = $false
+}
+function Test-InUse {
+    if (-not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
+    try { return [string](Get-IanitorInUseText -Disk $script:InUseDisk -ForWriting $true -ExceptProcessId $PID) } catch { return '' }
 }
 
 function Write-Status([switch]$Force) {
@@ -76,6 +101,7 @@ function Save-Report($Probe, $Fill, $Fix) {
 }
 
 function Stop-Job([string]$State, [string]$Message) {
+    Clear-InUse
     $script:St.State = $State; $script:St.Message = $Message; $script:St.Pct = 100; Write-Status -Force
     Write-Log ('end: ' + $State + ': ' + $Message)
     exit 0
@@ -103,6 +129,13 @@ Write-Log ('start: ' + [string]$script:Wj.Mode + ' on disk ' + $script:Wj.Drive.
 Write-Status -Force
 $fake = [bool]$script:Wj.Fake
 if ($script:Wj.FakeMode -and -not ($fake -and $script:Wj.Fake.File)) { Stop-Job 'failed' 'Nothing was written: a test job without a test file never goes to a real disk.' }
+# 1426A: another tool on this drive? Before the note (an earlier run's note has the same name) and after it (two tools
+# starting at once both see each other and both stop)
+$busy = Test-InUse
+if ($busy) { Stop-Job 'failed' ('Nothing was written. ' + $busy) }
+Set-InUse
+$busy = Test-InUse
+if ($busy) { Stop-Job 'failed' ('Nothing was written. ' + $busy) }
 if (-not $fake) {
     $script:St.Phase = 'Checking it is the same drive'; Write-Status -Force; Write-Log 'checking it is the same drive'
     $why = Test-SameDrive
