@@ -373,22 +373,14 @@ $script:ToolBoxes = @{}
 foreach ($row in @(Get-IbToolRows)) {
     $t = $row.Tool
     if ($row.Group) { Add-IbGroupHead $row.Group }
+    if ($t.sourceOf) { continue }   # 1358B: the GPL source has one switch under What to make, no tick per tool
     $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false
     $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
     $cb.Text = Get-IbToolLabel $t $row.Sub; $cb.Tag = $t.Id
     $cb.Checked = Test-IbToolWanted $t $script:S
     # a required tool stays ticked but readable (a disabled box greys its words out)
     if ($t.required) { $cb.Checked = $true; $cb.AutoCheck = $false; $cb.Text = $cb.Text + ' (always included)' }
-    $cb.Add_CheckedChanged({ param($s, $e)
-        $script:S.Tools[$s.Tag] = $s.Checked
-        # a GPL tool never ships without its source: ticking the tool ticks its source, unticking the source unticks the tool
-        foreach ($k in @($script:ToolBoxes.Keys)) {
-            $o = $script:ToolBoxes[$k]
-            if ($s.Checked -and $o.Tool.sourceOf -eq $s.Tag -and -not $o.Box.Checked) { $o.Box.Checked = $true }
-            $me = $script:ToolBoxes[$s.Tag]
-            if (-not $s.Checked -and $me -and $me.Tool.sourceOf -eq $k -and $o.Box.Checked -and -not $o.Tool.required) { $o.Box.Checked = $false }
-        }
-        Update-IbState })
+    $cb.Add_CheckedChanged({ param($s, $e) $script:S.Tools[$s.Tag] = $s.Checked; Update-IbState })
     $note = $t.licence
     $more = @()
     $pinned = [bool]($t.url -and $t.sha256)
@@ -419,6 +411,13 @@ $btnUsb = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 $lnStick = Add-IbLine (New-IbLine 'usb' $cbStick @($cbUsb, $btnUsb))
 $lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Writing to the USB stick ERASES everything on it. This cannot be undone. Before anything is written, you must type its letter.' 'warn') @() 26)
 $cbStick.Add_CheckedChanged({ Update-IbState })
+# 1358B (Erlend, 4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
+$cbGive = New-Object System.Windows.Forms.CheckBox; $cbGive.Text = 'Include the GPL source (for a stick you give away)'; $cbGive.AutoSize = $true
+$cbGive.UseMnemonic = $false; $cbGive.ForeColor = $IanitorTheme.Text; $cbGive.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2); $cbGive.Tag = 'GiveAway'
+$cbGive.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
+[void](Add-IbLine (New-IbLine 'package' $cbGive @()))
+[void](Add-IbLine (New-IbLine $null (New-IbLabel ('Off: the source of the GPL tools stays here with the builder, and the stick is for your own use. ' +
+    'On: the stick carries that source too, so you may give it to anyone.') 'dim') @() 26))
 
 function New-IbCombo([int]$Width) {
     $c = New-Object System.Windows.Forms.ComboBox; $c.DropDownStyle = 'DropDownList'; $c.Width = $Width
@@ -471,7 +470,7 @@ $lnSig = Add-IbLine (New-IbLine 'bug' (New-IbLabel '' '') @($btnSig))
 Add-IbSection 'code' 'Developer'
 [void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('For building and testing Ianitor itself. The test builds use this same window and engine with ' +
     'their own settings file, so every test round also tests what users get.') 'dim') @()))
-$script:OptBoxes = @{}
+$script:OptBoxes = @{ GiveAway = $cbGive }   # 1358B: filled from the settings like the Developer switches below
 foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
                  @('CairoShell', 'RodaPE as the PE shell, an experiment'),
                  # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build

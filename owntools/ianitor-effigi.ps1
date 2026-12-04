@@ -8,8 +8,8 @@
   VM run 1 (3 Dec): a copy that would go on says so, with the date it started, and offers "Start fresh".
 
   Window only; the work is in IanitorEffigi.ps1 (engine) and IanitorEffigiWorker.ps1 (one copy, hidden process).
-  Our own code (MIT); the copy tools (GNU ddrescue, GPT fdisk, ntfs-3g) are GPL, and their full source is on the stick
-  (ianitorpe\effigi\source; licenses\SOURCE.txt beside the tools says so).
+  Our own code (MIT); the copy tools (GNU ddrescue, GPT fdisk, ntfs-3g) are GPL, and their full source is on a
+  give-away stick (ianitorpe\effigi\source; licenses\SOURCE.txt beside the tools says so).
 
   Modes:
     ianitor-effigi.ps1 [-OldDisk N]              the window (Disks' "Copy to a new disk" button passes its disk)
