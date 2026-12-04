@@ -1,5 +1,5 @@
 <#
-  ianitor-disks-hardware.ps1 - the Ianitor "Disks" window (the file keeps its old name).
+  ianitor-disks-hardware.ps1 - the Ianitor "Disk General" window (1207J; the file keeps its old name).
 
   One themed window with two tabs (decision B, 29 Nov: pair the disk tools; 225A, 1 Dec 2026: Sensors left this
   window - it is about the machine, not the drives - and is its own tool, ianitor-sensors.ps1):
@@ -52,7 +52,7 @@ if ($Save) {
 }
 
 # ---- window ----
-$form = New-IanitorForm -Title 'Ianitor - Disks' -Width 760 -Height 640
+$form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 760 -Height 640   # 1207J (4 Dec 2026), rule 318
 $form.MinimumSize = New-Object System.Drawing.Size(640, 480)
 
 # tab strip

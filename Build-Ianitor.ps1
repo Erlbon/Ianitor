@@ -706,7 +706,7 @@ try {
     if ($haveTheme) { $cairoSettings['Theme'] = 'Ianitor' }   # a string: the theme file name without .xaml
     Save-IbText (Join-Path $local 'settings.json') ($cairoSettings | ConvertTo-Json -Compress)
     # the Programs menu, layout B (Erlend, 1 Dec 2026: "Cairo - B"): the PANEL's groups. RodaPE splits a category name at
-    # ": " into the section heading (one column each: Rescue, Temp Work, Install) and the group heading. Each tool once,
+    # ": " into the section heading (one column each: Disks, Windows, Hardware, More) and the group heading. Each tool once,
     # in its first panel group; entries only for tools that are in this build; empty groups are left out.
     $psExe = 'X:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
     # 290: Cairo has no console, so "powershell -WindowStyle Hidden" drew a console and then hid it (a flash) for every
@@ -745,38 +745,37 @@ try {
     }
     $menuLnk = 'X:\Windows\Web\Ianitor\IanitorPE menu.lnk'
     $apps = [ordered]@{
-        # 225A: Disks and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from Sensors
-        # (its "Sensors and stress" page); without it in the build, the Sensors window keeps its entry
-        'Rescue: Component and OS testing' = @((Own 'Disks' 'ianitor-disks-hardware.ps1'),
-                               $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }),
+        # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): the panel's three tabs and their groups, each tool once (1205A).
+        # 225A: Disk General and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
+        # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk General.
+        'Disks: Check or change the disk' = @((Own 'Disk General' 'ianitor-disks-hardware.ps1'),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
-                               (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
-        'Rescue: Data retrieval' = @((Prog 'dossier' 'Dossier' ''),
+                               $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }),
+                               (Prog 'macrorit' 'Partition Expert' ''), (Prog 'testdisk' 'TestDisk' ''),
+                               (Own 'Footgun (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
+        'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
                                $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
-                               $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }),
-                               $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
                                $(if ($newTool.effigi) { (Own 'Copy to a new disk' 'ianitor-effigi.ps1') }),   # 860
-                               (Own 'Rescue record' 'ianitor-keyfinder.ps1'),
-                               # 805A: the Fake drive check where the copying happens (and on Install, beside Footgun)
-                               $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
-        'Rescue: Repair' = @((Prog 'testdisk' 'TestDisk' ''), @('Registry Editor', 'X:\Windows\regedit.exe'),
-                               (Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
-                               # 212A: PEroxide dejunker after Windows repair (PEroxide wiring note); Virus scan and Startup
-                               # doctor beside it until Erlend wants a group of their own
-                               $(if ($newTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
-                               $(if ($newTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
+                               $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
+                               $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }))
+        'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
                                $(if ($newTool.startupdoctor) { (Own 'Startup doctor' 'ianitor-startupdoctor.ps1') }),
-                               (Own 'Account unlock' 'ianitor-accountunlock.ps1'),
-                               @('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
-        # Dossier's OWN notepad (29 Nov): `dossier edit <file>`; a file that does not exist opens empty
-        'Temp Work: Files' = @((Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'), (Prog 'sumatra' 'Sumatra PDF' ''))
-        'Temp Work: Internet' = @()
-        'Install' = @(@('IanitorPE menu', $menuLnk), (Prog 'macrorit' 'Partition Expert' ''), (Own 'Footgun (wipe a disk)' 'ianitor-footgun.ps1'),
-                      $(if ($newTool.fakecheck) { (Own 'Fake drive check' 'ianitor-fakecheck.ps1') }))
+                               $(if ($newTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
+                               $(if ($newTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
+                               (Own 'Account unlock' 'ianitor-accountunlock.ps1'), @('Registry Editor', 'X:\Windows\regedit.exe'),
+                               (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
+        # 1184J: Rescue record -> Licence mover; the IanitorPE menu entry opens the panel (Install Windows is there)
+        'Windows: Put it on again' = @((Own 'Licence mover' 'ianitor-keyfinder.ps1'), @('IanitorPE menu', $menuLnk))
+        'Hardware' = @(, $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }))
+        # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
+        # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty) + Sumatra
+        'More: Internet' = @()
+        'More: Files' = @((Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'), (Prog 'sumatra' 'Sumatra PDF' ''))
+        'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
-    if (-not $noWifi) { $apps['Temp Work: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
+    if (-not $noWifi) { $apps['More: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
     foreach ($c in @($apps.Keys)) { $apps[$c] = @($apps[$c] | Where-Object { $_ }) }
     foreach ($c in @($apps.Keys)) { if (@($apps[$c]).Count -eq 0) { $apps.Remove($c) } }
     # 302: the own tools in this build, by their menu names (for whats-on-this-stick.txt)

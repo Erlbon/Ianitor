@@ -20,11 +20,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\Web\Ianitor\<file
 
 | Menu name | What it is for | Start file |
 |---|---|---|
-| Disks | list the disks and partitions, see their health (SMART), and do simple disk jobs | `ianitor-disks-hardware.ps1` (helpers: `IanitorDisks.ps1`, `IanitorHealth.ps1`, `IanitorProbe.ps1`, `IanitorStorage.ps1`, `IanitorPartBackup.ps1`) |
+| Disk General | list the disks and partitions, see their health (SMART), and do simple disk jobs | `ianitor-disks-hardware.ps1` (helpers: `IanitorDisks.ps1`, `IanitorHealth.ps1`, `IanitorProbe.ps1`, `IanitorStorage.ps1`, `IanitorPartBackup.ps1`) |
 | Hardware | the parts of this PC and live sensors | `ianitor-hardware.ps1` (helpers: `IanitorHardware.ps1`, `IanitorLhm.ps1`, `IanitorUefiVars.ps1`) |
 | Minidump reader | read the crash dumps of a Windows that blue-screened, with a plain explanation of the stop code | `ianitor-minidump.ps1` |
 | Logs | every log of Ianitor and of this PC's Windows in one place | `ianitor-logs.ps1` |
-| Rescue record | save a text record of the PC (identity, Windows and Office keys, BitLocker keys, Wi-Fi profiles, installed programs) before a reinstall | `ianitor-keyfinder.ps1` |
+| Licence mover | save a text record of the PC (identity, Windows and Office keys, BitLocker keys, Wi-Fi profiles, installed programs) before a reinstall of this PC | `ianitor-keyfinder.ps1` |
 | Recover formatted disk | get files back from an NTFS disk that was quick-formatted by mistake (RecuperaBit, then PhotoRec) | `ianitor-unformat.ps1` |
 | Copy to a new disk | copy a failing disk onto a new one with ddrescue and make the copy ready to start | `ianitor-effigi.ps1` (helpers: `IanitorEffigi.ps1`, `IanitorEffigiWorker.ps1`) |
 | Fake drive check | find out whether a USB stick or SD card is really as big as it says | `ianitor-fakecheck.ps1` (helpers: `IanitorFakeCheck.ps1`, `IanitorFakeCheckWorker.ps1`) |
@@ -34,14 +34,14 @@ powershell -NoProfile -ExecutionPolicy Bypass -File X:\Windows\Web\Ianitor\<file
 | Virus scan | scan an installed Windows with ClamAV | `ianitor-virusscan.ps1` (helper: `IanitorQuarantine.ps1`) |
 | Startup doctor | list what starts automatically on an installed Windows, and turn entries off (reversible) | `ianitor-startupdoctor.ps1` (helpers: `IanitorStartupScan.ps1`, `IanitorHive.ps1`) |
 | Account unlock | blank a password, unlock or enable a local account on an installed Windows | `ianitor-accountunlock.ps1` (engine: `..\samreset\`) |
-| Footgun (wipe a disk) | wipe a disk safely, with a typed confirm | `..\footgun\ianitor-footgun.ps1` |
+| Footgun (disk wiper) | wipe a disk safely, with a typed confirm | `..\footgun\ianitor-footgun.ps1` |
 | Wi-Fi | connect the PE to a Wi-Fi network | `ianitor-wifi.ps1` (boot step and injector: `..\wifi\`) |
 | What is this? | explains Windows PE in plain words | `ianitor-aboutpe.ps1` |
 | Documentation | what Ianitor is and how to use it | `ianitor-docs.ps1` |
 | Changelog | what has changed in Ianitor | `ianitor-changelog.ps1` |
 | Contact | who made Ianitor and how to get in touch | `ianitor-contact.ps1` |
 
-`ianitor-diskman.ps1`, `ianitor-health.ps1` and `ianitor-sensors.ps1` are older launchers that open the Disks and
+`ianitor-diskman.ps1`, `ianitor-health.ps1` and `ianitor-sensors.ps1` are older launchers that open the Disk General and
 Sensors views. The build gives each tool a tile or menu entry only when all of its files are there.
 
 For how the build puts these files into the PE, read `Build-Ianitor.ps1`. The colour rules for the tools' own

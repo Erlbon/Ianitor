@@ -752,7 +752,7 @@ function Update-FgLayout {
 }
 
 $fw = 900; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Footgun (wipe a disk)' -Width $fw -Height $fh
+$form = New-IanitorForm -Title 'Ianitor - Footgun (disk wiper)' -Width $fw -Height $fh   # 1209 (Erlend 4 Dec)
 $form.MinimumSize = New-Object System.Drawing.Size(560, 420)
 try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-FgLogoBitmap 32).GetHicon()) } catch { }
 $script:FgForm = $form

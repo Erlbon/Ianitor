@@ -331,7 +331,7 @@ function Get-RescueFileName {
 function Format-RescueRecord {
     param($Data, [switch]$IncludeBitLocker)
     $sb = New-Object System.Text.StringBuilder
-    [void]$sb.AppendLine('Ianitor - Rescue record')
+    [void]$sb.AppendLine('Ianitor - Licence mover')
     [void]$sb.AppendLine('Saved:  ' + (Get-Date -Format 'yyyy-MM-dd HH:mm'))
     [void]$sb.AppendLine('PC:     ' + $Data.Pc.Name)
     $mm = @($Data.Pc.Manufacturer, $Data.Pc.Model | Where-Object { $_ }) -join ' '
@@ -373,7 +373,7 @@ function Format-RescueRecord {
         [void]$sb.AppendLine($line)
     }
     [void]$sb.AppendLine('')
-    [void]$sb.AppendLine('Read by Ianitor Rescue record. Keys: the Windows product key stored in the firmware and in the registry. No activation bypass. This file is plain text: keep it safe.')
+    [void]$sb.AppendLine('Read by Ianitor Licence mover. Keys: the Windows product key stored in the firmware and in the registry. No activation bypass. This file is plain text: keep it safe.')
     return $sb.ToString()
 }
 
@@ -423,10 +423,10 @@ $wifiCount = @($data.Wifi).Count
 $pc = $data.Pc
 $stick = Find-IanitorStick
 
-# 318: the window title is the tile's name
-$form = New-IanitorForm -Title 'Ianitor - Rescue record' -Width 660 -Height (300 + 92 * $keys.Count)
+# 318: the window title is the tile's name (1184J, 4 Dec 2026: Rescue record became Licence mover)
+$form = New-IanitorForm -Title 'Ianitor - Licence mover' -Width 660 -Height (300 + 92 * $keys.Count)
 
-$header = New-IanitorHeader -Text 'Rescue record'
+$header = New-IanitorHeader -Text 'Licence mover'
 $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
