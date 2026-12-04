@@ -1049,6 +1049,9 @@ if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'This session i
 # -RenderPng: put one card in a given state with made-up progress, draw, exit (tests only)
 # ---------------------------------------------------------------------------
 
+# an error in the window is logged and shown in the status line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'footgun' -Form $form -RenderPng $RenderPng -OnError { param($t) Set-FgStatus $t -Bad }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({

@@ -1078,6 +1078,9 @@ $form.Add_FormClosed({
 })
 $form.Add_Resize({ Update-WrLayout })
 
+# an error in the window is logged and shown in the status line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'winrepair' -Form $form -RenderPng $RenderPng -LogDir $LogDir -OnError { param($t) Set-WrStatus $t 'bad' }
+
 $form.Add_Shown({
     Update-WrLayout
     [System.Windows.Forms.Application]::DoEvents()

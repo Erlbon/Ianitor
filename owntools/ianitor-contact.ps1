@@ -65,6 +65,9 @@ Add-ContactCard 'Getting in touch' ('Questions, ideas and bug reports: Write to 
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'Ianitor is not affiliated with Microsoft or with the Cairo Shell project; it builds on their work.'
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'contact' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

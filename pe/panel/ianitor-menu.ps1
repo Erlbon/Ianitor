@@ -395,7 +395,29 @@ if ($Unlock) { Invoke-Unlock; return }
 # The panel
 # ======================================================================================================================
 Add-Type -AssemblyName System.Drawing
-if (-not $RenderPng) { Add-Type -AssemblyName System.Windows.Forms }
+if (-not $RenderPng) {
+    Add-Type -AssemblyName System.Windows.Forms
+    # an error inside the panel must never raise .NET's own error box (Erlend 4 Dec 2026): it goes to Invoke-MenuError
+    # (the handler is added in Show-Menu). The mode can only be set before the first control exists.
+    try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
+}
+
+function Invoke-MenuError($Err) {
+    # an error in a click, a timer tick or a paint: into the menu log (copied to the stick as ianitor-menu-<time>.txt),
+    # and onto the panel's message line with "You can keep working". The same error within 2 s is neither logged nor
+    # shown again, so a failing paint cannot loop.
+    $ex = $Err; while ($ex -is [System.Reflection.TargetInvocationException] -and $ex.InnerException) { $ex = $ex.InnerException }
+    $msg = 'Unexpected error: ' + $ex.Message
+    $now = Get-Date
+    if ($script:MenuLastErr -and $script:MenuLastErr.Msg -eq $msg -and ($now - $script:MenuLastErr.At).TotalSeconds -lt 2) { $script:MenuLastErr.At = $now; return }
+    $script:MenuLastErr = @{ Msg = $msg; At = $now }
+    $st = ''; if ($ex -is [System.Management.Automation.IContainsErrorRecord] -and $ex.ErrorRecord) { $st = $ex.ErrorRecord.ScriptStackTrace }
+    Write-MenuLog ($msg + "`r`n" + $ex.ToString() + $(if ($st) { "`r`n" + $st } else { '' }))
+    try {
+        $Ui.Message = $msg + '. You can keep working. The details are in the menu log (' + $LogFile + ').'
+        if ($Ui.Form) { $Ui.Form.Invalidate() }
+    } catch { }
+}
 
 $Ui = @{
     Screen = 'main'; Sel = 0; Top = 0; Confirm = $null; Message = ''; TestItems = [bool]$TestItems
@@ -1991,6 +2013,11 @@ function Show-Menu {
     if (Test-Path $ico) { try { $form.Icon = New-Object System.Drawing.Icon $ico } catch { } }
     $form.GetType().GetProperty('DoubleBuffered', [Reflection.BindingFlags]'NonPublic,Instance').SetValue($form, $true, $null)
     $Ui.Form = $form
+    if (-not $script:MenuErrOn) {
+        # see SetUnhandledExceptionMode above: errors inside the panel land here, never in .NET's own box
+        $script:MenuErrOn = $true
+        [System.Windows.Forms.Application]::add_ThreadException({ param($s, $e) Invoke-MenuError $e.Exception })
+    }
     Update-Rows; Update-Layout
 
     $form.Add_Paint({
@@ -2104,6 +2131,13 @@ function Show-Menu {
     $t2.Interval = 3000
     $t2.Add_Tick({ $form.TopMost = $false; $form.Activate(); $t2.Stop() })
     $t2.Start()
+    if ($AutoCloseSeconds -gt 0 -and $env:IANITOR_TEST_THROW) {
+        # test hook: an error inside a timer tick, as a click or a paint would raise it; it must reach Invoke-MenuError
+        # (log + message line), never .NET's own box, and the panel must still close on time
+        $t4 = New-Object System.Windows.Forms.Timer; $t4.Interval = 300
+        $t4.Add_Tick({ $t4.Stop(); throw ('test error from a timer tick: ' + $env:IANITOR_TEST_THROW) })
+        $t4.Start()
+    }
     if ($AutoCloseSeconds -gt 0) {
         $t3 = New-Object System.Windows.Forms.Timer
         $t3.Interval = $AutoCloseSeconds * 1000

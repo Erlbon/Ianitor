@@ -1487,6 +1487,9 @@ function Save-LgPng([string]$File) {
 $form.Add_Resize({ Update-LgLayout })
 $card.Add_Resize({ Update-LgCard })
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'logs' -Form $form -RenderPng $RenderPng
+
 $form.Add_Shown({
     try { $split.SplitterDistance = 400 } catch { }
     Update-LgLayout

@@ -1302,6 +1302,10 @@ $script:HwForm.Add_FormClosing({
     if (Get-Command Close-IanitorLhm -ErrorAction SilentlyContinue) { try { Close-IanitorLhm } catch {} }
 })
 
+# an error in the window is logged and shown in a bar at its foot (seen on every page), never in .NET's own box
+# (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'hardware' -Form $script:HwForm -RenderPng $(if ($RenderPng) { $RenderPng } elseif ($RenderAll) { Join-Path $RenderAll 'hardware' } else { '' })
+
 if ($script:HwRender) {
     $script:HwForm.ShowInTaskbar = $false; $script:HwForm.Opacity = 0
     $script:HwForm.Add_Shown({

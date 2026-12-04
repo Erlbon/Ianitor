@@ -589,6 +589,9 @@ $disconnectBtn.Add_Click({
 Render-Status
 Render-Networks
 
+# an error in the window is logged and shown in the message line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'wifi' -Form $form -RenderPng $RenderPng -OnError { param($t) Set-Msg $t 'bad' }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Opacity = 0

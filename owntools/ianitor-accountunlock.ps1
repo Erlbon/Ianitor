@@ -325,6 +325,9 @@ $closeBtn.Add_Click({ $form.Close() }.GetNewClosure()); $root.Controls.Add($clos
 
 if ($SelectRid) { $script:AuSelRid = [uint32]$SelectRid; Update-AuSelection }
 
+# an error in the window is logged and shown in the status line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'accountunlock' -Form $form -RenderPng $RenderPng -OnError { param($t) Set-AuStatus $t 'bad' }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

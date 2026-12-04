@@ -56,6 +56,9 @@ Add-LogCard '28 November 2026' 'First bootable rescue build.'
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit ''
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'changelog' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({
