@@ -845,6 +845,9 @@ function Invoke-PrScrollTo([int]$Card) {
     if ($cards.Count -gt $Card) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $script:List.Top + $cards[$Card].Top - 10)) }
 }
 
+# an error in the window is logged and shown in the note line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'photorec' -Form $form -RenderPng $(if ($RenderPng) { $RenderPng } elseif ($RenderAll) { Join-Path $RenderAll 'photorec' } else { '' }) -OnError { param($t) $script:Pr.Note = $t; $script:Pr.NoteBad = $true; Show-PrView }
+
 if ($RenderPng -or $RenderAll) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({

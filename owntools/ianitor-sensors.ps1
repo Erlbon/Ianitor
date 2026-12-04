@@ -38,6 +38,9 @@ if ($Probe) { Format-SensorReport -Temps (Get-SensorTemps); return }
 $form = New-IanitorForm -Title 'Ianitor - Sensors' -Width 760 -Height 640
 $form.Controls.Add((New-SensorsPanel -Owner $form))
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'sensors' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

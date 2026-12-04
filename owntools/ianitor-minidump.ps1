@@ -391,6 +391,9 @@ $credit.MaximumSize = New-Object System.Drawing.Size(650, 0)
 $credit.Location = New-Object System.Drawing.Point(22, ($by + 70))
 $form.Controls.Add($credit)
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'minidump' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Opacity = 0

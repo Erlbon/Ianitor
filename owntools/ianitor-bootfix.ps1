@@ -817,6 +817,9 @@ $split.Add_MouseUp({ $script:SplitFrom = $null; $script:PanelH = $panel.Height }
 $form.Add_Resize({ Set-BfLayout })
 Set-BfLayout
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'bootfix' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Opacity = 0

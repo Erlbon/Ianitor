@@ -36,6 +36,9 @@ if ($Probe) { Format-HealthReport -Model (Get-HealthModel); return }
 $form = New-IanitorForm -Title 'Ianitor - Disk health' -Width 740 -Height 600
 $form.Controls.Add((New-HealthPanel -Owner $form))
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'health' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

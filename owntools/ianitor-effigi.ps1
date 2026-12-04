@@ -1391,6 +1391,9 @@ Show-EfAll
 # -RenderPng: one made-up state, drawn, exit (tests only)
 # ---------------------------------------------------------------------------
 
+# an error in the window is logged and shown in the note line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'effigi' -Form $form -RenderPng $RenderPng -OnError { param($t) $script:Ef.Note = $t; $script:Ef.NoteBad = $true; Show-EfAll }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({

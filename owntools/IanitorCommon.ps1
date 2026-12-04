@@ -9,6 +9,10 @@ if (-not (Get-Command Open-IhHive -ErrorAction SilentlyContinue) -and (Test-Path
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 [System.Windows.Forms.Application]::EnableVisualStyles()
+# an error inside a window must never raise .NET's own error box (Erlend 4 Dec 2026): errors go to the handler that
+# Register-IanitorErrorCatch adds (end of this file). The mode can only be set before the first control exists, so it
+# is set here, as every tool loads this file first. It fails harmlessly when a window already exists.
+try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
 
 function New-IanitorForm {
     param([string]$Title = 'Ianitor', [int]$Width = 720, [int]$Height = 520)
@@ -720,4 +724,122 @@ function Select-IanitorFolder {
     if ($Owner) { [void]$f.ShowDialog($Owner) } else { [void]$f.ShowDialog() }
     $f.Dispose()
     return $st.Path
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Errors inside a window (Erlend 4 Dec 2026, after a raw .NET "SolidBrush" box on the host). No own tool may ever show
+# .NET's own unhandled-exception box. An error in a click, a timer tick or a paint is written to a log and shown in the
+# window's own note line with "You can keep working", and the window goes on. The catch mode is set when this file
+# loads (top); each tool calls Register-IanitorErrorCatch once, after its window is built and before its own Add_Shown
+# (the test hook below needs to run first). tests\common\test-errorcatch.ps1 checks every window script does.
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Get-IanitorErrorLog {
+    # <stick>\ianitorpe\logs\ianitor-<tool>-<time>.txt (67A). A render or test run writes beside its picture; a tool
+    # with its own log folder (-LogDir) writes there; with no stick, the TEMP folder.
+    $c = $script:IcErr
+    if ($c.Log) { return $c.Log }
+    $dir = ''
+    if ($c.Png) { $dir = Split-Path -Parent $c.Png }
+    elseif ($c.LogDir) { $dir = $c.LogDir }
+    else { try { $s = Find-IanitorStick; if ($s) { $dir = Join-Path ($s + '\') 'ianitorpe\logs' } } catch { } }
+    if (-not $dir) { $dir = [System.IO.Path]::GetTempPath() }
+    try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = [System.IO.Path]::GetTempPath() }
+    $c.Log = Join-Path $dir ('ianitor-' + $c.Tool + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    return $c.Log
+}
+
+function Write-IanitorError {
+    # logs one error and returns the line for the window: "Unexpected error (<where>): <message>. You can keep working.
+    # The details are in <log>." The same error again within 2 s returns $null (a failing paint must not loop).
+    # A tool may also call it from its own catch { }.
+    param($Err, [string]$Where = '')
+    if (-not $script:IcErr) { $script:IcErr = @{ Tool = 'tool'; Form = $null; OnError = $null; Png = ''; LogDir = ''; Log = ''; Last = $null; Bar = $null; Caught = $false } }
+    $c = $script:IcErr
+    $ex = $Err; if ($Err -is [System.Management.Automation.ErrorRecord]) { $ex = $Err.Exception }
+    while ($ex -is [System.Reflection.TargetInvocationException] -and $ex.InnerException) { $ex = $ex.InnerException }
+    $msg = 'Unexpected error'; if ($Where) { $msg += ' (' + $Where + ')' }; $msg += ': ' + $ex.Message
+    $now = Get-Date
+    if ($c.Last -and $c.Last.Msg -eq $msg -and ($now - $c.Last.At).TotalSeconds -lt 2) { $c.Last.At = $now; return $null }
+    $c.Last = @{ Msg = $msg; At = $now }
+    $log = ''
+    try {
+        $log = Get-IanitorErrorLog
+        $txt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $msg + "`r`n" + $ex.ToString() + "`r`n"
+        # the script line it came from: the most useful part for us
+        $rec = $null
+        if ($Err -is [System.Management.Automation.ErrorRecord]) { $rec = $Err }
+        elseif ($ex -is [System.Management.Automation.IContainsErrorRecord]) { $rec = $ex.ErrorRecord }
+        if ($rec -and $rec.ScriptStackTrace) { $txt += $rec.ScriptStackTrace + "`r`n" }
+        [System.IO.File]::AppendAllText($log, $txt + "`r`n")
+    } catch { $log = '' }
+    try { [Console]::Error.WriteLine($msg) } catch { }
+    return ($msg + '. You can keep working.' + $(if ($log) { ' The details are in ' + $log + '.' } else { '' }))
+}
+
+function Show-IanitorErrorBar([string]$Text) {
+    # for a window with no note line of its own: a red bar along the window's bottom edge; a click hides it
+    $c = $script:IcErr; $f = $c.Form
+    if (-not $f -or $f.IsDisposed) { return }
+    $b = $c.Bar
+    if (-not $b -or $b.IsDisposed) {
+        $b = New-Object System.Windows.Forms.Label
+        $b.AutoSize = $false; $b.UseMnemonic = $false
+        $b.BackColor = $IanitorTheme.Bad; $b.ForeColor = [System.Drawing.Color]::White
+        $b.Padding = New-Object System.Windows.Forms.Padding(10, 6, 10, 6)
+        $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+        $b.Add_Click({ $this.Visible = $false })
+        # docked at the bottom and added last, so it is docked first: the page (Dock=Fill) gives up that strip and
+        # nothing is covered. A window laid out by hand, with no Fill page, gets the bar on top instead.
+        $b.Dock = [System.Windows.Forms.DockStyle]::Bottom
+        $f.Controls.Add($b); $c.Bar = $b
+        $fill = $false; foreach ($k in $f.Controls) { if ($k -ne $b -and $k.Dock -eq [System.Windows.Forms.DockStyle]::Fill) { $fill = $true } }
+        if (-not $fill) { $b.BringToFront() }
+    }
+    $b.Text = $Text + ' (Click this bar to hide it.)'
+    $w = [Math]::Max(200, $f.ClientSize.Width)
+    $sz = [System.Windows.Forms.TextRenderer]::MeasureText($b.Text, $b.Font, (New-Object System.Drawing.Size(($w - 20), 0)), [System.Windows.Forms.TextFormatFlags]::WordBreak)
+    $b.Height = [Math]::Max(34, $sz.Height + 14)
+    $b.Visible = $true
+}
+
+function Invoke-IanitorErrorCatch($Err) {
+    # the handler's body: log, show, go on. In a render or test run the window also closes, with the error beside the
+    # picture (<png>.error.txt), so a test fails instead of hanging.
+    $c = $script:IcErr
+    $note = Write-IanitorError $Err
+    if ($null -eq $note) { return }
+    $c.Caught = $true
+    $shown = $false
+    if ($c.OnError) { try { & $c.OnError $note; $shown = $true } catch { } }
+    if (-not $shown) { try { Show-IanitorErrorBar $note } catch { } }
+    if ($c.Png) {
+        try { [System.IO.File]::AppendAllText(($c.Png + '.error.txt'), $note + "`r`n" + 'Shown=' + $(if ($shown) { 'own' } else { 'bar' }) + "`r`n" + $Err.ToString() + "`r`n") } catch { }
+        try { $c.Form.Close() } catch { }
+    }
+}
+
+function Register-IanitorErrorCatch {
+    # -Tool: the log's name part (ianitor-<tool>-<time>.txt). -Form: the main window. -OnError { param($Text) ... }:
+    # shows the line in the tool's own status or note line (none: a red bar at the window's foot). -RenderPng: a render
+    # or test run's picture (a -RenderAll tool passes <folder>\<tool>). -LogDir: the tool's own log folder, if it has one.
+    # Test hook: IANITOR_TEST_THROW set in a render run throws from a timer tick when the window opens.
+    param([Parameter(Mandatory = $true)][string]$Tool, $Form, [scriptblock]$OnError, [string]$RenderPng = '', [string]$LogDir = '')
+    $script:IcErr = @{ Tool = $Tool.ToLower(); Form = $Form; OnError = $OnError; Png = $RenderPng; LogDir = $LogDir; Log = ''; Last = $null; Bar = $null; Caught = $false }
+    if (-not $script:IcErrOn) {
+        $script:IcErrOn = $true
+        [System.Windows.Forms.Application]::add_ThreadException({ param($s, $e) Invoke-IanitorErrorCatch $e.Exception })
+    }
+    if ($RenderPng -and $env:IANITOR_TEST_THROW -and $Form) {
+        $Form.Add_Shown({
+            # an error inside a timer tick, as a click or a paint would raise it: it must reach the handler (log + note
+            # line), never .NET's own box. Waits up to 3 s for it before the tool's own Shown goes on.
+            $script:IcThrow = New-Object System.Windows.Forms.Timer; $script:IcThrow.Interval = 50
+            $script:IcThrow.Add_Tick({ $script:IcThrow.Stop(); throw ('test error from a timer tick: ' + $env:IANITOR_TEST_THROW) })
+            $script:IcThrow.Start()
+            $until = (Get-Date).AddSeconds(3)
+            while (-not $script:IcErr.Caught -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50; [System.Windows.Forms.Application]::DoEvents() }
+            try { [Console]::WriteLine('error-catch: ' + $(if ($script:IcErr.Caught) { 'caught' } else { 'NOT caught' })) } catch { }
+        })
+    }
 }

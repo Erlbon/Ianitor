@@ -1195,6 +1195,11 @@ $form.Add_FormClosing({
 })
 $form.Add_Resize({ Update-IbLayout })
 
+# an error in the window is logged (the work folder's logs, never the stick being written) and shown in the verdict
+# line, never in .NET's own box (IanitorCommon.ps1)
+$ibErrDir = ''; try { $ibErrDir = Join-Path $script:S.WorkDir 'logs' } catch { }
+Register-IanitorErrorCatch -Tool 'builder' -Form $form -RenderPng $RenderPng -LogDir $ibErrDir -OnError { param($t) Set-IbVerdict $t 'bad' }
+
 $form.Add_Shown({
     $script:IbShown = $true
     if (-not $RenderPng) {

@@ -1540,6 +1540,9 @@ function Invoke-UfScrollTo([string]$Which) {
     if ($i -ge 0 -and $cards.Count -gt $i) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $script:List.Top + $cards[$i].Top - 10)) }
 }
 
+# an error in the window is logged and shown in the note line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'unformat' -Form $form -RenderPng $(if ($RenderPng) { $RenderPng } elseif ($RenderAll) { Join-Path $RenderAll 'unformat' } else { '' }) -OnError { param($t) $script:Uf.Note = $t; $script:Uf.NoteBad = $true; Show-UfView }
+
 if ($RenderPng -or $RenderAll) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({

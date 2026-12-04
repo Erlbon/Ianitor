@@ -137,6 +137,10 @@ function Save-DgPng([string]$Path) {
     $bmp.Save($Path, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose()
 }
 
+# an error in the window is logged and shown in a bar at its foot (seen on every tab), never in .NET's own box
+# (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'disks-hardware' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

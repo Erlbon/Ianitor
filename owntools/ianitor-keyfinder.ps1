@@ -548,6 +548,9 @@ $credit.Location = New-Object System.Drawing.Point(22, ($y + 72))
 $form.Controls.Add($credit)
 $form.ClientSize = New-Object System.Drawing.Size(660, ($credit.Bottom + 16))
 
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'keyfinder' -Form $form -RenderPng $RenderPng
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Opacity = 0

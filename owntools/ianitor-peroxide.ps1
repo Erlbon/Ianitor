@@ -1195,6 +1195,8 @@ $form.Add_FormClosing({
     if ($script:PxJob) { try { $script:PxJob.Ps.Stop() } catch { } }
 })
 $form.Add_Resize({ Update-PxLayout })
+# an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'peroxide' -Form $form -RenderPng $RenderPng -LogDir $LogDir
 $form.Add_Shown({
     Update-PxLayout
     [System.Windows.Forms.Application]::DoEvents()

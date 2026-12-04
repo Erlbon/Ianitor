@@ -50,6 +50,9 @@ $form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 740 -Height 600  
 $form.Controls.Add((New-DiskPanel -Owner $form))
 if ($FakeDisks) { $script:DmIsAdmin = $true; Set-DmStatus 'Test disks from a file: nothing on any disk is read or changed.' }   # changes are refused by Invoke-DiskAction
 
+# an error in the window is logged and shown in the status line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'diskman' -Form $form -RenderPng $RenderPng -OnError { param($t) Set-DmStatus $t -Bad }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false; $form.Opacity = 0
     $form.Add_Shown({

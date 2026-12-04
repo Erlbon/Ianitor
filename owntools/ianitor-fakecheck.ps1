@@ -794,6 +794,9 @@ Show-FcView
 # -RenderPng: one made-up state, drawn, exit (tests only)
 # ---------------------------------------------------------------------------
 
+# an error in the window is logged and shown in the card's note line, never in .NET's own box (IanitorCommon.ps1)
+Register-IanitorErrorCatch -Tool 'fakecheck' -Form $form -RenderPng $RenderPng -OnError { param($t) $script:Fc.Note = $t; $script:Fc.NoteBad = $true; Show-FcView }
+
 if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({
