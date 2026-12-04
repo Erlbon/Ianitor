@@ -10,7 +10,7 @@
   Our own code (MIT), written from the published on-disk formats; libblkid (LGPL) was read for offsets only.
 
   Main calls:
-    Get-IanitorDiskIds -DiskNumber N          one object per partition (and one for a RAW disk as a whole), keyed by
+    Get-IanitorPartitionIds -DiskNumber N     one object per partition (and one for a RAW disk as a whole), keyed by
                                               DiskNumber + Offset: Name, IsNtfs, Label, Uuid, Family, Role, Pool ...
     Open-IanitorProbeSource -Path <dev|file>  + Resolve-IanitorPartitionId -Source -Offset -Size -GptType -MbrType
     Get-IanitorIdInfoLine / Get-IanitorIdWarnLines   the shared wording for Disks and Footgun
@@ -617,7 +617,9 @@ function Get-IanitorIdShort($Id) {
 # One call for a whole disk (Copy to a new disk, reports)
 # ---------------------------------------------------------------------------
 
-function Get-IanitorDiskIds {
+function Get-IanitorPartitionIds {
+    # (was Get-IanitorDiskIds until 4 Dec 2026: that name is IanitorCommon's disk-ID table, and this one, loaded after
+    # it, took its place in Disks, Footgun and Unformat.)
     # one object per partition, keyed by DiskNumber + Offset; a RAW disk with no partitions gets one entry for the
     # whole disk (PartitionNumber 0, Offset 0). -Path: probe this file instead of \\.\PhysicalDriveN (tests).
     param([int]$DiskNumber, [string]$Path = '')
