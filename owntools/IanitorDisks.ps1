@@ -1004,8 +1004,14 @@ function New-DmDiskMap {
                 $segs += [pscustomobject]@{ Free = $false; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = ('whole disk: ' + (Get-IanitorIdShort $disk.Id)); Role = $disk.Id.Role }
             } else { $segs += [pscustomobject]@{ Free = $true; Offset = [uint64]0; Size = $disk.Size; Num = $null; Label = 'unallocated'; Role = '' } }
         }
+        # VM 4 Dec 2026: on the light theme the map was too faint (pale fills over a pale track, lines in Line). Light gets
+        # stronger fills, darker edges, spine and leaders in LineSoft and labels in Text; dark stays as it was.
+        $lightMap = ($IanitorThemeName -eq 'light')
+        $fillA = $(if ($lightMap) { @(150, 220) } else { @(70, 130) })
+        $lineCol = $(if ($lightMap) { $IanitorTheme.LineSoft } else { $IanitorTheme.Line })
+        $labelCol = $(if ($lightMap) { $IanitorTheme.Text } else { $IanitorTheme.TextDim })
         # the disk spine
-        $spine = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $g.DrawLine($spine, 0, $spineY, ($panelW - 1), $spineY); $spine.Dispose()
+        $spine = New-Object System.Drawing.Pen($lineCol, 1); $g.DrawLine($spine, 0, $spineY, ($panelW - 1), $spineY); $spine.Dispose()
         $font = New-Object System.Drawing.Font('Calibri', 8); $lastRight = -1
         foreach ($seg in $segs) {
             $x = [int]([Math]::Floor($seg.Offset * $scale))
@@ -1017,10 +1023,12 @@ function New-DmDiskMap {
                 # amber, any other data lavender), so a USB stick of exFAT photos does not look empty; chosen = stronger
                 $kindCol = $IanitorTheme.SlateRise
                 if ($seg.Part) { try { $kindCol = Get-IanitorPartColor $seg.Part } catch { } }
-                $fillCol = [System.Drawing.Color]::FromArgb($(if ($isSel) { 130 } else { 70 }), $kindCol.R, $kindCol.G, $kindCol.B)
+                $fillCol = [System.Drawing.Color]::FromArgb($(if ($isSel) { $fillA[1] } else { $fillA[0] }), $kindCol.R, $kindCol.G, $kindCol.B)
                 $under = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateDark); $g.FillRectangle($under, $x, $trackTop, $w, $trackH); $under.Dispose()
                 $fb = New-Object System.Drawing.SolidBrush($fillCol); $g.FillRectangle($fb, $x, $trackTop, $w, $trackH); $fb.Dispose()
-                $penCol = $kindCol; $penW = 1; if ($isSel) { $penCol = $IanitorTheme.Amber; $penW = 2 }
+                $penCol = $kindCol
+                if ($lightMap) { $penCol = [System.Drawing.Color]::FromArgb(255, [int]($kindCol.R * 0.7), [int]($kindCol.G * 0.7), [int]($kindCol.B * 0.7)) }   # a full, darker edge on light
+                $penW = 1; if ($isSel) { $penCol = $IanitorTheme.Amber; $penW = 2 }
                 $pen = New-Object System.Drawing.Pen($penCol, $penW); $g.DrawRectangle($pen, $x, $trackTop, [Math]::Max(1, $w - 1), $trackH - 1); $pen.Dispose()
                 if ($seg.Role) {
                     # 531B: data Windows does not name - an amber left edge, and the role icon (533A) when the block has room
@@ -1028,17 +1036,17 @@ function New-DmDiskMap {
                     if ($w -ge 26) { Invoke-IanitorRoleIcon -G $g -Role $seg.Role -X ($x + 7) -Y ($trackTop + 2) -Size 14 -Color $IanitorTheme.Amber }
                 }
             } else {
-                $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $pen.DashStyle = 'Dash'
+                $pen = New-Object System.Drawing.Pen($lineCol, 1); $pen.DashStyle = 'Dash'
                 $g.DrawRectangle($pen, $x, $trackTop, [Math]::Max(1, $w - 1), $trackH - 1); $pen.Dispose()
             }
             # leader line down to the spine + a label under it (skip a label that would collide, unless it is selected)
             $midX = $x + [int]($w / 2)
-            $leadCol = $IanitorTheme.Line; if ($isSel) { $leadCol = $IanitorTheme.Amber }
+            $leadCol = $lineCol; if ($isSel) { $leadCol = $IanitorTheme.Amber }
             $lead = New-Object System.Drawing.Pen($leadCol, 1); $g.DrawLine($lead, $midX, ($trackTop + $trackH), $midX, $spineY); $lead.Dispose()
             $sz = $g.MeasureString($seg.Label, $font); $lx = $midX - [int]($sz.Width / 2)
             if ($lx -lt 0) { $lx = 0 }; if ($lx + $sz.Width -gt $panelW) { $lx = [int]($panelW - $sz.Width) }
             if ($lx -gt $lastRight -or $isSel) {
-                $brushCol = $IanitorTheme.TextDim; if ($isSel) { $brushCol = $IanitorTheme.Amber }
+                $brushCol = $labelCol; if ($isSel) { $brushCol = $IanitorTheme.Amber }
                 $lb = New-Object System.Drawing.SolidBrush($brushCol); $g.DrawString($seg.Label, $font, $lb, $lx, $labelY); $lb.Dispose()
                 $lastRight = $lx + [int]$sz.Width + 6
             }
@@ -1207,7 +1215,7 @@ function Update-DmCardChosen {
     # the whole-disk selection on the cards (gold edge and frame) without building them again
     foreach ($k in @($script:DmCards.Keys)) {
         $c = $script:DmCards[$k]; $sel = Test-DmWholeChosen ([int]$k)
-        if ([bool]$c.Tag.Chosen -ne $sel) { $c.Tag.Chosen = $sel; $c.BackColor = $(if ($sel) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise }) }
+        if ([bool]$c.Tag.Chosen -ne $sel) { $c.Tag.Chosen = $sel; $c.BackColor = $(if ($sel) { Get-IanitorChosenBack $c.Tag.Accent } else { $IanitorTheme.SlateRise }) }
         $c.Invalidate()
     }
 }
