@@ -125,10 +125,29 @@ function Get-EfSafeName([string]$s) {
 }
 
 function Format-EfSize([double]$Bytes) {
-    if ($Bytes -ge 1TB) { return ('{0:N1} TB' -f ($Bytes / 1TB)) }
-    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
-    if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f ($Bytes / 1MB)) }
-    return ('{0:N0} KB' -f ($Bytes / 1KB))
+    # 1506: the suite's one size format (Format-IanitorDiskSize: binary units, one decimal for GB and TB, always a dot)
+    if (Get-Command Format-IanitorDiskSize -ErrorAction SilentlyContinue) { return (Format-IanitorDiskSize $Bytes) }
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    if ($Bytes -ge 1TB) { return (($Bytes / 1TB).ToString('N1', $inv) + ' TB') }
+    if ($Bytes -ge 1GB) { return (($Bytes / 1GB).ToString('N1', $inv) + ' GB') }
+    if ($Bytes -ge 1MB) { return (($Bytes / 1MB).ToString('N0', $inv) + ' MB') }
+    return (($Bytes / 1KB).ToString('N0', $inv) + ' KB')
+}
+
+function Get-EfWords([string]$Reason, [string]$Doing = 'copy') {
+    # 1507: the suite's one set of refusal sentences (Get-IanitorWhy); the same words here when a build has not
+    # shipped the shared file
+    if (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue) { $t = Get-IanitorWhy -Reason $Reason -Doing $Doing; if ($t) { return $t } }
+    $done = @{ copy = 'copied'; copyto = 'copied to'; copyfrom = 'copied from' }[$Doing]; if (-not $done) { $done = 'used' }
+    switch ($Reason) {
+        'stick' { return 'This is the IanitorPE stick.' }
+        'source' { return 'IanitorPE was started from this disk.' }
+        'running' { return 'This disk holds the running IanitorPE (X:).' }
+        'system' { return 'This is the disk the running Windows started from.' }
+        'nomedia' { return 'There is no card or disk in this drive.' }
+        'outside' { return ('Outside IanitorPE only virtual test disks (VHD/VHDX) can be ' + $done + '.') }
+    }
+    return ''
 }
 
 function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
@@ -225,10 +244,11 @@ function Get-EfStickDisks {
     # Footgun's Get-FgStickLetters (every drive holding \ianitorpe\stick.id or \w11ppi\stick.id), found by letter.
     # 1421A: the shared finder (IanitorDiskShared.ps1), both ways of 253 (the letter's disk, and each disk's own
     # letters); the code below it only when a build has not shipped that file.
+    # 1507: each in the suite's words (the stick, the drive IanitorPE started from, the running X:), the strongest first
     $out = @{}
     if (Get-Command Get-IanitorStickDisks -ErrorAction SilentlyContinue) {
         $f = Get-IanitorStickDisks
-        foreach ($m in @($f.Stick, $f.Source, $f.Running)) { foreach ($k in @($m.Keys)) { $out[[int]$k] = 'This is the Ianitor stick you started from.' } }
+        foreach ($k in @(@($f.Running.Keys) + @($f.Source.Keys) + @($f.Stick.Keys))) { $out[[int]$k] = Get-IanitorStickWhy (Test-IanitorStickDisk -Finder $f -Number ([int]$k)) }
         return $out
     }
     $letters = @()
@@ -238,12 +258,12 @@ function Get-EfStickDisks {
             if ($hit) { $letters += [string]$ch; break }
         }
     }
-    foreach ($l in $letters) { try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { $out[[int]$p.DiskNumber] = 'This is the Ianitor stick you started from.' } } catch { } }
+    foreach ($l in $letters) { try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { $out[[int]$p.DiskNumber] = (Get-EfWords 'stick') } } catch { } }
     $src = ''
     try { $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'PEBootRamdiskSourceDrive' -ErrorAction Stop).PEBootRamdiskSourceDrive; if ($v) { $src = ([string]$v).Substring(0, 1) } } catch { }
     foreach ($l in @($src, 'X')) {
         if (-not $l) { continue }
-        try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { if (-not $out.ContainsKey([int]$p.DiskNumber)) { $out[[int]$p.DiskNumber] = 'This is the Ianitor stick you started from.' } } } catch { }
+        try { foreach ($p in @(Get-Partition -DriveLetter $l -ErrorAction Stop)) { if (-not $out.ContainsKey([int]$p.DiskNumber)) { $out[[int]$p.DiskNumber] = (Get-EfWords $(if ($l -eq 'X') { 'running' } else { 'source' })) } } } catch { }
     }
     return $out
 }
@@ -327,7 +347,7 @@ function Get-EffigiDisks {
             $h.Size = [long](Get-Item -LiteralPath $img).Length; $h.Target = $img; $h.Device = $img; $h.IsImage = $true
             $h.UniqueId = 'IMAGE-' + $img
             if ($f.SectorSize) { $h.SectorSize = [int]$f.SectorSize; $h.PhysSector = [int]$f.SectorSize }
-            if ($f.IsStick) { $h.Refuse = @('This is the Ianitor stick you started from.') }
+            if ($f.IsStick) { $h.Refuse = @((Get-EfWords 'stick')) }
             $out += (New-EfDisk $h)
         }
         return $out
@@ -351,9 +371,9 @@ function Get-EffigiDisks {
         $h.Target = '\\.\PhysicalDrive' + $g.Number; $h.Device = Get-EfDevice $g.Number
         $ref = @()
         if ($sticks.ContainsKey([int]$g.Number)) { $ref += $sticks[[int]$g.Number] }
-        if ($g.IsBoot -or $g.IsSystem) { $ref += 'This is the disk Windows is running from.' }
+        if ($g.IsBoot -or $g.IsSystem) { $ref += (Get-EfWords 'system') }
         if (-not $h.Device) { $ref += ('This copy tool cannot use a disk numbered above 25 (this disk is number ' + $g.Number + ').') }
-        if ([long]$g.Size -lt 1MB) { $ref += 'There is no disk in this card reader or drive.' }
+        if ([long]$g.Size -lt 1MB) { $ref += (Get-EfWords 'nomedia') }
         $h.Refuse = $ref
         $h.IsPeHost = $isPe
         $d = $null
@@ -377,7 +397,7 @@ function Test-EffigiNewDisk {
     if ([long]$New.Size -lt [long]$Old.Size) { $why += ('Too small: ' + (Format-EfSize $New.Size) + ', the From disk is ' + (Format-EfSize $Old.Size) + '. The To disk must be at least as big.') }
     if ([int]$New.SectorSize -ne [int]$Old.SectorSize) { $why += ('The two disks use different sector sizes (' + $New.SectorSize + '-byte against ' + $Old.SectorSize + '-byte), so the copy cannot be started.') }
     if ($New.IsReadOnly) { $why += 'It is write-protected: unlock it first.' }
-    if (-not $New.IsImage -and -not $New.ImageFile -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the To disk.' }
+    if (-not $New.IsImage -and -not $New.ImageFile -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += (Get-EfWords 'outside' 'copyto') }
     return $why
 }
 

@@ -81,6 +81,9 @@ function Clear-EfInUse {
 function Exit-EfJob([string]$State, [string]$Msg) {
     Clear-EfInUse
     Close-EfImages
+    # 1511: a tool still open beside Effigi (Disk General) is told that the To disk may have changed, so it reads the
+    # disks again (Get-IanitorDisksChanged); NON-FATAL
+    if ([int]$script:Wj.NewNumber -ge 0 -and -not [string]$script:Wj.FakeJson -and (Get-Command Set-IanitorDisksChanged -ErrorAction SilentlyContinue)) { try { Set-IanitorDisksChanged -Tool 'effigi' -Number ([int]$script:Wj.NewNumber) } catch { } }
     $script:St.State = $State; $script:St.Message = $Msg
     Write-Log ('END ' + $State + ': ' + $Msg)
     Write-Status -Force
@@ -116,7 +119,7 @@ function Invoke-EfConvertJob {
     $from = [IO.Path]::GetFullPath([string]$script:Wj.OldImage); $to = [IO.Path]::GetFullPath([string]$script:Wj.NewImage)
     $script:St.Phase = 'Checking the image file'; $script:St.Image = $to; Write-Status -Force
     $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
-    if (-not $root) { Exit-EfJob 'failed' 'The Ianitor stick was not found. The convert keeps its log on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
+    if (-not $root) { Exit-EfJob 'failed' 'The IanitorPE stick was not found. The convert keeps its log on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
     $folder = Join-Path $root ((Get-Date -Format 'yyyyMMdd-HHmmss') + '-convert-' + (Get-EfSafeName ([IO.Path]::GetFileNameWithoutExtension($from))))
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $script:LogFile = Join-Path $folder 'effigi.log'; $script:St.Folder = $folder
@@ -215,7 +218,7 @@ try {
     # ---- the copy folder: the same pair again goes on from its map (517A)
     $root = [string]$script:Wj.CopiesRoot
     if (-not $root) { $root = Get-EffigiCopiesRoot }
-    if (-not $root) { Exit-EfJob 'failed' 'The Ianitor stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
+    if (-not $root) { Exit-EfJob 'failed' 'The IanitorPE stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.' }
     if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Force -Path $root | Out-Null }
     # Fresh = the window's "Start fresh": a new folder even when this pair has one (two look-alike disks without a
     # serial can match an old copy folder: VM run 1, 3 Dec)
