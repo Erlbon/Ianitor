@@ -246,6 +246,22 @@ if (-not $NoWindow) {
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Mended) 'through the window: the GPT boot sector mended' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
 
+    # an error inside the window (here: a timer tick) goes to the log and the note line, never to .NET's own box;
+    # with the box the window would hang until killed, so a run that does not end in 60 s fails
+    $tw = Join-Path $Work 'throw-work'; if (Test-Path -LiteralPath $tw) { Remove-Item -LiteralPath $tw -Recurse -Force }
+    $tp = Join-Path $png 'throw.png'; Remove-Item -LiteralPath ($tp + '.error.txt'), ($tp + '.info.txt') -Force -ErrorAction SilentlyContinue
+    $env:IANITOR_TEST_THROW = 'x41'
+    try {
+        $p = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'),
+            '-TestDisk', ('"' + $TestDisk + '"'), '-WorkDir', ('"' + $tw + '"'), '-RenderPng', ('"' + $tp + '"'), '-RenderState', 'list') -WindowStyle Hidden -PassThru
+        $ended = $p.WaitForExit(60000); if (-not $ended) { try { $p.Kill() } catch { } }
+    } finally { Remove-Item Env:\IANITOR_TEST_THROW -ErrorAction SilentlyContinue }
+    $elog = @(Get-ChildItem -LiteralPath $tw -Filter 'ianitor-testdisk-*.txt' -ErrorAction SilentlyContinue)
+    $etxt = $(if ($elog.Count) { [System.IO.File]::ReadAllText($elog[0].FullName) } else { '' })
+    Check ($ended -and $etxt -match 'test error from a timer tick: x41') 'an error in the window is logged, no .NET box' $(if (-not $ended) { 'hung: killed after 60 s' } else { 'log: ' + $etxt })
+    $einfo = $(if (Test-Path -LiteralPath ($tp + '.info.txt')) { [System.IO.File]::ReadAllText($tp + '.info.txt') } else { '' })
+    Check ($einfo -match 'Note=Unexpected error: .*x41.*You can keep working') 'and the window says so in its note line' $einfo
+
     # -----------------------------------------------------------------------------------------------------------------
     # Part 3: the shared disk card and list, the hand-off, the in-use notes, Copy it first, closing (1421A 1425A 1426A 1427A 1508)
     # -----------------------------------------------------------------------------------------------------------------

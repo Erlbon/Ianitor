@@ -85,6 +85,42 @@ $script:Inv = [System.Globalization.CultureInfo]::InvariantCulture
 $script:Exe = Get-TdExe $TestDisk
 $script:Title = 'TestDisk-I'
 
+# an error inside the window must never raise .NET's own error box (Erlend 4 Dec: a SolidBrush box on the host; the
+# Virus scan pattern of 1 Dec): it is written to the log and shown in the window's note line, and the window goes on.
+# The mode must be set before the first control exists. The handler is added just before the window opens.
+try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
+$script:ErrorLog = ''
+function Get-TdErrorLog {
+    # <stick>\ianitorpe\logs\ianitor-testdisk-<time>.txt (67A); tests and no stick: the work folder
+    if ($script:ErrorLog) { return $script:ErrorLog }
+    $dir = $script:Work
+    if (-not $script:Test) { $s = Get-TdStick; if ($s) { $dir = Join-Path ($s + '\') 'ianitorpe\logs' } }
+    try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = $script:Work }
+    $script:ErrorLog = Join-Path $dir ('ianitor-testdisk-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    return $script:ErrorLog
+}
+function Write-TdError($Err, [string]$Where) {
+    $ex = $Err; if ($Err -is [System.Management.Automation.ErrorRecord]) { $ex = $Err.Exception }
+    $msg = 'Unexpected error'; if ($Where) { $msg += ' (' + $Where + ')' }; $msg += ': ' + $ex.Message
+    # an error in a paint comes back with every repaint: the same one within 2 s is neither logged nor shown again
+    $now = Get-Date
+    if ($script:TdLastErr -and $script:TdLastErr.Msg -eq $msg -and ($now - $script:TdLastErr.At).TotalSeconds -lt 2) { $script:TdLastErr.At = $now; return }
+    $script:TdLastErr = @{ Msg = $msg; At = $now }
+    $log = ''
+    try {
+        $log = Get-TdErrorLog
+        $txt = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $msg + "`r`n" + $ex.ToString() + "`r`n"
+        if ($Err -is [System.Management.Automation.ErrorRecord]) { $txt += $Err.ScriptStackTrace + "`r`n" }
+        [System.IO.File]::AppendAllText($log, $txt + "`r`n")
+    } catch { }
+    try { [Console]::Error.WriteLine($msg) } catch { }
+    try {
+        $script:Td.Note = $msg + '. You can keep working.' + $(if ($log) { ' The details are in ' + $log + '.' } else { '' })
+        $script:Td.NoteBad = $true
+        Show-TdView
+    } catch { }
+}
+
 # ---------------------------------------------------------------------------
 # Small helpers
 # ---------------------------------------------------------------------------
@@ -1220,6 +1256,17 @@ function Invoke-TdScrollTo([int]$Card) {
     if ($i -ge 0 -and $cards.Count -gt $i) { $root.AutoScrollPosition = New-Object System.Drawing.Point(0, [Math]::Max(0, $script:List.Top + $cards[$i].Top - 10)) }
 }
 
+# see SetUnhandledExceptionMode above: any error in a click, a timer tick or a paint lands here, not in .NET's box.
+# In a test run the window also closes, with the error beside the picture, so the test fails instead of hanging.
+[System.Windows.Forms.Application]::add_ThreadException({
+    param($s, $e)
+    Write-TdError $e.Exception ''
+    if ($RenderPng -or $RenderAll) {
+        try { $ep = $(if ($RenderPng) { $RenderPng } else { Join-Path $RenderAll 'testdisk' }); [System.IO.File]::AppendAllText(($ep + '.error.txt'), $e.Exception.ToString() + "`r`n") } catch { }
+        try { $form.Close() } catch { }
+    }
+})
+
 if ($RenderPng -or $RenderAll) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({
@@ -1257,6 +1304,14 @@ if ($RenderPng -or $RenderAll) {
         } else {
             Set-TdRenderState $RenderState; [System.Windows.Forms.Application]::DoEvents()
             if ($script:Test -and $env:IANITOR_TEST_COPYFIRST -and $script:Td.Cur) { Open-TdEffigi }   # test hook: press "Copy it first"
+            if ($script:Test -and $env:IANITOR_TEST_THROW) {
+                # test hook: an error inside a timer tick, as a click or a paint would raise it; it must reach the
+                # handler (log + note line), never .NET's own box
+                $script:TdThrow = New-Object System.Windows.Forms.Timer; $script:TdThrow.Interval = 50
+                $script:TdThrow.Add_Tick({ $script:TdThrow.Stop(); throw ('test error from a timer tick: ' + $env:IANITOR_TEST_THROW) })
+                $script:TdThrow.Start()
+                $until = (Get-Date).AddSeconds(2); while ((Get-Date) -lt $until) { Start-Sleep -Milliseconds 50; [System.Windows.Forms.Application]::DoEvents() }
+            }
             if ($RenderState -eq 'confirm') { [void](Show-TdConfirm -Render -Png $RenderPng) } else { Save-TdRender $RenderPng; Write-TdInfo $RenderPng }
             if (Get-TdBusy) { $j = $script:Td.Job; Stop-TdRun; Clear-TdRunNote $j }
         }
