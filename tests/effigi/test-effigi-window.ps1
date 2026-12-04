@@ -22,18 +22,25 @@ Copy-Item -LiteralPath $Old -Destination (Join-Path $w 'old.img')
 $fs = [IO.File]::Create((Join-Path $w 'new.img')); $fs.SetLength(400MB); $fs.Close()
 $json = Join-Path $w 'disks.json'
 '[{"Number":1,"Serial":"WD-OLD123456","Model":"Old Disk WD10","Image":"old.img"},{"Number":2,"Serial":"S5NEW987654","Model":"New Disk SSD","Image":"new.img"}]' | Set-Content -LiteralPath $json -Encoding ASCII
+# image files (1350-1357): volumes as folders (made-up free space), one image already in \Effigi images\ on E:
+$vjson = Join-Path $w 'volumes.json'
+'[{"Letter":"E","Label":"Backup","FileSystem":"NTFS","Size":2000000000000,"Free":1200000000000,"DiskNumbers":[3],"Root":"vol-e"},{"Letter":"F","Label":"Old stick","FileSystem":"FAT32","Size":32000000000,"Free":30000000000,"DiskNumbers":[4],"Root":"vol-f"},{"Letter":"G","Label":"Data","FileSystem":"NTFS","Size":100000000000,"Free":90000000000,"DiskNumbers":[1],"Root":"vol-g"},{"Letter":"I","Label":"IANITOR","FileSystem":"NTFS","Size":64000000000,"Free":50000000000,"DiskNumbers":[5],"IsStick":true,"Root":"vol-i"}]' | Set-Content -LiteralPath $vjson -Encoding ASCII
+New-Item -ItemType Directory -Force -Path (Join-Path $w 'vol-e\Effigi images') | Out-Null
+Copy-Item -LiteralPath $Old -Destination (Join-Path $w 'vol-e\Effigi images\2026-12-03 Old Disk WD10 123456.img')
 $ps = Join-Path $PSHOME 'powershell.exe'
-function Invoke-Win([string[]]$More) { & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -OldDisk 1 -NewDisk 2 -Bin $Bin -NtfsBin $NtfsBin @More | Out-Null }
+function Invoke-Win([string[]]$More) { & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -FakeVolumes $vjson -OldDisk 1 -NewDisk 2 -Bin $Bin -NtfsBin $NtfsBin @More | Out-Null }
 
-# 1. every made-up state draws
-foreach ($st in @('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed')) {
+# 1. every made-up state draws (the image ones too: a column switched to Image file, 1355A)
+foreach ($st in @('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed', 'pick-image-to', 'pick-image-from', 'confirm-image', 'done-image')) {
     $png = Join-Path $w ('state-' + $st + '.png')
     Invoke-Win @('-RenderPng', $png, '-RenderState', $st)
     Check ('1 state ' + $st + ' draws') ((Test-Path -LiteralPath $png) -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
 }
 # 1b. at 1024x768's work area (a 1008 x 688 client)
-$png = Join-Path $w 'state-pick-1024.png'; Invoke-Win @('-RenderPng', $png, '-RenderState', 'pick', '-TestWidth', '1008', '-TestHeight', '688')
-Check '1b pick draws at 1008x688' ((Test-Path -LiteralPath $png) -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+foreach ($st in @('pick', 'pick-image-to', 'pick-image-from')) {
+    $png = Join-Path $w ('state-' + $st + '-1024.png'); Invoke-Win @('-RenderPng', $png, '-RenderState', $st, '-TestWidth', '1008', '-TestHeight', '688')
+    Check ('1b ' + $st + ' draws at 1008x688') ((Test-Path -LiteralPath $png) -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+}
 
 # 2. a real copy through the window
 $png = Join-Path $w 'auto-1.png'; Invoke-Win @('-RenderPng', $png, '-AutoJob')

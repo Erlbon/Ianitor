@@ -257,6 +257,8 @@ function Add-EfPartitionIds($Disk) {
 function Get-EfIdentity($Disk, [switch]$NoLayout) {
     # what tells this disk again: the serial when it is a real one, else model + size + layout (Footgun's way).
     # -NoLayout: model + size only, for finding the NEW disk of a copy again (its layout changes as it is copied to)
+    # an image file is told by its path (the same image again = the same pair, 517A)
+    if ($Disk.ImageFile) { return ('image:' + ([IO.Path]::GetFullPath([string]$Disk.ImageFile)).ToLowerInvariant()) }
     if (Get-EfSerialOk $Disk.Serial) { return ('serial:' + $Disk.Serial) }
     if ($NoLayout) { return ('model:' + $Disk.Model + '|size:' + $Disk.Size) }
     $bits = @(foreach ($p in @($Disk.Partitions)) { ([string]$p.Offset + '+' + [string]$p.Size) })
@@ -275,14 +277,24 @@ function New-EfDisk([hashtable]$h) {
     return $d
 }
 
+function Get-EfBaseDisk {
+    # every field a disk object has. IsImage = the disk IS a raw image file (Target = its path). The image fields
+    # (1350-1357): ImageFile = the image file this disk stands for (a raw .img, or a VHD/VHDX attached as a disk);
+    # ImageFormat img | vhd | vhdx; ImageAttached = attached by Effigi (detach when done); IsImageTarget = the copy
+    # goes INTO this image (1354A: nothing changed inside it); WholeOnly = copy every byte (a raw .img as the From
+    # disk: ntfs-3g cannot read a partition inside a file without copying it out first).
+    return @{ Number = -1; Model = ''; Serial = ''; Size = [long]0; SectorSize = 512; PhysSector = 512; Bus = ''; Style = 'RAW'
+              UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
+              IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
+              SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
+              ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false }
+}
+
 function Get-EffigiDisks {
     # every disk Windows sees (or, with -FakeJson, the test disks of a JSON file). Reads only.
     param([string]$FakeJson = '')
     $out = @()
-    $base = @{ Number = -1; Model = ''; Serial = ''; Size = [long]0; SectorSize = 512; PhysSector = 512; Bus = ''; Style = 'RAW'
-               UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
-               IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
-               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = '' }
+    $base = Get-EfBaseDisk
     if ($FakeJson) {
         $dir = Split-Path -Parent ([IO.Path]::GetFullPath($FakeJson))
         $list = Get-Content -LiteralPath $FakeJson -Raw | ConvertFrom-Json   # PS 5.1: never @( ... | ConvertFrom-Json) (one item: the array)
@@ -341,7 +353,7 @@ function Test-EffigiNewDisk {
     if ([long]$New.Size -lt [long]$Old.Size) { $why += ('Too small: ' + (Format-EfSize $New.Size) + ', the From disk is ' + (Format-EfSize $Old.Size) + '. The To disk must be at least as big.') }
     if ([int]$New.SectorSize -ne [int]$Old.SectorSize) { $why += ('The two disks use different sector sizes (' + $New.SectorSize + '-byte against ' + $Old.SectorSize + '-byte), so the copy cannot be started.') }
     if ($New.IsReadOnly) { $why += 'It is write-protected: unlock it first.' }
-    if (-not $New.IsImage -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the To disk.' }
+    if (-not $New.IsImage -and -not $New.ImageFile -and -not $New.IsPeHost -and [string]$New.Bus -ne 'File Backed Virtual') { $why += 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the To disk.' }
     return $why
 }
 
@@ -524,7 +536,8 @@ function Get-EffigiPlan {
         # 515A: a GPT recovery partition that is the LAST partition goes straight to the end of the new disk
         $lastP = $parts[$parts.Count - 1]
         $moveTo = [long]-1
-        if ($Old.Style -eq 'GPT' -and $lastP.Kind -eq 'recovery' -and [long]$New.Size -gt [long]$Old.Size -and $parts.Count -gt 1) {
+        # an image is the From disk exactly (1354A): nothing moves inside it
+        if ($Old.Style -eq 'GPT' -and $lastP.Kind -eq 'recovery' -and [long]$New.Size -gt [long]$Old.Size -and $parts.Count -gt 1 -and -not $New.IsImageTarget) {
             $entSectors = [long][math]::Ceiling([double]([long]$Old.EntryCount * [long]$Old.EntrySize) / $ss)
             $lastUsable = ([long]$New.Size / $ss) - $entSectors - 2            # last usable LBA on the new disk
             $endByte = ($lastUsable + 1) * $ss
@@ -545,13 +558,20 @@ function Get-EffigiPlan {
             $a = [pscustomobject]@{ Name = (Get-EfPartLabel $p); Kind = 'part'; PartIndex = $p.Index; InPos = [long]$p.Offset; Size = [long]$p.Size
                 OutPos = [long]$p.Offset; UsedOnly = $false; Runs = @(); Used = [long]$p.Size; Note = 'copied whole' }
             if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.OutPos = $moveTo; $a.Note = 'copied whole, to the end of the To disk' }
-            if ($p.IsNtfs) {
+            if ($p.IsNtfs -and $Old.WholeOnly) { $a.Note = 'NTFS in a .img file: copied whole' }
+            elseif ($p.IsNtfs) {
                 $u = Get-EffigiUsedRuns -Disk $Old -Part $p -Tools $Tools -Folder $Folder
                 if ($u.Ok) { $a.UsedOnly = $true; $a.Runs = $u.Runs; $a.Used = $u.Used }
                 $a.Note = $u.Message
                 if ($plan.RecoveryMove -and $p.Index -eq $plan.RecoveryMove.Index) { $a.Note += ', to the end of the To disk' }
             } elseif ($p.Fs -and $p.Kind -ne 'msr') { $a.Note = $p.Fs + ': copied whole' }
             $areas.Add($a)
+        }
+        # an image is the From disk exactly (1354A): also what lies after the last partition (the GPT's backup copy,
+        # which a disk copy writes anew with sgdisk -e)
+        $endP = [long]0; foreach ($p in $parts) { $endP = [math]::Max($endP, [long]$p.Offset + [long]$p.Size) }
+        if ($New.IsImageTarget -and $endP -lt [long]$Old.Size) {
+            $areas.Add([pscustomobject]@{ Name = 'Backup partition table'; Kind = 'tail'; PartIndex = 0; InPos = $endP; Size = ([long]$Old.Size - $endP); OutPos = $endP; UsedOnly = $false; Runs = @(); Used = ([long]$Old.Size - $endP); Note = 'copied whole' })
         }
     }
     foreach ($a in $areas) {
@@ -769,14 +789,11 @@ function Get-EffigiBadRuns {
 # ---------------------------------------------------------------------------
 
 function Invoke-EfSgdisk($Tools, [string[]]$Opts, $Disk, [string]$WorkDir) {
-    # sgdisk64 reads any "C:\..." argument as disk C: (and exits 0): an image goes by its path relative to WorkDir,
-    # which must be on the same drive (IanitorPartBackup's rule)
+    # sgdisk64 reads any "C:\..." argument as disk C: (and exits 0). An image goes as a \\?\ path, which it opens as it
+    # is from any folder (checked 4 Dec with sgdisk -v / -p), so an image on another drive than the copy folder (an
+    # image file on E:, the copy folder on the stick) works too.
     $arg = $Disk.Target
-    if ($Disk.IsImage) {
-        Push-Location -LiteralPath $WorkDir
-        try { $arg = Resolve-Path -LiteralPath $Disk.Target -Relative } finally { Pop-Location }
-        if ($arg -match '^[A-Za-z]:') { return @{ Code = -1; Out = @('the image is on another drive than the copy folder'); Text = 'the image is on another drive than the copy folder' } }
-    }
+    if ($Disk.IsImage) { $arg = '\\?\' + [IO.Path]::GetFullPath([string]$Disk.Target) }
     return (Invoke-EfNative $Tools.Sgdisk ($Opts + @($arg)) $WorkDir)
 }
 
@@ -842,6 +859,22 @@ function Invoke-EffigiAfter {
     $why = Test-EffigiStillSame $New
     if ($why) { & $add 'Check new disk' $false $why; return $res.ToArray() }
 
+    # 1354A: an image stays the From disk exactly (its own disk IDs, nothing grown, no start files): only the table
+    # check and the damaged-files list. The other steps run when the image is written to a disk.
+    if ($New.IsImageTarget) {
+        if ($Old.Style -eq 'GPT') {
+            $x = Invoke-EfSgdisk $Tools @('-v') $New $Folder
+            $vOk = ($x.Text -match 'No problems found')
+            & $add 'Partition table check' $vOk $(if ($vOk) { 'no problems found' } else { 'problems found (open the log for details)' }) ('sgdisk -v: ' + (($x.Out | Where-Object { $_ -match '\S' } | Select-Object -First 3) -join ' / '))
+        }
+        & $add 'Image file' $true 'an exact copy of the From disk (disk IDs not changed)'
+        if ($New.IsImage -and @(Get-EffigiBadRuns -Map $Map -DomainFile $Plan.DomainFile).Count) {
+            [IO.File]::WriteAllLines((Join-Path $Folder 'unreadable-files.txt'), [string[]]@('Some areas could not be read. Inside a .img file the damaged files cannot be named; write the image to a disk (or make a VHDX image) to list them.'), (New-Object Text.ASCIIEncoding))
+            & $add 'Damaged files' $true 'not listed for a .img file (list in unreadable-files.txt says why)'
+            return $res.ToArray()
+        }
+    } else {
+
     # 1. the copy's own identity (Windows takes a disk with the old disk's GUID offline: "Collision", test 1)
     $idOk = $false
     if ($Old.Style -eq 'GPT') {
@@ -900,6 +933,7 @@ function Invoke-EffigiAfter {
     # 4. 518A: bcdboot onto the copy's EFI partition when the copy holds a Windows
     if ($New.IsImage) { & $add 'Start files written' $true 'skipped (image file)' }
     elseif ($online -and $Plan.Windows) { Invoke-EfBcdboot -Old $Old -New $New -Plan $Plan -Folder $Folder -Add $add }
+    }   # end of the disk-only steps
 
     # 5. 528A: the files hit by unreadable areas
     try {
@@ -949,6 +983,393 @@ function Invoke-EfBcdboot {
     finally {
         foreach ($a in $added) { [void](Invoke-EfDiskpart @(('select disk ' + $New.Number), ('select partition ' + $a.Part), ('remove letter=' + $a.Letter)) $Folder) }
     }
+}
+
+# ---------------------------------------------------------------------------
+# Image files (questions 1350-1357, 4 Dec 2026)
+#   1350B a VHDX made by Windows (virtdisk.dll: exactly the From disk's size and sector size), attached as a disk and
+#         copied onto like any disk; 1357A also a raw .img, and image to image (convert). 1351B the path is
+#         proposed (<volume>\Effigi images\<date> <model> <serial>.vhdx) and can be changed. 1352A FAT32 refused.
+#         1353B the stick's volumes allowed. 1354A nothing changed inside an image. 1355A/1356A a Disk / Image file
+#         switch on each column; the From side lists the images in \Effigi images\ on every volume.
+#   Creating a VHDX needs no administrator; attaching and detaching do (the PE runs as one).
+# ---------------------------------------------------------------------------
+
+$script:EfImageDir = 'Effigi images'
+$script:EfVhdxBlock = [long]33554432       # Windows' VHDX block (32 MiB): a block that is written takes room in full
+$script:EfVdApi = $null
+
+function Initialize-EfVirtDisk {
+    # virtdisk.dll through reflection emit (no compiler in the PE; IanitorFakeCheck's way). Structures are filled
+    # byte by byte in native memory: the x64 layouts are written next to each call.
+    if ($script:EfVdApi) { return $script:EfVdApi }
+    $have = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorEffigiVirtDisk' } | Select-Object -First 1
+    if ($have) { $script:EfVdApi = $have.GetType('IanitorEffigiVirtDisk'); return $script:EfVdApi }
+    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorEffigiVirtDisk'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $tb = $ab.DefineDynamicModule('IanitorEffigiVirtDisk').DefineType('IanitorEffigiVirtDisk', 'Public, Class, Sealed')
+    $dllCtor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
+    $fSle = [System.Runtime.InteropServices.DllImportAttribute].GetField('SetLastError')
+    $fCs = [System.Runtime.InteropServices.DllImportAttribute].GetField('CharSet')
+    $fEp = [System.Runtime.InteropServices.DllImportAttribute].GetField('EntryPoint')
+    $ipr = [IntPtr].MakeByRefType(); $u32r = [uint32].MakeByRefType(); $sfh = [Microsoft.Win32.SafeHandles.SafeFileHandle]
+    # name, return, parameters, dll, index (1-based) of an out parameter or 0
+    $defs = @(
+        @('CreateVirtualDisk', [uint32], [Type[]]@([IntPtr], [string], [uint32], [IntPtr], [uint32], [uint32], [IntPtr], [IntPtr], $ipr), 'virtdisk.dll', 9),
+        @('OpenVirtualDisk', [uint32], [Type[]]@([IntPtr], [string], [uint32], [uint32], [IntPtr], $ipr), 'virtdisk.dll', 6),
+        @('AttachVirtualDisk', [uint32], [Type[]]@([IntPtr], [IntPtr], [uint32], [uint32], [IntPtr], [IntPtr]), 'virtdisk.dll', 0),
+        @('DetachVirtualDisk', [uint32], [Type[]]@([IntPtr], [uint32], [uint32]), 'virtdisk.dll', 0),
+        @('GetVirtualDiskPhysicalPath', [uint32], [Type[]]@([IntPtr], $u32r, [IntPtr]), 'virtdisk.dll', 0),
+        @('GetVirtualDiskInformation', [uint32], [Type[]]@([IntPtr], $u32r, [IntPtr], [IntPtr]), 'virtdisk.dll', 0),
+        @('CloseHandle', [bool], [Type[]]@([IntPtr]), 'kernel32.dll', 0),
+        @('DeviceIoControl', [bool], [Type[]]@($sfh, [uint32], [IntPtr], [uint32], [IntPtr], [uint32], $u32r, [IntPtr]), 'kernel32.dll', 7))
+    foreach ($d in $defs) {
+        $m = $tb.DefineMethod($d[0], [System.Reflection.MethodAttributes]'Public, Static, PinvokeImpl', $d[1], $d[2])
+        $cab = New-Object System.Reflection.Emit.CustomAttributeBuilder($dllCtor, [object[]]@($d[3]),
+            [System.Reflection.FieldInfo[]]@($fSle, $fCs, $fEp), [object[]]@($true, [System.Runtime.InteropServices.CharSet]::Unicode, $d[0]))
+        $m.SetCustomAttribute($cab)
+        if ($d[4] -gt 0) { [void]$m.DefineParameter([int]$d[4], [System.Reflection.ParameterAttributes]::Out, 'o') }
+    }
+    $script:EfVdApi = $tb.CreateType()
+    return $script:EfVdApi
+}
+
+function New-EfZeroMem([int]$Bytes) {
+    $p = [Runtime.InteropServices.Marshal]::AllocHGlobal($Bytes)
+    for ($i = 0; $i -lt $Bytes; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($p, $i, 0) }
+    return $p
+}
+
+function New-EfStorageType([string]$Format) {
+    # VIRTUAL_STORAGE_TYPE { ULONG DeviceId; GUID VendorId } (20 bytes). '' = let Windows tell VHD from VHDX
+    $p = New-EfZeroMem 20
+    if ($Format) {
+        [Runtime.InteropServices.Marshal]::WriteInt32($p, 0, $(if ($Format -eq 'vhd') { 2 } else { 3 }))
+        $g = ([Guid]'EC984AEC-A0F9-47E9-901F-71415A66345B').ToByteArray()   # VIRTUAL_STORAGE_TYPE_VENDOR_MICROSOFT
+        for ($i = 0; $i -lt 16; $i++) { [Runtime.InteropServices.Marshal]::WriteByte($p, 4 + $i, $g[$i]) }
+    }
+    return $p
+}
+
+function Get-EfVdError([uint32]$Code) {
+    try { return ((New-Object System.ComponentModel.Win32Exception([int]$Code)).Message + ' (' + $Code + ')') } catch { return ('error ' + $Code) }
+}
+
+function Open-EfVirtualDisk([string]$Path, [switch]$InfoOnly, [switch]$ReadOnly) {
+    # OpenVirtualDisk, version 2 parameters { Version=2; BOOL GetInfoOnly; BOOL ReadOnly; GUID } -> @{ Ok; Handle; Message }
+    $api = Initialize-EfVirtDisk
+    $vst = New-EfStorageType ''; $par = New-EfZeroMem 32
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 0, 2)
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 4, $(if ($InfoOnly) { 1 } else { 0 }))
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 8, $(if ($ReadOnly) { 1 } else { 0 }))
+        $h = [IntPtr]::Zero
+        $r = $api::OpenVirtualDisk($vst, $Path, 0, 0, $par, [ref]$h)
+        if ($r -ne 0) { return @{ Ok = $false; Handle = [IntPtr]::Zero; Message = (Get-EfVdError $r) } }
+        return @{ Ok = $true; Handle = $h; Message = '' }
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($vst); [Runtime.InteropServices.Marshal]::FreeHGlobal($par) }
+}
+
+function New-EffigiVhdx {
+    # a growing VHDX of EXACTLY -Size bytes and -SectorSize logical sectors (CreateVirtualDisk, version 2 parameters:
+    # Version @0; UniqueId @8; MaximumSize @24; BlockSizeInBytes @32; SectorSizeInBytes @36; PhysicalSectorSize @40).
+    # No administrator needed. @{ Ok; Message }
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][long]$Size, [int]$SectorSize = 512)
+    $api = Initialize-EfVirtDisk
+    $dir = Split-Path -Parent $Path
+    if ($dir -and -not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $vst = New-EfStorageType 'vhdx'; $par = New-EfZeroMem 256
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 0, 2)
+        [Runtime.InteropServices.Marshal]::WriteInt64($par, 24, $Size)
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 36, $SectorSize)
+        $h = [IntPtr]::Zero
+        $r = $api::CreateVirtualDisk($vst, $Path, 0, [IntPtr]::Zero, 0, 0, $par, [IntPtr]::Zero, [ref]$h)
+        if ($r -ne 0) { return @{ Ok = $false; Message = ('Windows could not make the image file ' + $Path + ': ' + (Get-EfVdError $r)) } }
+        [void]$api::CloseHandle($h)
+        return @{ Ok = $true; Message = ('made ' + $Path + ', ' + $Size + ' bytes, ' + $SectorSize + '-byte sectors') }
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($vst); [Runtime.InteropServices.Marshal]::FreeHGlobal($par) }
+}
+
+function Get-EfImageFormat([string]$Path) {
+    switch ([IO.Path]::GetExtension($Path).ToLowerInvariant()) { '.vhdx' { return 'vhdx' } '.vhd' { return 'vhd' } '.img' { return 'img' } default { return '' } }
+}
+
+function Get-EffigiImageInfo {
+    # what an image file holds: @{ Ok; Format; DiskSize; SectorSize; FileSize; Message }. VHD/VHDX: Windows' own
+    # numbers (GET_VIRTUAL_DISK_INFO_SIZE: VirtualSize @8, PhysicalSize @16, BlockSize @24, SectorSize @28; no
+    # administrator needed). A raw .img: its length, 512-byte sectors.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $i = @{ Ok = $false; Format = (Get-EfImageFormat $Path); DiskSize = [long]0; SectorSize = 512; FileSize = [long]0; Message = '' }
+    if (-not (Test-Path -LiteralPath $Path)) { $i.Message = 'The file is not there.'; return $i }
+    $i.FileSize = [long](Get-Item -LiteralPath $Path).Length
+    if ($i.Format -in @('vhd', 'vhdx')) {
+        $o = Open-EfVirtualDisk $Path -InfoOnly
+        if (-not $o.Ok) { $i.Message = ('Windows cannot open this image: ' + $o.Message); return $i }
+        $api = Initialize-EfVirtDisk; $buf = New-EfZeroMem 64
+        try {
+            [Runtime.InteropServices.Marshal]::WriteInt32($buf, 0, 1); [uint32]$sz = 64
+            $r = $api::GetVirtualDiskInformation($o.Handle, [ref]$sz, $buf, [IntPtr]::Zero)
+            if ($r -ne 0) { $i.Message = ('Windows cannot read this image: ' + (Get-EfVdError $r)); return $i }
+            $i.DiskSize = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 8); $i.SectorSize = [Runtime.InteropServices.Marshal]::ReadInt32($buf, 28)
+        } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf); [void]$api::CloseHandle($o.Handle) }
+    } else { $i.DiskSize = $i.FileSize }
+    $i.Ok = ($i.DiskSize -gt 0)
+    if (-not $i.Ok -and -not $i.Message) { $i.Message = 'The image is empty.' }
+    return $i
+}
+
+function Mount-EffigiImage {
+    # a VHD/VHDX attached as a disk with no drive letters, until Dismount-EffigiImage (PERMANENT_LIFETIME: the window
+    # and the worker are separate processes). Already attached: its disk is used. @{ Ok; Number; Message }
+    # Needs an administrator (the PE is one).
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$ReadOnly)
+    $o = Open-EfVirtualDisk $Path -ReadOnly:$ReadOnly
+    if (-not $o.Ok) { return @{ Ok = $false; Number = -1; Message = ('Windows cannot open the image ' + $Path + ': ' + $o.Message) } }
+    $api = Initialize-EfVirtDisk; $par = New-EfZeroMem 8; $buf = New-EfZeroMem 1024
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt32($par, 0, 1)
+        $flags = [uint32](2 -bor 4); if ($ReadOnly) { $flags = [uint32]($flags -bor 1) }   # NO_DRIVE_LETTER | PERMANENT_LIFETIME | READ_ONLY
+        $r = $api::AttachVirtualDisk($o.Handle, [IntPtr]::Zero, $flags, 0, $par, [IntPtr]::Zero)
+        [uint32]$sz = 1024
+        $r2 = $api::GetVirtualDiskPhysicalPath($o.Handle, [ref]$sz, $buf)
+        if ($r2 -ne 0) { return @{ Ok = $false; Number = -1; Message = ('Windows could not attach the image ' + $Path + ': ' + (Get-EfVdError $(if ($r -ne 0) { $r } else { $r2 }))) } }
+        $pp = [Runtime.InteropServices.Marshal]::PtrToStringUni($buf)
+        if ($pp -notmatch 'PhysicalDrive(\d+)$') { return @{ Ok = $false; Number = -1; Message = ('The image was attached as ' + $pp + ', which Effigi cannot use.') } }
+        return @{ Ok = $true; Number = [int]$Matches[1]; Message = ($Path + ' attached as disk ' + $Matches[1] + $(if ($ReadOnly) { ', read-only' } else { '' })) }
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($par); [Runtime.InteropServices.Marshal]::FreeHGlobal($buf); [void]$api::CloseHandle($o.Handle) }
+}
+
+function Dismount-EffigiImage {
+    # detach a VHD/VHDX Effigi attached. @{ Ok; Message }. Not attached: Ok.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $o = Open-EfVirtualDisk $Path
+    if (-not $o.Ok) { return @{ Ok = $false; Message = ('Windows cannot open the image ' + $Path + ': ' + $o.Message) } }
+    $api = Initialize-EfVirtDisk
+    try {
+        $r = $api::DetachVirtualDisk($o.Handle, 0, 0)
+        if ($r -eq 0 -or $r -eq 0xC03A0014) { return @{ Ok = $true; Message = ($Path + ' detached') } }   # 0xC03A0014 = not attached
+        return @{ Ok = $false; Message = ('Windows could not detach the image ' + $Path + ': ' + (Get-EfVdError $r)) }
+    } finally { [void]$api::CloseHandle($o.Handle) }
+}
+
+function Set-EfSparse([string]$Path) {
+    # FSCTL_SET_SPARSE: parts never written take no room (NTFS; ignored where the file system has no sparse files)
+    $api = Initialize-EfVirtDisk
+    $fs = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite')
+    try { [uint32]$n = 0; return [bool]$api::DeviceIoControl($fs.SafeFileHandle, [uint32]0x000900C4, [IntPtr]::Zero, 0, [IntPtr]::Zero, 0, [ref]$n, [IntPtr]::Zero) }
+    finally { $fs.Close() }
+}
+
+function Get-EffigiImageSource {
+    # an image file as the From disk (1356A, image to disk / image to image). A raw .img is read as it is (WholeOnly:
+    # every byte, see Get-EfBaseDisk); a VHD/VHDX is attached read-only and read like a disk. Returns the disk object
+    # or a string (why it cannot be used).
+    param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
+    $info = Get-EffigiImageInfo $Path
+    if (-not $info.Ok) { return $info.Message }
+    if (-not $info.Format) { return 'Effigi reads .vhdx, .vhd and .img files. Convert this one first.' }
+    $h = Get-EfBaseDisk
+    $h.Model = [IO.Path]::GetFileNameWithoutExtension($Path); $h.ImageFile = [IO.Path]::GetFullPath($Path); $h.ImageFormat = $info.Format
+    if ($info.Format -eq 'img') {
+        $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
+        $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
+    if ($NoAttach) { return 'This image must be attached to be read (an administrator only).' }
+    $m = Mount-EffigiImage -Path $Path -ReadOnly
+    if (-not $m.Ok) { return $m.Message }
+    $d = @(Get-EffigiDisks | Where-Object { $_.Number -eq $m.Number })[0]
+    if (-not $d) { return ('The image was attached as disk ' + $m.Number + ', but that disk cannot be read.') }
+    $d.ImageFile = $h.ImageFile; $d.ImageFormat = $info.Format; $d.ImageAttached = $true; $d.Model = $h.Model; $d.Refuse = @()
+    $d.Identity = Get-EfIdentity $d
+    return $d
+}
+
+function New-EffigiImageStub {
+    # the image file a copy WILL make (or goes on into): what Test-EffigiNewDisk and Get-EffigiPlan need before it
+    # exists. Exactly the From disk's size and sector size.
+    param($Old, [Parameter(Mandatory = $true)][string]$Path)
+    $h = Get-EfBaseDisk
+    $full = [IO.Path]::GetFullPath($Path); $fmt = Get-EfImageFormat $full
+    $h.Number = -3; $h.Model = [IO.Path]::GetFileName($full); $h.Bus = 'File'; $h.Size = [long]$Old.Size
+    $h.SectorSize = [int]$Old.SectorSize; $h.PhysSector = [int]$Old.SectorSize
+    $h.ImageFile = $full; $h.ImageFormat = $fmt; $h.IsImageTarget = $true; $h.IsImage = ($fmt -eq 'img')
+    $h.Target = $full; $h.Device = $full; $h.UniqueId = 'IMAGE-' + $full
+    $d = [pscustomobject]$h; $d.Identity = Get-EfIdentity $d
+    return $d
+}
+
+function Open-EffigiImageTarget {
+    # makes the image file (or takes the one a stopped copy left), and returns the disk object the copy writes to:
+    # a raw .img = the file (sparse on NTFS); a VHDX = attached as a disk. Or a string: why not.
+    param($Old, [Parameter(Mandatory = $true)][string]$Path)
+    $full = [IO.Path]::GetFullPath($Path); $fmt = Get-EfImageFormat $full
+    if ($fmt -notin @('img', 'vhdx')) { return 'An image is made as .vhdx or .img.' }
+    if (Test-Path -LiteralPath $full) {
+        $info = Get-EffigiImageInfo $full
+        if (-not $info.Ok -or $info.DiskSize -ne [long]$Old.Size) { return ('A different file is already there: ' + $full + '. Nothing was written.') }
+    } elseif ($fmt -eq 'img') {
+        $dir = Split-Path -Parent $full
+        if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+        $fs = [IO.File]::Create($full); $fs.Close()
+        try { [void](Set-EfSparse $full) } catch { }
+        $fs = [IO.File]::Open($full, 'Open', 'ReadWrite'); try { $fs.SetLength([long]$Old.Size) } finally { $fs.Close() }
+    } else {
+        $c = New-EffigiVhdx -Path $full -Size ([long]$Old.Size) -SectorSize ([int]$Old.SectorSize)
+        if (-not $c.Ok) { return $c.Message }
+    }
+    $stub = New-EffigiImageStub -Old $Old -Path $full
+    if ($fmt -eq 'img') {
+        $h = @{}; foreach ($p in $stub.PSObject.Properties) { $h[$p.Name] = $p.Value }
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
+    $m = Mount-EffigiImage -Path $full
+    if (-not $m.Ok) { return $m.Message }
+    $d = @(Get-EffigiDisks | Where-Object { $_.Number -eq $m.Number })[0]
+    if (-not $d) { return ('The image was attached as disk ' + $m.Number + ', but that disk cannot be used.') }
+    $d.ImageFile = $full; $d.ImageFormat = $fmt; $d.ImageAttached = $true; $d.IsImageTarget = $true; $d.Model = $stub.Model; $d.Refuse = @()
+    $d.Identity = Get-EfIdentity $d
+    return $d
+}
+
+function Get-EffigiVolumes {
+    # the volumes an image can go on (drive letters): @{ Letter; Root; Label; FileSystem; Size; Free; DiskNumbers;
+    # IsStick; IsReadOnly }. -FakeJson: TEST ONLY, a JSON list of { Letter, Label, FileSystem, Size, Free,
+    # DiskNumbers, IsStick, Root } (Root = a folder beside the JSON that stands for the volume).
+    param([string]$FakeJson = '')
+    $out = @()
+    if ($FakeJson) {
+        $dir = Split-Path -Parent ([IO.Path]::GetFullPath($FakeJson))
+        foreach ($v in (Get-Content -LiteralPath $FakeJson -Raw | ConvertFrom-Json)) {
+            $root = [IO.Path]::GetFullPath((Join-Path $dir ([string]$v.Root)))
+            if (-not (Test-Path -LiteralPath $root)) { New-Item -ItemType Directory -Force -Path $root | Out-Null }
+            $out += [pscustomobject]@{ Letter = [string]$v.Letter; Root = $root; Label = [string]$v.Label; FileSystem = [string]$v.FileSystem
+                Size = [long]$v.Size; Free = [long]$v.Free; DiskNumbers = @($v.DiskNumbers | ForEach-Object { [int]$_ }); IsStick = [bool]$v.IsStick; IsReadOnly = [bool]$v.IsReadOnly }
+        }
+        return $out
+    }
+    $sticks = Get-EfStickDisks
+    $vols = @(); try { $vols = @(Get-Volume -ErrorAction Stop | Where-Object { $_.DriveLetter -and [int][char]$_.DriveLetter -ne 0 -and [string]$_.DriveLetter -ne 'X' } | Sort-Object DriveLetter) } catch { return @() }
+    foreach ($v in $vols) {
+        $l = [string]$v.DriveLetter
+        if ([string]$v.DriveType -notin @('Fixed', 'Removable')) { continue }
+        $nums = @(); try { $nums = @(Get-Partition -DriveLetter $l -ErrorAction Stop | ForEach-Object { [int]$_.DiskNumber }) } catch { }
+        $ro = $false; try { foreach ($n in $nums) { if ((Get-Disk -Number $n -ErrorAction Stop).IsReadOnly) { $ro = $true } } } catch { }
+        $out += [pscustomobject]@{ Letter = $l; Root = ($l + ':\'); Label = [string]$v.FileSystemLabel; FileSystem = [string]$v.FileSystem
+            Size = [long]$v.Size; Free = [long]$v.SizeRemaining; DiskNumbers = $nums; IsStick = [bool](@($nums | Where-Object { $sticks.ContainsKey($_) }).Count); IsReadOnly = $ro }
+    }
+    return $out
+}
+
+function Get-EfVolumeName($Vol) { return ($Vol.Letter + ':' + $(if ($Vol.Label) { ' (' + $Vol.Label + ')' } else { '' })) }
+
+function Get-EffigiVolumeOf {
+    # the volume a path is on (the longest root that starts it), or $null
+    param([string]$Path, $Volumes)
+    $full = ''; try { $full = [IO.Path]::GetFullPath($Path) } catch { return $null }
+    $best = $null
+    foreach ($v in @($Volumes)) {
+        $r = ([string]$v.Root).TrimEnd('\') + '\'
+        if ($full.StartsWith($r, [StringComparison]::OrdinalIgnoreCase) -and (-not $best -or $r.Length -gt ([string]$best.Root).TrimEnd('\').Length + 1)) { $best = $v }
+    }
+    return $best
+}
+
+function Get-EffigiImagePath {
+    # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
+    # one of the same disk on the same day gets " (2)", " (3)" ...
+    param($Old, $Volume, [ValidateSet('vhdx', 'img')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
+    if (-not $model) { $model = 'Disk' }
+    $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
+    $name = $When.ToString('yyyy-MM-dd') + ' ' + $model + $(if ($s.Length -ge 6 -and $Old.SerialOk) { ' ' + $s.Substring($s.Length - 6) } else { '' })
+    $dir = Join-Path ([string]$Volume.Root) $script:EfImageDir
+    $p = Join-Path $dir ($name + '.' + $Format); $i = 2
+    while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($name + ' (' + $i + ').' + $Format); $i++ }
+    return $p
+}
+
+function Get-EffigiImageNeed {
+    # the room an image takes on its volume, in bytes. -Plan (after the used space is read): exact; else -Old with
+    # Windows' own count of what is used on its partitions where it has one (the whole partition where not).
+    # VHDX: every 32 MiB block that holds copied data, plus 8 MiB for its tables. A .img on NTFS: the copied bytes
+    # (sparse, 64 KiB pieces); a .img anywhere else: the whole disk. @{ Bytes; Exact }
+    param($Old, $Plan, [ValidateSet('vhdx', 'img')][string]$Format = 'vhdx', [string]$FileSystem = 'NTFS')
+    $spans = New-Object System.Collections.Generic.List[object]   # @(a, b) pairs, by place (never @( ) round one pair: it flattens)
+    if ($Plan -and $Plan.DomainFile -and (Test-Path -LiteralPath $Plan.DomainFile)) {
+        foreach ($b in (Read-EffigiMap $Plan.DomainFile).Blocks) { if ($b[2] -eq '+') { $spans.Add(@([long]$b[0], [long]$b[1])) } }
+        $exact = $true
+    } else {
+        $exact = $false
+        $parts = @(@($Old.Partitions) | Sort-Object Offset)
+        if (-not $parts.Count) { $spans.Add(@([long]0, [long]$Old.Size)) }
+        else {
+            $spans.Add(@([long]0, [long]$parts[0].Offset))
+            foreach ($p in $parts) {
+                $used = [long]$p.Size
+                if ($p.IsNtfs -and -not $Old.IsImage -and -not $Old.WholeOnly) {
+                    try { $v = Get-Partition -DiskNumber $Old.Number -ErrorAction Stop | Where-Object { [long]$_.Offset -eq [long]$p.Offset } | Get-Volume -ErrorAction Stop; if ($v -and [long]$v.Size -gt 0) { $used = [long]$v.Size - [long]$v.SizeRemaining } } catch { }
+                }
+                $spans.Add(@([long]$p.Offset, $used))
+            }
+        }
+    }
+    if ($Format -eq 'img' -and $FileSystem -ne 'NTFS') { return @{ Bytes = [long]$Old.Size; Exact = $true } }
+    $unit = $(if ($Format -eq 'vhdx') { $script:EfVhdxBlock } else { [long]65536 })
+    # blocks touched, each counted once (spans are in disk order: a block shared with the span before is not counted again).
+    # The estimate counts the used space as one stretch from each partition's start.
+    $total = [long]0; $last = [long]-1
+    foreach ($s in $spans) {
+        if ([long]$s[1] -le 0) { continue }
+        $b0 = [long][math]::Floor([double]$s[0] / $unit); $b1 = [long][math]::Floor([double]([long]$s[0] + [long]$s[1] - 1) / $unit)
+        if ($b0 -le $last) { $b0 = $last + 1 }
+        if ($b1 -ge $b0) { $total += ($b1 - $b0 + 1) * $unit; $last = $b1 }
+    }
+    $total += $(if ($Format -eq 'vhdx') { [long]8MB } else { [long]1MB })
+    return @{ Bytes = [long][math]::Min([double]$total, [double]$Old.Size + 8MB); Exact = $exact }
+}
+
+function Test-EffigiImageTarget {
+    # @() = the image can be made at -Path for this From disk; else the reasons, in plain words. -Need: the bytes
+    # it takes (Get-EffigiImageNeed). -GoingOn: the file is the one a stopped copy left (517A): it is taken again.
+    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn)
+    $why = @()
+    $fmt = Get-EfImageFormat $Path
+    if (-not $Path) { return @('Type where the image file goes.') }
+    if ($fmt -notin @('vhdx', 'img')) { $why += 'The file name must end in .vhdx or .img.' }
+    $v = Get-EffigiVolumeOf -Path $Path -Volumes $Volumes
+    if (-not $v) { return @($why + @('This folder is not on a volume Effigi can see. Pick one of the volumes.')) }
+    $vn = Get-EfVolumeName $v
+    if (-not $Old.ImageFile -and @($v.DiskNumbers) -contains [int]$Old.Number) { $why += ('This volume is on the From disk.') }
+    if ($Old.ImageFile -and ([IO.Path]::GetFullPath($Path)).ToLowerInvariant() -eq ([string]$Old.ImageFile).ToLowerInvariant()) { $why += 'This is the From image file itself.' }
+    if ([string]$v.FileSystem -match '^FAT(32)?$') { $why += 'FAT32: a file there can be at most 4 GB.' }   # 1352A
+    if ($v.IsReadOnly) { $why += ($vn + ' is write-protected: unlock it first.') }
+    if ((Test-Path -LiteralPath $Path) -and -not $GoingOn) { $why += 'A file with this name is already there. Change the name.' }
+    if ($Need -gt 0 -and -not $GoingOn -and [long]$v.Free -lt $Need) {
+        $why += ('Too little room on ' + $vn + ': the image needs about ' + (Format-EfSize $Need) + ', ' + (Format-EfSize $v.Free) + ' is free.')
+    }
+    if ($fmt -eq 'img' -and [string]$v.FileSystem -ne 'NTFS' -and $Need -le 0 -and [long]$v.Free -lt [long]$Old.Size) {
+        $why += ('Too little room on ' + $vn + ': a .img file on ' + $v.FileSystem + ' takes the whole disk, ' + (Format-EfSize $Old.Size) + '; ' + (Format-EfSize $v.Free) + ' is free.')
+    }
+    return $why
+}
+
+function Find-EffigiImages {
+    # 1356A: the images in \Effigi images\ on every volume -> @( @{ Path; Name; Volume; Format; DiskSize; FileSize; Why } )
+    # Why = '' when it can be read, else the reason.
+    param($Volumes)
+    $out = @()
+    foreach ($v in @($Volumes)) {
+        $dir = Join-Path ([string]$v.Root) $script:EfImageDir
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { (Get-EfImageFormat $_.Name) } | Sort-Object Name -Descending)) {
+            $i = Get-EffigiImageInfo $f.FullName
+            $out += [pscustomobject]@{ Path = $f.FullName; Name = $f.BaseName; Volume = $v; Format = $i.Format; DiskSize = $i.DiskSize; FileSize = $i.FileSize; Why = $(if ($i.Ok) { '' } else { $i.Message }) }
+        }
+    }
+    return $out
 }
 
 # End of IanitorEffigi.ps1 library.

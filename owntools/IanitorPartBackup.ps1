@@ -145,16 +145,14 @@ function Get-PbSgdisk([string]$Sgdisk) {
 
 function Invoke-PbSgdisk([string]$Exe, [string[]]$Opts, $T, [string]$WorkDir) {
     # sgdisk64 reads ANY "C:\..." argument as disk C: (the image and also --backup=C:\...; it then fails with exit 0).
-    # So it runs in $WorkDir (the backup folder): files there go by bare name, an image file by its relative path.
+    # So it runs in $WorkDir (the backup folder): files there go by bare name, an image file by its \\?\ path.
     # Returns @{ Code; Out }. Native stderr must not become a terminating error under the caller's 'Stop'.
     $ErrorActionPreference = 'Continue'
     Push-Location -LiteralPath $WorkDir
     try {
         $arg = $T.Target
-        if (-not $T.IsDisk) {
-            $arg = Resolve-Path -LiteralPath $T.Target -Relative
-            if ($arg -match '^[A-Za-z]:') { return @{ Code = -1; Out = @('the image is on another drive than the backup folder: sgdisk64 cannot be given its path') } }
-        }
+        # an image file as a \\?\ path: sgdisk64 opens that as it is, from any folder and any drive (Effigi, 4 Dec)
+        if (-not $T.IsDisk) { $arg = '\\?\' + [IO.Path]::GetFullPath([string]$T.Target) }
         $o = @(& $Exe @($Opts + @($arg)) 2>&1 | ForEach-Object { [string]$_ }); $c = $LASTEXITCODE
     } finally { Pop-Location }
     return @{ Code = $c; Out = $o }

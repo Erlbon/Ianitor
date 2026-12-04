@@ -13,7 +13,12 @@
                             keep what is copied)
     Phase                   'all' (default) | 'copy' (stop after the copy) | 'after' (only the steps after a copy)
     TimeoutSec              526A (0 = none). PROVISIONAL default 300 s until the test sets it.
+    OldImage                an image file as the From disk instead of OldNumber (1356A: image to disk, image to image)
+    NewImage                the image file to copy INTO instead of NewNumber (.vhdx or .img, 1350B / 1357A). It is made
+                            when the used space is known and there is room (Test-EffigiImageTarget); a stopped copy goes
+                            on in the same file. A VHD/VHDX is attached for the copy and detached at the end.
     FakeJson                TEST ONLY: disks from a JSON file of image files (Get-EffigiDisks -FakeJson)
+    FakeVolumes             TEST ONLY: volumes from a JSON file (Get-EffigiVolumes -FakeJson), for the room check
     TestBadMap, MaxRate     TEST ONLY: ddrescue test mode (these areas fail to read) and a read-rate cap (to test Stop)
   Status: State (running | done | failed | stopped | quiet), Phase, Area, Pct, Rescued, Bad, Domain, Message, Folder,
   Map, DomainFile, Steps (after-copy results), Plan (areas with names and sizes), Updated.
@@ -51,7 +56,15 @@ function Write-Log([string]$s) {
     if ($script:LogFile) { try { [IO.File]::AppendAllText($script:LogFile, $line + "`r`n", (New-Object Text.ASCIIEncoding)) } catch { } }
 }
 
+$script:Attached = New-Object System.Collections.Generic.List[string]   # images this run attached: detached on every way out
+
+function Close-EfImages {
+    foreach ($p in @($script:Attached)) { $d = Dismount-EffigiImage -Path $p; Write-Log ('image: ' + $d.Message) }
+    $script:Attached.Clear()
+}
+
 function Exit-EfJob([string]$State, [string]$Msg) {
+    Close-EfImages
     $script:St.State = $State; $script:St.Message = $Msg
     Write-Log ('END ' + $State + ': ' + $Msg)
     Write-Status -Force
@@ -76,9 +89,17 @@ try {
     # ---- the same two disks as picked
     $script:St.Phase = 'Checking the disks'; Write-Status -Force
     $disks = @(Get-EffigiDisks -FakeJson $fake)
-    $old = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.OldNumber })[0]
-    $new = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.NewNumber })[0]
+    $oldImg = [string]$script:Wj.OldImage; $newImg = [string]$script:Wj.NewImage
+    if ($oldImg) {
+        $old = Get-EffigiImageSource -Path $oldImg
+        if ($old -is [string]) { Exit-EfJob 'failed' ('The From image cannot be read: ' + $old + ' Nothing was done.') }
+        if ($old.ImageAttached) { $script:Attached.Add($old.ImageFile) }
+    } else { $old = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.OldNumber })[0] }
+    # an image target is a stub until there is room for it (made after the plan, below)
+    if ($newImg -and $old) { $new = New-EffigiImageStub -Old $old -Path $newImg }
+    else { $new = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.NewNumber })[0] }
     if (-not $old -or -not $new) { Exit-EfJob 'failed' 'The From disk or the To disk is no longer there. Nothing was done.' }
+    $script:St.Image = $(if ($newImg) { $new.ImageFile } else { '' })
     if ([string]$script:Wj.OldIdentity -and $old.Identity -ne [string]$script:Wj.OldIdentity) { Exit-EfJob 'failed' ('Disk ' + $old.Number + ' is not the From disk that was picked. Nothing was done.') }
     # the new disk as the window read it when Go was pressed (a resumed copy: as it is now, with the copied table)
     $newSame = (-not [string]$script:Wj.NewIdentity) -or ($new.Identity -eq [string]$script:Wj.NewIdentity)
@@ -92,6 +113,7 @@ try {
     # serial can match an old copy folder: VM run 1, 3 Dec)
     $folder = ''
     if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new }
+    if ($newImg -and -not (Test-Path -LiteralPath $new.ImageFile)) { $folder = '' }   # the image is gone: nothing to go on in
     $resumed = [bool]$folder
     if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the To disk that was picked. Nothing was done.') }
     if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new }
@@ -101,11 +123,12 @@ try {
     foreach ($k in @('Ddrescue', 'Sgdisk', 'NtfsCat', 'NtfsCluster')) { if ($tools.$k) { Write-Log ('tool ' + $k + ' ' + $tools.$k + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $tools.$k).Hash) } }
     $why = @(Test-EffigiNewDisk -Old $old -New $new)
     if ($why.Count) { Exit-EfJob 'failed' ($why -join ' ') }
-    foreach ($d in @($old, $new)) { $w = Test-EffigiStillSame $d; if ($w) { Exit-EfJob 'failed' $w } }
+    $real = @($old); if (-not $newImg) { $real += $new }   # an image target is checked once it is made
+    foreach ($d in $real) { $w = Test-EffigiStillSame $d; if ($w) { Exit-EfJob 'failed' $w } }
 
     # ---- /dev/sdX of both, checked before every run (563A)
     $script:St.Phase = 'Checking that the disks are the ones you picked'; Write-Status -Force
-    foreach ($d in @($old, $new)) {
+    foreach ($d in $real) {
         $c = Test-EffigiDeviceMap -Disk $d -Tools $tools -WorkDir $folder
         Write-Log ('device check: ' + $c.Message)
         if (-not $c.Ok) { Exit-EfJob 'failed' $c.Message }
@@ -120,6 +143,7 @@ try {
         $script:St.Phase = 'Saving the partition tables'; Write-Status -Force
         foreach ($pair in @(@($old, 'old disk, before the copy'), @($new, 'new disk, before the copy'))) {
             $d = $pair[0]
+            if ($d.IsImageTarget) { continue }   # an image Effigi makes holds nothing before the copy
             if (@(Get-ChildItem -LiteralPath $tb -Directory -ErrorAction SilentlyContinue | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName ('effigi-' + $(if ($d -eq $old) { 'old' } else { 'new' }) + '.txt')) }).Count) { continue }
             if ($d.IsImage) { $b = Backup-IanitorPartTable -Path $d.Target -OutDir $tb -Reason ('Effigi: ' + $pair[1]) -Sgdisk $tools.Sgdisk -SectorSize $d.SectorSize }
             else { $b = Backup-IanitorPartTable -DiskNumber $d.Number -OutDir $tb -Reason ('Effigi: ' + $pair[1]) -Sgdisk $tools.Sgdisk }
@@ -139,6 +163,27 @@ try {
     $script:St.DomainFile = $plan.DomainFile
     $script:St.Plan = @($plan.Areas | ForEach-Object { @{ Name = $_.Name; InPos = $_.InPos; Size = $_.Size; OutPos = $_.OutPos; Used = $_.Used; Note = $_.Note } })
     [IO.File]::WriteAllText((Join-Path $folder 'plan.json'), (@{ Areas = $script:St.Plan; Notes = @($plan.Notes); RecoveryMove = $plan.RecoveryMove; DomainBytes = $plan.DomainBytes } | ConvertTo-Json -Depth 5), (New-Object Text.ASCIIEncoding))
+
+    # ---- an image target: the room check with the used space now known, then the file is made (or taken again)
+    if ($newImg) {
+        $script:St.Phase = 'Making the image file'; Write-Status -Force
+        $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
+        $vol = Get-EffigiVolumeOf -Path $new.ImageFile -Volumes $vols
+        $goingOn = (Test-Path -LiteralPath $new.ImageFile)
+        $need = Get-EffigiImageNeed -Old $old -Plan $plan -Format $new.ImageFormat -FileSystem $(if ($vol) { [string]$vol.FileSystem } else { '' })
+        Write-Log ('image ' + $new.ImageFile + ': needs ' + $need.Bytes + ' bytes' + $(if ($vol) { ', ' + $vol.Free + ' free on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($goingOn) { ', going on in the file there' } else { '' }))
+        $why = @(Test-EffigiImageTarget -Old $old -Path $new.ImageFile -Volumes $vols -Need $need.Bytes -GoingOn:$goingOn)
+        if ($why.Count) { Exit-EfJob 'failed' (($why -join ' ') + ' Nothing was written.') }
+        $made = Open-EffigiImageTarget -Old $old -Path $new.ImageFile
+        if ($made -is [string]) { Exit-EfJob 'failed' $made }
+        $new = $made
+        if ($new.ImageAttached) { $script:Attached.Add($new.ImageFile) }
+        Write-Log ('image ready: ' + $(if ($new.ImageAttached) { 'attached as disk ' + $new.Number } else { 'raw file' }))
+        $w = Test-EffigiStillSame $new; if ($w) { Exit-EfJob 'failed' $w }
+        $c = Test-EffigiDeviceMap -Disk $new -Tools $tools -WorkDir $folder
+        Write-Log ('device check: ' + $c.Message)
+        if (-not $c.Ok) { Exit-EfJob 'failed' $c.Message }
+    }
 
     if ($phase -ne 'after') {
         # ---- nothing on the new disk mounted while ddrescue writes (HANDOVER item 1); stays offline if stopped
@@ -187,8 +232,10 @@ try {
     $script:St.Phase = 'Getting ready to copy'; $script:St.Area = ''; Write-Status -Force
     $steps = Invoke-EffigiAfter -Old $old -New $new -Plan $plan -Tools $tools -Folder $folder -Map $map -Log { param($s) Write-Log $s }
     $script:St.Steps = @($steps)
-    $newAfter = @(Get-EffigiDisks -FakeJson $fake | Where-Object { $_.Number -eq $new.Number })[0]
-    if ($newAfter) { Set-EffigiPairNewIdentity $folder $newAfter }
+    if (-not $newImg) {
+        $newAfter = @(Get-EffigiDisks -FakeJson $fake | Where-Object { $_.Number -eq $new.Number })[0]
+        if ($newAfter) { Set-EffigiPairNewIdentity $folder $newAfter }
+    }
     $p = Update-Progress $plan $map
     $failed = @($steps | Where-Object { -not $_.Ok })
     if ($failed.Count) { Exit-EfJob 'failed' ('The data was copied (' + (Format-EfSize $p.Rescued) + ' copied, ' + (Format-EfSize $p.Bad) + ' could not be read), but these steps failed: ' + (($failed | ForEach-Object { $_.Step }) -join ', ') + '. Press Open the log to see why.') }
@@ -196,6 +243,7 @@ try {
 } catch {
     $m = $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'
     Write-Log ('ERROR ' + $m)
+    try { Close-EfImages } catch { }
     $script:St.State = 'failed'; $script:St.Message = ('The copy stopped with an error: ' + ([string]$_.Exception.Message).TrimEnd('.') + '. Open the log for the details.'); Write-Status -Force
     exit 1
 }
