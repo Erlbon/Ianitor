@@ -2,8 +2,8 @@
   Make-ToolIcons.ps1 - writes one pictogram icon per own tool (305, 2 Dec 2026): owntools\<script name>.ico, which the
   IanitorPE panel shows on the tool's tile (Get-ToolIcon) and the Programs menu uses; the build copies owntools\*.ico.
   Same look as the doorway icon (art\make_icon.py): a slate rounded square, the sign in amber with light accents.
-    shield Virus scan, broom PEroxide, power plug Startup doctor, chip Hardware, disk Disks, wrench Windows repair,
-    boot arrow Boot repair, key Account unlock and Rescue Record, cracked screen Minidump reader, list Logs,
+    shield Virus scan, broom PEroxide, power plug Startup doctor, chip Hardware, disk Disk General, wrench Windows repair,
+    boot arrow Boot repair, key Account unlock and Licence mover, cracked screen Minidump reader, list Logs,
     RAM stick Memory test, Wi-Fi waves Wi-Fi.
   Each sign is drawn on a 100 x 100 grid at 4 times the size and scaled down (smooth edges at 16 px too). Plain 32-bit
   icon images at 16, 24, 32, 48 and 64 px (no PNG inside, as Make-FootgunIcon.ps1), so every icon reader in the PE can

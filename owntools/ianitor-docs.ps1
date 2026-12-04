@@ -45,19 +45,18 @@ function Add-DocCard([string]$Title, [string]$Body, $TitleColour) {
 }
 
 Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pick the tab that fits your problem: ' +
-    'Component and OS testing (find the fault), Data retrieval (copy your files off), Repair (make it start again), ' +
-    'Temp Work (files and remote access) or Install (set Windows up again). Each tile says what its tool is for.')
+    'Disks (check or change a disk, or get the files off it), Windows (make it start, or put it on again) or Hardware ' +
+    '(a part of the PC acts up). Each tile says what its tool is for. Wi-Fi is in the Programs menu.')
 
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
-Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disks or CrystalDiskInfo. Is the PC too hot or unstable? ' +
+Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk General or CrystalDiskInfo. Is the PC too hot or unstable? ' +
     'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader.')
 
 Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
     'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
-    'failing, use the Copy to a new disk tile on the Data retrieval tab. Rescue record saves the PC''s keys and program ' +
-    'list to the stick.')
+    'failing, use the Copy to a new disk tile on the Disks tab.')
 
 Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a Windows that will not start. Windows repair ' +
     'checks and fixes system files. Virus scan checks a Windows for viruses. Startup doctor shows what starts with Windows ' +
@@ -67,8 +66,8 @@ Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a W
 Add-DocCard 'Keyboard and time' ('In the IanitorPE menu, open Keyboard and pick your layout. The time zone follows it (not ' +
     'for the US layout). Press Save as the stick''s default and the stick starts with this layout every time.')
 
-Add-DocCard 'Installing Windows' ('Before you install: save the keys with Rescue record, set up the partitions with ' +
-    'Partition Expert, and wipe the disk with Footgun if you want it empty. Then press Install Windows.')
+Add-DocCard 'Installing Windows' ('Before you install: save this PC''s keys and program list with Licence mover, set up ' +
+    'the partitions with Partition Expert, and wipe the disk with Footgun if you want it empty. Then press Install Windows.')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'How to make an Ianitor stick is explained in the README that comes with the builder, not here.'
 

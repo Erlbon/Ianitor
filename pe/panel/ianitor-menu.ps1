@@ -406,7 +406,7 @@ $Ui = @{
 }
 
 # ---- the tabbed launcher (Erlend, 29-30 Nov): three tabs by use case, each a grid of tiles with an icon, a name and a
-# plain one-line explanation (46: "not all users are savvy"). A tool can sit under more than one tab. Reached from the
+# plain one-line explanation (46: "not all users are savvy"). Each tool sits on one tab only (1205A). Reached from the
 # strip's "Tools" item for now (45A); the goal is that the panel opens on it (45B). Tiles whose program is not in the PE
 # are left out, so a tool that is dropped from the build just disappears here.
 $PsExe = Join-Path $Sys 'WindowsPowerShell\v1.0\powershell.exe'
@@ -442,14 +442,19 @@ $Tools = @{
                       Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
     'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
                       Desc = 'Create, resize, format or delete partitions' }
-    # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives)
-    'diskshw'    = (New-OwnTool 'Disks' 'ianitor-disks-hardware.ps1' 'Disks, partitions and disk health')
+    # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
+    # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk General" - "Disks" said nothing on a tab called Disks
+    'diskshw'    = (New-OwnTool 'Disk General' 'ianitor-disks-hardware.ps1' 'Disks, partitions and disk health')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
-    'record'     = (New-OwnTool 'Rescue record' 'ianitor-keyfinder.ps1' 'Save this PC''s Windows and Office product keys and its program list to the stick')
-    # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Rescue record, Wi-Fi)
+    # 1184J (Erlend 4 Dec): Rescue record is "Licence mover"; it is for reinstalling THIS PC (OEM keys belong to the PC)
+    'record'     = (New-OwnTool 'Licence mover' 'ianitor-keyfinder.ps1' 'Save this PC''s keys and program list for its reinstall')
+    # 1185A (Erlend 4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); planned
+    'apptransfer' = @{ Name = 'App Transfer'; Planned = $true; Desc = 'List this PC''s programs, for the new Windows to install' }
+    # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Licence mover, Wi-Fi). Exception
+    # 1206A: the Footgun tile says "Footgun"; its window keeps "Footgun (disk wiper)" (1209)
     'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
                       Desc = 'Install Windows from one of the installers on the stick' }
@@ -473,9 +478,9 @@ $Tools = @{
     'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
     # Wi-Fi (1 Dec): the connect panel (open + WPA2-Personal). Beta until a real PC shows the driver binding (gate G);
     # in the VM (no Wi-Fi) it opens and says there is no adapter.
-    # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Install tab: wiping comes before a reinstall
-    # or handing a PC on, so it stays away from the data-retrieval tools. Beta until the VM wipes a scratch disk.
-    'footgun'    = (& { $h = New-OwnTool 'Footgun (wipe a disk)' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
+    # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Footgun" (the badge cut the long name).
+    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
     # Fake drive check (3 Dec, 800A-807B): is this stick or card really as big as it says? 805A: on Data retrieval
     # (where rescued files are copied out) and on Install (before an installer is written). Beta until a real fake stick.
     'fakecheck'  = (& { $h = New-OwnTool 'Fake drive check' 'ianitor-fakecheck.ps1' 'Is this stick or card really as big as it says?'; $h.Status = 'beta'; $h.Missing = 'a real fake stick to test'; $h })
@@ -503,27 +508,27 @@ $Tools = @{
 $KbdSubText = 'Pick a layout to use now. Use "Save as the stick''s default" to keep it for next time.'
 $InstallHintText = 'Arrow keys or numbers, Enter: start. Setup will ask which disk to use before it changes anything.'
 $Tabs = @(
-    # Command Prompt + PowerShell are NOT here (42A, Erlend 30 Nov): they test nothing; they stay on the desktop and
-    # the Temp Work tab. Registry Editor stays ("it has a purpose": editing a dead install's registry).
-    @{ Name = 'Component and OS testing'; Groups = @(
-        @{ Title = ''; Sub = "Something is wrong, and I don't know what it is"
-           Tools = @('diskshw', 'hardware', 'sensors', 'cdi', 'minidump', 'logs', 'memtest') }) },
-    @{ Name = 'Data retrieval'; Groups = @(
-        @{ Title = ''; Sub = 'Get my data off this thing'
-           Tools = @('bitlocker', 'dossier', 'findfiles', 'unformat', 'photorec', 'effigi', 'record', 'fakecheck', 'pluteus') }) },
-    # Repair (42A, Erlend 30 Nov)
-    @{ Name = 'Repair'; Groups = @(
-        @{ Title = ''; Sub = 'Make it start again'
-           Tools = @('testdisk', 'regedit', 'bootfix', 'winrepair', 'peroxide', 'virusscan', 'startupdoc', 'samreset') }) },
-    @{ Name = 'Temp Work'; Groups = @(
-        # Temp Work = Dossier + remote access (Erlend, 30 Nov, A): remote desktop, PuTTY and VNC join in the network round.
-        # No consoles on any tab (they live on the desktop); Sumatra is Dossier's backup (Programs menu only); Notepad++ dropped.
-        # Groups proposed with the planned tiles (30 Nov), for Erlend to reshape
-        @{ Title = 'Files'; Sub = 'Work with the files on this PC'; Tools = @('dossier', 'pluteus') },
-        @{ Title = 'Remote'; Sub = 'Reach another PC'; Tools = @('rdp', 'putty', 'vnc') },
-        @{ Title = 'Internet'; Sub = 'Get online'; Tools = @('wifi', 'browser', 'tailscale') }) },   # Wi-Fi (1 Dec): 'wifi' first
-    @{ Name = 'Install'; Groups = @(
-        @{ Title = ''; Sub = 'Put Windows on a PC, or get a disk ready'; Tools = @('install', 'record', 'partexp', 'footgun', 'fakecheck', 'diskshw', 'w11di') }) }
+    # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): three tabs, every tool on ONE tab (1205A). Group titles stand alone,
+    # no grey line after them (1203A). Command Prompt + PowerShell are on no tab (42A): desktop and Programs menu.
+    # Off the panel for Roda's Programs menu (1176B, 1188): Web browser, Tailscale, Remote desktop, PuTTY, VNC viewer,
+    # Wi-Fi (Roda's top bar has the Wi-Fi item now). Their $Tools entries stay for the Programs menu's sake.
+    @{ Name = 'Disks'; Groups = @(
+        # 1182B: two headed groups; Footgun last in the first (it destroys)
+        @{ Title = 'Check or change the disk'; Sub = ''
+           Tools = @('diskshw', 'cdi', 'fakecheck', 'partexp', 'testdisk', 'footgun') },
+        # 1182B, 1175, 1187A: the files group (Dossier and Find files here; no separate Files tab)
+        @{ Title = 'Get the files off it'; Sub = ''
+           Tools = @('bitlocker', 'dossier', 'findfiles', 'effigi', 'unformat', 'photorec', 'pluteus') }) },
+    # 1172, 1174A, 1183A, 1185A, 1189A: Windows, two groups. Registry Editor stays ("it has a purpose").
+    @{ Name = 'Windows'; Groups = @(
+        @{ Title = 'Make it start and clean it'; Sub = ''
+           Tools = @('bootfix', 'winrepair', 'startupdoc', 'virusscan', 'peroxide', 'samreset', 'regedit', 'minidump', 'logs') },
+        @{ Title = 'Put it on again'; Sub = ''
+           Tools = @('record', 'apptransfer', 'install', 'w11di') }) },
+    # 1186A: Hardware (Sensors when a build has no Hardware tool) and Memory test; 1204: Erlend's own line
+    @{ Name = 'Hardware'; Groups = @(
+        @{ Title = ''; Sub = 'It is not supposed to do that.'
+           Tools = @('hardware', 'sensors', 'memtest') }) }
 )
 
 # ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt
@@ -699,7 +704,7 @@ function Update-Rows {
     if ($Ui.Screen -eq 'main') {
         # Short = the title in the horizontal strip (-Place bottom), so five items fit at 1024 x 768 (Erlend, 28 Nov)
         # the tabbed launcher, first on the strip (45A, 30 Nov)
-        $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: testing, data, repair, temp work, install'; Act = 'tools' }
+        $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: disks, Windows, hardware'; Act = 'tools' }
         $rows += @{ Title = 'Install Windows'; Short = 'Install Windows'; Sub = 'Choose a Windows installer on the stick'; Act = 'install' }
         # keyboard layout (30 Nov, C): the subtitle says which one is on now
         $rows += @{ Title = 'Keyboard'; Short = 'Keyboard'; Sub = ('Keyboard layout now: ' + (Get-KeyboardName $Ui.Kbd) + '. Choose another.'); Act = 'keyboard' }
@@ -1131,16 +1136,26 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     }
 }
 
-function Get-TabTilesHeight([int]$TabIndex, [double]$s, [double]$th, [double]$gy) {
+function Test-TallTile($t) {
+    # 1208A (Erlend 4 Dec): a beta tile with a "Missing:" line keeps TWO description lines, so its grid row is taller
+    return ((Get-ToolStatus $t) -eq 'beta' -and [bool]$t.Missing)
+}
+
+function Get-TabTilesHeight([int]$TabIndex, [double]$s, [double]$th, [double]$gy, [double]$tallX = 0) {
     # the height a tab's groups and tiles take, by the same rules as the layout below (group title 32, rows of three,
-    # 8 after each group); tools not on this PC are left out, as in the rows
+    # a row with a tall tile is $tallX higher, 8 after each group); tools not on this PC are left out, as in the rows
     $h = 0
     $tab = $Tabs[$TabIndex]
     for ($gi = 0; $gi -lt $tab.Groups.Count; $gi++) {
-        $n = @($tab.Groups[$gi].Tools | Where-Object { $Tools[$_] -and (Test-ToolHere $Tools[$_]) }).Count
-        if (-not $n) { continue }
+        $ids = @($tab.Groups[$gi].Tools | Where-Object { $Tools[$_] -and (Test-ToolHere $Tools[$_]) })
+        if (-not $ids.Count) { continue }
         if ($tab.Groups[$gi].Title -or $tab.Groups[$gi].Sub) { $h += 32 * $s }
-        $h += [Math]::Ceiling($n / 3) * ($th + $gy) + 8 * $s
+        for ($k = 0; $k -lt $ids.Count; $k += 3) {
+            $rh = $th
+            if ($tallX -gt 0) { foreach ($id in @($ids[$k..([Math]::Min($k + 3, $ids.Count) - 1)])) { if (Test-TallTile $Tools[$id]) { $rh = $th + $tallX } } }
+            $h += $rh + $gy
+        }
+        $h += 8 * $s
     }
     return $h
 }
@@ -1150,16 +1165,17 @@ function Update-LayoutTools([double]$s, [double]$tx) {
     # Tile = icon + bold name + a plain explanation of up to two lines (46: A + B). Ids: tile i = row i, link = rows + k,
     # tab t = 1000 + t (mouse only; the keys 1-5 pick tabs).
     $pad = 24 * $s; $cols = 3; $tw = 330 * $s; $th = 96 * $s; $gx = 12 * $s; $gy = 10 * $s
+    $tallX = 22 * $s   # 1208A: one more description line (TDesc, 17 px) on a beta tile's row; none on compact tiles
     # 857C (3 Dec 2026): a tab too tall for the screen first gets compact tiles (the name and one line), and if it is
     # still too tall the tile area scrolls (wheel, scroll bar, the arrow keys follow the picked tile)
     $roomH = $Ui.ScreenH * 0.95 - 42 * $s                              # the most the panel may be (its clamps below)
     if ($TestRoomH -gt 0) { $roomH = $TestRoomH * $s }                 # test only: pretend the screen has less room
     $fixedH = 2 * $pad + 54 * $s + 34 * $s + 40 * $s + 26 * $s          # tabs, message line, links, hint
     $tallest = 0
-    for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
+    for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy $tallX)) }
     $Ui.Compact = ($fixedH + $tallest -gt $roomH)
     if ($Ui.Compact) {
-        $th = 64 * $s; $tallest = 0
+        $th = 64 * $s; $tallest = 0; $tallX = 0
         for ($t = 0; $t -lt $Tabs.Count; $t++) { $tallest = [Math]::Max($tallest, (Get-TabTilesHeight $t $s $th $gy)) }
     }
     $view = 0; if ($fixedH + $tallest -gt $roomH) { $view = [Math]::Max($th + $gy + 32 * $s, $roomH - $fixedH) }
@@ -1185,14 +1201,18 @@ function Update-LayoutTools([double]$s, [double]$tx) {
         if (-not $idx.Count) { continue }
         $grp = $tab.Groups[$gi]
         if ($grp.Title -or $grp.Sub) { $Ui.GroupGeo += , @($grp.Title, $grp.Sub, $y); $y += 32 * $s }
-        $c = 0
-        foreach ($i in $idx) {
-            $r = [System.Drawing.RectangleF]::new($pad + $c * ($tw + $gx), $y, $tw, $th)
-            $Ui.RowGeo += , @($i, $r); $Ui.TileRC[$i] = @($rowN, $c)
-            $c++
-            if ($c -eq $cols) { $c = 0; $y += $th + $gy; $rowN++ }
+        for ($k = 0; $k -lt $idx.Count; $k += $cols) {
+            $part = @($idx[$k..([Math]::Min($k + $cols, $idx.Count) - 1)])
+            $rh = $th
+            if ($tallX -gt 0) { foreach ($i in $part) { if (Test-TallTile $Ui.Rows[$i].Tool) { $rh = $th + $tallX } } }
+            $c = 0
+            foreach ($i in $part) {
+                $r = [System.Drawing.RectangleF]::new($pad + $c * ($tw + $gx), $y, $tw, $rh)
+                $Ui.RowGeo += , @($i, $r); $Ui.TileRC[$i] = @($rowN, $c)
+                $c++
+            }
+            $y += $rh + $gy; $rowN++
         }
-        if ($c -gt 0) { $y += $th + $gy; $rowN++ }
         $y += 8 * $s
     }
     $Ui.TileClip = $null
@@ -1339,10 +1359,13 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
             $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 8 * $s + $nh, $tw, $lh + 1), $clip)
         } elseif ($status -eq 'beta' -and $row.Tool.Missing) {
-            # desc on line 1, what is still missing on line 2 in amber - so the gap is visible on the tile itself
-            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, $lh + 1), $clip)
+            # 1208A: the description keeps up to two lines (the row is taller), then what is still missing in amber - so
+            # the gap is visible on the tile itself without costing the line that says what the tool does
+            $wrap = New-Object System.Drawing.StringFormat; $wrap.Trimming = 'EllipsisWord'
+            $dl = if ($g.MeasureString($row.Sub, $F.TDesc, [int]$tw).Height -gt 1.5 * $lh) { 2 } else { 1 }
+            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, ($dl * $lh + 1)), $wrap)
             $mb = New-Object System.Drawing.SolidBrush $Col.Amber
-            $g.DrawString(('Missing: ' + $row.Tool.Missing), $F.TDesc, $mb, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh + $lh, $tw, $lh + 1), $clip); $mb.Dispose()
+            $g.DrawString(('Missing: ' + $row.Tool.Missing), $F.TDesc, $mb, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh + $dl * $lh, $tw, $lh + 1), $clip); $mb.Dispose()
         } else {
             $wrap = New-Object System.Drawing.StringFormat; $wrap.Trimming = 'EllipsisWord'
             $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, (2 * $lh + 1)), $wrap)
