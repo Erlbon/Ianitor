@@ -1,7 +1,8 @@
 <#
   IanitorDiskCard.ps1 - the disk suite's shared WINDOW parts (1421A 1425A, 4 Dec 2026): one disk card in Effigi's look
   (taken from Effigi's New-EfPickCard and Invoke-EfBarPaint), its partition strip, and the list of cards with the one
-  dim "Cannot be used:" list and the folded mode. WinForms; PowerShell 5.1, ASCII only.
+  "Cannot be used:" list and the folded mode. WinForms; PowerShell 5.1, ASCII only. The review's fixes (4 Dec 2026):
+  1500 folding on a refused disk and the hand-off line, 1502 the Windows line, 1504 the bar, 1505 the list, 1509 -Danger.
   Needs IanitorTheme.ps1 and IanitorCommon.ps1 first (New-IanitorLabel, New-IanitorButton, Get-IanitorDiskKind,
   Invoke-IanitorDiskBadge, ConvertTo-IanitorDiskId); loads IanitorDiskShared.ps1 itself when it is not loaded yet.
   Dot-source it at the TOP LEVEL of the tool's script (its event handlers call functions by name).
@@ -28,19 +29,28 @@
         [-StripPaint <scriptblock>] called after the bar is drawn: & $StripPaint <control> <Graphics> <card tag>
                               (Effigi draws its copy progress over the bar here)
         [-PartText <scriptblock>] a partition's text on the bar: & $PartText <partition>
+        [-WindowsLine <text>] 1502: Get-IanitorWindowsLine's 'Windows found on C:, computer name ...', normal text,
+                              under the ID and tool lines
+        [-Danger <text[]>]    1509: red lines with a red warning sign; the card stays usable (unlike -Why)
       -> the card (a Panel). Its Tag: @{ IdcCard; Disk; Off; Chosen; Accent; Live; Strip (the strip control);
-         OnClick; ... -Data keys }.
+         OnClick; ... -Data keys }. The default bar names every piece on hover (1504).
   Invoke-IanitorStripPaint -Ctl <control> -G <Graphics> -Disk <d> [-Off] [-PartText <sb>]
-        the bar: partitions by place and size, coloured by kind (EFI blue, MSR grey, recovery gold, NTFS amber)
-  Get-IanitorPartColor <part>, Get-IanitorPartText <part>, Get-IanitorCardIdLine <disk>
+        the bar: Get-IanitorStripSegments by place and size, coloured by kind (EFI blue, MSR grey, recovery gold, NTFS
+        amber, other data lavender: 1504), free space labelled 'free 12.0 GB' in dim text; pieces under 50 px have no
+        label (the tooltip names them: Get-IanitorStripTipAt <ctl> <disk> <x>)
+  Get-IanitorPartColor <part>, Get-IanitorPartText <part>, Get-IanitorSegmentText <segment>, Get-IanitorCardIdLine <disk>
         partitions in Effigi's shape (Kind, IsNtfs, Fs, Name) or in Footgun's / Disk General's (Type, FileSystem,
-        Label, Letter) both work
+        Label, Letter) both work. Disk General's own map takes its fills from Get-IanitorPartColor.
   Add-IanitorDiskList -List <Panel> -Width <px> -Items <@{ Disk; Why }[]> -NewCard <scriptblock> [-Y <px>]
         [-Empty <text>] [-Folded] [-ChosenNumber <n>] [-OnUnfold <scriptblock>] [-OffText <scriptblock>]
-        adds to -List from -Y: a card per usable item (& $NewCard <item>; Why = '' is usable), then one dim
-        "Cannot be used:" label with one line each (& $OffText <item>; default 'Disk N  <model> (<size>): <why>'), or
-        -Empty when nothing is usable. -Folded (1425A): only the chosen usable disk's card and a "Change disk..."
-        button that runs -OnUnfold (BeginInvoke); not folded when the chosen disk is not a usable item.
+        [-Line <text>] [-LineBad]
+        adds to -List from -Y: -Line first (1500: Resolve-IanitorHandOff's Line; red with -LineBad), a card per
+        usable item (& $NewCard <item>; Why = '' is usable), then the "Cannot be used:" list (1505: each disk's
+        'Disk N  <model> (<size>)' in normal text, its reason indented under it in TextOff, an in-use reason with the
+        amber warning sign; & $OffText <item> = one line of your own instead; the Label's Text is still 'Cannot be
+        used:' + 'Disk N  <model> (<size>): <why>' lines), or -Empty when nothing is usable. -Folded (1425A 1500):
+        only the card of disk -ChosenNumber and a "Change disk..." button that runs -OnUnfold (BeginInvoke), ALSO when
+        that disk is refused (its greyed card, reason in red); not folded when it is not in -Items at all.
         -> the y under the last control.
   New-IanitorCardIcon -Kind <change|warn|disk> [-Size 16] [-Color]
 #>
@@ -76,20 +86,39 @@ function New-IanitorCardIcon {
     return $bmp
 }
 
+# 1504: a data partition that is not NTFS (exFAT, FAT32, ext4 ...) has a fill of its own, a muted lavender, drawn at the
+# same strength as NTFS, so a USB stick full of photos does not look empty; the MSR a grey that shows on the dark bar
+# (worked out on first use: this file can be loaded before IanitorTheme.ps1 has loaded System.Drawing, as IanitorDisks.ps1 does)
+$script:IdcDataOther = $null
+function Get-IanitorDataOtherColor {
+    if ($null -eq $script:IdcDataOther) { $script:IdcDataOther = $(if ($IanitorThemeName -eq 'light') { [System.Drawing.Color]::FromArgb(0x6A, 0x5F, 0x9E) } else { [System.Drawing.Color]::FromArgb(0xA0, 0x98, 0xC8) }) }
+    return $script:IdcDataOther
+}
+
 function Get-IanitorPartColor($Part) {
+    # the one colour per kind for every tool's bar (Disk General's map uses it too): EFI blue, MSR grey, recovery gold,
+    # NTFS amber, other data lavender
     $kind = [string](Get-IanitorDiskProp $Part 'Kind')
     if (-not $kind) {
         # Footgun's / Disk General's shape: Windows' type name and file system
         $t = [string](Get-IanitorDiskProp $Part 'Type')
         $kind = $(if ($t -match '^System|EFI') { 'efi' } elseif ($t -match '^Reserved|MSR') { 'msr' } elseif ($t -match '^Recovery') { 'recovery' } else { 'data' })
         if ($kind -eq 'data' -and [string](Get-IanitorDiskProp $Part 'FileSystem') -eq 'NTFS') { return $IanitorTheme.Amber }
+        if ($kind -eq 'data') { return (Get-IanitorDataOtherColor) }
     }
     switch ($kind) {
         'efi' { return $IanitorTheme.Info }
-        'msr' { return $IanitorTheme.Line }
+        'msr' { return $IanitorTheme.TextDim }
         'recovery' { return $IanitorTheme.Gold }
-        default { if ([bool](Get-IanitorDiskProp $Part 'IsNtfs')) { return $IanitorTheme.Amber } else { return $IanitorTheme.LineSoft } }
+        default { if ([bool](Get-IanitorDiskProp $Part 'IsNtfs')) { return $IanitorTheme.Amber } else { return (Get-IanitorDataOtherColor) } }
     }
+}
+
+function Get-IanitorSegmentText($Seg, [scriptblock]$PartText = $null) {
+    # a piece of the bar in words: the partition's text, or 'free 12.0 GB'
+    if ($Seg.Free) { return ('free ' + (Format-IanitorDiskSize ([double]$Seg.Size))) }
+    if ($PartText) { return [string](& $PartText $Seg.Part) }
+    return (Get-IanitorPartText $Seg.Part)
 }
 
 function Get-IanitorPartText($Part) {
@@ -124,18 +153,35 @@ function Invoke-IanitorStripPaint {
     if (-not $parts.Count) {
         [System.Windows.Forms.TextRenderer]::DrawText($G, $(if (Get-IanitorDiskProp $Disk 'TableNote') { 'No partitions that can be read' } else { 'Empty' }), $font, (New-Object System.Drawing.Rectangle(4, 0, ($w - 8), $h)), $IanitorTheme.TextDim, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine'))
     }
-    foreach ($p in $parts) {
-        $x = [int]([double]$p.Offset * $scale); $pw = [Math]::Max(2, [int]([double]$p.Size * $scale))
+    foreach ($sg in @(Get-IanitorStripSegments -Disk $Disk)) {
+        $x = [int]([double]$sg.Offset * $scale); $pw = [Math]::Max(2, [int]([double]$sg.Size * $scale))
+        $flags = [System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine'
+        if ($sg.Free) {
+            # 1504: free space says so, in dim text (no fill: the bar's own dark is "nothing here")
+            if ($pw -gt 50) { [System.Windows.Forms.TextRenderer]::DrawText($G, (Get-IanitorSegmentText $sg), $font, (New-Object System.Drawing.Rectangle(($x + 3), 0, ($pw - 6), ($h - 8))), $(if ($Off) { $IanitorTheme.TextFaint } else { $IanitorTheme.TextDim }), $flags) }
+            continue
+        }
+        $p = $sg.Part
         $c = $(if ($Off) { $IanitorTheme.TextFaint } else { Get-IanitorPartColor $p })
         $br = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(70, $c.R, $c.G, $c.B)); $G.FillRectangle($br, $x, 0, $pw, $h); $br.Dispose()
         $pen = New-Object System.Drawing.Pen($c, 1); $G.DrawRectangle($pen, $x, 0, [Math]::Max(1, $pw - 1), $h - 1); $pen.Dispose()
         if ($pw -gt 50) {
+            # narrower parts have no room for a label: the bar's tooltip names them (New-IanitorDiskCard)
             $r = New-Object System.Drawing.Rectangle(($x + 3), 0, ($pw - 6), ($h - 8))
-            $txt = $(if ($PartText) { [string](& $PartText $p) } else { Get-IanitorPartText $p })
-            [System.Windows.Forms.TextRenderer]::DrawText($G, $txt, $font, $r, $(if ($Off) { $IanitorTheme.TextFaint } else { $IanitorTheme.Text }), ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, SingleLine'))
+            [System.Windows.Forms.TextRenderer]::DrawText($G, (Get-IanitorSegmentText $sg $PartText), $font, $r, $(if ($Off) { $IanitorTheme.TextFaint } else { $IanitorTheme.Text }), $flags)
         }
     }
     $font.Dispose()
+}
+
+function Get-IanitorStripTipAt($Ctl, $Disk, [int]$X, [scriptblock]$PartText = $null) {
+    # 1504: what the bar's tooltip says at x (the narrowest piece there wins: a logical partition inside an extended one)
+    $size = [double](Get-IanitorDiskProp $Disk 'Size')
+    if ($size -le 0 -or $Ctl.ClientSize.Width -le 0) { return '' }
+    $at = [double]$X * $size / [double]$Ctl.ClientSize.Width
+    $hit = @(Get-IanitorStripSegments -Disk $Disk | Where-Object { $at -ge [double]$_.Offset -and $at -lt ([double]$_.Offset + [double]$_.Size) } | Sort-Object { [double]$_.Size })
+    if (-not $hit.Count) { return '' }
+    return (Get-IanitorSegmentText $hit[0] $PartText)
 }
 
 function Get-IanitorCardIdLine($Disk) {
@@ -163,7 +209,8 @@ function New-IanitorDiskCard {
           [string]$Title = '', [string]$KindLine = '', [string]$Badge = '', [switch]$NoIdLine, [string[]]$Lines = @(),
           [string[]]$Warn = @(), [string]$Why = '', $Off = $null, [System.Windows.Forms.Control[]]$Buttons = @(),
           $Accent = $null, [switch]$Chosen, [switch]$Live, [scriptblock]$OnClick = $null, [hashtable]$Data = @{},
-          [System.Windows.Forms.Control]$Strip = $null, [scriptblock]$StripPaint = $null, [scriptblock]$PartText = $null)
+          [System.Windows.Forms.Control]$Strip = $null, [scriptblock]$StripPaint = $null, [scriptblock]$PartText = $null,
+          [string]$WindowsLine = '', [string[]]$Danger = @())
     $W = $Width
     $isOff = $(if ($null -ne $Off) { [bool]$Off } else { [bool]$Why })
     if ($null -eq $Accent) { $Accent = $IanitorTheme.Amber }
@@ -208,6 +255,13 @@ function New-IanitorDiskCard {
             Invoke-IanitorStripPaint -Ctl $s -G $e.Graphics -Disk $t.Disk -Off $t.Off -PartText $t.PartText
             if ($t.StripPaint) { & $t.StripPaint $s $e.Graphics $t }
         })
+        # 1504: every piece of the bar is named on hover (the narrow ones have no label of their own)
+        if (-not $script:IdcTip) { $script:IdcTip = New-Object System.Windows.Forms.ToolTip; $script:IdcTip.InitialDelay = 250; $script:IdcTip.ReshowDelay = 100 }
+        $bar.Add_MouseMove({
+            param($s, $e)
+            $txt = Get-IanitorStripTipAt $s $s.Tag.Disk $e.X $s.Tag.PartText
+            if ($txt -ne [string]$s.Tag.TipNow) { $s.Tag.TipNow = $txt; $script:IdcTip.SetToolTip($s, $txt) }
+        })
     }
     $c.Controls.Add($bar); $tag.Strip = $bar
     $y = $bar.Bottom + 6
@@ -218,10 +272,24 @@ function New-IanitorDiskCard {
         $info.AutoSize = $true; $info.MaximumSize = New-Object System.Drawing.Size(($W - 28), 0); $info.Location = New-Object System.Drawing.Point(14, $y)
         $c.Controls.Add($info); $y = $info.Bottom + 2
     }
+    if ($WindowsLine) {
+        # 1502: "Windows found on C:, computer name SHOP-PC-07" in normal text: the identity a tech checks against the PC
+        $wn = New-IanitorLabel -Text $WindowsLine; $wn.ForeColor = $(if ($isOff) { $IanitorTheme.TextOff } else { $IanitorTheme.Text })
+        $wn.AutoSize = $true; $wn.MaximumSize = New-Object System.Drawing.Size(($W - 28), 0); $wn.Location = New-Object System.Drawing.Point(14, $y)
+        $c.Controls.Add($wn); $y = $wn.Bottom + 2
+    }
     foreach ($wt in @($Warn | Where-Object { $_ })) {
         $wp = New-Object System.Windows.Forms.PictureBox; $wp.Size = New-Object System.Drawing.Size(16, 16); $wp.Location = New-Object System.Drawing.Point(14, ($y + 2))
         $wp.Image = New-IanitorCardIcon 'warn' 16 $IanitorTheme.Warn; $wp.BackColor = [System.Drawing.Color]::Transparent
         $wl = New-IanitorLabel -Text $wt; $wl.ForeColor = $IanitorTheme.Warn
+        $wl.AutoSize = $true; $wl.MaximumSize = New-Object System.Drawing.Size(($W - 50), 0); $wl.Location = New-Object System.Drawing.Point(36, $y)
+        $c.Controls.Add($wp); $c.Controls.Add($wl); $y = $wl.Bottom + 2
+    }
+    foreach ($dt in @($Danger | Where-Object { $_ })) {
+        # 1509: a warning that is worse than amber (a reading tool on a disk being wiped), red, the card still usable
+        $wp = New-Object System.Windows.Forms.PictureBox; $wp.Size = New-Object System.Drawing.Size(16, 16); $wp.Location = New-Object System.Drawing.Point(14, ($y + 2))
+        $wp.Image = New-IanitorCardIcon 'warn' 16 $IanitorTheme.Bad; $wp.BackColor = [System.Drawing.Color]::Transparent
+        $wl = New-IanitorLabel -Text $dt; $wl.ForeColor = $IanitorTheme.Bad
         $wl.AutoSize = $true; $wl.MaximumSize = New-Object System.Drawing.Size(($W - 50), 0); $wl.Location = New-Object System.Drawing.Point(36, $y)
         $c.Controls.Add($wp); $c.Controls.Add($wl); $y = $wl.Bottom + 2
     }
@@ -251,17 +319,68 @@ function New-IanitorDiskCard {
     return $c
 }
 
+function Add-IanitorOffList($List, [int]$Width, [int]$Y, $Off, [scriptblock]$OffText) {
+    # 1505: "Cannot be used:", then per disk its name in normal text and the reason on its own indented line in TextOff
+    # (an in-use reason with the amber warning sign), a gap between disks. The one Label keeps the whole list as its
+    # Text, as before (what the tools' tests and a screen reader read); its children draw what is seen over it.
+    $lines = @(); $rows = @()
+    foreach ($it in $Off) {
+        $why = [string](Get-IanitorDiskProp $it 'Why')
+        if ($OffText) { $t = [string](& $OffText $it); $lines += $t; $rows += , @($t, ''); continue }
+        $d = Get-IanitorDiskProp $it 'Disk'
+        $head = 'Disk ' + (Get-IanitorDiskProp $d 'Number') + '  ' + ([string](Get-IanitorDiskProp $d 'Model')).Trim() + ' (' + (Format-IanitorDiskSize ([double](Get-IanitorDiskProp $d 'Size'))) + ')'
+        $lines += ($head + ': ' + $why); $rows += , @($head, $why)
+    }
+    $box = New-Object System.Windows.Forms.Label; $box.UseMnemonic = $false; $box.AutoSize = $false
+    $box.Text = ('Cannot be used:' + "`r`n" + ($lines -join "`r`n")); $box.Font = $IanitorTheme.UiFont; $box.ForeColor = $IanitorTheme.TextDim
+    $box.Location = New-Object System.Drawing.Point(4, ($Y + 2)); $box.Width = ($Width - 8)
+    $cover = New-Object System.Windows.Forms.Panel; $cover.BackColor = $List.BackColor; $cover.Location = New-Object System.Drawing.Point(0, 0); $cover.Width = $box.Width
+    $hl = New-IanitorLabel -Text 'Cannot be used:' -Dim; $hl.Location = New-Object System.Drawing.Point(0, 0); $cover.Controls.Add($hl)
+    $iy = $hl.Bottom + 2
+    foreach ($r in $rows) {
+        $dl = New-IanitorLabel -Text $r[0]; $dl.MaximumSize = New-Object System.Drawing.Size($box.Width, 0); $dl.Location = New-Object System.Drawing.Point(0, $iy)
+        $cover.Controls.Add($dl); $iy = $dl.Bottom
+        if ($r[1]) {
+            $inUse = ($r[1] -like 'In use:*' -or $r[1] -match ' is wiping this disk')
+            if ($inUse) {
+                $wp = New-Object System.Windows.Forms.PictureBox; $wp.Size = New-Object System.Drawing.Size(16, 16); $wp.Location = New-Object System.Drawing.Point(2, ($iy + 2))
+                $wp.Image = New-IanitorCardIcon 'warn' 16 $IanitorTheme.Warn; $wp.BackColor = [System.Drawing.Color]::Transparent; $cover.Controls.Add($wp)
+            }
+            $rl = New-IanitorLabel -Text $r[1]; $rl.ForeColor = $IanitorTheme.TextOff
+            $rl.MaximumSize = New-Object System.Drawing.Size(($box.Width - 22), 0); $rl.Location = New-Object System.Drawing.Point(22, $iy)
+            $cover.Controls.Add($rl); $iy = $rl.Bottom
+        }
+        $iy += 6
+    }
+    $cover.Height = $iy; $box.Height = $iy; $box.Controls.Add($cover)
+    $List.Controls.Add($box)
+    return ($box.Bottom + 8)
+}
+
 function Add-IanitorDiskList {
     param([Parameter(Mandatory = $true)]$List, [Parameter(Mandatory = $true)][int]$Width, $Items = @(),
           [Parameter(Mandatory = $true)][scriptblock]$NewCard, [int]$Y = 0, [string]$Empty = '', [switch]$Folded,
-          [int]$ChosenNumber = -1, [scriptblock]$OnUnfold = $null, [scriptblock]$OffText = $null)
+          [int]$ChosenNumber = -1, [scriptblock]$OnUnfold = $null, [scriptblock]$OffText = $null,
+          [string]$Line = '', [switch]$LineBad)
     $Items = @($Items | Where-Object { $_ })
     $usable = @($Items | Where-Object { -not [string](Get-IanitorDiskProp $_ 'Why') })
     $off = @($Items | Where-Object { [string](Get-IanitorDiskProp $_ 'Why') })
     $y = $Y
+    if ($Line) {
+        # 1500: the hand-off's one line (Resolve-IanitorHandOff's Line) at the top of the list, red when it went wrong
+        $ll = New-IanitorLabel -Text $Line
+        if ($LineBad) { $ll.ForeColor = $IanitorTheme.Bad } else { $ll.ForeColor = $IanitorTheme.TextDim }
+        $ll.AutoSize = $true; $ll.MaximumSize = New-Object System.Drawing.Size(($Width - 8), 0); $ll.Location = New-Object System.Drawing.Point(4, ($y + 2))
+        $List.Controls.Add($ll); $y = $ll.Bottom + 8
+    }
     $fold = $false
     if ($Folded -and $ChosenNumber -ge 0) {
-        $mine = @($usable | Where-Object { [int](Get-IanitorDiskProp (Get-IanitorDiskProp $_ 'Disk') 'Number') -eq $ChosenNumber })
+        # 1500: folded on the asked-for disk whether it can be used or not: a refused one shows as its greyed card with
+        # the reason in red (NewCard gets its item, Why and all), and "Change disk..." shows the others. Not there at
+        # all: not folded.
+        $isN = { param($it) [int](Get-IanitorDiskProp (Get-IanitorDiskProp $it 'Disk') 'Number') -eq $ChosenNumber }
+        $mine = @($usable | Where-Object { & $isN $_ })
+        if (-not $mine.Count) { $mine = @($off | Where-Object { & $isN $_ }) }
         if ($mine.Count) { $fold = $true; $usable = @($mine[0]) }
     }
     if (-not $usable.Count -and $Empty) {
@@ -283,16 +402,6 @@ function Add-IanitorDiskList {
         $List.Controls.Add($b); $y = $b.Bottom + 8
         return $y
     }
-    if ($off.Count) {
-        $lines = @(foreach ($it in $off) {
-            if ($OffText) { [string](& $OffText $it) } else {
-                $d = Get-IanitorDiskProp $it 'Disk'
-                'Disk ' + (Get-IanitorDiskProp $d 'Number') + '  ' + ([string](Get-IanitorDiskProp $d 'Model')).Trim() + ' (' + (Format-IanitorDiskSize ([double](Get-IanitorDiskProp $d 'Size'))) + '): ' + [string](Get-IanitorDiskProp $it 'Why')
-            }
-        })
-        $l = New-IanitorLabel -Text ('Cannot be used:' + "`r`n" + ($lines -join "`r`n")) -Dim
-        $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(($Width - 8), 0); $l.Location = New-Object System.Drawing.Point(4, ($y + 2))
-        $List.Controls.Add($l); $y = $l.Bottom + 8
-    }
+    if ($off.Count) { $y = Add-IanitorOffList $List $Width $y $off $OffText }
     return $y
 }

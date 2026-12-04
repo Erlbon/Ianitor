@@ -1,5 +1,6 @@
 <#
-  IanitorDiskShared.ps1 - the disk suite's shared LOGIC (1421A 1425A 1426A 1427A 1428A 1429A, 4 Dec 2026). PURE
+  IanitorDiskShared.ps1 - the disk suite's shared LOGIC (1421A 1425A 1426A 1427A 1428A 1429A, 4 Dec 2026; the review's
+  fixes 1500-1503 1506-1509 1511 the same day). PURE
   LIBRARY: dot-source it at the top level of a script; it runs nothing on load and has no window code (the window
   parts are in IanitorDiskCard.ps1). PowerShell 5.1, ASCII only. No hard X:\ paths (1429A): temp files go under
   [IO.Path]::GetTempPath(), scripts are found beside $PSScriptRoot. Every call that only works on Windows is in a
@@ -28,8 +29,59 @@
     Get-IanitorWinMediaMap                      @{ '<disk number>' = 'HDD' | 'SSD' | 'Unspecified' ... } (Get-PhysicalDisk)
     Get-IanitorDiskKey -Disk <d>                what tells a disk again across a re-read: UniqueId, else serial + size,
                                                 else 'n:<number>'
-    Format-IanitorDiskSize -Bytes <n>           '931.5 GB' (Effigi's sizes: 1 decimal for GB and TB)
+    Format-IanitorDiskSize -Bytes <n> [-Decimal]
+                                                1506: THE size format of every tool: '931.5 GB', '29.8 GB', '400 MB'
+                                                (one decimal for GB and TB, whole MB and KB), always InvariantCulture (a
+                                                dot, never the PC's comma). THE RULE: binary units (1 GB = 1024 MB, as
+                                                Windows and every disk tool show it) on every card, list, line and
+                                                confirm. -Decimal (1 GB = 1000 MB) only where a size is set against
+                                                what is printed on the drive (Fake drive check, 1523): that window then
+                                                uses -Decimal for that drive everywhere and says once
+                                                Get-IanitorSizeUnitsNote.
+    Get-IanitorSizeUnitsNote -Bytes <n>         'Windows shows this as 1.8 TB (it counts 1 TB as 1024 GB).'
     Test-IanitorSerialOk -Serial <s>            a real serial (6+ letters/digits, not a placeholder; Footgun 137C)
+    Get-IanitorStripSegments -Disk <d> [-MinFree <bytes>]
+                                                1504: the partition bar's pieces in order: partitions and the free space
+                                                between and after them (@{ Offset; Size; Part; Free }); free pieces
+                                                under -MinFree (default 1% of the disk, at least 8 MB) are left out
+  Refusal words (1507): ONE set of sentences, always "the IanitorPE stick"
+    Get-IanitorWhy -Reason stick|source|running|system|nomedia|outside [-Doing <verb>]
+                                                the card's reason: 'This is the IanitorPE stick.', 'IanitorPE was
+                                                started from this disk.', 'This disk holds the running IanitorPE (X:).',
+                                                'This is the disk the running Windows started from.', 'There is no card
+                                                or disk in this drive.', 'Outside IanitorPE only virtual test disks
+                                                (VHD/VHDX) can be wiped.' (-Doing: the verb of 'outside')
+    Get-IanitorStickWhy -Where <Test-IanitorStickDisk result>
+                                                the same for 'stick' | 'source' | 'running'; '' for ''
+    Get-IanitorRefusalLine -Number <n> -Doing wipe|test|copy|copyfrom|copyto|change|search|use -Why <reason>
+                                                the one line a tool shows outside the card: 'Disk 1 cannot be wiped. It
+                                                is the IanitorPE stick.'; an in-use reason: 'Disk 6 cannot be tested
+                                                now: Effigi is copying from it (since 16:29).'
+  Hand-off check (1500 1501): what a tool opened with -Disk N [-DiskKey K] chooses
+    Get-IanitorDiskKeyArg -Disk <d>             the key as one command-line word (Get-IanitorDiskKey, every character
+                                                but letters, digits and . : - _ made '_'): -DiskKey's value
+    Test-IanitorDiskKeyArg -Disk <d> -DiskKey <k>
+                                                $true = this is the disk the sender meant ('' = not checked: $true)
+    Resolve-IanitorHandOff -Disks <d[]> -Number <n> [-DiskKey <k>] [-From <tool>] [-Doing <verb>] [-Why <sb>]
+                                                -> @{ Asked; State = none|chosen|refused|changed|missing; Disk; Chosen;
+                                                Why; Line; Bad; Fold; Key }. -Why: & $Why <disk> = the tool's own reason
+                                                ('' = usable). chosen: Chosen = the disk, Line 'Disk N was chosen in
+                                                Disk General. Compare its card with the real drive. "Change disk..."
+                                                shows the other disks.'. refused: Chosen = $null, Why = the reason, Line
+                                                = Get-IanitorRefusalLine. changed (the key differs): Chosen = $null, Why
+                                                = Line = 'Disk N is not the disk Disk General meant any more (a disk was
+                                                plugged in or out).' (+ ' It is disk M now.' when found). missing: Line
+                                                'Disk N (asked for by Disk General) is not here any more.'. Fold = keep
+                                                the list folded on disk N (chosen, refused, changed: Add-IanitorDiskList
+                                                -Folded -ChosenNumber N shows the greyed card with its reason and
+                                                "Change disk..."); missing: not folded, nothing chosen.
+  Windows on a disk (1502; Footgun's reading, cached):
+    Get-IanitorWindowsOn -Letters <s[]> [-CacheKey <s>] [-NoHive]
+                                                @( @{ Letter; ComputerName } ) for each letter holding a Windows (never
+                                                X:); the computer name from its SYSTEM hive, read once per CacheKey +
+                                                letter. -NoHive: the letters only (tests, the running system)
+    Get-IanitorWindowsLine -Windows <list>      'Windows found on C:, computer name SHOP-PC-07' ('' = none; several
+                                                joined with '; '): the card's -WindowsLine
   In use (1426A): one small JSON file per (disk, tool) in Get-IanitorInUseDir
     Get-IanitorInUseDir                         $env:IANITOR_INUSE_DIR, else <GetTempPath()>\ianitor-inuse
     Set-IanitorDiskInUse -Tool <t> -Doing <text> -Writes <bool> -Disk <d> [-ProcessId <pid>] [-Since <DateTime>]
@@ -41,26 +93,48 @@
                                                 the notes (all, or this disk's: same number and, when both sides know
                                                 it, the same UniqueId / serial). Notes whose process is gone are
                                                 deleted and not returned.
-    Get-IanitorInUseText -Disk <d> -ForWriting <bool> [-ExceptProcessId <pid>] [-Notes <notes>]
+    Get-IanitorInUseText -Disk <d> -ForWriting <bool> [-ExceptProcessId <pid>] [-Notes <notes>] [-ReadWord <s>]
                                                 '' = free. Writing: "In use: Effigi is copying from this disk (since
                                                 14:02). Wait until it has finished." Reading: "In use: ... (since 14:02).
-                                                You can go on; ..." (a warning).
+                                                You can go on; ..." (a warning). 1509: reading a disk being WIPED:
+                                                "Footgun is wiping this disk (since 15:56): what you copy will be partly
+                                                or wholly erased." (-ReadWord copy; default 'what is read will be ...')
+    Test-IanitorInUseWipe -Notes <notes>        $true when a note is a wipe (show the reading text in red, 1509)
     Test-IanitorProcessAlive -ProcessId <pid> [-Since <DateTime>]
+    1503, for tools that change a disk from their own process (Disk General, TestDisk-I):
+    Get-IanitorDoingText -What format|resize|delete|chkdsk|newpart|init|offline|readonly|restore|search|writetable
+                                                the note's words: 'formatting a partition on this disk', ...
+    Invoke-IanitorDiskWork -Tool <t> -Disk <d> -What <w> | -Doing <text> [-Writes <bool>] -ScriptBlock <sb>
+                                                writes the note, runs the block, removes the note in finally; returns
+                                                what the block returns. -Writes defaults to $true except for 'search'.
+                                                Work in a child process: Set-IanitorDiskInUse -ProcessId <child PID>
+                                                instead (the note goes when the child ends).
+  Disks changed (1511): a tool that changed a disk while the tool that opened it stays open
+    Set-IanitorDisksChanged -Tool <t> [-Number <n>]
+                                                one small file in Get-IanitorInUseDir (changed-disks.json: not a
+                                                'disk*.json' note)
+    Get-IanitorDisksChanged [-Since <DateTime>] -> @{ Tool; Number; When } newer than -Since, else $null
   Hand-off (1427A 1428A): tools disk-general, effigi, footgun, fakecheck, unformat, testdisk
     Get-IanitorDiskToolName -Tool <t>           'Disk General', 'Effigi', 'Footgun', 'Fake drive check', ...
     Get-IanitorDiskToolScript -Tool <t>         the script's full path ('' = not on this stick): beside this file,
                                                 then the repo folders (owntools\, footgun\)
-    Get-IanitorDiskToolArgs -Tool <t> [-Disk <n>] [-From <sender>] [-FromPid <pid>] [-Script <path>]
+    Get-IanitorDiskToolArgs -Tool <t> [-Disk <n>] [-DiskKey <k>] [-From <sender>] [-FromPid <pid>] [-Script <path>]
                                                 -> @{ Script; Args (for -File, quoted); Dropped } with -Disk N
-                                                (Effigi: -OldDisk N). A parameter the target script does not declare is
-                                                left out (and named in Dropped), so a tool not yet taught -Disk opens
-                                                with nothing chosen instead of failing.
-    Start-IanitorDiskTool -Tool <t> [-Disk <n>] [-From <sender>]
+                                                (Effigi: -OldDisk N) and -DiskKey K (1501). A parameter the target
+                                                script does not declare is left out (and named in Dropped), so a tool
+                                                not yet taught -Disk or -DiskKey opens as before instead of failing.
+    Start-IanitorDiskTool -Tool <t> [-Disk <n>] [-DiskKey <k>] [-From <sender>]
                                                 starts it (hidden console) and returns the Process ($null + throws when
-                                                the script is missing); passes -FromPid $PID when the target takes it
+                                                the script is missing); passes -FromPid $PID when the target takes it.
+                                                Pass -DiskKey (Get-IanitorDiskKeyArg <disk>) with every -Disk.
     Get-IanitorBackText -Tool <sender>          the one button Effigi offers when done (1427A): testdisk 'Find lost
                                                 partitions on the copy', unformat 'Recover files from the copy',
                                                 disk-general 'Back to Disk General'; '' = none
+    1508 1511, the sender still open (Windows-only):
+    Show-IanitorWinProcessWindow -ProcessId <p> brings that process's window to the front -> $true / $false
+    Close-IanitorWinProcessWindow -ProcessId <p> [-WaitSeconds 10]
+                                                asks its window to close (as its X does: the tool may ask or refuse) and
+                                                waits -> $true when the process has ended
   Changes (1428A):
     Compare-IanitorDiskLists -Before <disks> -After <disks>
                                                 plain lines: "Disk 3 was plugged in (SanDisk Ultra, 29.8 GB)", "Disk 2
@@ -69,7 +143,8 @@
                                                 Partitions (or PartitionCount), IsOffline.
   Windows-only (the only ones): Get-IanitorWinStickLetterHits, Get-IanitorWinPeSourceLetter,
     Get-IanitorWinLetterDisks, Get-IanitorWinDiskLetters, Get-IanitorWinDisks, Get-IanitorWinMediaMap,
-    Test-IanitorWinIsPe, Start-IanitorWinScript.
+    Test-IanitorWinIsPe, Start-IanitorWinScript, Test-IanitorWinWindowsOn, Read-IanitorWinComputerName,
+    Show-IanitorWinProcessWindow, Close-IanitorWinProcessWindow.
 #>
 
 # ---------------------------------------------------------------------------
@@ -141,6 +216,67 @@ function Start-IanitorWinScript([string]$Script, [string[]]$Arguments) {
     return (Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList $all)
 }
 
+function Test-IanitorWinWindowsOn([string]$Letter) {
+    # 1502 (Footgun's Test-FgWindowsOn): a Windows on this drive: its SYSTEM hive (or, when that folder cannot be
+    # read, its kernel) is there
+    try { if (Test-Path -LiteralPath ($Letter + ':\Windows\System32\config\SYSTEM') -ErrorAction Stop) { return $true } } catch { }
+    try { return [bool](Test-Path -LiteralPath ($Letter + ':\Windows\System32\ntoskrnl.exe') -ErrorAction Stop) } catch { return $false }
+}
+
+function Read-IanitorWinComputerName([string]$Letter) {
+    # 1502 (Footgun's Read-FgComputerName): the computer name from an offline Windows' SYSTEM hive (reg.exe, so no
+    # handle stays open; the winrepair pattern). '' when it cannot be read.
+    $ErrorActionPreference = 'Continue'
+    $hive = $Letter + ':\Windows\System32\config\SYSTEM'
+    $key = 'HKLM\IanitorDS' + $Letter
+    $name = ''; $loaded = $false
+    try {
+        $null = & reg.exe load $key $hive 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $loaded = $true
+            $out = & reg.exe query ($key + '\ControlSet001\Control\ComputerName\ComputerName') /v ComputerName 2>&1 | Out-String
+            $m = [regex]::Match($out, 'ComputerName\s+REG_SZ\s+(\S.*)')
+            if ($m.Success) { $name = $m.Groups[1].Value.Trim() }
+        }
+    } catch { } finally { if ($loaded) { $null = & reg.exe unload $key 2>&1 } }
+    return $name
+}
+
+function Initialize-IanitorWinUser32 {
+    if ('Ianitor.DsUser32' -as [type]) { return $true }
+    try {
+        Add-Type -Namespace 'Ianitor' -Name 'DsUser32' -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);
+[DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int cmd);
+[DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h);
+'@ -ErrorAction Stop
+        return $true
+    } catch { return $false }
+}
+
+function Show-IanitorWinProcessWindow([int]$ProcessId) {
+    # 1511: the window of a tool that is still open, brought to the front (restored when minimised). $false = no window
+    try {
+        $p = Get-Process -Id $ProcessId -ErrorAction Stop
+        $h = $p.MainWindowHandle
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        if (-not (Initialize-IanitorWinUser32)) { return $false }
+        if ([Ianitor.DsUser32]::IsIconic($h)) { [void][Ianitor.DsUser32]::ShowWindow($h, 9) }   # SW_RESTORE
+        return [bool][Ianitor.DsUser32]::SetForegroundWindow($h)
+    } catch { return $false }
+}
+
+function Close-IanitorWinProcessWindow([int]$ProcessId, [int]$WaitSeconds = 10) {
+    # 1508: asks a tool's window to close, as its X does (the tool may ask its own question, or refuse while it works),
+    # then waits for the process to end. $true = it has ended; $false = still open (or no window to ask)
+    try {
+        $p = Get-Process -Id $ProcessId -ErrorAction Stop
+        if ($p.MainWindowHandle -eq [IntPtr]::Zero) { return $false }
+        if (-not $p.CloseMainWindow()) { return $false }
+        return [bool]$p.WaitForExit([Math]::Max(0, $WaitSeconds) * 1000)
+    } catch { return $true }   # Get-Process failed: the process is gone
+}
+
 # ---------------------------------------------------------------------------
 # The IanitorPE stick
 # ---------------------------------------------------------------------------
@@ -191,11 +327,173 @@ function Test-IanitorStickDisk {
 # Small shared helpers
 # ---------------------------------------------------------------------------
 
-function Format-IanitorDiskSize([double]$Bytes) {
-    if ($Bytes -ge 1TB) { return ('{0:N1} TB' -f ($Bytes / 1TB)) }
-    if ($Bytes -ge 1GB) { return ('{0:N1} GB' -f ($Bytes / 1GB)) }
-    if ($Bytes -ge 1MB) { return ('{0:N0} MB' -f ($Bytes / 1MB)) }
-    return ('{0:N0} KB' -f ($Bytes / 1KB))
+function Format-IanitorDiskSize {
+    # 1506: the one size format (see the header: binary units everywhere, -Decimal only against a drive's label), always
+    # InvariantCulture: '59.6 GB' on every PC, never '59,6 GB'
+    param([double]$Bytes, [switch]$Decimal)
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    if ($Decimal) { $t = 1e12; $g = 1e9; $m = 1e6; $k = 1e3 } else { $t = [double]1TB; $g = [double]1GB; $m = [double]1MB; $k = [double]1KB }
+    if ($Bytes -ge $t) { return (($Bytes / $t).ToString('N1', $inv) + ' TB') }
+    if ($Bytes -ge $g) { return (($Bytes / $g).ToString('N1', $inv) + ' GB') }
+    if ($Bytes -ge $m) { return (($Bytes / $m).ToString('N0', $inv) + ' MB') }
+    return (($Bytes / $k).ToString('N0', $inv) + ' KB')
+}
+
+function Get-IanitorSizeUnitsNote([double]$Bytes) {
+    # 1506 1523: said once in a window that shows decimal sizes (what is printed on the drive)
+    $u = $(if ($Bytes -ge 1e12) { 'it counts 1 TB as 1024 GB' } elseif ($Bytes -ge 1e9) { 'it counts 1 GB as 1024 MB' } else { 'it counts 1 MB as 1024 KB' })
+    return ('Windows shows this as ' + (Format-IanitorDiskSize $Bytes) + ' (' + $u + ').')
+}
+
+function Get-IanitorStripSegments {
+    # 1504: the bar's pieces by place: every partition, and the free space between and after them. Free pieces smaller
+    # than -MinFree (default: 1% of the disk, at least 8 MB: the 1 MB alignment gaps) are left out. Overlapping
+    # partitions (an MBR extended partition and the logical ones in it) are kept as they come.
+    param($Disk, [double]$MinFree = -1)
+    $size = [double](Get-IanitorDiskProp $Disk 'Size')
+    $out = @()
+    if ($size -le 0) { return $out }
+    if ($MinFree -lt 0) { $MinFree = [Math]::Max([double]8MB, $size / 100) }   # [double]: an int first argument picks Max(Int32,Int32) and throws on disks over ~215 GB
+    $parts = @(@(Get-IanitorDiskProp $Disk 'Partitions') | Where-Object { $_ } | Sort-Object { [double](Get-IanitorDiskProp $_ 'Offset') })
+    $cur = [double]0
+    foreach ($p in $parts) {
+        $o = [double](Get-IanitorDiskProp $p 'Offset'); $s = [double](Get-IanitorDiskProp $p 'Size')
+        if ($o - $cur -ge $MinFree) { $out += [pscustomobject]@{ Offset = $cur; Size = ($o - $cur); Part = $null; Free = $true } }
+        $out += [pscustomobject]@{ Offset = $o; Size = $s; Part = $p; Free = $false }
+        $cur = [Math]::Max($cur, $o + $s)
+    }
+    if ($parts.Count -and $size - $cur -ge $MinFree) { $out += [pscustomobject]@{ Offset = $cur; Size = ($size - $cur); Part = $null; Free = $true } }
+    return $out
+}
+
+# ---------------------------------------------------------------------------
+# Refusal words (1507): one set for every tool, always "the IanitorPE stick"
+# ---------------------------------------------------------------------------
+
+$script:IanitorWhyWords = @{
+    stick = 'This is the IanitorPE stick.'
+    source = 'IanitorPE was started from this disk.'
+    running = 'This disk holds the running IanitorPE (X:).'
+    system = 'This is the disk the running Windows started from.'
+    nomedia = 'There is no card or disk in this drive.'
+    outside = 'Outside IanitorPE only virtual test disks (VHD/VHDX) can be {0}.'
+}
+$script:IanitorDoneWords = @{ wipe = 'wiped'; test = 'tested'; copy = 'copied'; copyfrom = 'copied from'; copyto = 'copied to'
+                              change = 'changed'; search = 'searched'; use = 'used' }
+
+function Get-IanitorDoneWord([string]$Doing) {
+    $w = $script:IanitorDoneWords[[string]$Doing]
+    if ($w) { return [string]$w }
+    if ($Doing) { return [string]$Doing }
+    return 'used'
+}
+
+function Get-IanitorWhy {
+    param([Parameter(Mandatory = $true)][string]$Reason, [string]$Doing = 'use')
+    $t = [string]$script:IanitorWhyWords[$Reason]
+    if (-not $t) { return '' }
+    return ($t -f (Get-IanitorDoneWord $Doing))
+}
+
+function Get-IanitorStickWhy([string]$Where) {
+    # Test-IanitorStickDisk's answer as the card's reason ('' stays '')
+    if ($Where -notin @('stick', 'source', 'running')) { return '' }
+    return (Get-IanitorWhy -Reason $Where)
+}
+
+function Get-IanitorRefusalLine {
+    # the line outside the card. "Disk 1 cannot be wiped. It is the IanitorPE stick." / for an in-use reason (Get-
+    # IanitorInUseText's words): "Disk 6 cannot be tested now: Effigi is copying from it (since 16:29)."
+    param([int]$Number, [string]$Doing = 'use', [string]$Why = '')
+    $head = 'Disk ' + $Number + ' cannot be ' + (Get-IanitorDoneWord $Doing)
+    $w = ([string]$Why).Trim()
+    if (-not $w) { return ($head + '.') }
+    $m = [regex]::Match($w, '^In use: (.+?)\. (Wait until|You can go on)')
+    if ($m.Success) { return ($head + ' now: ' + ($m.Groups[1].Value -replace '\bthis disk\b', 'it') + '.') }
+    $w = $w -replace '^This is ', 'It is ' -replace '^This disk ', 'It ' -replace '\bthis disk\b', 'it'
+    if (-not $w.EndsWith('.')) { $w += '.' }
+    return ($head + '. ' + $w.Substring(0, 1).ToUpper() + $w.Substring(1))
+}
+
+# ---------------------------------------------------------------------------
+# Hand-off check (1500 1501)
+# ---------------------------------------------------------------------------
+
+function Get-IanitorDiskKeyArg($Disk) {
+    # Get-IanitorDiskKey as one safe command-line word (no spaces or quotes can reach the receiving tool's -DiskKey)
+    return ((Get-IanitorDiskKey $Disk) -replace '[^A-Za-z0-9.:_-]', '_')
+}
+
+function Test-IanitorDiskKeyArg($Disk, [string]$DiskKey) {
+    if (-not $DiskKey) { return $true }
+    return ((Get-IanitorDiskKeyArg $Disk) -eq $DiskKey)
+}
+
+function Resolve-IanitorHandOff {
+    # 1500 1501: the ONE rule for a disk handed over with -Disk N (and -DiskKey K): see the header
+    param($Disks = @(), [int]$Number = -1, [string]$DiskKey = '', [string]$From = '', [string]$Doing = 'use', [scriptblock]$Why = $null)
+    $r = [pscustomobject]@{ Asked = $Number; State = 'none'; Disk = $null; Chosen = $null; Why = ''; Line = ''; Bad = $false; Fold = $false; Key = '' }
+    if ($Number -lt 0) { return $r }
+    $who = $(if ($From) { Get-IanitorDiskToolName $From } else { '' })
+    $all = @($Disks | Where-Object { $_ })
+    $d = @($all | Where-Object { [int](Get-IanitorDiskProp $_ 'Number') -eq $Number })[0]
+    if (-not $d) {
+        $r.State = 'missing'; $r.Bad = $true
+        $r.Line = 'Disk ' + $Number + $(if ($who) { ' (asked for by ' + $who + ')' } else { '' }) + ' is not here any more.'
+        return $r
+    }
+    $r.Disk = $d; $r.Fold = $true; $r.Key = Get-IanitorDiskKey $d
+    if (-not (Test-IanitorDiskKeyArg $d $DiskKey)) {
+        $r.State = 'changed'; $r.Bad = $true
+        $r.Why = 'Disk ' + $Number + ' is not the disk ' + $(if ($who) { $who + ' meant' } else { 'you came with' }) + ' any more (a disk was plugged in or out).'
+        $there = @($all | Where-Object { (Get-IanitorDiskKeyArg $_) -eq $DiskKey })[0]
+        if ($there) { $r.Why += (' It is disk ' + [int](Get-IanitorDiskProp $there 'Number') + ' now.') }
+        $r.Line = $r.Why
+        return $r
+    }
+    $w = ''; if ($Why) { $w = [string](& $Why $d) }
+    if ($w) {
+        $r.State = 'refused'; $r.Bad = $true; $r.Why = $w
+        $r.Line = Get-IanitorRefusalLine -Number $Number -Doing $Doing -Why $w
+        return $r
+    }
+    $r.State = 'chosen'; $r.Chosen = $d
+    $r.Line = 'Disk ' + $Number + ' was chosen' + $(if ($who) { ' in ' + $who } else { '' }) + '. Compare its card with the real drive. "Change disk..." shows the other disks.'
+    return $r
+}
+
+# ---------------------------------------------------------------------------
+# Windows on a disk (1502; Footgun's reading, cached per disk and letter)
+# ---------------------------------------------------------------------------
+
+$script:IanitorWinNames = @{}
+
+function Get-IanitorWindowsOn {
+    param([string[]]$Letters = @(), [string]$CacheKey = '', [switch]$NoHive)
+    $out = @()
+    foreach ($l in @($Letters | Where-Object { $_ })) {
+        $u = ([string]$l).Substring(0, 1).ToUpper()
+        if ($u -eq 'X') { continue }   # the running IanitorPE
+        if (-not (Test-IanitorWinWindowsOn $u)) { continue }
+        $cn = ''
+        if (-not $NoHive) {
+            # 289: one hive load per Windows, not one per refresh
+            $ck = $CacheKey + '|' + $u
+            if ($script:IanitorWinNames.ContainsKey($ck)) { $cn = $script:IanitorWinNames[$ck] } else { $cn = Read-IanitorWinComputerName $u; $script:IanitorWinNames[$ck] = $cn }
+        }
+        $out += [pscustomobject]@{ Letter = $u; ComputerName = [string]$cn }
+    }
+    return $out
+}
+
+function Get-IanitorWindowsLine {
+    param($Windows = @())
+    $bits = @(foreach ($w in @($Windows | Where-Object { $_ })) {
+        $l = [string](Get-IanitorDiskProp $w 'Letter'); $cn = ([string](Get-IanitorDiskProp $w 'ComputerName')).Trim()
+        if (-not $l) { continue }
+        'Windows found on ' + $l + ':' + $(if ($cn) { ', computer name ' + $cn } else { '' })
+    })
+    return ($bits -join '; ')
 }
 
 function Test-IanitorSerialOk([string]$Serial) {
@@ -318,12 +616,18 @@ function Get-IanitorDiskInUse {
     return $out
 }
 
+function Test-IanitorInUseWipe {
+    # 1509: a note that says the disk is being wiped (Footgun's, or any tool's "wiping ...")
+    param($Notes = @())
+    return [bool]@($Notes | Where-Object { $_ -and ([string]$_.Tool -eq 'footgun' -or [string]$_.Doing -like 'wiping*') }).Count
+}
+
 function Get-IanitorInUseText {
-    param($Disk, [bool]$ForWriting = $true, [int]$ExceptProcessId = 0, $Notes = $null)
+    param($Disk, [bool]$ForWriting = $true, [int]$ExceptProcessId = 0, $Notes = $null, [string]$ReadWord = '')
     if ($null -eq $Notes) { $Notes = @(Get-IanitorDiskInUse -Disk $Disk -ExceptProcessId $ExceptProcessId) }
     $Notes = @($Notes | Where-Object { $_ })
     if (-not $Notes.Count) { return '' }
-    $bits = @()
+    $bits = @(); $wipeBits = @(); $otherBits = @()
     foreach ($n in $Notes) {
         $t = $n.SinceTime; if (-not ($t -is [DateTime])) { try { $t = [DateTime]::Parse([string]$n.Since, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime() } catch { $t = $null } }
         $when = ''
@@ -333,11 +637,70 @@ function Get-IanitorInUseText {
         }
         $nm = $(if ($n.ToolName) { [string]$n.ToolName } else { Get-IanitorDiskToolName ([string]$n.Tool) })
         $bits += ($nm + ' is ' + [string]$n.Doing + $when)
+        if (Test-IanitorInUseWipe @($n)) { $wipeBits += $bits[-1] } else { $otherBits += $bits[-1] }
     }
     $what = ($bits -join '; ')
     if ($ForWriting) { return ('In use: ' + $what + '. Wait until it has finished.') }
+    if ($wipeBits.Count) {
+        # 1509: a reading tool on a disk being wiped: say what it means, not only that it is in use
+        $rw = $(if ($ReadWord) { 'what you ' + $ReadWord } else { 'what is read' })
+        return (($wipeBits -join '; ') + ': ' + $rw + ' will be partly or wholly erased.' + $(if ($otherBits.Count) { ' Also in use: ' + ($otherBits -join '; ') + '.' } else { '' }))
+    }
     $w = @($Notes | Where-Object { $_.Writes }).Count
     return ('In use: ' + $what + '. You can go on' + $(if ($w) { ', but what is read may change while it works.' } else { '; both will be slower.' }))
+}
+
+$script:IanitorDoingWords = @{
+    format = 'formatting a partition on this disk'; resize = 'resizing a partition on this disk'; delete = 'deleting a partition on this disk'
+    chkdsk = 'repairing a partition on this disk (chkdsk /f)'; newpart = 'making a partition on this disk'; init = 'setting up this disk (a new partition table)'
+    offline = 'taking this disk offline'; readonly = 'changing whether this disk can be written'; restore = 'writing a saved partition table back to this disk'
+    search = 'searching this disk for lost partitions'; writetable = 'writing a partition table to this disk'
+}
+
+function Get-IanitorDoingText([string]$What) {
+    # 1503: the words of an in-use note, so every tool says the same about the same work
+    $t = [string]$script:IanitorDoingWords[$What]
+    if ($t) { return $t }
+    return 'working on this disk'
+}
+
+function Invoke-IanitorDiskWork {
+    # 1503: a change made from the tool's own process (Disk General's format, resize, chkdsk /f, table restore;
+    # TestDisk-I writing a table): the note is written first and removed in finally, also when the block throws
+    param([Parameter(Mandatory = $true)][string]$Tool, [Parameter(Mandatory = $true)]$Disk, [string]$What = '', [string]$Doing = '',
+          $Writes = $null, [Parameter(Mandatory = $true)][scriptblock]$ScriptBlock)
+    if (-not $Doing) { $Doing = Get-IanitorDoingText $What }
+    if ($null -eq $Writes) { $Writes = ($What -ne 'search') }
+    $n = [int](Get-IanitorDiskProp $Disk 'Number')
+    $noted = $false
+    try { [void](Set-IanitorDiskInUse -Tool $Tool -Doing $Doing -Writes ([bool]$Writes) -Disk $Disk); $noted = $true } catch { }
+    try { return (& $ScriptBlock) }
+    finally { if ($noted) { try { Clear-IanitorDiskInUse -Tool $Tool -Number $n } catch { } } }
+}
+
+function Set-IanitorDisksChanged {
+    # 1511: "a disk was changed" for a tool that stays open (Disk General re-reads when it sees a newer one)
+    param([Parameter(Mandatory = $true)][string]$Tool, [int]$Number = -1)
+    $dir = Get-IanitorInUseDir
+    try {
+        if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Force -Path $dir) }
+        $f = Join-Path $dir 'changed-disks.json'
+        $j = [ordered]@{ Tool = $Tool; Number = $Number; When = (Get-Date).ToString('o') } | ConvertTo-Json -Compress
+        [IO.File]::WriteAllText(($f + '.tmp'), $j, (New-Object Text.ASCIIEncoding))
+        Move-Item -LiteralPath ($f + '.tmp') -Destination $f -Force
+    } catch { }
+}
+
+function Get-IanitorDisksChanged {
+    param([DateTime]$Since = [DateTime]::MinValue)
+    $f = Join-Path (Get-IanitorInUseDir) 'changed-disks.json'
+    if (-not (Test-Path -LiteralPath $f)) { return $null }
+    try {
+        $j = [IO.File]::ReadAllText($f) | ConvertFrom-Json
+        $w = [DateTime]::Parse([string]$j.When, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind).ToLocalTime()
+        if ($w -le $Since) { return $null }
+        return [pscustomobject]@{ Tool = [string]$j.Tool; Number = [int]$j.Number; When = $w }
+    } catch { return $null }
 }
 
 # ---------------------------------------------------------------------------
@@ -365,7 +728,7 @@ function Get-IanitorScriptParams([string]$Script) {
 }
 
 function Get-IanitorDiskToolArgs {
-    param([Parameter(Mandatory = $true)][string]$Tool, [int]$Disk = -1, [string]$From = '', [int]$FromPid = 0, [string]$Script = '')
+    param([Parameter(Mandatory = $true)][string]$Tool, [int]$Disk = -1, [string]$DiskKey = '', [string]$From = '', [int]$FromPid = 0, [string]$Script = '')
     $t = $script:IanitorDiskTools[[string]$Tool]
     if (-not $t) { throw ('Not a disk tool: ' + $Tool) }
     if (-not $Script) { $Script = Get-IanitorDiskToolScript $Tool }
@@ -373,6 +736,8 @@ function Get-IanitorDiskToolArgs {
     $a = @(); $dropped = @()
     $want = @()
     if ($Disk -ge 0) { $want += , @([string]$t.DiskParam, [string]$Disk) }
+    # 1501: the disk's key with its number (one word: Get-IanitorDiskKeyArg); only with a disk
+    if ($Disk -ge 0 -and $DiskKey) { $want += , @('DiskKey', ($DiskKey -replace '[^A-Za-z0-9.:_-]', '_')) }
     if ($From) { $want += , @('From', $From) }
     if ($FromPid -gt 0) { $want += , @('FromPid', [string]$FromPid) }
     foreach ($w in $want) {
@@ -382,10 +747,10 @@ function Get-IanitorDiskToolArgs {
 }
 
 function Start-IanitorDiskTool {
-    param([Parameter(Mandatory = $true)][string]$Tool, [int]$Disk = -1, [string]$From = '')
+    param([Parameter(Mandatory = $true)][string]$Tool, [int]$Disk = -1, [string]$DiskKey = '', [string]$From = '')
     $s = Get-IanitorDiskToolScript $Tool
     if (-not $s) { throw ((Get-IanitorDiskToolName $Tool) + ' is not on this stick.') }
-    $r = Get-IanitorDiskToolArgs -Tool $Tool -Disk $Disk -From $From -FromPid $(if ($From) { $PID } else { 0 }) -Script $s
+    $r = Get-IanitorDiskToolArgs -Tool $Tool -Disk $Disk -DiskKey $DiskKey -From $From -FromPid $(if ($From) { $PID } else { 0 }) -Script $s
     return (Start-IanitorWinScript -Script $r.Script -Arguments $r.Args)
 }
 

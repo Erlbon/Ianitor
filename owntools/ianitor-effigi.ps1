@@ -34,9 +34,16 @@
   Disk suite (1421A-1429A, 4 Dec 2026): the disk cards and lists are the shared ones (IanitorDiskCard.ps1); opened
   with -OldDisk, the From column is folded to that disk with "Change disk..." (1425A); a To disk another tool is
   working on is refused and a From disk in use is warned about (1426A, the worker writes the notes);
-    ianitor-effigi.ps1 -OldDisk N -From <tool> [-FromPid P]
+    ianitor-effigi.ps1 -OldDisk N [-DiskKey K] -From <tool> [-FromPid P]
                                                  1427A: when the copy is done, one button back to <tool> (disk-general,
                                                  testdisk, unformat) on the copy; Start-IanitorDiskTool passes -FromPid
+  The review's fixes (4 Dec 2026): 1500 the hand-off by the shared rule (Resolve-IanitorHandOff): a refused -OldDisk is
+  never kept (its greyed card, folded, with "Change disk..." and a red line), a missing one says so; 1501 -DiskKey: a
+  disk that is not the one the sender meant is refused; 1502 "Windows found on C:, computer name ..." on the To cards;
+  1508 the sender still open is not opened a second time (asked to close first); 1509 a From disk being wiped is
+  warned about in red; 1510 "Look again" keeps the From and To disks only when they are the same disks; 1511 the To
+  card read again when done, "Back to Disk General" brings it to the front and Effigi stays, and an image copy says
+  why there is no button back. -RenderPng also writes <png>.info.txt (what was chosen and said) for the tests.
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
   IanitorDiskCard.ps1, IanitorEffigi.ps1, IanitorEffigiWorker.ps1, IanitorPartBackup.ps1, IanitorProbe.ps1; the tools
   in X:\Windows\Web\Ianitor\effigi\.
@@ -61,7 +68,9 @@ param(
     # -FromPid: the sender's process (Start-IanitorDiskTool passes it), so a sender still open is not opened twice.
     [ValidateSet('', 'disk-general', 'effigi', 'footgun', 'fakecheck', 'unformat', 'testdisk')]
     [string]$From = '',
-    [int]$FromPid = 0
+    [int]$FromPid = 0,
+    # 1501: the -OldDisk's key from the sender (Get-IanitorDiskKeyArg); another disk under that number is refused
+    [string]$DiskKey = ''
 )
 if ($AutoJob -and -not ($FakeJson -and $RenderPng)) { throw '-AutoJob is for tests: it needs -FakeJson and -RenderPng.' }
 
@@ -216,7 +225,13 @@ $script:Ef = @{ Disks = @(); Old = $null; New = $null; Step = 'pick'; Resume = $
                 FromMode = 'disk'; ToMode = 'disk'; Volumes = @(); Images = @(); ToVol = $null; ToPath = ''; ToFormat = 'vhdx'
                 ToNeed = $null; FromWhy = ''
                 # 1425A: opened with a disk, the From column shows only that one until "Change disk..." is pressed
-                FromFolded = ($OldDisk -ge 0) }
+                FromFolded = ($OldDisk -ge 0)
+                # 1500 1501: what the hand-off came to (Resolve-IanitorHandOff); read once, at the first look
+                Hand = $null; ReadOnce = $false
+                # 1502: 'Windows found on C:, computer name ...' per disk number
+                WinLines = @{}
+                # 1508: a sender Effigi opened again on the copy
+                BackProc = $null }
 $script:WinAttached = New-Object System.Collections.Generic.List[string]   # VHD/VHDX the window attached (read-only) to show
 $script:Live = $null
 $script:LiveTick = 0
@@ -246,6 +261,47 @@ function Get-EfInUseText($Disk, [bool]$ForWriting) {
     try { return [string](Get-IanitorInUseText -Disk $Disk -ForWriting $ForWriting -ExceptProcessId $mine) } catch { return '' }
 }
 
+function Get-EfInUseInfo($Disk) {
+    # the From disk (read): the warning, and whether it is a wipe (1509: then in red, "what you copy will be partly or
+    # wholly erased"; the disk can still be chosen, 1426A) -> @{ Text; Wipe }
+    $r = @{ Text = ''; Wipe = $false }
+    if (-not $Disk -or $Disk.ImageFile -or [int]$Disk.Number -lt 0) { return $r }
+    if (-not (Get-Command Get-IanitorDiskInUse -ErrorAction SilentlyContinue)) { return $r }
+    $mine = 0; if ($script:Ef.Proc) { try { $mine = [int]$script:Ef.Proc.Id } catch { } }
+    try {
+        $notes = @(Get-IanitorDiskInUse -Disk $Disk -ExceptProcessId $mine)
+        if ($notes.Count) { $r.Text = [string](Get-IanitorInUseText -Disk $Disk -ForWriting $false -Notes $notes -ReadWord 'copy'); $r.Wipe = (Test-IanitorInUseWipe $notes) }
+    } catch { }
+    return $r
+}
+
+function Get-EfDiskKey($Disk) {
+    # 1510: what tells the disk again after a re-read (the shared key: UniqueId, else serial + size)
+    if (Get-Command Get-IanitorDiskKey -ErrorAction SilentlyContinue) { return (Get-IanitorDiskKey $Disk) }
+    return [string]$Disk.Identity
+}
+
+function Update-EfWinLines {
+    # 1502: "Windows found on C:, computer name ..." for each disk (the shared reading, cached per disk). Test disks:
+    # the JSON's own "Windows": [ { Letter, ComputerName } ]
+    $script:Ef.WinLines = @{}
+    if (-not (Get-Command Get-IanitorWindowsLine -ErrorAction SilentlyContinue)) { return }
+    try {
+        if ($FakeJson) {
+            foreach ($f in (Get-Content -LiteralPath $FakeJson -Raw | ConvertFrom-Json)) { if ($f.Windows) { $script:Ef.WinLines[[int]$f.Number] = Get-IanitorWindowsLine @($f.Windows) } }
+            return
+        }
+        $letters = Get-IanitorWinDiskLetters
+        foreach ($d in $script:Ef.Disks) {
+            $n = [int]$d.Number
+            if ($d.IsImage -or -not $letters.ContainsKey($n)) { continue }
+            # never the running system's hive (in use, and refused anyway)
+            $w = @(Get-IanitorWindowsOn -Letters @($letters[$n]) -CacheKey (Get-EfDiskKey $d) -NoHive:([bool]($d.IsBoot -or $d.IsSystem)))
+            if ($w.Count) { $script:Ef.WinLines[$n] = Get-IanitorWindowsLine $w }
+        }
+    } catch { }
+}
+
 function Get-EfNewChoices {
     # every disk, with why it cannot be the To disk ('' = it can); the From disk stays in the list, marked (Erlend 4 Dec)
     $out = @()
@@ -267,19 +323,54 @@ function Update-EfDisks {
     $script:Ef.Volumes = @(); if ($FakeVolumes -or -not $FakeJson) { $script:Ef.Volumes = @(Get-EffigiVolumes -FakeJson $FakeVolumes) }
     $script:Ef.Images = @(Find-EffigiImages -Volumes $script:Ef.Volumes)
     if ($script:Ef.ToVol) { $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { $_.Letter -eq $script:Ef.ToVol.Letter })[0] }
-    $keepOld = $(if ($script:Ef.Old) { $script:Ef.Old.Number } else { $OldDisk })
-    $keepNew = $(if ($script:Ef.New) { $script:Ef.New.Number } else { $NewDisk })
-    if ($script:Ef.FromMode -eq 'disk') { $script:Ef.Old = @($script:Ef.Disks | Where-Object { $_.Number -eq $keepOld })[0] }
+    Update-EfWinLines
+    $first = -not $script:Ef.ReadOnce; $script:Ef.ReadOnce = $true
+    $notes = @()
+    $oldWhy = { param($d) [string](@(Test-EffigiOldDisk $d) + @(''))[0] }
+    if ($script:Ef.FromMode -eq 'disk') {
+        if ($first -and $OldDisk -ge 0) {
+            # 1500 1501: the one shared rule. A refused disk is NEVER kept as the From disk (it was: the stick, review
+            # card 1500); the column stays folded on its greyed card with the reason, and the line says why.
+            $h = Resolve-IanitorHandOff -Disks $script:Ef.Disks -Number $OldDisk -DiskKey $DiskKey -From $From -Doing 'copyfrom' -Why $oldWhy
+            $script:Ef.Hand = $h; $script:Ef.Old = $h.Chosen; $script:Ef.FromFolded = [bool]$h.Fold
+        } elseif ($script:Ef.Old) {
+            # 1510: kept only when it is the same disk (the shared key), and still allowed
+            $was = $script:Ef.Old; $script:Ef.Old = $null
+            $d = @($script:Ef.Disks | Where-Object { $_.Number -eq $was.Number })[0]
+            if (-not $d) { $notes += ('Disk ' + $was.Number + ' (the From disk) is not here any more. Choose the From disk again.') }
+            elseif ((Get-EfDiskKey $d) -ne (Get-EfDiskKey $was)) { $notes += ('Disk ' + $was.Number + ' is another disk now (a disk was plugged in or out). Choose the From disk again.') }
+            elseif (& $oldWhy $d) { $notes += (Get-IanitorRefusalLine -Number $d.Number -Doing 'copyfrom' -Why (& $oldWhy $d)) }
+            else { $script:Ef.Old = $d }
+        }
+    }
+    $keepNew = -1
+    $wasNew = $script:Ef.New
+    if ($first) { $keepNew = $NewDisk }
+    elseif ($wasNew -and -not $wasNew.IsImageTarget) {
+        # 1510: the To disk is erased: it is kept only when it is the same disk
+        $d = @($script:Ef.Disks | Where-Object { $_.Number -eq $wasNew.Number })[0]
+        if (-not $d) { $notes += ('Disk ' + $wasNew.Number + ' (the To disk) is not here any more. Choose the To disk again.') }
+        elseif ((Get-EfDiskKey $d) -ne (Get-EfDiskKey $wasNew)) { $notes += ('Disk ' + $wasNew.Number + ' is another disk now (a disk was plugged in or out). Choose the To disk again.') }
+        else { $keepNew = [int]$wasNew.Number }
+    }
     $script:Ef.New = $null
     Set-EfChoices $keepNew
+    if ($notes.Count) { $script:Ef.Note = ($notes -join ' '); $script:Ef.NoteBad = $true }
 }
 
 function Set-EfChoices([int]$KeepNew = -1) {
-    # the To disk list for the chosen From disk; the To disk is kept when it is still in the list
+    # the To disk list for the chosen From disk; the To disk is kept when it is still in the list AND can be used
+    # (1510: a disk refused now, e.g. another tool started on it, is not kept; the note says why)
     $script:NewChoices = @(Get-EfNewChoices)
     $script:Ef.New = $null; $script:Ef.NeedCache = @{}
     if ($script:Ef.ToMode -eq 'image') { Update-EfToImage }
-    else { foreach ($c in $script:NewChoices) { if ($c.Disk.Number -eq $KeepNew) { $script:Ef.New = $c.Disk } } }
+    else {
+        foreach ($c in $script:NewChoices) {
+            if ($c.Disk.Number -ne $KeepNew) { continue }
+            if (-not $c.Why) { $script:Ef.New = $c.Disk }
+            elseif ($c.Why -ne 'This is the From disk.') { $script:Ef.Note = (Get-IanitorRefusalLine -Number $KeepNew -Doing 'copyto' -Why $c.Why); $script:Ef.NoteBad = $true }
+        }
+    }
     Update-EfResume
 }
 
@@ -534,13 +625,22 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
         elseif ($Disk.IsImageTarget) { $lines += $(if (Test-Path -LiteralPath $Disk.ImageFile) { 'The file a stopped copy left: the copy goes on in it.' } else { 'A new file, made when the copy starts.' }) }
         else { $lines += ('A disk of ' + (Format-EfSize $Disk.Size) + ', ' + $Disk.SectorSize + '-byte sectors' + $(if (@($Disk.Partitions).Count) { ', ' + (Get-EfDiskId $Disk).Short } else { '' })) }
     } elseif (-not $off) {
+        $np = @($Disk.Partitions).Count
         if ($Disk.TableNote) { $lines += $Disk.TableNote }
-        elseif (-not $IsOld -and @($Disk.Partitions).Count) { $lines += $(if (@($Disk.Partitions).Count -eq 1) { 'It holds 1 partition now; the copy replaces it.' } else { 'It holds ' + @($Disk.Partitions).Count + ' partitions now; the copy replaces them.' }) }
+        elseif (-not $IsOld -and $script:Ef.Step -eq 'done' -and $Chosen) {
+            # 1511: read again when the copy was done, so the card shows the copy, not the empty disk it was
+            $lines += $(if ($np) { 'It now holds the copy: ' + $(if ($np -eq 1) { '1 partition.' } else { [string]$np + ' partitions.' }) } else { 'Its partitions could not be read yet. Press Pick other disks, then Look again.' })
+        }
+        elseif (-not $IsOld -and $np) { $lines += $(if ($np -eq 1) { 'It holds 1 partition now; the copy replaces it.' } else { 'It holds ' + $np + ' partitions now; the copy replaces them.' }) }
     }
-    # 1426A: the From disk is only read, so another tool on it is a warning (the To disk is refused: Get-EfNewChoices)
-    if ($IsOld -and -not $Disk.ImageFile -and $script:Ef.Step -eq 'pick') { $iu = Get-EfInUseText $Disk $false; if ($iu) { $warn += $iu } }
-    $c = New-IanitorDiskCard -Disk $Disk -Width $W -Title $title -Badge $badge -KindLine $kindLine -NoIdLine:$noId -Lines $lines -Warn $warn `
-        -Why $Why -Accent $accent -Chosen:$Chosen -Live:$Live -OnClick { param($t) Select-EfPick $t } -Data @{ IsOld = $IsOld } `
+    # 1426A: the From disk is only read, so another tool on it is a warning (the To disk is refused: Get-EfNewChoices);
+    # 1509: a wipe on it is said in red, with what it means for the copy
+    $danger = @()
+    if ($IsOld -and -not $Disk.ImageFile -and $script:Ef.Step -eq 'pick') { $iu = Get-EfInUseInfo $Disk; if ($iu.Text) { if ($iu.Wipe) { $danger += $iu.Text } else { $warn += $iu.Text } } }
+    # 1502: on the To side (it is erased) the Windows on the disk and its computer name
+    $winLine = ''; if (-not $IsOld -and -not $Disk.ImageFile -and $script:Ef.WinLines.ContainsKey([int]$Disk.Number)) { $winLine = [string]$script:Ef.WinLines[[int]$Disk.Number] }
+    $c = New-IanitorDiskCard -Disk $Disk -Width $W -Title $title -Badge $badge -KindLine $kindLine -NoIdLine:$noId -Lines $lines -Warn $warn -Danger $danger `
+        -WindowsLine $winLine -Why $Why -Accent $accent -Chosen:$Chosen -Live:$Live -OnClick { param($t) Select-EfPick $t } -Data @{ IsOld = $IsOld } `
         -StripPaint { param($ctl, $g, $t) Invoke-EfCopyStrip $ctl $g $t }
     if ($IsOld -and $Chosen) { $script:OldBar = $c.Tag.Strip }
     return $c
@@ -639,6 +739,7 @@ function Select-EfPick($T) {
     if ($T.Kind -eq 'volume') { Select-EfVolume $T.Vol; return }
     if ($T.Kind -eq 'image') { Select-EfImage ([string]$T.Path); return }
     if ($T.Kind -eq 'other') { Open-EfOtherImage; return }
+    if ($script:Ef.NoteBad) { $script:Ef.Note = '' }   # a "choose again" line is answered by choosing
     if ($T.IsOld) {
         $keep = $(if ($script:Ef.New -and $script:Ef.New.Number -ne $T.Disk.Number) { $script:Ef.New.Number } else { -1 })
         $script:Ef.Old = $T.Disk
@@ -671,7 +772,9 @@ function Update-EfLists {
         if ($imgLive) { $y = Add-EfImageColumn -List $list -IsOld $isOld -W $cw } else {
         $items = @()
         if ($isOld) {
-            if ($live) { foreach ($d in $script:Ef.Disks) { $items += @{ Disk = $d; Why = [string](@(Test-EffigiOldDisk $d) + @(''))[0] } } }
+            # 1501: while folded on a disk that is not the one the sender meant, its card is greyed with that reason
+            $hc = $(if ($script:Ef.FromFolded -and $script:Ef.Hand -and $script:Ef.Hand.State -eq 'changed') { [int]$script:Ef.Hand.Asked } else { -1 })
+            if ($live) { foreach ($d in $script:Ef.Disks) { $items += @{ Disk = $d; Why = $(if ([int]$d.Number -eq $hc) { [string]$script:Ef.Hand.Why } else { [string](@(Test-EffigiOldDisk $d) + @(''))[0] }) } } }
             elseif ($script:Ef.Old) { $items += @{ Disk = $script:Ef.Old; Why = '' } }
         } else {
             if ($live) { foreach ($ch in $script:NewChoices) { $items += @{ Disk = $ch.Disk; Why = [string]$ch.Why } } }
@@ -681,10 +784,19 @@ function Update-EfLists {
         # column, one reason each (Erlend 4 Dec, A). 1425A: opened with -OldDisk, the From column shows only that disk
         # and "Change disk..." until it is pressed.
         $hasOff = [bool]@($items | Where-Object { $_.Why }).Count
-        $msg = $(if ($isOld -and -not $hasOff) { 'No disk found. Plug one in and press Look again.' } elseif ($isOld) { 'No disk can be copied from.' } elseif ($script:Ef.Disks.Count -le 1) { 'Only one disk was found. Plug in the disk to copy to, then press Look again.' } else { 'No disk left to copy to. Plug one in and press Look again.' })
-        $fold = ($isOld -and $live -and $script:Ef.FromFolded -and $script:Ef.Old)
+        # 1509: every To disk busy: say that waiting will do, and which disks
+        $busy = @($items | Where-Object { [string]$_.Why -like 'In use:*' } | ForEach-Object { [int]$_.Disk.Number })
+        $busyMsg = $(if ($busy.Count -eq 1) { 'disk ' + $busy[0] + ' is in use' } elseif ($busy.Count) { 'disks ' + ((@($busy[0..($busy.Count - 2)]) -join ', ') + ' and ' + $busy[-1]) + ' are in use' } else { '' })
+        $msg = $(if ($isOld -and -not $hasOff) { 'No disk found. Plug one in and press Look again.' } elseif ($isOld) { 'No disk can be copied from.' } elseif ($busyMsg) { 'No disk is free to copy to now: ' + $busyMsg + ' (see below). Wait, or plug in another disk and press Look again.' } elseif ($script:Ef.Disks.Count -le 1) { 'Only one disk was found. Plug in the disk to copy to, then press Look again.' } else { 'No disk left to copy to. Plug one in and press Look again.' })
+        # 1425A 1500: folded on the disk asked for, also when it is refused (its greyed card, the reason, "Change
+        # disk..."); the hand-off's line on top while folded, or while nothing could be chosen
+        $h = $script:Ef.Hand
+        $fold = ($isOld -and $live -and $script:Ef.FromMode -eq 'disk' -and $script:Ef.FromFolded -and $h -and $h.Fold)
+        $foldN = $(if ($fold) { [int]$h.Asked } elseif ($script:Ef.Old) { [int]$script:Ef.Old.Number } else { -1 })
+        $hLine = ''; $hBad = $false
+        if ($isOld -and $live -and $script:Ef.FromMode -eq 'disk' -and $h -and $h.Line -and ($fold -or ($h.Bad -and -not $script:Ef.Old))) { $hLine = [string]$h.Line; $hBad = [bool]$h.Bad }
         $script:EfColOld = $isOld; $script:EfColW = $cw; $script:EfColLive = $live
-        $y = Add-IanitorDiskList -List $list -Width $cw -Items $items -Empty $msg -Folded:$fold -ChosenNumber $(if ($script:Ef.Old) { [int]$script:Ef.Old.Number } else { -1 }) `
+        $y = Add-IanitorDiskList -List $list -Width $cw -Items $items -Empty $msg -Folded:$fold -ChosenNumber $foldN -Line $hLine -LineBad:$hBad `
             -OnUnfold { $script:Ef.FromFolded = $false; Show-EfAll } `
             -NewCard {
                 param($it)
@@ -735,7 +847,7 @@ function Add-EfImageColumn($List, [bool]$IsOld, [int]$W) {
         $why = Get-EfVolWhy $v
         $chosen = [bool]($script:Ef.ToVol -and $script:Ef.ToVol.Letter -eq $v.Letter)
         if ($why -and -not $chosen) { $off += , @($v, $why); continue }
-        $lines = @((Format-EfSize $v.Free) + ' free of ' + (Format-EfSize $v.Size) + $(if ($v.IsStick) { ', on the Ianitor stick' } else { '' }))
+        $lines = @((Format-EfSize $v.Free) + ' free of ' + (Format-EfSize $v.Size) + $(if ($v.IsStick) { ', on the IanitorPE stick' } else { '' }))
         if ($chosen -and $why) { $lines += $why }
         . $add (New-EfSmallCard -Tag @{ Kind = 'volume'; Vol = $v } -Badge ([string]$v.FileSystem) -Title (Get-EfVolumeName $v) -Lines $lines -IsOld $false -Chosen $chosen -W $W)
         if ($chosen) { $y = Add-EfImageFileBox $List $y $W }
@@ -941,6 +1053,8 @@ function Show-EfBand {
                 $br = New-EfButtonRow
                 # 1427A: one button back to the tool that sent the disk here, on the copy (first: it is the next step)
                 if ($step -eq 'done') { $bt = Get-EfBackText; if ($bt) { $b = New-EfButton $bt $(if ($From -eq 'disk-general') { 'back' } else { 'next' }) -Primary; $b.Add_Click({ Invoke-EfBack }); $br.Controls.Add($b) } }
+                # 1511: an image copy for a tool that only works on disks: say why there is no button back
+                $nb = Get-EfNoBackText; if ($step -eq 'done' -and $nb) { $c.Controls.Add((New-EfRow -Icon 'info' -Text $nb -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 # a convert cannot go on: it starts again from the beginning
                 if ($step -in @('quiet', 'stopped')) { $b = New-EfButton $(if ($cv) { 'Convert again' } else { 'Go on' }) 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
@@ -964,19 +1078,69 @@ function Get-EfBackText {
     return $t
 }
 
-function Invoke-EfBack {
-    # Disk General still open (it sent us here): close, it looks at the disks again when Effigi ends (1428A).
-    # Otherwise the sender is opened with the copy's disk chosen.
+function Get-EfNoBackText {
+    # 1511: the dim line in place of the button, when the copy went into an image file for a tool that works on disks
+    if ($From -notin @('testdisk', 'unformat') -or -not $script:Ef.New) { return '' }
+    if (-not ($script:Ef.New.IsImageTarget -or (Test-EfConvert))) { return '' }
+    $name = Get-IanitorDiskToolName $From
+    $f = $(if ($script:Ef.New.ImageFile) { [string]$script:Ef.New.ImageFile } else { '' })
+    if ($f -match '\.vhdx?$') { return ($name + ' works on disks, not image files: attach the ' + [IO.Path]::GetExtension($f) + ' in Disk General, or copy to a disk instead.') }
+    return ($name + ' works on disks, not image files: copy to a disk instead.')
+}
+
+function Get-EfBackPlan {
+    # 1508 1511: what the done band's button does -> @{ Action = front | ask | start | none; Pid; Disk; Text }.
+    # front: Disk General (it sent us here) is still open: it comes to the front, Effigi stays open with its report.
+    # ask:   the sender (TestDisk-I, Recover formatted disk) is still open, on the failing original: never a second
+    #        one beside it (two look-alike windows, one on the disk the copy protects); it is asked to close first.
+    # start: the sender is not open (any more): it is opened with the copy chosen.
     $n = $script:Ef.New
     $disk = $(if ($n -and -not $n.IsImageTarget) { [int]$n.Number } else { -1 })
+    $p = @{ Action = 'none'; Pid = 0; Disk = $disk; Text = '' }
+    if (-not $From) { return $p }
     $name = Get-IanitorDiskToolName $From
-    if ($From -eq 'disk-general' -and $FromPid -gt 0 -and (Test-IanitorProcessAlive -ProcessId $FromPid)) {
-        if (-not $RenderPng) { $script:Form.Close() }
-        return
+    $alive = $false; $pid2 = 0
+    if ($script:Ef.BackProc) { try { if (-not $script:Ef.BackProc.HasExited) { $alive = $true; $pid2 = [int]$script:Ef.BackProc.Id } } catch { } }
+    if (-not $alive -and $FromPid -gt 0 -and (Test-IanitorProcessAlive -ProcessId $FromPid)) { $alive = $true; $pid2 = $FromPid }
+    $p.Pid = $pid2
+    if ($alive -and ($From -eq 'disk-general' -or ($script:Ef.BackProc -and $pid2 -eq [int]$script:Ef.BackProc.Id))) { $p.Action = 'front'; return $p }
+    if ($alive) {
+        $on = $(if ($script:Ef.Old -and -not $script:Ef.Old.ImageFile) { ' on disk ' + $script:Ef.Old.Number } else { '' })
+        $p.Action = 'ask'
+        $p.Text = $name + ' is still open' + $on + '. Close it and open it on the copy' + $(if ($disk -ge 0) { ' (disk ' + $disk + ')' } else { '' }) + '?'
+        return $p
     }
-    if ($FakeJson) { $script:Ef.Note = ('Test disks: ' + $name + ' is not opened (it would get disk ' + $disk + ').'); $script:Ef.NoteBad = $false; Show-EfBand; return }
+    $p.Action = 'start'
+    return $p
+}
+
+function Invoke-EfBack {
+    $p = Get-EfBackPlan
+    $name = Get-IanitorDiskToolName $From
+    $disk = [int]$p.Disk
+    $key = $(if ($disk -ge 0 -and (Get-Command Get-IanitorDiskKeyArg -ErrorAction SilentlyContinue)) { Get-IanitorDiskKeyArg $script:Ef.New } else { '' })
+    if ($FakeJson) { $script:Ef.Note = ('Test disks: ' + $name + ' is not opened (' + $p.Action + $(if ($p.Text) { ': ' + $p.Text } else { '' }) + '; it would get disk ' + $disk + ').'); $script:Ef.NoteBad = $false; Show-EfBand; return }
+    if ($p.Action -eq 'front') {
+        # 1511: Effigi stays open, so the copy folder and the list of damaged files stay on screen; the worker has told
+        # Disk General the To disk changed (Set-IanitorDisksChanged)
+        $ok = Show-IanitorWinProcessWindow -ProcessId $p.Pid
+        $script:Ef.Note = $(if ($ok) { $name + ' is in front again. Effigi stays open here with its report.' } else { $name + ' is still open behind this window. Effigi stays open here with its report.' }); $script:Ef.NoteBad = $false
+        Show-EfBand; return
+    }
+    if ($p.Action -eq 'ask') {
+        $a = [System.Windows.Forms.MessageBox]::Show($p.Text, 'Effigi', 'YesNo', 'Question', 'Button1')
+        if ($a -ne 'Yes') {
+            [void](Show-IanitorWinProcessWindow -ProcessId $p.Pid)
+            $script:Ef.Note = ($name + ' is still open on the original disk. Choose disk ' + $disk + ', the copy, there, or close it and press the button again.'); $script:Ef.NoteBad = $true
+            Show-EfBand; return
+        }
+        if (-not (Close-IanitorWinProcessWindow -ProcessId $p.Pid -WaitSeconds 15)) {
+            $script:Ef.Note = ($name + ' did not close (it may still be working). Finish or stop there and close it, then press the button again.'); $script:Ef.NoteBad = $true
+            Show-EfBand; return
+        }
+    }
     try {
-        [void](Start-IanitorDiskTool -Tool $From -Disk $disk)
+        $script:Ef.BackProc = Start-IanitorDiskTool -Tool $From -Disk $disk -DiskKey $key
         $script:Ef.Note = ($name + ' is open' + $(if ($disk -ge 0) { ' with disk ' + $disk + ', the copy, chosen.' } else { '.' })); $script:Ef.NoteBad = $false
     } catch { $script:Ef.Note = ($name + ' did not start: ' + $_.Exception.Message); $script:Ef.NoteBad = $true }
     Show-EfBand
@@ -1042,7 +1206,7 @@ function Start-EfJob {
     $o = $script:Ef.Old; $n = $script:Ef.New
     if (-not $o -or -not $n) { return }
     $root = Get-EfRoot
-    if (-not $root) { $script:Ef.Note = 'The Ianitor stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.'; $script:Ef.NoteBad = $true; $script:Ef.Step = 'pick'; Show-EfAll; return }
+    if (-not $root) { $script:Ef.Note = 'The IanitorPE stick was not found. The copy saves its progress and logs on the stick, so it cannot start without it. Plug the stick in and press Look again.'; $script:Ef.NoteBad = $true; $script:Ef.Step = 'pick'; Show-EfAll; return }
     $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4)
     # a resumed run: the new disk as it is now (its table is the copied one) is what the worker must find
     $job = [ordered]@{
@@ -1104,9 +1268,9 @@ function Update-EfStatus {
     $script:Ef.MapRead = [DateTime]::MinValue; Update-EfMap
     $script:Ef.Step = $(if ([string]$s.State -in @('done', 'failed', 'stopped', 'quiet')) { [string]$s.State } else { 'failed' })
     $script:Ef.Job = $null; $script:Ef.Proc = $null; $script:Ef.Note = ''
-    if ($script:Ef.Step -eq 'done' -and $script:Ef.New -and -not $script:Ef.New.IsImageTarget -and -not $FakeJson) {
-        # the new disk read again: its bar shows the copy's partitions
-        try { $nn = @(Get-EffigiDisks | Where-Object { $_.Number -eq $script:Ef.New.Number })[0]; if ($nn) { $script:Ef.New = $nn } } catch { }
+    if ($script:Ef.Step -eq 'done' -and $script:Ef.New -and -not $script:Ef.New.IsImageTarget) {
+        # 1511: the new disk read again (test disks too): its card shows the copy's partitions, not "Empty"
+        try { $nn = @(Get-EffigiDisks -FakeJson $FakeJson | Where-Object { $_.Number -eq $script:Ef.New.Number })[0]; if ($nn) { $script:Ef.New = $nn } } catch { }
     }
     Show-EfAll
 }
@@ -1180,7 +1344,7 @@ $form.Add_FormClosed({ Clear-EfWinImages })
 
 Update-EfTopLayout; & $placeAgain
 Update-EfDisks
-if (-not $script:IsPe -and -not $FakeJson) { $script:Ef.Note = 'Outside Ianitor only virtual test disks (VHD/VHDX) can be the To disk.' }
+if (-not $script:IsPe -and -not $FakeJson -and -not $script:Ef.Note) { $script:Ef.Note = (Get-EfWords 'outside' 'copyto') }
 Show-EfAll
 
 # ---------------------------------------------------------------------------
@@ -1236,7 +1400,7 @@ if ($RenderPng) {
             while ($script:Ef.Step -eq 'copying' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100; [System.Windows.Forms.Application]::DoEvents() }
             [System.IO.File]::WriteAllText(($RenderPng + '.state.txt'), ($script:Ef.Step + "`r`n" + $(if ($script:Ef.Status) { [string]$script:Ef.Status.Message } else { '' })))
         } elseif ($script:Ef.Old -and $script:Ef.New) {
-            $o = $script:Ef.Old; $dom = @(); foreach ($p in @($o.Partitions)) { if ($p.Kind -ne 'msr') { $dom += , @([long]$p.Offset, [long][Math]::Max($script:EfMiB, [long]($p.Size * $(if ($p.IsNtfs) { 0.45 } else { 1 })))) } }
+            $o = $script:Ef.Old; $dom = @(); foreach ($p in @($o.Partitions)) { if ($p.Kind -ne 'msr') { $dom += , @([long]$p.Offset, [long][Math]::Max([long]$script:EfMiB, [long]($p.Size * $(if ($p.IsNtfs) { 0.45 } else { 1 })))) } }
             $tot = [long]0; foreach ($d in $dom) { $tot += $d[1] }
             $fakeSteps = @(@{ Step = 'New disk ID'; Ok = $true; Message = 'done' }, @{ Step = 'Recovery partition moved to the end of the disk'; Ok = $true; Message = 'done' },
                            @{ Step = 'Partition table check'; Ok = $true; Message = 'no problems found' }, @{ Step = 'Disk switched on'; Ok = $true; Message = 'done' },
@@ -1255,17 +1419,36 @@ if ($RenderPng) {
                 'countdown' { $script:Ef.Count = 7; $script:Ef.Step = 'countdown' }
                 'copying' {
                     $script:Ef.Domain = $dom; $bl = @()
-                    foreach ($d in $dom) { $cut = [long]($d[1] * 0.6); $bl += , @($d[0], $cut, '+'); $bl += , @(($d[0] + $cut), [long]([Math]::Max(65536, $d[1] * 0.01)), '-') }
+                    foreach ($d in $dom) { $cut = [long]($d[1] * 0.6); $bl += , @($d[0], $cut, '+'); $bl += , @(($d[0] + $cut), [long]([Math]::Max([double]65536, $d[1] * 0.01)), '-') }
                     $script:Ef.Blocks = $bl; $script:Ef.Step = 'copying'; $script:Ef.JobStart = (Get-Date).AddSeconds(-2471)
                     $script:Ef.Status = [pscustomobject]@{ Phase = 'Copying'; Area = 'Partition 3 (Data, NTFS)'; Pct = 58; Rescued = [long]($tot * 0.57); Bad = [long]1310720; Domain = $tot; Updated = (Get-Date).ToString('o') }
                 }
                 'quiet' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @(, @($dom[0][0], [long]($dom[0][1] * 0.3), '+')); $script:Ef.Step = 'quiet'; $script:Ef.Status = [pscustomobject]@{ State = 'quiet'; Message = 'The From disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.'; Folder = $folder; Steps = @() } }
-                'done' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'; $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. 64 KB could not be read: press Files hit by unreadable parts to see which files are damaged.'); Folder = $folder; Steps = $fakeSteps } }
+                'done' {
+                    # 1511: the To disk as the re-read after the copy finds it (made up here: the From disk's partitions)
+                    if (-not $script:Ef.New.IsImageTarget) { $script:Ef.New.Partitions = @($o.Partitions); $script:Ef.New.Style = $o.Style; $script:Ef.New.TableNote = '' }
+                    $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'; $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. 64 KB could not be read: press Files hit by unreadable parts to see which files are damaged.'); Folder = $folder; Steps = $fakeSteps } }
                 'failed' { $script:Ef.Step = 'failed'; $script:Ef.Status = [pscustomobject]@{ State = 'failed'; Message = 'Disk 2 changed since it was picked (was a disk plugged in or out?). Nothing was done.'; Folder = ''; Steps = @() } }
             }
         }
         Show-EfAll
         [System.Windows.Forms.Application]::DoEvents()
+        # for the tests: what was chosen and said (1500-1511)
+        $col = {
+            param($l)
+            @(foreach ($k in @($l.Controls)) {
+                if ($k.Tag -is [hashtable] -and $k.Tag.ContainsKey('IdcCard')) { 'card ' + [string]$k.Tag.Disk.Number + $(if ($k.Tag.Off) { ' off' } else { '' }) + $(if ($k.Tag.Chosen) { ' chosen' } else { '' }) }
+                elseif ($k -is [System.Windows.Forms.Button]) { 'button ' + $k.Text }
+                elseif ($k -is [System.Windows.Forms.Label]) { 'text ' + ($k.Text -replace "`r`n", ' | ') }
+            }) -join ' || '
+        }
+        $bp = Get-EfBackPlan
+        $info = @(('old=' + $(if ($script:Ef.Old) { [string]$script:Ef.Old.Number } else { '-' })), ('new=' + $(if ($script:Ef.New -and -not $script:Ef.New.IsImageTarget) { [string]$script:Ef.New.Number } else { '-' })),
+                  ('hand=' + $(if ($script:Ef.Hand) { [string]$script:Ef.Hand.State + ' | ' + [string]$script:Ef.Hand.Line } else { '-' })), ('note=' + [string]$script:Ef.Note),
+                  ('back=' + (Get-EfBackText)), ('plan=' + $bp.Action + ' | ' + $bp.Text), ('noback=' + (Get-EfNoBackText)),
+                  ('from=' + (& $col $script:FromList)), ('to=' + (& $col $script:ToList)),
+                  ('win=' + ((@($script:Ef.WinLines.Keys | Sort-Object | ForEach-Object { [string]$_ + ': ' + $script:Ef.WinLines[$_] })) -join ' | ')))
+        [System.IO.File]::WriteAllText(($RenderPng + '.info.txt'), ($info -join "`r`n"))
         $wd = $form.Width; $ht = $form.Height
         $bmp = New-Object System.Drawing.Bitmap($wd, $ht)
         $form.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $wd, $ht)))
