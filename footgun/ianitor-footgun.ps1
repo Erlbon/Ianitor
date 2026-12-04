@@ -1,5 +1,5 @@
 <#
-  ianitor-footgun.ps1 - Footgun, "Wipe a disk": the Ianitor disk wipe tool (decisions Q130-141, Erlend 1 Dec 2026).
+  ianitor-footgun.ps1 - Footgun, "Disk wiper" (1209): the Ianitor disk wipe tool (decisions Q130-141, Erlend 1 Dec 2026).
 
   The name says what it is: a tool that makes it easy to shoot yourself in the foot. So it is the most careful thing
   on the stick:
