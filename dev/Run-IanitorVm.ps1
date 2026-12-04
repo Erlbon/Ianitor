@@ -37,6 +37,26 @@ function Close-OldConsoles {
 }
 Close-OldConsoles
 
+function Add-TestScripts([string]$Data) {
+    # Erlend 4 Dec 17:10: "as automated as possible". The VM round's per-part scripts (dev\vm-tests\p1.cmd ...) go to
+    # <stick>\t, so in the PE he types only E:\t\p1. Dev rounds only: the engine never ships them. NON-FATAL.
+    $from = Join-Path $PSScriptRoot 'vm-tests'
+    if (-not (Test-Path -LiteralPath $from)) { Write-Host ('No VM test scripts (' + $from + ')') -ForegroundColor Yellow; return }
+    $to = Join-Path $Data 't'
+    New-Item -ItemType Directory -Force -Path $to | Out-Null
+    $copied = New-Object System.Collections.Generic.List[string]
+    foreach ($f in (Get-ChildItem -LiteralPath $from -File | Where-Object { $_.Extension -in '.cmd', '.ps1', '.txt' })) {
+        if ($f.Extension -eq '.ps1') {   # never put a non-parsing script on the stick
+            $perr = $null
+            [void][System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($f.FullName), [ref]$null, [ref]$perr)
+            if ($perr.Count) { Write-Host ("SKIP {0}: does not parse ({1})" -f $f.Name, $perr[0].Message) -ForegroundColor Yellow; continue }
+        }
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $to $f.Name) -Force
+        $copied.Add($f.Name)
+    }
+    Write-Host ('VM test scripts copied to {0}: {1}' -f $to, ($copied -join ', '))
+}
+
 # Logs live OUTSIDE vmtest (1 Dec 2026): -Remove deletes vmtest, and the 19:56 round took logs-172858 and its crash dump
 # with it. Save-StickLogs copies the stick's \ianitorpe\logs to vmlogs\logs-<date-time><tag>; the VM must be off.
 $logRoot = $IdLogRoot
@@ -128,6 +148,8 @@ if ($Override) {
             $copied += $f.Name
         }
         Write-Host ("Override pushed to {0}:`r`n  {1}" -f $ov, ($copied -join ', '))
+        # the VM test scripts ride along, so a fixed p<N>.cmd needs no rebuild either
+        try { Add-TestScripts $data } catch { Write-Host ('VM TEST SCRIPTS NOT COPIED: ' + $_.Exception.Message) -ForegroundColor Yellow }
     } finally { Dismount-VHD -Path $stick }
     if (Get-VM -Name $name -ErrorAction SilentlyContinue) {
         # the stick first, every time (1 Dec: os.vhdx's Windows Boot Manager moves itself to the front whenever the VM's
@@ -276,6 +298,7 @@ if ($BuilderStick) {
                 if ($LASTEXITCODE -ne 0) { throw "MakeWinPEMedia /UFD failed (exit $LASTEXITCODE)" }
                 $ok = Test-Path -LiteralPath ($letter + ':\ianitorpe\stick.id')
                 Write-Host ('Builder stick written; \ianitorpe\stick.id ' + $(if ($ok) { 'is on it' } else { 'is MISSING (a build before 300?)' })) -ForegroundColor $(if ($ok) { 'Green' } else { 'Yellow' })
+                try { Add-TestScripts ($letter + ':\') } catch { Write-Host ('VM TEST SCRIPTS NOT COPIED: ' + $_.Exception.Message) -ForegroundColor Yellow }
             } finally { Dismount-VHD -Path $bStick }
             Start-TestVm { Add-VMHardDiskDrive -VMName $name -Path $bStick -Passthru }
         }
@@ -343,6 +366,7 @@ try {
 
         # 5. the stick parts (212A) + the stick's own ClamAV signatures; never stops the round
         try { Add-StickParts $data } catch { Write-Host ('STICK PARTS NOT COPIED: ' + $_.Exception.Message) -ForegroundColor Yellow }
+        try { Add-TestScripts $data } catch { Write-Host ('VM TEST SCRIPTS NOT COPIED: ' + $_.Exception.Message) -ForegroundColor Yellow }
     } finally { Dismount-VHD -Path $stick }
 
     # 4. the VM
