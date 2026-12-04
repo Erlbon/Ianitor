@@ -3,7 +3,8 @@
   made-up state draws without an error, a real copy runs through the window (job file, worker, status file), the same
   pair is found again for "going on from", "Start fresh" (job Fresh) makes a new copy folder, and the worker takes the
   new disk "offline" before it writes (an image: nothing mounted). Section 5: the interface review's fixes (1500 1501
-  1502 1508 1511), read from each render's .info.txt. No disk is opened, nothing needs elevation.
+  1502 1508 1511), read from each render's .info.txt. Section 6: "Copy every byte (for TestDisk)" (1455A 1470A).
+  No disk is opened, nothing needs elevation.
   Usage:  & '<repo>\tests\effigi\test-effigi-window.ps1' -Work '<scratch folder>' -Old '<old.img from test-effigi>'
                 -Bin '<folder with ddrescue.exe, sgdisk64.exe>' -NtfsBin '<folder with the ntfs-3g tools>'
   -Old: a GPT test disk with NTFS (test-effigi.ps1 makes one: <its work folder>\old.img). Exit code = number of failures.
@@ -125,6 +126,27 @@ $i = Get-Info 'dg-open' @('-OldDisk', '1', '-NewDisk', '2', '-From', 'disk-gener
 Check ('5i 1511: Disk General still open: to the front, Effigi stays (' + $i.plan + ')') ($i.ok -and $i.plan -like 'front*' -and $i.to -match 'card 2 chosen')
 $i = Get-Info 'uf-image' @('-OldDisk', '1', '-From', 'unformat') 'done-image'
 Check ('5j 1511: an image copy for Recover formatted disk says why there is no button (' + $i.noback + ')') ($i.ok -and $i.back -eq '' -and $i.noback -like 'Recover formatted disk works on disks, not image files:*')
+
+# 6. 1455A "Copy every byte (for TestDisk)": the states draw at 1024x768, the tick is offered for a disk, and a copy
+# through the window with -EveryByte sends EveryByte in the job and makes an every-byte copy folder
+foreach ($st in @('pick-everybyte', 'confirm-everybyte', 'copying-everybyte', 'done-everybyte')) {
+    $i = Get-Info ($st + '-1024') @('-OldDisk', '1', '-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688') $st
+    Check ('6a state ' + $st + ' draws at 1008x688 (' + $i.everybyte + ')') ($i.ok -and $i.everybyte -like 'True offered True*')
+}
+$i = Get-Info 'eb-off' @('-OldDisk', '1', '-NewDisk', '2') 'pick'
+Check ('6b without the tick: offered, not on (' + $i.everybyte + ')') ($i.ok -and $i.everybyte -like 'False offered True*')
+$png = Join-Path $w 'auto-eb.png'; Invoke-Win @('-RenderPng', $png, '-AutoJob', '-EveryByte')
+$state = @(Get-Content -LiteralPath ($png + '.state.txt') -ErrorAction SilentlyContinue)
+Check ('6c an every-byte copy through the window ends done (' + ($state -join ' / ') + ')') ($state.Count -and $state[0] -eq 'done')
+$ebf = @(Get-ChildItem -LiteralPath $copies -Directory | Where-Object { (Get-Content -LiteralPath (Join-Path $_.FullName 'pair.json') -Raw | ConvertFrom-Json).Mode -eq 'every-byte' })
+Check ('6d ... in its own every-byte copy folder (' + $ebf.Count + ')') ($ebf.Count -eq 1)
+$ebl = ''; if ($ebf.Count) { $ebl = [IO.File]::ReadAllText((Join-Path $ebf[0].FullName 'effigi.log')) }
+Check '6e ... the log says mode every-byte and the copy was kept exactly' ($ebl -match 'mode every-byte' -and $ebl -match 'Copy kept exactly: OK')
+$oh = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $w 'old.img')).Hash
+$ol = (Get-Item (Join-Path $w 'old.img')).Length
+$fs = [IO.File]::OpenRead((Join-Path $w 'new.img')); $buf = New-Object byte[] $ol; $nr = 0; while ($nr -lt $ol) { $r = $fs.Read($buf, $nr, $ol - $nr); if ($r -le 0) { break }; $nr += $r }; $fs.Close()
+$nh = [BitConverter]::ToString(([Security.Cryptography.SHA256]::Create()).ComputeHash($buf, 0, $nr)) -replace '-', ''
+Check '6f ... the To disk holds every byte of the From disk' ($nh -eq $oh)
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)

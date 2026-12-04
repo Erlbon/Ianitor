@@ -8,6 +8,8 @@
     CopiesRoot              where copy folders live (<stick>\ianitorpe\copies); the folder of the same pair is used
                             again (517A), else a new one
     Fresh                   true = a new copy folder even when this pair has one (the window's "Start fresh")
+    EveryByte               1455A: true = copy every byte of the From disk, also its empty space (for TestDisk); the
+                            copy is never changed afterwards (1470A). Its copy folder is marked Mode every-byte.
     Bin, NtfsBin            the tools (Get-EffigiTools)
     StatusPath, StopPath    status out (JSON, rewritten about twice a second), Stop in (the file appears = stop and
                             keep what is copied)
@@ -223,14 +225,15 @@ try {
     # Fresh = the window's "Start fresh": a new folder even when this pair has one (two look-alike disks without a
     # serial can match an old copy folder: VM run 1, 3 Dec)
     $folder = ''
-    if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new }
+    $mode = $(if ([bool]$script:Wj.EveryByte) { 'every-byte' } else { 'used' })
+    if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new -Mode $mode }
     if ($newImg -and -not (Test-Path -LiteralPath $new.ImageFile)) { $folder = '' }   # the image is gone: nothing to go on in
     $resumed = [bool]$folder
     if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the To disk that was picked. Nothing was done.') }
-    if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new }
+    if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new -Mode $mode }
     $script:LogFile = Join-Path $folder 'effigi.log'
     $script:St.Folder = $folder
-    Write-Log ('START phase ' + $phase + $(if ($resumed) { ', going on in this folder' } else { '' }) + '. Old: disk ' + $old.Number + ' ' + $old.Model + ' ' + $old.Serial + ' ' + $old.Size + ' bytes ' + $old.Style + '. New: disk ' + $new.Number + ' ' + $new.Model + ' ' + $new.Serial + ' ' + $new.Size + ' bytes.')
+    Write-Log ('START phase ' + $phase + ', mode ' + $mode + $(if ($resumed) { ', going on in this folder' } else { '' }) + '. Old: disk ' + $old.Number + ' ' + $old.Model + ' ' + $old.Serial + ' ' + $old.Size + ' bytes ' + $old.Style + '. New: disk ' + $new.Number + ' ' + $new.Model + ' ' + $new.Serial + ' ' + $new.Size + ' bytes.')
     foreach ($k in @('Ddrescue', 'Sgdisk', 'NtfsCat', 'NtfsCluster')) { if ($tools.$k) { Write-Log ('tool ' + $k + ' ' + $tools.$k + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $tools.$k).Hash) } }
     $why = @(Test-EffigiNewDisk -Old $old -New $new)
     if ($why.Count) { Exit-EfJob 'failed' ($why -join ' ') }
@@ -276,15 +279,15 @@ try {
     }
 
     # ---- the plan ($Bitmap read once and kept: a second run reads it from the folder)
-    $script:St.Phase = 'Finding the used space'; Write-Status -Force
-    $plan = Get-EffigiPlan -Old $old -New $new -Tools $tools -Folder $folder
+    $script:St.Phase = $(if ($mode -eq 'every-byte') { 'Getting ready to copy every byte' } else { 'Finding the used space' }); Write-Status -Force
+    $plan = Get-EffigiPlan -Old $old -New $new -Tools $tools -Folder $folder -EveryByte:($mode -eq 'every-byte')
     Write-Log ('plan: ' + $plan.Message)
     foreach ($a in $plan.Areas) { Write-Log ('  area ' + $a.Name + ': in ' + $a.InPos + '+' + $a.Size + ' -> out ' + $a.OutPos + ', ' + $a.Note) }
     foreach ($n in $plan.Notes) { Write-Log ('  note: ' + $n) }
     if (-not $plan.Ok) { Exit-EfJob 'failed' $plan.Message }
     $script:St.DomainFile = $plan.DomainFile
     $script:St.Plan = @($plan.Areas | ForEach-Object { @{ Name = $_.Name; InPos = $_.InPos; Size = $_.Size; OutPos = $_.OutPos; Used = $_.Used; Note = $_.Note } })
-    [IO.File]::WriteAllText((Join-Path $folder 'plan.json'), (@{ Areas = $script:St.Plan; Notes = @($plan.Notes); RecoveryMove = $plan.RecoveryMove; DomainBytes = $plan.DomainBytes } | ConvertTo-Json -Depth 5), (New-Object Text.ASCIIEncoding))
+    [IO.File]::WriteAllText((Join-Path $folder 'plan.json'), (@{ Areas = $script:St.Plan; Notes = @($plan.Notes); RecoveryMove = $plan.RecoveryMove; DomainBytes = $plan.DomainBytes; EveryByte = [bool]$plan.EveryByte } | ConvertTo-Json -Depth 5), (New-Object Text.ASCIIEncoding))
 
     # ---- an image target: the room check with the used space now known, then the file is made (or taken again)
     if ($newImg) {

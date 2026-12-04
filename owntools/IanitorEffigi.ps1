@@ -561,12 +561,24 @@ function Get-EfPartLabel($Part) {
 
 function Get-EffigiPlan {
     # what gets copied, where to and in which order. Reads $Bitmap of each NTFS partition (once; kept in -Folder).
-    # @{ Ok; Message; Areas; DomainFile; DomainBytes; Windows; RecoveryMove; Notes }
-    param($Old, $New, $Tools, [Parameter(Mandatory = $true)][string]$Folder)
+    # @{ Ok; Message; Areas; DomainFile; DomainBytes; Windows; RecoveryMove; Notes; EveryByte }
+    # -EveryByte (1455A, for TestDisk): ONE area, the whole disk from byte 0 to its end, also the empty space and what
+    # lies between and after the partitions (where TestDisk looks for lost partitions). Nothing moves; and nothing is
+    # changed on the copy afterwards (1470A): no Windows partition to grow, no recovery partition to move.
+    param($Old, $New, $Tools, [Parameter(Mandatory = $true)][string]$Folder, [switch]$EveryByte)
     $plan = @{ Ok = $false; Message = ''; Areas = @(); DomainFile = (Join-Path $Folder 'domain.map'); DomainBytes = [long]0
-               Windows = $null; RecoveryMove = $null; Notes = @() }
+               Windows = $null; RecoveryMove = $null; Notes = @(); EveryByte = [bool]$EveryByte }
     $why = @(Test-EffigiNewDisk -Old $Old -New $New)
     if ($why.Count) { $plan.Message = ($why -join ' '); return $plan }
+    if ($EveryByte) {
+        $plan.Notes += 'Every byte (for TestDisk): the whole disk is copied as it is, also its empty space. Nothing is changed on the copy afterwards.'
+        $plan.Areas = @([pscustomobject]@{ Name = 'Whole disk, every byte'; Kind = 'whole'; PartIndex = 0; InPos = [long]0; Size = [long]$Old.Size; OutPos = [long]0; UsedOnly = $false; Runs = @(); Used = [long]$Old.Size; Note = 'every byte, also the empty space' })
+        if ([long]$Old.Size % [long]$Old.SectorSize) { $plan.Message = 'The From disk''s size does not line up with its sector size, so this tool cannot copy it. Nothing was written.'; return $plan }
+        $plan.DomainBytes = Write-EffigiDomain -Areas $plan.Areas -DiskSize $Old.Size -File $plan.DomainFile
+        $plan.Ok = $true
+        $plan.Message = 'Ready: every byte, ' + (Format-EfSize $plan.DomainBytes) + ', in 1 area.'
+        return $plan
+    }
     if ($Old.Style -eq 'RAW' -or -not @($Old.Partitions).Count) {
         $plan.Notes += 'The From disk has no partition table that can be read: the whole disk is copied.'
     }
@@ -669,28 +681,85 @@ function Get-EffigiCopiesRoot {
     return ''
 }
 
+function Get-EfPairMode($Pair) {
+    # 'used' (only the used space, 513B; a pair.json from before 1455A has no Mode) or 'every-byte' (1455A)
+    if ($Pair -and [string]$Pair.Mode) { return [string]$Pair.Mode }
+    return 'used'
+}
+
 function Find-EffigiCopyFolder {
-    # the newest copy folder of exactly this pair (517A: go on from its map), or ''
-    param([string]$Root, $Old, $New)
+    # the newest copy folder of exactly this pair AND this mode (517A: go on from its map), or ''. An every-byte copy
+    # never goes on from a used-space map, nor the other way round (their domains differ).
+    param([string]$Root, $Old, $New, [ValidateSet('used', 'every-byte')][string]$Mode = 'used')
     if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return '' }
     foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name -Descending)) {
         $j = Join-Path $d.FullName 'pair.json'
         if (-not (Test-Path -LiteralPath $j)) { continue }
         try { $p = Get-Content -LiteralPath $j -Raw | ConvertFrom-Json } catch { continue }
+        if ((Get-EfPairMode $p) -ne $Mode) { continue }
         if ([string]$p.Old.Identity -eq $Old.Identity -and [string]$p.New.Key -eq (Get-EfIdentity $New -NoLayout)) { return $d.FullName }
     }
     return ''
 }
 
+function Get-EffigiEveryByteCopies {
+    # 1455A, for TestDisk: the every-byte copies of this From disk on the stick, newest first. Matched by its identity,
+    # or by model + size (Old.Key) when it has no serial and its layout changed since (a table TestDisk wrote back).
+    # @( @{ Folder; Made; Done; Pct; Bad; Target; IsImage } ): Target = the image file, or the To disk's key.
+    param([string]$Root, $Old)
+    $out = @()
+    if (-not $Root -or -not (Test-Path -LiteralPath $Root)) { return $out }
+    $key = Get-EfIdentity $Old -NoLayout
+    foreach ($d in @(Get-ChildItem -LiteralPath $Root -Directory | Sort-Object Name -Descending)) {
+        $j = Join-Path $d.FullName 'pair.json'
+        if (-not (Test-Path -LiteralPath $j)) { continue }
+        try { $p = Get-Content -LiteralPath $j -Raw | ConvertFrom-Json } catch { continue }
+        if ((Get-EfPairMode $p) -ne 'every-byte') { continue }
+        if ([string]$p.Old.Identity -ne $Old.Identity -and -not ([string]$p.Old.Key -and [string]$p.Old.Key -eq $key)) { continue }
+        $i = Get-EffigiCopyInfo $d.FullName
+        $nk = [string]$p.New.Key
+        $out += @{ Folder = $d.FullName; Made = $i.Made; Done = $i.Done; Pct = $i.Pct; Bad = $i.Bad
+                   Target = $(if ($nk -like 'image:*') { $nk.Substring(6) } else { $nk }); IsImage = ($nk -like 'image:*') }
+    }
+    return $out
+}
+
+function Get-EffigiUnreadRuns {
+    # 1455A: the areas of the domain that were NOT read: bad ('-' '/' '*') and not tried ('?', or outside the map).
+    # @( @(pos, end) ), old-disk positions, merged and in order. For an every-byte copy the domain is the whole disk.
+    param([string]$Map, [string]$DomainFile)
+    $dom = @((Read-EffigiMap $DomainFile).Blocks | Where-Object { $_[2] -eq '+' })
+    $ok = @((Read-EffigiMap $Map).Blocks | Where-Object { $_[2] -eq '+' } | Sort-Object { $_[0] })
+    $out = New-Object System.Collections.Generic.List[object]
+    foreach ($d in $dom) {
+        $pos = [long]$d[0]; $end = [long]$d[0] + [long]$d[1]
+        foreach ($m in $ok) {
+            $ma = [long]$m[0]; $mb = [long]$m[0] + [long]$m[1]
+            if ($mb -le $pos -or $ma -ge $end) { continue }
+            if ($ma -gt $pos) { $out.Add(@($pos, $ma)) }
+            $pos = [math]::Max($pos, $mb)
+            if ($pos -ge $end) { break }
+        }
+        if ($pos -lt $end) { $out.Add(@($pos, $end)) }
+    }
+    $merged = New-Object System.Collections.Generic.List[object]
+    foreach ($x in $out) {
+        if ($merged.Count -and $x[0] -le $merged[$merged.Count - 1][1]) { $merged[$merged.Count - 1][1] = [math]::Max([long]$merged[$merged.Count - 1][1], [long]$x[1]) }
+        else { $merged.Add(@([long]$x[0], [long]$x[1])) }
+    }
+    return $merged.ToArray()
+}
+
 function New-EffigiCopyFolder {
-    param([string]$Root, $Old, $New)
+    param([string]$Root, $Old, $New, [ValidateSet('used', 'every-byte')][string]$Mode = 'used')
     $name = (Get-Date -Format 'yyyyMMdd-HHmm') + '-' + (Get-EfSafeName $Old.Serial) + '-' + (Get-EfSafeName $New.Serial)
     $f = Join-Path $Root $name; $i = 2
     while (Test-Path -LiteralPath $f) { $f = Join-Path $Root ($name + '-' + $i); $i++ }
     New-Item -ItemType Directory -Force -Path $f | Out-Null
     $pair = [ordered]@{
         Made = (Get-Date).ToString('s')
-        Old = [ordered]@{ Identity = $Old.Identity; Model = $Old.Model; Serial = $Old.Serial; Size = $Old.Size; Number = $Old.Number; Style = $Old.Style }
+        Mode = $Mode
+        Old = [ordered]@{ Identity = $Old.Identity; Key = (Get-EfIdentity $Old -NoLayout); Model = $Old.Model; Serial = $Old.Serial; Size = $Old.Size; Number = $Old.Number; Style = $Old.Style }
         New = [ordered]@{ Key = (Get-EfIdentity $New -NoLayout); Identity = $New.Identity; IdentityBefore = $New.Identity; Model = $New.Model; Serial = $New.Serial; Size = $New.Size; Number = $New.Number }
     }
     [IO.File]::WriteAllText((Join-Path $f 'pair.json'), ($pair | ConvertTo-Json -Depth 4), (New-Object Text.ASCIIEncoding))
@@ -701,8 +770,8 @@ function Get-EffigiCopyInfo([string]$Folder) {
     # what the window says about a copy folder it would go on in: @{ Folder; Made (DateTime or $null); Pct; Rescued; Bad;
     # Done } read from pair.json, plan.json and the map. Reads only; '' folder -> $null.
     if (-not $Folder -or -not (Test-Path -LiteralPath $Folder)) { return $null }
-    $i = @{ Folder = $Folder; Made = $null; Pct = 0; Rescued = [long]0; Bad = [long]0; Done = $false }
-    try { $p = Get-Content -LiteralPath (Join-Path $Folder 'pair.json') -Raw | ConvertFrom-Json; $i.Made = [DateTime]::Parse([string]$p.Made) } catch { }
+    $i = @{ Folder = $Folder; Made = $null; Pct = 0; Rescued = [long]0; Bad = [long]0; Done = $false; Mode = 'used' }
+    try { $p = Get-Content -LiteralPath (Join-Path $Folder 'pair.json') -Raw | ConvertFrom-Json; $i.Mode = Get-EfPairMode $p; $i.Made = [DateTime]::Parse([string]$p.Made) } catch { }
     try {
         $pl = Get-Content -LiteralPath (Join-Path $Folder 'plan.json') -Raw | ConvertFrom-Json
         $g = Get-EffigiProgress -Map (Join-Path $Folder 'copy.map') -DomainFile (Join-Path $Folder 'domain.map') -Areas @($pl.Areas)
@@ -853,7 +922,10 @@ function Get-EffigiBadFiles {
     if (-not $Tools.NtfsCluster) { $r.Note = 'ntfscluster.exe is missing from the stick, so damaged files cannot be listed.'; return $r }
     $ss = [long]$Old.SectorSize
     $lines = New-Object System.Collections.Generic.List[string]
-    foreach ($a in @($Plan.Areas | Where-Object { $_.Kind -eq 'part' })) {
+    $parts = @($Plan.Areas | Where-Object { $_.Kind -eq 'part' })
+    # 1455A: an every-byte copy is one area; its partitions sit where they were on the From disk
+    if ($Plan.EveryByte) { $parts = @(foreach ($q in @($Old.Partitions)) { [pscustomobject]@{ Name = (Get-EfPartLabel $q); PartIndex = $q.Index; InPos = [long]$q.Offset; Size = [long]$q.Size; OutPos = [long]$q.Offset } }) }
+    foreach ($a in $parts) {
         $p = @($Old.Partitions | Where-Object { $_.Index -eq $a.PartIndex })[0]
         $mine = @($bad | Where-Object { $_[1] -gt $a.InPos -and $_[0] -lt ($a.InPos + $a.Size) })
         if (-not $mine.Count) { continue }
@@ -905,9 +977,28 @@ function Invoke-EffigiAfter {
     $why = Test-EffigiStillSame $New
     if ($why) { & $add 'Check new disk' $false $why; return $res.ToArray() }
 
+    # 1470A: an every-byte copy is never changed afterwards: no new disk ID, no sgdisk -e, nothing moved or grown, no
+    # start files. A disk stays offline (hidden from Windows), so Windows does not write to it either; TestDisk reads it
+    # as it is. Only reading steps: the unread areas (unreadable-areas.txt) and the damaged-files list.
+    if ($Plan.EveryByte) {
+        & $add 'Copy kept exactly' $true 'every byte as it was read from the From disk; nothing was changed on the copy afterwards'
+        if (-not $New.IsImageTarget -and -not $New.IsImage) { & $add 'Disk kept hidden from Windows' $true 'it stays offline, so Windows does not write to it; TestDisk reads it as it is' }
+        $ur = @(Get-EffigiUnreadRuns -Map $Map -DomainFile $Plan.DomainFile)
+        $ub = [long]0; foreach ($r in $ur) { $ub += ([long]$r[1] - [long]$r[0]) }
+        if ($ur.Count) {
+            $ul = @('Areas of the From disk that could not be read (byte positions, start to end). They were not written on the copy: there it holds what was there before (zeros in a new image file).')
+            foreach ($r in $ur) { $ul += ('{0} to {1} ({2})' -f $r[0], $r[1], (Format-EfSize ([long]$r[1] - [long]$r[0]))) }
+            [IO.File]::WriteAllLines((Join-Path $Folder 'unreadable-areas.txt'), [string[]]$ul, (New-Object Text.ASCIIEncoding))
+            & $add 'Unread areas' $true ((Format-EfSize $ub) + ' in ' + $ur.Count + $(if ($ur.Count -eq 1) { ' area' } else { ' areas' }) + ' (list in unreadable-areas.txt)')
+        } else { & $add 'Unread areas' $true 'none: every byte of the From disk was read' }
+        if ($New.IsImageTarget -and $New.IsImage -and $ur.Count) {
+            [IO.File]::WriteAllLines((Join-Path $Folder 'unreadable-files.txt'), [string[]]@('Some areas could not be read. Inside a .img file the damaged files cannot be named; write the image to a disk (or make a VHDX image) to list them.'), (New-Object Text.ASCIIEncoding))
+            & $add 'Damaged files' $true 'not listed for a .img file (list in unreadable-files.txt says why)'
+            return $res.ToArray()
+        }
+    } elseif ($New.IsImageTarget) {
     # 1354A: an image stays the From disk exactly (its own disk IDs, nothing grown, no start files): only the table
     # check and the damaged-files list. The other steps run when the image is written to a disk.
-    if ($New.IsImageTarget) {
         if ($Old.Style -eq 'GPT') {
             $x = Invoke-EfSgdisk $Tools @('-v') $New $Folder
             $vOk = ($x.Text -match 'No problems found')
@@ -1470,9 +1561,11 @@ function Get-EffigiImageNeed {
     # Windows' own count of what is used on its partitions where it has one (the whole partition where not).
     # VHDX: every 32 MiB block that holds copied data, plus 8 MiB for its tables. A .img on NTFS: the copied bytes
     # (sparse, 64 KiB pieces); a .img anywhere else: the whole disk. @{ Bytes; Exact }
-    param($Old, $Plan, [ValidateSet('vhdx', 'img')][string]$Format = 'vhdx', [string]$FileSystem = 'NTFS')
+    # -EveryByte (1455A): the whole disk is read, so (before the plan) the whole disk is counted
+    param($Old, $Plan, [ValidateSet('vhdx', 'img')][string]$Format = 'vhdx', [string]$FileSystem = 'NTFS', [switch]$EveryByte)
     $spans = New-Object System.Collections.Generic.List[object]   # @(a, b) pairs, by place (never @( ) round one pair: it flattens)
-    if ($Plan -and $Plan.DomainFile -and (Test-Path -LiteralPath $Plan.DomainFile)) {
+    if ($EveryByte -and -not $Plan) { $spans.Add(@([long]0, [long]$Old.Size)); $exact = $true }
+    elseif ($Plan -and $Plan.DomainFile -and (Test-Path -LiteralPath $Plan.DomainFile)) {
         foreach ($b in (Read-EffigiMap $Plan.DomainFile).Blocks) { if ($b[2] -eq '+') { $spans.Add(@([long]$b[0], [long]$b[1])) } }
         $exact = $true
     } else {
