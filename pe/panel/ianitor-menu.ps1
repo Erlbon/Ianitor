@@ -1344,16 +1344,29 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         # status badge top-right for the exceptions only (Erlend, 30 Nov: ready = no badge): amber 'beta', dim dashed 'planned'.
         if ($status -ne 'ready') {
             $badgeCol = if ($status -eq 'beta') { $Col.Amber } else { $Col.Dim }
-            $tagW = (Measure-W $status $F.TDesc) + 12 * $s
-            $tr = [System.Drawing.RectangleF]::new($r.Right - $tagW - 10 * $s, $r.Y + 12 * $s, $tagW, 22 * $s)
+            if ($Ui.Compact) {
+                # compact tile (857C): no room under the icon, so the badge stays top-right and the name gives way
+                $bf = $F.TDesc
+                $tagW = (Measure-W $status $bf) + 12 * $s
+                $tr = [System.Drawing.RectangleF]::new($r.Right - $tagW - 10 * $s, $r.Y + 12 * $s, $tagW, 22 * $s)
+                $nw = $tr.X - $tx - 6 * $s
+            } else {
+                # Erlend 4 Dec ("fix the cut beta tile names too"): the badge sits under the icon in a smaller font, so
+                # the name keeps the tile's full width (it cut "PEroxide dejun...", "Recover format...", "Copy to a new...")
+                $bf = $F.TBadge
+                $tagW = [Math]::Max($ib, (Measure-W $status $bf) + 8 * $s)
+                $bx = [Math]::Max($r.X + 4 * $s, $ix + $ib / 2 - $tagW / 2)
+                $tr = [System.Drawing.RectangleF]::new($bx, $iy + $ib + 8 * $s, $tagW, 18 * $s)
+            }
             $bpen = New-Object System.Drawing.Pen $badgeCol, ([single](1 * $s)); if ($plan) { $bpen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
             $g.DrawPath($bpen, (New-RoundPath $tr.X $tr.Y $tr.Width $tr.Height (6 * $s))); $bpen.Dispose()
             $sf2 = New-Object System.Drawing.StringFormat; $sf2.Alignment = 'Center'; $sf2.LineAlignment = 'Center'
             $badgeBrush = New-Object System.Drawing.SolidBrush $badgeCol
-            $g.DrawString($status, $F.TDesc, $badgeBrush, $tr, $sf2); $badgeBrush.Dispose()
-            $nw = $tr.X - $tx - 6 * $s
+            $g.DrawString($status, $bf, $badgeBrush, $tr, $sf2); $badgeBrush.Dispose()
         }
-        $g.DrawString($row.Title, $F.TName, $nameB, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s, $nw, $nh), $clip)
+        # a name still too long for the tile ("Recover formatted disk") is drawn one size smaller instead of being cut
+        $nf = $F.TName; if ((Measure-W $row.Title $nf) * 1.06 -gt $nw) { $nf = $F.TNameS }   # 1.06: DrawString needs more than GenericTypographic
+        $g.DrawString($row.Title, $nf, $nameB, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + ($nh - $nf.GetHeight($g)) / 2, $nw, $nh), $clip)
         $lh = $F.TDesc.GetHeight($g)
         if ($Ui.Compact) {
             # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
@@ -1393,7 +1406,7 @@ function Update-Layout {
     $Ui.Fonts = @{ Title = (New-F 32); Sub = (New-F 20); Key = (New-F 30 -Bold); Link = (New-F 24); Hint = (New-F 20)
                   Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
                   TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22)
-                  BTitle = (New-F 21 -Bold) }
+                  BTitle = (New-F 21 -Bold); TBadge = (New-F 14); TNameS = (New-F 19 -Bold) }
     # 954A: the keyboard screen's one-line header text must fit the panel (the rows' own sub-lines are empty now)
     if ($Ui.Screen -eq 'keyboard') { $kw = $MeasureG.MeasureString($KbdSubText, $Ui.Fonts.Sub).Width * 1.03; if ($kw -gt $bw) { $bw = $kw } }
     # 957A: the install list's hint line is longer now; the panel grows to hold it on one line
