@@ -136,6 +136,67 @@
         "gettext-0.22.5-1.src.tar.zst": "e07a0b3e6716aae86dc0edd2dcdc8864731d56051345592b53659a3840ccfbd8"
       },
       "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. A local folder only (ToolPaths: effigi-source), each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
+    },
+    {
+      "id": "effigi-qemu", "name": "Image converter for Effigi (qemu-img)", "licence": "GPL-2.0 (qemu-img), LGPL (glib2, gnutls, nettle, gmp, libiconv, libidn2, gettext, libnfs, libssh, libtasn1, libunistring), MIT/BSD/Apache/zlib (the other DLLs)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "web": "effigi\\qemu", "page": "https://www.qemu.org/ (MSYS2 package mingw-w64-x86_64-qemu-image-util 11.0.1-1)",
+      "pin": {
+        "libbrotlicommon.dll": "ca7bc06ead80259971badf2cd0bfc688db9154dad65f139f49a38b4be9976f97",
+        "libbrotlidec.dll": "a142dc6cfa77cb907028aa9426f486f3d8de37855e8db2ae2894147908121881",
+        "libbrotlienc.dll": "50c3aca8abcf0d5576f0b62dbd608be285246f8fd1b48ef87d58fa6b8b744e5f",
+        "libbz2-1.dll": "b79cd3a7102e359ef6324e98966a67939e58ec2b651ae2847cae84a4dfa453f7",
+        "libcrypto-3-x64.dll": "4d2e724eb852f78ec0adbd1b7265325f79f503c9572658a26434f27f0cedb051",
+        "libcurl-4.dll": "82ba0ad36a595b633b64be7919aaaee8481de090e98ae12b917513b2fb274823",
+        "libffi-8.dll": "50dfc57a84732fd606bd8e77c9966072b4fb0d33dc62167b13db195560d0bb47",
+        "libglib-2.0-0.dll": "716845eedea56a2f5274e0b64a994a6291ebd5b8e7f0a22b6265dfde5508dc3a",
+        "libgmp-10.dll": "37248cda33845e7c5c35a574e57da762dd0a8268f0270d179f30a33746809681",
+        "libgnutls-30.dll": "cde27f40b92ebc5389dcd79a0d693d4d069610db780dc9ea341343ef18464305",
+        "libhogweed-6.dll": "cc3a8a5ecbc172aba4ad72423979ca115c1ef8e21ba3fa2afc9e5e7e5b785b8e",
+        "libiconv-2.dll": "7a282a854e01be726c6cccfe46f548c716aa45b3014818468253aaa4efbcd067",
+        "libidn2-0.dll": "9880b52651a0247640a2531d777380f7c35fac7efa7e3979b265ddcb78db8642",
+        "libintl-8.dll": "0537c3dd2378218508ebe3cc416d72a99ee2d24ae1c5525e23458f32544ef861",
+        "libnettle-8.dll": "0dad1e4809abe704b2cf57fc32b494b35da2ac35d1c478a78d150cd40f1a41fc",
+        "libnfs-16.dll": "d6210876b2ecf7b6016c360bee32f4e16af3e808046e2e7a99c58a02a6984eed",
+        "libnghttp2-14.dll": "52edb463eddb5e7186a858789d33a2e46f1929a963f09dc0a4fa3d30bcd9b8db",
+        "libnghttp3-9.dll": "5c92a6472ba1ba1d6b0469f60ffee3a968a11b8b3ec6139c4deedd0a569606fe",
+        "libngtcp2_crypto_ossl-0.dll": "bee164eb3f48fc02daec1100ced78ecf54235362f0a2c7b9432646451e7ece3a",
+        "libngtcp2-16.dll": "e66bb5e5a6b39dab19cef250f80492ddd39c56d9bda1bade9cd25e0d7029a584",
+        "libp11-kit-0.dll": "d3e6ed3caab6ab95bcb4b81c5ed3bc8ccd0ae5d3713b40837afd6be326eac506",
+        "libpcre2-8-0.dll": "a499fb8a7eff453d6e4f0842576bc5171d40a1505d8f7f13fff6cee51b738a62",
+        "libpsl-5.dll": "b31fc70eda598a39b65fe2736d815518db0652d641346f75eac40c2a0499b058",
+        "libssh.dll": "2d2718a666dd8bae83afd1e1adbab20b3e5adcec56b805869ef04ae296450fff",
+        "libssh2-1.dll": "a8e1cc06bfff6be779066c5dc34ce740ed0226dcb6f75f46d9c915aee19a21b1",
+        "libssl-3-x64.dll": "b0aaaab67558716ea8cb03516d0e83ab92d1c0e3ddfc774c466032053f8b2331",
+        "libtasn1-6.dll": "95821132a7d4ea90f7c37540118ad1459809ff23162d6dc3d5600b15755a644b",
+        "libunistring-5.dll": "b91e2850d3668d4931056a8f4d35783b8ec3eea3735485108a936a072cd16071",
+        "libwinpthread-1.dll": "4869aa8ab2e7e19ee43109b8832749aa1cd9c6e5302475439eae42d0b60b969f",
+        "libzstd.dll": "b95c223a9548a9ecf51377c962e0bc8f0c51eb0c6f67a296dbc885996f0dd40d",
+        "qemu-img.exe": "0a9b01805d3f3f7e7963dca3f5dac608254ba51b3aa3a685956a881850668111",
+        "zlib1.dll": "93e9243a44c29200eeacaf9658efe2558581770e4b11ca4b500e18e424a6e3b5"
+      },
+      "note": "1357A (4 Dec 2026): qemu-img 11.0.1 from MSYS2's mingw64 repository (no port needed) and the 31 DLLs it loads, for converting images (qcow2, vmdk, vdi, vhd, vhdx, raw). A local folder only (ToolPaths: effigi-qemu, the bin folder with a licenses folder beside it). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi\\qemu (a folder of its own: MinGW DLLs never beside Effigi's MSYS2 ones) and checks each SHA-256. Missing or changed: only the converter is left out, Effigi itself stays."
+    },
+    {
+      "id": "effigi-qemu-source", "name": "Image converter for Effigi: source (GPL/LGPL Corresponding Source)", "licence": "GPL-2.0 (qemu), LGPL (glib2, gnutls, nettle, gmp, libiconv, libidn2, gettext, libnfs, libssh, libtasn1, libunistring)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\effigi\\qemu-source", "page": "https://repo.msys2.org/mingw/sources/",
+      "sourceOf": "effigi-qemu", "subName": "its source (GPL/LGPL): qemu and the 11 LGPL libraries",
+      "pin": {
+        "mingw-w64-gettext-1.0-1.src.tar.zst": "cca0d0c8f60353faccc5ad40405240014e4a7ccc8b1c6ca9f4626aef3097d26e",
+        "mingw-w64-glib2-2.88.1-1.src.tar.zst": "61bb8c11aaec4cbd1ded231ffb90d421d77a38f27aafff73cffbe49e3a640cb3",
+        "mingw-w64-gmp-6.3.0-2.src.tar.zst": "f288f944fd9609db220bcf6a8dd0703a5674eeb906ef35eb8485bb8192135994",
+        "mingw-w64-gnutls-3.8.13-2.src.tar.zst": "7172593dc807c4316f95ac03ad24b4794d1cb9891b80d6424e90dfb69682239c",
+        "mingw-w64-libiconv-1.19-1.src.tar.zst": "74428280c17094da5b702c29b2e1a0abae59556ea5dfdd65705cc8ccc1e000fb",
+        "mingw-w64-libidn2-2.3.8-4.src.tar.zst": "cd83e8514fbeb6a4499299b88691b9b9ecc3114cca1e2be4f6c54aab6ae9ddd0",
+        "mingw-w64-libnfs-6.0.2-1.src.tar.zst": "c06392d4fce2cd2daa9deaf1fa20dc0da91c01544203a48ce99fc3b1cbf5688e",
+        "mingw-w64-libssh-0.12.0-3.src.tar.zst": "4943be1467a44939b150c400871cda22739908fe0dc23eac294901234e63d494",
+        "mingw-w64-libtasn1-4.21.0-1.src.tar.zst": "c626129c5131eef0a45c736274f0844747605a105161cc0f7d39f6e1c70ed0ff",
+        "mingw-w64-libunistring-1.4.2-1.src.tar.zst": "a5bafb360d5c13c5c52ef071d5a8288ce2345346b902f20ed6e9322766ec60eb",
+        "mingw-w64-nettle-3.10.2-1.src.tar.zst": "ac55da91cbd839213c09fc6f5ddbce410569d084a9a929c3aef3afdb5db2f5a6",
+        "mingw-w64-qemu-11.0.1-1.src.tar.zst": "ee6e653021bf5ada03874453c21b4129a78dffec5ece01c5444a7952afd20ec9"
+      },
+      "note": "1357A (4 Dec 2026, Erlend: A, the copyleft ones only): MSYS2's source packages of the same name and version as the shipped qemu-img and its 11 LGPL DLLs, about 162 MB on the stick's data partition, never boot.wim. The other DLLs (MIT, BSD, Apache, zlib) need no source; their licence texts go beside them. A local folder only (ToolPaths: effigi-qemu-source), each file pinned by SHA-256."
     }
   ]
 }

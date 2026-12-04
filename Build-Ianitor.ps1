@@ -636,6 +636,25 @@ try {
             Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
     } catch { Add-IbNote ('Left out: Copy to a new disk (' + $_.Exception.Message + ').') }
+    # Effigi's image converter (1357A): qemu-img and its DLLs, exactly the pinned files (ToolPaths 'effigi-qemu'), into
+    # X:\Windows\Web\Ianitor\effigi\qemu, a folder of its own (MinGW DLLs, never beside the MSYS2 ones above), licences
+    # beside them. Missing or changed: only the converter is left out. NON-FATAL.
+    try {
+        $eq = Get-IbTool 'effigi-qemu'
+        if ($effigiTools -and $eq -and $tools['effigi-qemu']) {
+            $eqFrom = $tools['effigi-qemu']; $eqTo = Join-Path $web 'effigi\qemu'
+            $bad = @(Get-IbPinProblems $eqFrom $eq.pin)
+            if ($bad.Count) { throw ('not the pinned files in ' + $eqFrom + ': ' + ($bad -join '; ')) }
+            if (-not $Plan) {
+                New-Item -ItemType Directory -Force -Path $eqTo | Out-Null
+                foreach ($n in @($eq.pin.Keys)) { Copy-Item -LiteralPath (Join-Path $eqFrom $n) -Destination $eqTo -Force }
+                $lic = Join-Path (Split-Path -Parent $eqFrom) 'licenses'
+                if (Test-Path -LiteralPath $lic) { Copy-IbTree $lic (Join-Path $eqTo 'licenses') @() }
+                else { Add-IbNote ('Missing: the licence files for the image converter (qemu-img), not found in ' + $lic + '. Add them before you give this stick to someone.') }
+            }
+            Write-Log ('   Effigi image converter: ' + @($eq.pin.Keys).Count + ' pinned files from ' + $eqFrom + ' to X:\Windows\Web\Ianitor\effigi\qemu, every SHA-256 checked')
+        } else { Write-Log '   Effigi image converter (qemu-img): not in this build' }
+    } catch { Add-IbNote ('Left out: the image converter for Copy to a new disk (' + $_.Exception.Message + ').') }
     # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
     # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
     # tool keeps the Ianitor doorway.
