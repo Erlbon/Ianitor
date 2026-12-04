@@ -78,8 +78,8 @@ try {
     $disks = @(Get-EffigiDisks -FakeJson $fake)
     $old = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.OldNumber })[0]
     $new = @($disks | Where-Object { $_.Number -eq [int]$script:Wj.NewNumber })[0]
-    if (-not $old -or -not $new) { Exit-EfJob 'failed' 'The old or the new disk is no longer there. Nothing was done.' }
-    if ([string]$script:Wj.OldIdentity -and $old.Identity -ne [string]$script:Wj.OldIdentity) { Exit-EfJob 'failed' ('Disk ' + $old.Number + ' is not the old disk that was picked. Nothing was done.') }
+    if (-not $old -or -not $new) { Exit-EfJob 'failed' 'The From disk or the To disk is no longer there. Nothing was done.' }
+    if ([string]$script:Wj.OldIdentity -and $old.Identity -ne [string]$script:Wj.OldIdentity) { Exit-EfJob 'failed' ('Disk ' + $old.Number + ' is not the From disk that was picked. Nothing was done.') }
     # the new disk as the window read it when Go was pressed (a resumed copy: as it is now, with the copied table)
     $newSame = (-not [string]$script:Wj.NewIdentity) -or ($new.Identity -eq [string]$script:Wj.NewIdentity)
 
@@ -93,7 +93,7 @@ try {
     $folder = ''
     if (-not [bool]$script:Wj.Fresh) { $folder = Find-EffigiCopyFolder -Root $root -Old $old -New $new }
     $resumed = [bool]$folder
-    if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the new disk that was picked. Nothing was done.') }
+    if (-not $newSame) { Exit-EfJob 'failed' ('Disk ' + $new.Number + ' is not the To disk that was picked. Nothing was done.') }
     if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new }
     $script:LogFile = Join-Path $folder 'effigi.log'
     $script:St.Folder = $folder
@@ -142,7 +142,7 @@ try {
 
     if ($phase -ne 'after') {
         # ---- nothing on the new disk mounted while ddrescue writes (HANDOVER item 1); stays offline if stopped
-        $script:St.Phase = 'Taking the new disk offline'; Write-Status -Force
+        $script:St.Phase = 'Taking the To disk offline'; Write-Status -Force
         $off = Set-EffigiNewDiskOffline $new
         Write-Log ('new disk offline: ' + $off.Message)
         if (-not $off.Ok) { Exit-EfJob 'failed' $off.Message }
@@ -154,7 +154,7 @@ try {
                 $p = Update-Progress $plan $map
                 $mine = @($p.Areas | Where-Object { $_.Name -eq $a.Name })[0]
                 if ($mine -and $mine.Todo -le 0 -and ($pass -eq 'Fast' -or $mine.Bad -le 0)) { continue }
-                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The new disk stays hidden from Windows until the copy is finished.' }
+                if (Test-StopAsked) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The To disk stays hidden from Windows until the copy is finished.' }
                 $script:St.Phase = $(if ($pass -eq 'Fast') { 'Copying' } else { 'Trying the unreadable parts again' })
                 $script:St.Area = $a.Name; Write-Status -Force
                 $base = Join-Path $folder ('ddrescue-' + $pass.ToLower() + '-' + $i)
@@ -173,8 +173,8 @@ try {
                 $err = ''; foreach ($x in @(($base + '.err.txt'), ($base + '.out.txt'))) { try { $err += [IO.File]::ReadAllText($x) } catch { } }
                 [void](Update-Progress $plan $map)
                 Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + (($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ' } else { '' }))
-                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The new disk stays hidden from Windows until the copy is finished.' }
-                if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The old disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
+                if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The To disk stays hidden from Windows until the copy is finished.' }
+                if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The From disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
                 if ($code -ne 0) { Exit-EfJob 'failed' ('The copy stopped with an error on ' + $a.Name + '. Open the log for the details, then pick the same two disks again to go on.') }
             }
         }

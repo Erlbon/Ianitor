@@ -756,7 +756,7 @@ try {
         'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
                                $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
-                               $(if ($newTool.effigi) { (Own 'Copy to a new disk' 'ianitor-effigi.ps1') }),   # 860
+                               $(if ($newTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
                                $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
                                $(if ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\qphotorec_win.exe', '-stylesheet "X:\Program Files\TestDisk\ianitor-qt.qss"') }))
         'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),

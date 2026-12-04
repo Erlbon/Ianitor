@@ -717,7 +717,7 @@ function Show-UfView {
             if (-not $script:Uf.SmartOk) {
                 $c.Controls.Add((New-UfRow -Icon 'warn' -Text 'This disk may be failing. A scan reads the whole disk, and a failing disk can stop working at any read. Copy it to another disk first, then scan the copy.' -Bold -Color $IanitorTheme.Warn -Width $w))
                 if ($script:Uf.Copy) {
-                    $c.Controls.Add((New-UfRow -Icon 'info' -Text 'This disk may be failing. Use "Copy to a new disk" (Effigi) first to make a copy, then scan the copy with "Scan an image file".' -Width $w))
+                    $c.Controls.Add((New-UfRow -Icon 'info' -Text 'This disk may be failing. Use Effigi (copy to a new disk) first to make a copy, then scan the copy with "Scan an image file".' -Width $w))
                 }
                 $br = New-UfButtonRow
                 $b = New-UfButton 'Copy it first' 'copy'; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.Copy = $true; Show-UfView }); $br.Controls.Add($b)

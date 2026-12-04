@@ -57,7 +57,7 @@ Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk General or Crys
 
 Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
     'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
-    'failing, use the Copy to a new disk tile on the Disks tab.')
+    'failing, use the Effigi tile (copy to a new disk) on the Disks tab.')
 
 Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a Windows that will not start. Windows repair ' +
     'checks and fixes system files. Virus scan checks a Windows for viruses. Startup doctor shows what starts with Windows ' +

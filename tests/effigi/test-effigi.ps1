@@ -105,9 +105,9 @@ Check ('1c recovery name and attributes read: "' + $o.Partitions[3].Name + '" ' 
 Check ('1d identity by serial: ' + $o.Identity) ($o.Identity -eq 'serial:WD-OLD123456')
 
 # ---- 2 refusals
-$w = @(Test-EffigiNewDisk -Old $o -New (@($disks | Where-Object Number -eq 3)[0])); Check ('2a smaller refused: ' + ($w -join ' ')) ($w.Count -eq 1 -and $w[0] -match 'smaller')
+$w = @(Test-EffigiNewDisk -Old $o -New (@($disks | Where-Object Number -eq 3)[0])); Check ('2a smaller refused: ' + ($w -join ' ')) ($w.Count -eq 1 -and $w[0] -match 'Too small')
 $w = @(Test-EffigiNewDisk -Old $o -New (@($disks | Where-Object Number -eq 4)[0])); Check ('2b other sector size refused: ' + ($w -join ' ')) (($w -join ' ') -match '4096-byte')
-$w = @(Test-EffigiNewDisk -Old $o -New $o); Check ('2c the old disk itself refused') (($w -join ' ') -match 'old disk')
+$w = @(Test-EffigiNewDisk -Old $o -New $o); Check ('2c the From disk itself refused') (($w -join ' ') -match 'From disk')
 $w = @(Test-EffigiNewDisk -Old $o -New (@($disks | Where-Object Number -eq 5)[0])); Check ('2d the stick refused') (($w -join ' ') -match 'stick')
 $w = @(Test-EffigiNewDisk -Old $o -New $n); Check ('2e the right new disk is accepted') ($w.Count -eq 0)
 
