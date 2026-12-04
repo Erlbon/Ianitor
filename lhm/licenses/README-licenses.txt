@@ -21,7 +21,7 @@ Microsoft System.* / Microsoft.Bcl.* DLLs ..... MIT
     Security.AccessControl 6.0.0, Security.Principal.Windows 5.0.0: dotnet-runtime-LICENSE.txt
       (https://github.com/dotnet/runtime)
 PawnIO_setup.exe 2.2.0 (the PawnIO driver) .... GPL-2.0 with an IOCTL exception   PawnIO-COPYING.txt, PawnIO-SOURCE.txt
-    source: on this stick in \ianitorpe\lhm\source (PawnIO 2.2.0 with its PawnPP submodule); see PawnIO-SOURCE.txt
+    source: on a stick made for giving away, in \ianitorpe\lhm\source (PawnIO 2.2.0 with its PawnPP submodule); see PawnIO-SOURCE.txt
 PawnIO.Modules 0.2.2 (built into LibreHardwareMonitorLib.dll) .... LGPL-2.1   LibreHardwareMonitor-THIRD-PARTY-NOTICES.txt
-    source: on this stick in \ianitorpe\lhm\source (PawnIO.Modules-0.2.2.tar.gz)
+    source: on a stick made for giving away, in \ianitorpe\lhm\source (PawnIO.Modules-0.2.2.tar.gz)
 MPL-2.0.txt: the Mozilla Public License 2.0 text from mozilla.org.

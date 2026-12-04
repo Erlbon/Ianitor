@@ -95,7 +95,8 @@ function New-IbSettings([string]$RepoRoot) {
         Tools         = [ordered]@{}
         ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
         # the engine's build switches; DevOverride (256): bake ianitor-override.ps1 into the boot line (developer test loop)
-        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false }
+        # GiveAway (1358B, 4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false }
         # BootSigning (314): '2011' (older PCs) or '2023' (PCs with the 2023 Secure Boot certificate: MakeWinPEMedia /bootex)
         Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null; BootSigning = '2011' }
         Keyboard      = ''   # 303: the stick's keyboard (an id from the panel's list, e.g. no, us, de); '' = the panel's own default
@@ -456,7 +457,14 @@ function Read-IbManifest([string]$Path) {
     return @(foreach ($t in $j.tools) { ConvertTo-IbOrdered $t })
 }
 
+function Test-IbGiveAway($Settings) {
+    # 1358B: "Include the GPL source (for a stick you give away)"; an older settings file without it = off
+    return [bool]($Settings -and $Settings.Options -and $Settings.Options.GiveAway)
+}
+
 function Test-IbToolWanted($Tool, $Settings) {
+    # 1358B: a GPL source entry follows the one give-away switch, never a tick of its own
+    if ($Tool.sourceOf) { return (Test-IbGiveAway $Settings) }
     if ($Settings.Tools -and $Settings.Tools.Contains($Tool.Id)) { return [bool]$Settings.Tools[$Tool.Id] }
     return [bool]$Tool.Default
 }
@@ -495,7 +503,10 @@ function Get-IbToolPlan($Manifest, $Settings) {
     # settings takes and what it leaves out, and why, in plain words. The engine's Get-IbToolDir follows the same rules.
     $out = @()
     foreach ($t in @($Manifest | Where-Object { -not $_.helper })) {
-        $local = ($Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($t.id) -and $Settings.ToolPaths[$t.id])
+        # 1358B: the GPL source stays with the builder unless the stick is for giving away (before ToolPaths: a local
+        # source folder does not put it on the stick either)
+        if ($t.sourceOf -and -not (Test-IbGiveAway $Settings)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'source kept here' }; continue }
+        $local =($Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($t.id) -and $Settings.ToolPaths[$t.id])
         if ($local) { $out += @{ Id = $t.id; Name = $t.name; In = $true; Why = 'your local build' }; continue }
         if (-not $t.required -and -not (Test-IbToolWanted $t $Settings)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'not ticked' }; continue }
         if (-not ($t.url -and $t.sha256)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'no download yet' }; continue }
@@ -508,12 +519,15 @@ function Format-IbToolPlan($Plan) {
     # -> one plain line: "The build will contain: A, B. Left out: C (no download available yet), D (not ticked: tick it above to add it)."
     # (1036A: it is true for an ISO-only build too, and the first reason says what to do)
     $in = @($Plan | Where-Object { $_.In } | ForEach-Object { $_.Name })
-    $out = @($Plan | Where-Object { -not $_.In } | ForEach-Object {
+    $kept = @($Plan | Where-Object { -not $_.In -and $_.Why -eq 'source kept here' }).Count
+    $out = @($Plan | Where-Object { -not $_.In -and $_.Why -ne 'source kept here' } | ForEach-Object {
         $why = [string]$_.Why
         if ($why -eq 'not ticked') { $why = 'not ticked: tick it above to add it' } elseif ($why -eq 'no download yet') { $why = 'no download available yet' }
         $_.Name + ' (' + $why + ')' })
     $t = $(if ($in.Count) { 'The build will contain: ' + ($in -join ', ') + '.' } else { 'The build will contain only the tools made by Ianitor.' })
     if ($out.Count) { $t += ' Left out: ' + ($out -join ', ') + '.' }
+    # 1358B: one sentence for all the GPL source, not one "left out" per source
+    if ($kept) { $t += ' The GPL source stays here with the builder (for a stick you give away, tick "Include the GPL source").' }
     return $t
 }
 

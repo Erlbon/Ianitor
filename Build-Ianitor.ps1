@@ -67,6 +67,7 @@ function Get-IbToolDir([string]$Id) {
     # <work>\cache\tools\<id>\unpacked. $null = the tool is not in this build.
     $t = Get-IbTool $Id
     if (-not $t) { return $null }
+    if ($t.sourceOf -and -not $giveAway) { return $null }   # 1358B: the GPL source stays with the builder (even a local folder)
     if ($S.ToolPaths -and $S.ToolPaths.Contains($Id) -and $S.ToolPaths[$Id]) { return [string]$S.ToolPaths[$Id] }
     if (-not $t.required -and -not (Test-IbToolWanted $t $S)) { return $null }
     if (-not $t.url) { return $null }
@@ -227,6 +228,7 @@ function Use-IbHive([string]$Name, [string]$File, [scriptblock]$Body) {
 $noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $cairoShell = [bool]$S.Options.CairoShell
 $devOverride = [bool]$S.Options.DevOverride   # 256: the boot overlay from \ianitorpe\override only in developer builds
 $bootSign = $(if ([string]$S.Output.BootSigning -eq '2023') { '2023' } else { '2011' })   # 314
+$giveAway = Test-IbGiveAway $S   # 1358B: the GPL source goes onto the stick only for a stick that is given away
 $ocNames = @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI',
              'WinPE-DismCmdlets', 'WinPE-SecureStartup', 'WinPE-EnhancedStorage')
 $mounted = $false; $isoMounted = $null
@@ -234,7 +236,7 @@ try {
     if (-not $Plan -and -not (Test-IbAdmin)) { throw 'Run the builder as administrator: start it with Start-Builder.cmd.' }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
-    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' BootSigning=' + $bootSign)
+    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
         $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter))
@@ -265,9 +267,13 @@ try {
         elseif ($t.required) { throw ($t.name + ' has no download and no local folder was chosen. Tick another source or choose a folder.') }
         else { Write-Log ('   ' + $t.name + ': not in this build') }
     }
-    # 1317A / 1314B: a GPL or LGPL tool whose source is not in this build still goes in, with a note at the end
-    foreach ($g in @(Get-IbGplGaps $manifest @($tools.Keys))) {
-        Add-IbNote ('No GPL source in this build for: ' + $g.Name + '. Do not give this stick to anyone else until it has it.')
+    # 1317A / 1314B: a GPL or LGPL tool whose source is not in this build still goes in, with a note at the end.
+    # 1358B: without "Include the GPL source" that is every GPL tool, by choice: one plain note instead of one per tool
+    $gaps = @(Get-IbGplGaps $manifest @($tools.Keys))
+    if (-not $giveAway) {
+        if ($gaps.Count) { Add-IbNote ('The GPL source stays here with the builder, so this stick is for your own use. Before you give a stick to anyone, build it again with "Include the GPL source" ticked (What to make).') }
+    } else {
+        foreach ($g in $gaps) { Add-IbNote ('No GPL source in this build for: ' + $g.Name + '. Do not give this stick to anyone else until it has it.') }
     }
     $seven = Join-Path $tools['7zip'] '7z.exe'
     if (-not (Test-Path -LiteralPath $seven)) {
@@ -1073,15 +1079,20 @@ try {
             }
             # 1315C: our patches, build script and BUILD.txt beside the pinned upstream source
             if ($id -eq 'effigi-source') { Copy-IbTree (Join-Path $S.RepoRoot 'effigi\source') (Join-Path $stage ($t.stick + '\ianitor')) @() }
-            # 1317A: 7-Zip's own licence text (only 7z.exe and 7z.dll go into System32) beside its source
-            if ($id -eq '7zip-source' -and $tools['7zip']) {
-                $sevenLic = Join-Path $tools['7zip'] 'License.txt'
-                if ($Plan) { Write-Log ('   copy ' + $sevenLic + ' -> <stick>\ianitorpe\7zip') }
-                elseif (Test-Path -LiteralPath $sevenLic) { Copy-Item -LiteralPath $sevenLic -Destination (Join-Path $stageIan '7zip') -Force }
-                else { Add-IbNote ('Missing: 7-Zip''s License.txt, not found in ' + $tools['7zip'] + '.') }
-            }
             Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
         } catch { Add-IbNote ('Left out: ' + $t.name + ' is not on the stick (' + $_.Exception.Message + ').') }
+    }
+    # 1317A: 7-Zip's own licence text (only 7z.exe and 7z.dll go into System32) in <stick>\ianitorpe\7zip, beside its
+    # source when that is there; 1358B: also on a stick without the source (the licence must go with the program)
+    if ($tools['7zip']) {
+        try {
+            $sevenLic = Join-Path $tools['7zip'] 'License.txt'
+            if ($Plan) { Write-Log ('   copy ' + $sevenLic + ' -> <stick>\ianitorpe\7zip') }
+            elseif (Test-Path -LiteralPath $sevenLic) {
+                New-Item -ItemType Directory -Force -Path (Join-Path $stageIan '7zip') | Out-Null
+                Copy-Item -LiteralPath $sevenLic -Destination (Join-Path $stageIan '7zip') -Force
+            } else { Add-IbNote ('Missing: 7-Zip''s License.txt, not found in ' + $tools['7zip'] + '.') }
+        } catch { Add-IbNote ('Missing: 7-Zip''s License.txt on the stick (' + $_.Exception.Message + ').') }
     }
     if ($newTool.unformat) {
         # 808A: Recover formatted disk's worker + RecuperaBit (GPL-3; the unchanged source is the engine itself, with its

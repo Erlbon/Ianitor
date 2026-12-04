@@ -116,6 +116,20 @@ Check 'GPL gaps: LGPL and mixed licences count, MIT, own and helpers do not' (((
 $fg2 = @(Get-IbGplGaps $fakeMan @('a', 'd'))
 Check 'GPL gaps in a build: a tool whose source entry is left out is a gap' ((($fg2 | ForEach-Object { $_.Id }) -join ',') -eq 'a') (($fg2 | ForEach-Object { $_.Id }) -join ',')
 Check 'GPL gaps in a build: tool and source both in = no gap' (@(Get-IbGplGaps $fakeMan @('a', 'a-src')).Count -eq 0) 'gap'
+# 1358B (4 Dec 2026): the GPL source follows one switch, "Include the GPL source (for a stick you give away)", off by default
+$gs = New-IbSettings 'R'; $srcT = [ordered]@{ id = 'a-src'; name = 'A src'; sourceOf = 'a'; default = $true }
+$gs.Tools['a-src'] = $true; $gs.ToolPaths['a-src'] = 'C:\x'
+Check 'give-away: off by default in new settings' ($gs.Options.Contains('GiveAway') -and -not $gs.Options.GiveAway) 'on or missing'
+Check 'give-away off: a source is not wanted, whatever its tick' (-not (Test-IbToolWanted $srcT $gs)) 'wanted'
+$gp = @(Get-IbToolPlan @($srcT) $gs)[0]
+Check 'give-away off: the plan keeps the source here, even from a local folder' ($gp -and -not $gp.In -and $gp.Why -eq 'source kept here') ($gp | ConvertTo-Json -Compress)
+$gt = Format-IbToolPlan @($gp)
+Check 'give-away off: the plan says so in one sentence, not as a left-out tool' ($gt -match 'GPL source stays here' -and $gt -notmatch 'Left out') $gt
+$gs.Options.GiveAway = $true
+Check 'give-away on: the source is wanted' (Test-IbToolWanted $srcT $gs) 'not wanted'
+$gp = @(Get-IbToolPlan @($srcT) $gs)[0]
+Check 'give-away on: the plan takes the source (local folder)' ($gp -and $gp.In) ($gp | ConvertTo-Json -Compress)
+Check 'give-away: an older settings file without the switch = off' (-not (Test-IbGiveAway ([ordered]@{ Options = [ordered]@{ NoWifi = $false } }))) 'on'
 $pd = Join-Path $Work 'pins'; New-Item -ItemType Directory -Force -Path $pd | Out-Null
 [IO.File]::WriteAllText((Join-Path $pd 'x.txt'), 'x')
 $px = (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $pd 'x.txt')).Hash.ToLowerInvariant()
