@@ -505,9 +505,9 @@ $Tools = @{
     # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
-    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Free space on a full disk: caches, the old Windows folder, crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, the old Windows folder and crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'See what starts with Windows and turn items off. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
     'browser'    = @{ Name = 'Web browser'; Planned = $true; Desc = 'Browse the web (also signs in to Tailscale)' }
     'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
@@ -1765,6 +1765,64 @@ function Get-SpiMethod {
     return $Ui.SpiWa
 }
 
+function Set-LightFrameColors {
+    # 1532B (Erlend, 4 Dec 2026): in the light theme the WHOLE classic colour set goes light. The build writes the dark set
+    # into the DEFAULT hive (Build-Ianitor.ps1, "Setting the Ianitor colours"); here, at boot on the light theme, the same
+    # elements are set to Ianitor Light's colours (owntools\IanitorTheme.ps1) with user32!SetSysColors, bound with
+    # Reflection.Emit like the work-area call (no compiler in WinPE). Untried in classic mode (30 Nov, with the Aero
+    # style still in, it did nothing): the log line tells. NON-FATAL: any failure is logged and the boot goes on.
+    # index = COLOR_* number; the values follow the build's element list
+    $set = [ordered]@{
+        0 = '238 240 245'    # Scrollbar (the track; the thumb is ButtonFace)
+        1 = '238 240 245'    # Background
+        2 = '238 240 245'    # ActiveTitle
+        3 = '245 246 250'    # InactiveTitle
+        4 = '255 255 255'    # Menu
+        5 = '255 255 255'    # Window
+        6 = '185 191 204'    # WindowFrame
+        7 = '29 35 48'       # MenuText
+        8 = '29 35 48'       # WindowText
+        9 = '29 35 48'       # TitleText
+        10 = '217 221 231'   # ActiveBorder
+        11 = '217 221 231'   # InactiveBorder
+        12 = '238 240 245'   # AppWorkspace
+        13 = '138 100 16'    # Hilight (gold)
+        14 = '255 255 255'   # HilightText
+        15 = '245 246 250'   # ButtonFace
+        16 = '185 191 204'   # ButtonShadow
+        17 = '154 161 176'   # GrayText
+        18 = '29 35 48'      # ButtonText
+        19 = '154 161 176'   # InactiveTitleText
+        20 = '255 255 255'   # ButtonHilight
+        21 = '154 161 176'   # ButtonDkShadow
+        22 = '238 240 245'   # ButtonLight
+        23 = '29 35 48'      # InfoText
+        24 = '245 246 250'   # InfoWindow
+        26 = '138 100 16'    # HotTrackingColor
+        27 = '238 240 245'   # GradientActiveTitle
+        28 = '245 246 250'   # GradientInactiveTitle
+        29 = '138 100 16'    # MenuHilight
+        30 = '245 246 250'   # MenuBar
+    }
+    $ok = $false
+    try {
+        $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSysCol'), 'Run')
+        $tb = $asm.DefineDynamicModule('IanitorSysCol').DefineType('SysCol', 'Public, Class')
+        $m = $tb.DefinePInvokeMethod('SetSysColors', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+            [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([int], [int[]], [int[]]),
+            [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+        $m.SetImplementationFlags('PreserveSig')
+        $fn = $tb.CreateType().GetMethod('SetSysColors')
+        $idx = New-Object 'System.Collections.Generic.List[int]'; $rgb = New-Object 'System.Collections.Generic.List[int]'
+        foreach ($e in $set.GetEnumerator()) {   # not $set[$k]: an int index on an ordered table is the POSITION
+            $c = @([string]$e.Value -split ' ' | ForEach-Object { [int]$_ })
+            $idx.Add([int]$e.Key); $rgb.Add([int]($c[0] -bor ($c[1] -shl 8) -bor ($c[2] -shl 16)))   # COLORREF = 0x00BBGGRR
+        }
+        $ok = [bool]$fn.Invoke($null, @([int]$idx.Count, $idx.ToArray(), $rgb.ToArray()))
+    } catch { Write-MenuLog ('frame colours: ' + $_.Exception.Message) }
+    Write-MenuLog ('frame colours set: ' + $ok + ' (light, ' + $set.Count + ' elements)')
+}
+
 function Set-WorkArea([int]$TopBar, [int]$DockBar) {
     # reserve the top menu bar and the bottom dock so a maximised window stops at the bars instead of under them (the
     # clip, VM 28 Nov). Cairo is not the shell here, so nothing reserves the work area. A one-shot at Cairo start did
@@ -2168,6 +2226,8 @@ if ($Boot) {
         if ($st0) { $kf = Join-Path $st0 'ianitorpe\keyboard.txt'; if (Test-Path -LiteralPath $kf) { $zoneByBuilder = [bool](Select-String -LiteralPath $kf -SimpleMatch '# time zone set by the builder' -Quiet) } }
     } catch { }
     if ($zoneByBuilder) { Write-MenuLog 'time zone: kept as the builder set it' } else { Set-ZoneForKeyboard $Ui.Kbd }
+    # 1532B: on the light theme the classic frames go light too, before Roda and every program start. NEW, NON-FATAL.
+    if ($PanelTheme -eq 'light' -and $InPE) { Set-LightFrameColors }
     try { Start-Cairo } catch { Write-MenuLog ('Roda: ' +$_.Exception.Message) }
     while ($true) {
         try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage) }
