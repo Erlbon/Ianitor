@@ -1,0 +1,134 @@
+Ianitor patch for TestDisk: set a partition's status in /cmd (question 1452, 4 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP), after testdisk-02-gpt-quick-1mib.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+In /cmd, TestDisk's list of found partitions could only be listed ("list"), never changed, so a script could write
+only the table TestDisk proposed. TestDisk-I needs to write the partitions the technician ticks.
+
+What this patch changes (src/intrface.c, ask_structure_cli()):
+- On entry, and after every change, the list is logged with numbers and statuses:
+    ask_structure_cli: structure ok
+    structure 1 P    P MS Data                     2048    1050623    1048576 [VOLA]
+    structure 2 D      MS Data                  6291456    7340031    1048576 [VOLB]
+  ("structure N S", then the partition as log_partition() writes it, which shows D as a blank; the line does
+  not start with the number, so readers of the log never take it for interface_write()'s table).
+- New command status,N,S before the existing commands of that step: the Nth partition (as numbered on the
+  "structure" lines) gets status S: P (primary), * (primary bootable), L (logical), E (extended) or D (deleted).
+  Only a status the arrow keys could give it on that partition table type is accepted; anything else is logged
+  ("status: ... not allowed") and changes nothing. Several may follow each other:
+    partition_gpt,analyze,status,2,P,status,3,D,write,...
+- Nothing else changes; without status commands the step behaves as before.
+
+GPL 2 or later, as TestDisk.
+
+diff --git a/src/intrface.c b/src/intrface.c
+index b5c7203..9916164 100644
+--- a/src/intrface.c
++++ b/src/intrface.c
+@@ -37,6 +37,7 @@
+ #include "savehdr.h"
+ #include "dirpart.h"
+ #include "log.h"
++#include "log_part.h"
+ #include "io_redir.h"
+ #include "tload.h"
+ #include "intrface.h"
+@@ -77,10 +78,97 @@ void interface_list(disk_t *disk, const int verbose, const int saveheader, const
+   part_free_list(list_part);
+ }
+ 
++static void log_structure_cli(const disk_t *disk_car, const list_part_t *list_part)
++{
++  const list_part_t *element;
++  unsigned int i=1;
++  log_info("ask_structure_cli: %s\n",
++      disk_car->arch->test_structure(list_part)==0 ? "structure ok" : "structure bad");
++  for(element=list_part; element!=NULL; element=element->next, i++)
++  {
++    char status_char;
++    switch(element->part->status)
++    {
++      case STATUS_PRIM:		status_char='P'; break;
++      case STATUS_PRIM_BOOT:	status_char='*'; break;
++      case STATUS_LOG:		status_char='L'; break;
++      case STATUS_EXT:		status_char='E'; break;
++      case STATUS_EXT_IN_EXT:	status_char='X'; break;
++      case STATUS_DELETED:
++      default:			status_char='D'; break;
++    }
++    /* "structure N S": not "N S" alone, which readers of the log take for interface_write()'s table */
++    log_info("structure %u %c ", i, status_char);
++    log_partition(disk_car, element->part);
++  }
++}
++
++/* status,N,S: give the Nth partition of the list (1 = the first, as numbered on the "structure N" lines) the
++   status S: P (primary), * (primary bootable), L (logical), E (extended) or D (deleted). Only a status the
++   partition table type allows, the way the arrow keys would set it, is accepted. */
++static void set_status_cli(const disk_t *disk_car, list_part_t *list_part, char **current_cmd)
++{
++  const uint64_t nbr=get_int_from_command(current_cmd);
++  list_part_t *element;
++  uint64_t i;
++  status_type_t wanted;
++  char status_char='\0';
++  if(*current_cmd[0]==',')
++    (*current_cmd)++;
++  if(*current_cmd[0]!='\0')
++  {
++    status_char=*current_cmd[0];
++    (*current_cmd)++;
++  }
++  switch(status_char)
++  {
++    case 'P':	wanted=STATUS_PRIM;		break;
++    case '*':	wanted=STATUS_PRIM_BOOT;	break;
++    case 'L':	wanted=STATUS_LOG;		break;
++    case 'E':	wanted=STATUS_EXT;		break;
++    case 'D':	wanted=STATUS_DELETED;		break;
++    default:
++      log_error("status: unknown status '%c'\n", status_char);
++      return ;
++  }
++  for(element=list_part, i=1; element!=NULL && i<nbr; element=element->next, i++);
++  if(nbr==0 || element==NULL)
++  {
++    log_error("status: no partition number %llu\n", (long long unsigned)nbr);
++    return ;
++  }
++  if(element->part->arch!=NULL && element->part->arch!=disk_car->arch)
++  {
++    log_error("status: partition %llu belongs to another partition table type\n", (long long unsigned)nbr);
++    return ;
++  }
++  {
++    const status_type_t old_status=element->part->status;
++    unsigned int tries;
++    /* step through the statuses the way the Right arrow key does, at most once round */
++    for(tries=0; tries<8 && element->part->status!=wanted; tries++)
++      disk_car->arch->set_next_status(disk_car, element->part);
++    if(element->part->status!=wanted)
++    {
++      element->part->status=old_status;
++      log_error("status: '%c' is not allowed for partition %llu\n", status_char, (long long unsigned)nbr);
++      return ;
++    }
++  }
++  log_info("status: partition %llu set to '%c'\n", (long long unsigned)nbr, status_char);
++}
++
+ static list_part_t *ask_structure_cli(disk_t *disk_car,list_part_t *list_part, const int verbose, char **current_cmd)
+ {
+   const list_part_t *pos=list_part;
++  log_structure_cli(disk_car, list_part);
+   skip_comma_in_command(current_cmd);
++  while(check_command(current_cmd,"status,",7)==0)
++  {
++    set_status_cli(disk_car, list_part, current_cmd);
++    log_structure_cli(disk_car, list_part);
++    skip_comma_in_command(current_cmd);
++  }
+   if(check_command(current_cmd,"list",4)==0)
+   {
+     if(pos!=NULL)

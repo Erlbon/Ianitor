@@ -49,7 +49,7 @@
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/",
-      "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 02941e1 (15 Nov 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch and upstream PR 214's minimum picture size (photorec-image-min.patch) (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source."
+      "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 02941e1 (15 Nov 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch, upstream PR 214's minimum picture size (photorec-image-min.patch) and five TestDisk patches (testdisk-01..05: GPT phantom fix 1451, 1 MiB Quick Search on GPT 1456, /cmd status 1452, status file 1454, /cmd MFT repair 1457) (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source."
     },
     {
       "id": "testdisk-source", "name": "TestDisk and PhotoRec: source (GPL Corresponding Source)", "licence": "GPL-2.0-or-later (TestDisk), LGPL-2.0 (libext2fs, libntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,

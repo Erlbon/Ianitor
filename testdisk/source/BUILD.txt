@@ -4,9 +4,9 @@ This folder is the complete corresponding source of the TestDisk build in
 X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
 TestDisk is upstream's development code at git commit 02941e1 of 15 Nov 2026
 (version 7.3-WIP), newer than the last release (7.2, Feb 2024).
-Ianitor built them from the upstream source below with TWO patches, applied in this
-order. Both change PhotoRec only; TestDisk and fidentify are not changed. Each patch
-file says what each change does.
+Ianitor built them from the upstream source below with SEVEN patches, applied in name
+order: two change PhotoRec, five change TestDisk; fidentify is not changed. Each patch
+file says what each change does, and why.
 
   ianitor\patches\photorec-image-min.patch (4 Dec 2026)
       Minimum picture size for JPG and PNG: width, height, pixels and bytes
@@ -21,6 +21,27 @@ file says what each change does.
       it): PhotoRec writes a one-line status (pass, position, files found) to that file,
       stops cleanly when <file>.stop appears, and ends the run instead of asking a
       question on the console. Without the variable PhotoRec behaves as upstream's.
+
+  ianitor\patches\testdisk-01-gpt-phantoms.patch (4 Dec 2026), Ianitor's own
+      A bug fix: on GPT, an NTFS boot sector and its backup were both found as
+      partitions, and the real partition was then left out of the proposed table. Also
+      counts the backup boot sector positions in the disk's own sector size (4096-byte
+      disks).
+  ianitor\patches\testdisk-02-gpt-quick-1mib.patch (4 Dec 2026), Ianitor's own
+      Quick Search on a GPT disk looks on 1 MiB boundaries instead of every sector,
+      and also at the places a backup boot sector can be: the last sector of each
+      partition in the table and the disk's last usable sector. Deeper Search still
+      looks at every sector.
+  ianitor\patches\testdisk-03-status-command.patch (4 Dec 2026), Ianitor's own
+      In /cmd, status,N,S sets the status of the Nth found partition before it is
+      written, and the list is logged with its numbers. Without it, nothing changes.
+  ianitor\patches\testdisk-04-status-file.patch (4 Dec 2026), Ianitor's own
+      Only when TESTDISK_STATUS_FILE is set (TestDisk-I sets it): a one-line status
+      during the partition search and the NTFS boot sector rebuild, and a stop when
+      <file>.stop appears.
+  ianitor\patches\testdisk-05-repairmft-cmd.patch (4 Dec 2026), Ianitor's own
+      In /cmd, "repairmft" only logs the MFT repair it would make; "noconfirm,repairmft"
+      makes it; no message waits for a key. Interactive use is unchanged.
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.
