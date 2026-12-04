@@ -266,7 +266,7 @@ Check 'report: ext4 named, with its label' ($rt -match 'Part 3 .* ext4 \(Linux\)
 Check 'report: what to boot' ($rt -match 'SystemRescue') ''
 Check 'report: whole-disk ZFS pool' ($rt -match 'whole disk: A member of ZFS pool "tank"') ''
 Check 'report: LUKS2 on the MBR stick' ($rt -match 'LUKS2 \(Linux\) "secret"') ''
-Check 'report: NTFS stays NTFS, no warning line' ($rt -match 'Part 2  C:  200 GB  NTFS "Windows"' -and $rt -notmatch 'NTFS file system that Windows did not open') ''
+Check 'report: NTFS stays NTFS, no warning line' ($rt -match 'Part 2  C:  200\.0 GB  NTFS "Windows"' -and $rt -notmatch 'NTFS file system that Windows did not open') ''
 Check 'report: EFI not called foreign' ($rt -notmatch 'FAT32 file system that Windows did not open') ''
 Check 'report: swap' ($rt -match 'Linux swap: it holds no files') ''
 $pngDir = $tmp; if ($RenderDir) { $pngDir = (New-Item -ItemType Directory -Force -Path $RenderDir).FullName }

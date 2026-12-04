@@ -457,7 +457,7 @@ $Tools = @{
                       Desc = 'Create, resize, format or delete partitions' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
     # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk General" - "Disks" said nothing on a tab called Disks
-    'diskshw'    = (New-OwnTool 'Disk General' 'ianitor-disks-hardware.ps1' 'Disks, partitions and disk health')
+    'diskshw'    = (New-OwnTool 'Disk General' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health; opens every disk tool with the disk chosen')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')

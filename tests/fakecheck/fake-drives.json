@@ -12,7 +12,7 @@
   {
     "Number": 1, "Model": "IanitorPE stick (test)", "Serial": "AA0011223344", "Size": 31914983424, "Bus": "USB",
     "Letter": "E", "Free": 20000000000, "Used": 11000000000,
-    "Refuse": ["This is the IanitorPE stick. It cannot be tested from here."],
+    "Refuse": ["This is the IanitorPE stick."],
     "Fake": { "Real": 0, "Module": 0, "Cache": 0, "RenderOnly": true }
   },
   {

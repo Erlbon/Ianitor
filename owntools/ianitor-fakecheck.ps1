@@ -14,9 +14,11 @@
 
   Modes:
     ianitor-fakecheck.ps1                       the window, the first drive that can be tested chosen
-    ianitor-fakecheck.ps1 -Disk N               the window with disk N chosen and the others folded away behind "Change
-                                                disk..." (Disk General's "Fake drive check..." button, 1425A); a drive
-                                                that cannot be tested is not chosen and the window says why
+    ianitor-fakecheck.ps1 -Disk N [-DiskKey K]  the window with disk N chosen and the others folded away behind "Change
+                                                disk..." (Disk General's "Fake drive check..." button, 1425A). A drive
+                                                that cannot be tested (or is not the disk the sender meant any more,
+                                                -DiskKey) is never chosen: the list stays folded on its greyed card with
+                                                the reason (1500 1501)
     ianitor-fakecheck.ps1 -DryRun              the window; buttons that would write say what they would do instead
     ianitor-fakecheck.ps1 -FakeDrives <json>    test drives whose "disk" is a FILE in the temp folder (never a real drive)
     ianitor-fakecheck.ps1 -FakeDrives <json> -RenderPng <png> [-RenderState list|confirm|probing|fake|real|filling|
@@ -39,6 +41,8 @@ param(
     [int]$RenderDrive = -1,
     # 1210A/1211A: Disk General opens the check with this disk (its number) chosen; -1 = the first drive that can be tested
     [int]$Disk = -1,
+    # 1501: the disk's key (Get-IanitorDiskKeyArg) as the sender saw it; a different drive under that number is refused
+    [string]$DiskKey = '',
     # the tool that opened the check (Get-IanitorDiskToolArgs passes both); only named in the window's first line
     [string]$From = '',
     [int]$FromPid = 0,
@@ -330,7 +334,10 @@ $script:Fc = @{ Drives = @(); Cur = $null; Probe = $null; Fill = $null; FixText 
                 Report = ''; Note = ''; NoteBad = $false; FixCode = ''; FixTyped = ''; Journal = ''
                 Proc = $null; JobStart = $null; CloseAsked = $false; RunOn = $null
                 # 1425A: opened with -Disk N, only that drive's card shows until "Change disk..."; DiskDone = -Disk handled
-                Folded = $false; DiskDone = $false }
+                Folded = $false; DiskDone = $false
+                # 1500 1501: the drive the list is folded on (chosen, or refused / changed and then greyed, never chosen),
+                # its key, and Resolve-IanitorHandOff's answer of the first read
+                FoldNumber = -1; FoldKey = ''; Hand = $null }
 
 function Test-FcBusy { return ($script:Fc.Step -in @('probing', 'filling', 'fixing', 'restoring')) }
 
@@ -370,35 +377,52 @@ function Reset-FcResults {
 }
 
 function Update-FcDrives {
-    # reads the drives again; the chosen one stays chosen when it is still there and can still be tested. The first
-    # time, -Disk N chooses (and folds, 1425A); a -Disk that cannot be tested is not chosen and the note says why.
-    # Without -Disk the first drive that can be tested is chosen (1210A/1211A).
+    # reads the drives again; the chosen one stays chosen when it is still there and can still be tested. The FIRST time,
+    # -Disk N (-DiskKey K) is decided by Resolve-IanitorHandOff (1500 1501): chosen = chosen and folded (1425A); refused or
+    # changed = NEVER chosen, the list stays folded on its greyed card with the reason; missing = every drive shows, a red
+    # line. Without -Disk the first drive that can be tested is chosen (1210A/1211A; review card 1524 leaves this as it is).
     $first = -not $script:Fc.DiskDone; $script:Fc.DiskDone = $true
     $cur = $null; $curKey = ''
-    if ($script:Fc.Cur) { $cur = $script:Fc.Cur.Number; $curKey = Get-IanitorDiskKey $script:Fc.Cur } elseif ($first -and $Disk -ge 0) { $cur = $Disk }
+    if ($script:Fc.Cur) { $cur = $script:Fc.Cur.Number; $curKey = Get-IanitorDiskKey $script:Fc.Cur }
     $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
     $err = ''
     try { $script:Fc.Drives = @(Get-FcDriveList) } catch { $script:Fc.Drives = @(); $err = ('Could not list the drives: ' + $_.Exception.Message) }
     finally { [System.Windows.Forms.Cursor]::Current = $old }
-    $pick = $null; $why = ''
-    if ($null -ne $cur) {
+    $pick = $null; $why = ''; $line = ''; $lineBad = $true; $stay = $false
+    if ($first -and $Disk -ge 0) {
+        $h = Resolve-IanitorHandOff -Disks $script:Fc.Drives -Number $Disk -DiskKey $DiskKey -From $From -Doing test -Why { param($d) Get-FcWhy $d }
+        $line = [string]$h.Line; $lineBad = [bool]$h.Bad
+        if ($h.State -eq 'chosen') { $pick = $h.Chosen; $script:Fc.Folded = $true; $script:Fc.FoldNumber = [int]$h.Asked; $script:Fc.FoldKey = [string]$h.Key; $script:Fc.Hand = $h }
+        elseif ($h.State -in @('refused', 'changed')) { $stay = $true; $script:Fc.Folded = $true; $script:Fc.FoldNumber = [int]$h.Asked; $script:Fc.FoldKey = [string]$h.Key; $script:Fc.Hand = $h }
+        else { $stay = $true }   # missing: every drive shows, nothing chosen, no automatic pick
+    } elseif ($null -ne $cur) {
+        # a later read: the chosen drive must still be there, still the same drive and still allowed
         $d = $script:Fc.Drives | Where-Object { $_.Number -eq $cur } | Select-Object -First 1
-        if (-not $d) { $why = $(if ($first) { 'Disk ' + $cur + ' was not found among the USB sticks and SD cards. Choose the drive yourself.' } else { 'Disk ' + $cur + ' is no longer there. Choose the drive yourself.' }) }
+        if (-not $d) { $why = ('Disk ' + $cur + ' is no longer there. Choose the drive yourself.') }
         elseif ($curKey -and (Get-IanitorDiskKey $d) -ne $curKey) { $why = 'Disk ' + $cur + ' is another drive now (a drive was plugged in or out). Choose the drive yourself.' }
         else {
             $r = Get-FcWhy $d
-            if ($r) { $why = 'Disk ' + $cur + ' cannot be tested: ' + $r } else { $pick = $d }
+            if ($r) { $why = (Get-IanitorRefusalLine -Number $cur -Doing test -Why $r) + ' Choose the drive yourself.' } else { $pick = $d }
         }
+        if (-not $pick) { $script:Fc.Folded = $false; $script:Fc.FoldNumber = -1; $script:Fc.Hand = $null }
+    } elseif ($script:Fc.Folded -and $script:Fc.FoldNumber -ge 0) {
+        # folded on a refused (or changed) drive: it stays so while it is still that drive and still refused; it is never chosen for you
+        $n = $script:Fc.FoldNumber
+        $d = $script:Fc.Drives | Where-Object { $_.Number -eq $n } | Select-Object -First 1
+        if (-not $d) { $why = ('Disk ' + $n + ' is no longer there. Choose the drive yourself.') }
+        elseif ($script:Fc.FoldKey -and (Get-IanitorDiskKey $d) -ne $script:Fc.FoldKey) { $why = 'Disk ' + $n + ' is another drive now (a drive was plugged in or out). Choose the drive yourself.' }
+        elseif ($script:Fc.Hand -and $script:Fc.Hand.State -eq 'changed') { $stay = $true }
+        elseif (-not (Get-FcWhy $d)) { $why = 'Disk ' + $n + ' can be tested now. Choose the drive yourself.' }
+        else { $stay = $true }
+        if (-not $stay) { $script:Fc.Folded = $false; $script:Fc.FoldNumber = -1; $script:Fc.Hand = $null }
     }
-    if ($first -and $Disk -ge 0) { $script:Fc.Folded = [bool]$pick }
-    if (-not $pick) { $script:Fc.Folded = $false }
-    if (-not $pick -and -not $why) {
+    if (-not $pick -and -not $why -and -not $stay) {
         foreach ($d in $script:Fc.Drives) { if (-not (Get-FcWhy $d)) { $pick = $d; break } }
     }
     $script:Fc.Cur = $pick
     Reset-FcResults
     if ($why) { $script:Fc.Note = $why; $script:Fc.NoteBad = $true }
-    elseif ($first -and $pick -and $Disk -ge 0) { $script:Fc.Note = ('Disk ' + $pick.Number + ' was chosen' + $(if ($From) { ' in ' + (Get-IanitorDiskToolName $From) } else { '' }) + '. "Change disk..." shows the other drives.') }
+    elseif ($line) { $script:Fc.Note = $line; $script:Fc.NoteBad = $lineBad }
     if ($err) { $script:Fc.Note = $err; $script:Fc.NoteBad = $true }
 }
 
@@ -417,12 +441,25 @@ function Get-FcFillGate {
 # The page
 # ---------------------------------------------------------------------------
 
-function New-FcDriveCard($D) {
+function Get-FcPartText($P) {
+    # 1523: the bar's words in the drive's own units (what is printed on it): 'F:  2.0 TB'
+    $l = [string](Get-IanitorDiskProp $P 'Letter'); $fs = [string](Get-IanitorDiskProp $P 'FileSystem')
+    $t = @(); if ($l) { $t += ($l + ':') }; if ($fs) { $t += $fs }
+    if (-not $t.Count) { $t += 'Drive' }
+    return (($t -join ' ') + '  ' + (Format-FcSize ([double](Get-IanitorDiskProp $P 'Size'))))
+}
+
+function New-FcDriveCard($D, [string]$Why = '') {
     # one drive that can be tested: the shared card (badge, model, size, the bar) with this tool's lines. Not chosen and
-    # no job running: a click chooses it. The chosen one carries the interrupted-probe warning and its button.
-    $chosen = [bool]($script:Fc.Cur -and $script:Fc.Cur.Number -eq $D.Number)
+    # no job running: a click chooses it. The chosen one carries the interrupted-probe warning and its button. With -Why
+    # it is the greyed card of a drive that cannot be tested (the folded one the sender asked for, 1500): no click, no buttons.
+    # 1523: the title, the bar and the lines all use the drive's own units (decimal, as printed on it), and the card says once
+    # what Windows shows instead ("Windows shows this as 1.8 TB (it counts 1 TB as 1024 GB).").
+    $chosen = [bool]($script:Fc.Cur -and $script:Fc.Cur.Number -eq $D.Number -and -not $Why)
     $busy = Test-FcBusy
     $lines = @(('Says it holds ' + (Format-FcSize $D.Size) + '  (' + ([int64]$D.Size).ToString('N0', [System.Globalization.CultureInfo]::InvariantCulture) + ' bytes), connected by ' + $D.Bus + '.'))
+    if ([double]$D.Size -ge 1e6) { $lines += (Get-IanitorSizeUnitsNote ([double]$D.Size)) }
+    $title = 'Disk ' + $D.Number + '   ' + ([string]$D.Model).Trim() + '   ' + (Format-FcSize $D.Size)
     if ($D.Serial) { $lines += ('Serial ' + $D.Serial) }
     if ($D.Letter) {
         $t = ('Volume ' + $D.Letter + ':'); if ($D.Free -ge 0) { $t += ('  ' + (Format-FcSize $D.Free) + ' free') }; if ($D.Used -ge 0) { $t += (', ' + (Format-FcSize $D.Used) + ' in use') }
@@ -434,8 +471,8 @@ function New-FcDriveCard($D) {
         $b = New-FcButton 'Put the saved blocks back' 'undo'; $b.Enabled = (-not $busy)
         $b.Add_Click({ Start-FcJob 'restore' }); $buttons += $b
     }
-    return (New-IanitorDiskCard -Disk $D -Width (Get-FcCardWidth) -NoIdLine -Lines $lines -Warn $warn -Buttons $buttons -Chosen:$chosen `
-        -Live:(-not $busy -and -not $chosen) -OnClick { param($tag) Select-FcDrive ([int]$tag.Disk.Number) } -Data @{ FcNumber = [int]$D.Number })
+    return (New-IanitorDiskCard -Disk $D -Width (Get-FcCardWidth) -Title $title -NoIdLine -Lines $lines -Warn $warn -Buttons $buttons -Chosen:$chosen -Why $Why `
+        -Live:(-not $busy -and -not $chosen -and -not $Why) -OnClick { param($tag) Select-FcDrive ([int]$tag.Disk.Number) } -PartText { param($p) Get-FcPartText $p } -Data @{ FcNumber = [int]$D.Number })
 }
 
 function Show-FcView {
@@ -453,20 +490,25 @@ function Show-FcView {
 
     # --- the drives (1421A): a card per drive that can be tested, the chosen one marked; the others in one dim list ---
     $curWhy = ''; if ($d) { $curWhy = Get-FcWhy $d }
-    $items = @(foreach ($x in $script:Fc.Drives) { @{ Disk = $x; Why = (Get-FcWhy $x) } })
+    $items = @(foreach ($x in $script:Fc.Drives) {
+        $xw = Get-FcWhy $x
+        # 1501: the drive under the asked-for number is not the one the sender meant: greyed, with that reason
+        if (-not $xw -and $script:Fc.Hand -and $script:Fc.Hand.State -eq 'changed' -and [int]$x.Number -eq $script:Fc.FoldNumber) { $xw = [string]$script:Fc.Hand.Why }
+        @{ Disk = $x; Why = $xw }
+    })
     $dl = New-Object System.Windows.Forms.Panel; $dl.BackColor = $IanitorTheme.Slate; $dl.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 6)
     $script:FcDriveList = $dl
     $empty = $(if ($script:Fc.Drives.Count) { 'No drive here can be tested (see why below). Plug in another USB stick or SD card, wait a few seconds, then press "Look again".' }
                else { 'No USB stick or SD card found. Plug in the one to check, wait a few seconds, then press "Look again". Internal disks are not tested (USB and SD only).' })
-    $y = Add-IanitorDiskList -List $dl -Width (Get-FcCardWidth) -Items $items -Empty $empty -Folded:($script:Fc.Folded -and $d -and -not $curWhy) -ChosenNumber $(if ($d) { [int]$d.Number } else { -1 }) `
-        -OnUnfold { $script:Fc.Folded = $false; Show-FcView } `
-        -NewCard { param($it) New-FcDriveCard $it.Disk }
+    $y = Add-IanitorDiskList -List $dl -Width (Get-FcCardWidth) -Items $items -Empty $empty -Folded:($script:Fc.Folded -and $script:Fc.FoldNumber -ge 0) -ChosenNumber $script:Fc.FoldNumber `
+        -OnUnfold { $script:Fc.Folded = $false; $script:Fc.FoldNumber = -1; $script:Fc.Hand = $null; Show-FcView } `
+        -NewCard { param($it) New-FcDriveCard $it.Disk ([string]$it.Why) }
     $dl.Size = New-Object System.Drawing.Size((Get-FcCardWidth), [Math]::Max(1, $y))
     $list.Controls.Add($dl)
     if (-not $d) { $list.ResumeLayout(); return }
     if ($curWhy) {
         # another tool started on the chosen drive since it was chosen: nothing can run on it now (1426A)
-        $list.Controls.Add((New-FcRow -Icon 'bad' -Text ('Disk ' + $d.Number + ' cannot be tested now. ' + $curWhy) -Color $IanitorTheme.Bad -Width (Get-FcCardWidth)))
+        $list.Controls.Add((New-FcRow -Icon 'bad' -Text (Get-IanitorRefusalLine -Number ([int]$d.Number) -Doing test -Why $curWhy) -Color $IanitorTheme.Bad -Width (Get-FcCardWidth)))
         $list.ResumeLayout(); return
     }
 
@@ -744,7 +786,7 @@ $form.Add_FormClosing({
 
 Update-FcDrives
 if (-not $script:IsPe -and -not $script:Fake) {
-    $script:Fc.Note = 'Outside Ianitor only virtual test disks (VHD/VHDX) can be tested; a real stick is refused here.'
+    $script:Fc.Note = ((Get-IanitorWhy -Reason outside -Doing test) + ' A real stick is refused here.')   # 1507
 }
 Show-FcView
 
@@ -786,9 +828,12 @@ if ($RenderPng) {
         [System.Windows.Forms.Application]::DoEvents()
         if ($DumpState) {
             # test only: what the window shows, for tests\fakecheck\test-window.ps1
-            $cards = @(); $chosen = @(); $off = ''; $change = $false
+            $cards = @(); $chosen = @(); $off = ''; $change = $false; $cardText = @(); $greyed = @()
             foreach ($c in @($script:FcDriveList.Controls)) {
-                if ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('IdcCard')) { $cards += [int]$c.Tag.FcNumber; if ($c.Tag.Chosen) { $chosen += [int]$c.Tag.FcNumber } }
+                if ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('IdcCard')) {
+                    $cards += [int]$c.Tag.FcNumber; if ($c.Tag.Chosen) { $chosen += [int]$c.Tag.FcNumber }; if ($c.Tag.Off) { $greyed += [int]$c.Tag.FcNumber }
+                    $cardText += (('Disk ' + $c.Tag.FcNumber + ': ') + ((@($c.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] } | ForEach-Object { $_.Text -replace "`r`n", ' / ' })) -join ' / '))
+                }
                 elseif ($c -is [System.Windows.Forms.Label] -and $c.Text -like 'Cannot be used:*') { $off = ($c.Text -replace "`r`n", ' | ') }
                 elseif ($c -is [System.Windows.Forms.ButtonBase] -and $c.Text -eq 'Change disk...') { $change = $true }
             }
@@ -796,7 +841,7 @@ if ($RenderPng) {
             $rows = @(foreach ($c in @($script:List.Controls)) { if (-not ($c -is [System.Windows.Forms.FlowLayoutPanel]) -and $c -ne $script:FcDriveList -and $c.Controls.Count -ge 2) { $c.Controls[1].Text } })
             $sections += @($rows | ForEach-Object { 'row: ' + $_ })
             $dump = @(('Cur: ' + $(if ($script:Fc.Cur) { [string]$script:Fc.Cur.Number } else { 'none' })), ('Folded: ' + $script:Fc.Folded), ('Cards: ' + ($cards -join ',')),
-                      ('Chosen: ' + ($chosen -join ',')), ('Change: ' + $change), ('Off: ' + $off), ('Note: ' + $script:Fc.Note), ('Sections: ' + ($sections -join ' | ')),
+                      ('Chosen: ' + ($chosen -join ',')), ('Greyed: ' + ($greyed -join ',')), ('CardText: ' + ($cardText -join ' || ')), ('Change: ' + $change), ('Off: ' + $off), ('Note: ' + $script:Fc.Note), ('Sections: ' + ($sections -join ' | ')),
                       ('Scroll: ' + (-$script:Page.Root.AutoScrollPosition.Y) + ' list at ' + $script:List.Top + ' drives at ' + $script:FcDriveList.Top + ' height ' + $script:FcDriveList.Height), ('Focus: ' + $(if ($form.ActiveControl) { [string]$form.ActiveControl.Text } else { '' })))
             [System.IO.File]::WriteAllLines($DumpState, [string[]]$dump)
         }

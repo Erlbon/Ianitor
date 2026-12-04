@@ -133,9 +133,9 @@ function Get-Disk {
 }
 $fg = @(Get-FgDisks -NoProbe -NoHive)
 $ref = @{}; foreach ($d in $fg) { $ref[$d.Number] = (@($d.Refuse) -join ' | ') }
-Check '3m Footgun refuses disk 4 (stick by letter) in its own words' ($ref[4] -match 'This is the IanitorPE stick\. It cannot be wiped from here\.') $ref[4]
+Check '3m Footgun refuses disk 4 (stick by letter) in the shared words (1507)' ($ref[4] -ceq (Get-IanitorWhy -Reason stick -Doing wipe)) $ref[4]
 Check '3n Footgun refuses disk 5 (stick letter on its own partitions)' ($ref[5] -match 'IanitorPE stick') $ref[5]
-Check '3o Footgun refuses disk 0 (the PE source) in its own words' ($ref[0] -match 'Ianitor was started from this disk') $ref[0]
+Check '3o Footgun refuses disk 0 (the PE source) in the shared words (1507)' ($ref[0] -ceq (Get-IanitorWhy -Reason source -Doing wipe)) $ref[0]
 Check '3p Footgun does not refuse disk 6' ($ref[6] -eq '') $ref[6]
 Remove-Item Function:\Get-Partition, Function:\Get-Disk, Function:\Get-PhysicalDisk, Function:\Get-Volume, Function:\Get-IanitorWinStickLetterHits, Function:\Get-IanitorWinPeSourceLetter -ErrorAction SilentlyContinue
 
@@ -151,6 +151,8 @@ Check '4c Fake drive check: -Disk N -From <sender> -FromPid P (part 2b)' (($a.Ar
 $a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2 -From 'disk-general' -FromPid 4242
 Check '4d Footgun: found in footgun\ (repo fallback)' ($a.Script -eq (Join-Path $repo 'footgun\ianitor-footgun.ps1')) $a.Script
 Check '4d2 Footgun: -Disk N -From <sender> -FromPid P (1422A, part 2b)' (($a.Args -join ' ') -eq '-Disk 2 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
+$a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2 -DiskKey 'u:FAKE-2' -From 'disk-general' -FromPid 4242
+Check '4d3 Footgun takes -DiskKey now (1501): passed, not dropped' (($a.Args -join ' ') -eq '-Disk 2 -DiskKey u:FAKE-2 -From disk-general -FromPid 4242' -and -not ($a.Dropped -contains 'DiskKey')) (($a.Args -join ' ') + ' / dropped: ' + ($a.Dropped -join ','))
 $fake = Join-Path $Work 'fake-tool.ps1'
 [IO.File]::WriteAllText($fake, ('param([int]$Disk = -1, [string]$From = ' + "''" + ')' + "`r`n" + '"disk $Disk from $From"'))
 $a = Get-IanitorDiskToolArgs -Tool 'testdisk' -Disk 7 -From 'effigi' -Script $fake
