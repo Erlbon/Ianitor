@@ -480,7 +480,7 @@ $Tools = @{
     # in the VM (no Wi-Fi) it opens and says there is no adapter.
     # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
     # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Footgun" (the badge cut the long name).
-    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Wipe a disk'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
     # Fake drive check (3 Dec, 800A-807B): is this stick or card really as big as it says? 805A: on Data retrieval
     # (where rescued files are copied out) and on Install (before an installer is written). Beta until a real fake stick.
     'fakecheck'  = (& { $h = New-OwnTool 'Fake drive check' 'ianitor-fakecheck.ps1' 'Is this stick or card really as big as it says?'; $h.Status = 'beta'; $h.Missing = 'a real fake stick to test'; $h })
