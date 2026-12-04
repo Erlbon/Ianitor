@@ -4,6 +4,9 @@
 $ErrorActionPreference = 'Stop'
 $here = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'footgun'   # the repo's footgun folder
 $out = Join-Path $PSScriptRoot 'out'; New-Item -ItemType Directory -Force -Path $out | Out-Null
+# 1426A: the "in use" notes go to a folder of this test (the workers inherit it), never the real one
+$env:IANITOR_INUSE_DIR = Join-Path $out 'inuse'
+if (Test-Path -LiteralPath $env:IANITOR_INUSE_DIR) { Remove-Item -LiteralPath $env:IANITOR_INUSE_DIR -Recurse -Force }
 . (Join-Path $here 'IanitorWipe.ps1')
 
 $size = [uint64](100MB + 3 * 512)   # not a multiple of the 16 MB block, to test the last partial block
@@ -51,6 +54,13 @@ function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Ref
     # stop by timing); the worker must stop at its first check and say "not wiped"
     if ($StopAfterMs) { Set-Content -LiteralPath $stop -Value 'stop' }
     $p = [System.Diagnostics.Process]::Start($psi)
+    # 1426A: while it runs, the worker's own "in use" note is there (Footgun, wiping, its process)
+    $note = Join-Path $env:IANITOR_INUSE_DIR 'disk9-footgun.json'; $seen = $false
+    while (-not $p.HasExited) {
+        if (-not $seen -and (Test-Path -LiteralPath $note)) { try { $n = Get-Content -LiteralPath $note -Raw | ConvertFrom-Json; $seen = ($n.Doing -eq 'wiping this disk' -and [bool]$n.Writes -and [int]$n.Pid -eq $p.Id) } catch { } }
+        Start-Sleep -Milliseconds 40
+    }
+    $script:NoteSeen[$Name] = $seen
     $err = $p.StandardError.ReadToEnd(); $p.WaitForExit()
     $secs = ((Get-Date) - $t0).TotalSeconds
     $st = $null; try { $st = Get-Content -LiteralPath $status -Raw | ConvertFrom-Json } catch { }
@@ -64,6 +74,7 @@ function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Ref
 }
 
 $results = @()
+$script:NoteSeen = @{}
 $results += Invoke-Case 'random' 'random'
 $results += Invoke-Case 'random-full' 'random' -Full
 $results += Invoke-Case 'dod3' 'dod3'
@@ -73,6 +84,16 @@ $results += Invoke-Case 'fw-refused' 'nvme-sanitize-crypto' -Refuse
 $results += Invoke-Case 'stopped' 'dod3' -StopAfterMs 2500
 $results += Invoke-Case 'fw-lies' 'ata-sanitize-crypto' -Lie
 $results += Invoke-Case 'fake-device' 'random' -JobPath '\\.\PhysicalDrive97'
+# 1426A: the test disk (disk 9, FAKE-9) is in use by another tool (a note with this test's own, live process)
+$noteDisk = [pscustomobject]@{ Number = 9; UniqueId = 'FAKE-9'; Serial = 'TESTSERIAL123456' }
+$left = @(Get-ChildItem -LiteralPath $env:IANITOR_INUSE_DIR -Filter 'disk*.json' -ErrorAction SilentlyContinue)
+$noteFile = Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying from this disk' -Writes $false -Disk $noteDisk
+$results += Invoke-Case 'in-use' 'random'
+Remove-Item -LiteralPath $noteFile -Force
+# a note for the same number but another disk (another unique id) does not stop it
+$noteFile = Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying from this disk' -Writes $false -Disk ([pscustomobject]@{ Number = 9; UniqueId = 'OTHER-DISK'; Serial = '' })
+$results += Invoke-Case 'in-use-other' 'random'
+Remove-Item -LiteralPath $noteFile -Force
 
 $expect = @{
     'random'      = @{ State = 'done';    Result = 'WIPED'; Old = 0 }
@@ -84,13 +105,26 @@ $expect = @{
     'stopped'     = @{ State = 'stopped'; Result = 'STOPPED - NOT WIPED'; Old = -1 }
     'fw-lies'     = @{ State = 'failed';  Result = 'NOT WIPED (the check found old data)'; Old = -1 }
     'fake-device' = @{ State = 'failed';  Result = 'NOT WIPED'; Old = -1 }
+    'in-use'      = @{ State = 'failed';  Result = 'NOT WIPED'; Old = -1; Message = 'In use: Effigi is copying from this disk'; OldKept = $true }
+    'in-use-other' = @{ State = 'done';   Result = 'WIPED'; Old = 0 }
 }
 $fail = 0
 foreach ($r in $results) {
     $e = $expect[$r.Case]
     $ok = ($r.State -eq $e.State -and $r.Result -eq $e.Result -and $r.LengthOk -and ($e.Old -lt 0 -or $r.OldLeft -eq $e.Old))
+    if ($e.Message -and ([string]$r.Message).IndexOf($e.Message) -lt 0) { $ok = $false }
+    if ($e.OldKept -and $r.OldLeft -le 0) { $ok = $false }   # refused before anything was written
     if (-not $ok) { $fail++ }
     '{0,-12} {1,-5} state={2,-8} result="{3}" oldLeft={4} length={5} {6}s  {7}' -f $r.Case, $(if ($ok) { 'PASS' } else { 'FAIL' }), $r.State, $r.Result, $r.OldLeft, $r.LengthOk, $r.Secs, $r.Message
     if ($r.Err) { '   stderr: ' + $r.Err }
 }
-if ($fail) { "$fail FAILED" } else { 'ALL PASS' }
+# 1426A: every worker removed its own note at the end (done, failed, stopped, refused)
+$notes = @(Get-ChildItem -LiteralPath $env:IANITOR_INUSE_DIR -Filter 'disk*.json' -ErrorAction SilentlyContinue)
+$ok = ($left.Count -eq 0 -and $notes.Count -eq 0)
+if (-not $ok) { $fail++ }
+'{0,-12} {1,-5} notes left after the earlier cases {2}, at the end {3}' -f 'in-use-note', $(if ($ok) { 'PASS' } else { 'FAIL' }), $left.Count, $notes.Count
+# the note was there while the longer wipes ran (dod3 and the firmware cases take seconds); the refused one wrote none
+$ok = ($script:NoteSeen['dod3'] -and $script:NoteSeen['fw-crypto'] -and -not $script:NoteSeen['in-use'])
+if (-not $ok) { $fail++ }
+'{0,-12} {1,-5} note seen while wiping: dod3 {2}, fw-crypto {3}; in-use (refused) {4}' -f 'in-use-own', $(if ($ok) { 'PASS' } else { 'FAIL' }), $script:NoteSeen['dod3'], $script:NoteSeen['fw-crypto'], $script:NoteSeen['in-use']
+if ($fail) { "$fail FAILED"; exit 1 } else { 'ALL PASS' }

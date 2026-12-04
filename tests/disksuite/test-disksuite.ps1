@@ -142,10 +142,11 @@ Remove-Item Function:\Get-Partition, Function:\Get-Disk, Function:\Get-PhysicalD
 $a = Get-IanitorDiskToolArgs -Tool 'effigi' -Disk 3 -From 'testdisk' -FromPid 4242
 Check '4a Effigi: its script is found' ($a.Script -eq (Join-Path $repo 'owntools\ianitor-effigi.ps1')) $a.Script
 Check '4b Effigi: -OldDisk N -From <sender> -FromPid P' (($a.Args -join ' ') -eq '-OldDisk 3 -From testdisk -FromPid 4242') ($a.Args -join ' ')
-$a = Get-IanitorDiskToolArgs -Tool 'fakecheck' -Disk 5 -From 'disk-general'
-Check '4c Fake drive check: -Disk N; -From left out (it does not take it)' (($a.Args -join ' ') -eq '-Disk 5' -and $a.Dropped -contains 'From') ($a.Args -join ' ')
-$a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2
+$a = Get-IanitorDiskToolArgs -Tool 'fakecheck' -Disk 5 -From 'disk-general' -FromPid 4242
+Check '4c Fake drive check: -Disk N -From <sender> -FromPid P (part 2b)' (($a.Args -join ' ') -eq '-Disk 5 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
+$a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2 -From 'disk-general' -FromPid 4242
 Check '4d Footgun: found in footgun\ (repo fallback)' ($a.Script -eq (Join-Path $repo 'footgun\ianitor-footgun.ps1')) $a.Script
+Check '4d2 Footgun: -Disk N -From <sender> -FromPid P (1422A, part 2b)' (($a.Args -join ' ') -eq '-Disk 2 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
 $fake = Join-Path $Work 'fake-tool.ps1'
 [IO.File]::WriteAllText($fake, ('param([int]$Disk = -1, [string]$From = ' + "''" + ')' + "`r`n" + '"disk $Disk from $From"'))
 $a = Get-IanitorDiskToolArgs -Tool 'testdisk' -Disk 7 -From 'effigi' -Script $fake

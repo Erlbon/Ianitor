@@ -11,15 +11,24 @@
       STOP; the worker checks again that it is the same disk right before it writes
     - every wipe is checked (a sample always, every sector when ticked) and leaves a certificate in <stick>\ianitorpe\logs
   Every action is a visible button; keys are only shortcuts.
+  The disk suite (4 Dec 2026): the cards are the shared disk card and list (IanitorDiskCard.ps1, 1421A) with Footgun's
+  own lines, refusals and one Wipe button per card; a refused disk is in the dim "Cannot be used:" list with its reason.
+  A disk another tool is using is refused and says by what (1426A); the worker writes its own "in use" note.
 
   Usage:
-    ianitor-footgun.ps1                      the window
+    ianitor-footgun.ps1                      the window: nothing chosen (Q130-141)
+    ianitor-footgun.ps1 -Disk N [-From <tool>] [-FromPid P]
+                                             the window with disk N chosen and the others folded away behind "Change
+                                             disk..." (Disk General's "Wipe this disk...", 1422A 1425A). The Wipe button,
+                                             the typed code, the countdown with STOP and the worker's checks are the
+                                             same as always; a disk that is refused stays refused and says why.
     ianitor-footgun.ps1 -Probe               no UI: each disk, why it is refused or how it would be wiped (read-only)
     ianitor-footgun.ps1 -FakeDisks <json>    test disks whose targets are FILES (never a real disk)
     ianitor-footgun.ps1 -FakeDisks <json> -RenderPng <png> [-RenderState list|confirm|countdown|running|done|refused]
                         [-RenderDisk N] [-TestWidth W] [-TestHeight H]      draw the window to a PNG and exit
 
-  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorWipe.ps1, IanitorWipeWorker.ps1.
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
+  IanitorDiskCard.ps1, IanitorWipe.ps1, IanitorWipeWorker.ps1.
 #>
 [CmdletBinding()]
 param(
@@ -31,7 +40,16 @@ param(
     [int]$RenderDisk = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [string]$SelfTest    # test only, needs -FakeDisks: clicks through the real window and writes the results here
+    # 1422A: the disk Disk General's "Wipe this disk..." came with (its number); -1 = nothing chosen (Q130-141)
+    [int]$Disk = -1,
+    # the tool that opened Footgun (Get-IanitorDiskToolArgs passes both); only named in the window's first line
+    [string]$From = '',
+    [int]$FromPid = 0,
+    [string]$SelfTest,   # test only, needs -FakeDisks: clicks through the real window and writes the results here
+    # test only: which -SelfTest run. flow = wipes on the test files; handoff = -Disk N chosen and folded; refused =
+    # -Disk N on a refused disk; inuse = a disk another tool is using (the test writes the note first)
+    [ValidateSet('flow', 'handoff', 'refused', 'inuse')]
+    [string]$SelfTestCase = 'flow'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -46,6 +64,8 @@ foreach ($cand in @('owntools', 'ianitor-owntools')) {
 # 535B: the shared read-only file-system probe (names ext4, ZFS, LUKS ... where Windows says "Unknown")
 if (Test-Path -LiteralPath (Join-Path $script:FgShared 'IanitorProbe.ps1')) { . (Join-Path $script:FgShared 'IanitorProbe.ps1') }
 . "$PSScriptRoot\IanitorWipe.ps1"
+# 1421A: the shared disk card and list (window parts; it loads IanitorDiskShared.ps1 when IanitorWipe did not)
+if (-not $Probe) { . (Join-Path $script:FgShared 'IanitorDiskCard.ps1') }
 
 $script:FgHere = $PSScriptRoot
 $script:FgFake = [bool]$FakeDisks
@@ -230,6 +250,11 @@ $script:FgCards = @{}       # disk number -> state
 $script:FgList = $null
 $script:FgForm = $null
 $script:FgWorkDir = $null
+# 1422A 1425A: opened with -Disk N, that disk is chosen and the others are folded away until "Change disk..." is
+# pressed. Chosen only means "shown on its own": the Wipe button, the typed code, the 10-second countdown with STOP and
+# the worker's checks are the same as on any card. -1 = nothing chosen (Q130-141: from Footgun's own tile).
+$script:FgChosen = -1; $script:FgChosenKey = ''; $script:FgFolded = $false; $script:FgListW = 0
+$script:FgTrash = New-Object System.Collections.ArrayList
 
 function Get-FgWorkDir {
     if ($script:FgWorkDir) { return $script:FgWorkDir }
@@ -265,7 +290,49 @@ function New-FgState($Disk) {
         Disk = $Disk; Methods = $m; Method = $(if ($m) { $m.Default } else { '' }); FullCheck = $false
         Mode = 'idle'; Code = $code.Code; CodeFromSerial = $code.FromSerial; CountEnd = $null
         JobFile = ''; StatusPath = ''; StopPath = ''; CertPath = ''; Status = $null; Proc = $null
-        Card = $null; UiPhase = $null; UiBar = $null; UiInfo = $null; UiStop = $null; UiCount = $null; Note = ''
+        Card = $null; Inner = $null; UiCode = $null; Typed = ''
+        UiPhase = $null; UiBar = $null; UiInfo = $null; UiStop = $null; UiCount = $null; Note = ''
+    }
+}
+
+function Get-FgInUseText($D) {
+    # 1426A: '' = no other tool is using this disk; else "In use: Effigi is copying from this disk (since 14:02). Wait
+    # until it has finished." Footgun writes, so a disk in use is refused whether the other tool reads or writes.
+    if (-not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
+    try { return [string](Get-IanitorInUseText -Disk $D -ForWriting $true -ExceptProcessId $PID) } catch { return '' }
+}
+
+function Get-FgWhy($St) {
+    # why this disk cannot be wiped, '' = it can. Footgun's own refusals (Get-FgDisks) first, the strongest one (the
+    # card list shows one reason per disk; -Probe lists them all); then a disk another tool is using (1426A). A card
+    # whose wipe is counting down or running is Footgun's own work and keeps its card.
+    $d = $St.Disk
+    if (@($d.Refuse).Count) { return [string]@($d.Refuse)[0] }
+    if ($St.Mode -in @('idle', 'confirm')) { return (Get-FgInUseText $d) }
+    return ''
+}
+
+function Resolve-FgChosen {
+    # after every read of the disks: the disk -Disk chose must still be there, still the same disk (Get-IanitorDiskKey)
+    # and still allowed. If not, nothing is chosen any more, every disk shows, and the status line says why. A refused
+    # disk is never chosen, so its refusal stays (1422A: "never a way around it").
+    $n = $script:FgChosen
+    if ($n -lt 0) { return }
+    $st = $script:FgCards[[string]$n]
+    $why = ''
+    if (-not $st) { $why = 'Disk ' + $n + ' was not found. Pick the disk yourself.' }
+    else {
+        $key = Get-IanitorDiskKey $st.Disk
+        if ($script:FgChosenKey -and $key -ne $script:FgChosenKey) { $why = 'Disk ' + $n + ' is not the disk you came with any more (a disk was plugged in or out). Pick the disk yourself.' }
+        else {
+            $script:FgChosenKey = $key
+            $r = Get-FgWhy $st
+            if ($r) { $why = 'Disk ' + $n + ' cannot be wiped: ' + $r }
+        }
+    }
+    if ($why) {
+        $script:FgChosen = -1; $script:FgChosenKey = ''; $script:FgFolded = $false
+        $script:FgChosenWhy = $why
     }
 }
 
@@ -282,7 +349,10 @@ function Update-FgDisks {
         if ($busy.ContainsKey($key)) { $new[$key] = $busy[$key] } else { $new[$key] = New-FgState $d }
     }
     $script:FgCards = $new
+    $script:FgChosenWhy = ''
+    Resolve-FgChosen
     Build-FgList
+    if ($script:FgChosenWhy) { Set-FgStatus $script:FgChosenWhy -Bad }
 }
 
 # ---------------------------------------------------------------------------
@@ -298,69 +368,112 @@ function Get-FgCardWidth {
 function Get-FgInnerWidth { return ((Get-FgCardWidth) - 28) }
 
 function Build-FgList {
+    # 1421A: the shared list (IanitorDiskCard.ps1): a card per disk that can be wiped, then ONE dim "Cannot be used:"
+    # list with one reason per refused disk. 1425A: with a chosen disk, only its card and "Change disk...".
+    # The whole list is rebuilt on every change of a card's mode (a handful of disks: quick). The old controls are taken
+    # out at once and disposed after the click that caused the rebuild has finished (its button may be among them).
     $l = $script:FgList
-    $l.SuspendLayout(); $l.Controls.Clear()
-    $keys = @($script:FgCards.Keys | Sort-Object { [int]$_ })
-    if ($keys.Count -eq 0) { $l.Controls.Add((New-FgRow -Icon 'info' -Text 'No disks found.' -Width (Get-FgInnerWidth))) }
-    foreach ($k in $keys) {
-        $st = $script:FgCards[$k]
-        $card = New-IanitorCard -Width (Get-FgCardWidth) -Height 60
-        $card.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
-        $st.Card = $card
-        Build-FgCard $st
-        $l.Controls.Add($card)
+    $focus = ''
+    foreach ($k in @($script:FgCards.Keys)) {
+        $s = $script:FgCards[$k]
+        if ($s.UiCode -and -not $s.UiCode.IsDisposed -and $s.UiCode.Focused) { $focus = $k }
     }
+    $l.SuspendLayout()
+    while ($l.Controls.Count) { $c = $l.Controls[0]; $l.Controls.Remove($c); [void]$script:FgTrash.Add($c) }
+    foreach ($k in @($script:FgCards.Keys)) { $s = $script:FgCards[$k]; $s.Card = $null; $s.Inner = $null; $s.UiCode = $null }
+    $items = @(foreach ($k in @($script:FgCards.Keys | Sort-Object { [int]$_ })) {
+        $st = $script:FgCards[$k]
+        @{ Disk = $st.Disk; Why = (Get-FgWhy $st); State = $st }
+    })
+    $cw = Get-FgCardWidth; $script:FgListW = $cw
+    $empty = $(if ($items.Count) { 'No disk can be wiped here (see why below).' } else { 'No disks found.' })
+    $y = Add-IanitorDiskList -List $l -Width $cw -Items $items -Empty $empty -Folded:($script:FgFolded -and $script:FgChosen -ge 0) -ChosenNumber $script:FgChosen `
+        -OnUnfold {
+            # "Change disk...": every disk shows and nothing is chosen any more, as from Footgun's own tile (Q130-141)
+            $script:FgFolded = $false; $script:FgChosen = -1; $script:FgChosenKey = ''
+            Build-FgList; Update-FgLayout
+            Set-FgStatus 'Every disk is shown. Nothing is chosen: pick the disk yourself and compare its card with the real drive.'
+        } `
+        -NewCard { param($it) New-FgCard $it.State }
+    $l.Size = New-Object System.Drawing.Size($cw, [Math]::Max(1, $y))
     $l.ResumeLayout()
+    if ($focus -and $script:FgCards[$focus].UiCode) { $tb = $script:FgCards[$focus].UiCode; [void]$tb.Focus(); $tb.SelectionStart = $tb.Text.Length }
+    if ($script:FgTrash.Count -and $script:FgForm -and $script:FgForm.IsHandleCreated) {
+        [void]$script:FgForm.BeginInvoke([System.Windows.Forms.MethodInvoker] {
+            foreach ($x in @($script:FgTrash)) { try { $x.Dispose() } catch { } }
+            $script:FgTrash.Clear()
+        })
+    }
 }
 
 function Add-FgToCard($St, $Ctl) {
-    $inner = $St.Card.Tag
-    $inner.Controls.Add($Ctl)
+    $St.Inner.Controls.Add($Ctl)
 }
 
 function Build-FgCard($St) {
-    # (re)builds one card for its current mode: idle, confirm, countdown, running, finished
-    $card = $St.Card; $d = $St.Disk; $W = (Get-FgInnerWidth)
-    $card.SuspendLayout(); $card.Controls.Clear()
-    $card.Width = Get-FgCardWidth
-    $inner = New-Object System.Windows.Forms.FlowLayoutPanel
-    $inner.FlowDirection = 'TopDown'; $inner.WrapContents = $false; $inner.AutoSize = $true; $inner.AutoSizeMode = 'GrowAndShrink'
-    $inner.BackColor = $IanitorTheme.SlateRise; $inner.Location = New-Object System.Drawing.Point(14, 8)
-    $card.Tag = $inner; $card.Controls.Add($inner)
-    $St.UiPhase = $null; $St.UiBar = $null; $St.UiInfo = $null; $St.UiStop = $null; $St.UiCount = $null
-    $refused = (@($d.Refuse).Count -gt 0)
+    # a card's mode changed (idle, confirm, countdown, running, finished): the list is drawn again
+    Build-FgList
+}
 
-    # --- what the disk is (always shown) ---
-    $kind = $d.Bus; if ($d.Media -and $d.Media -ne 'Unspecified') { $kind = $kind + ' ' + $d.Media }
-    $titleCol = $IanitorTheme.Amber; if ($refused) { $titleCol = $IanitorTheme.TextDim }
-    # finding 5: the disk's own ID right after its number, so two look-alike disks (same model, size, no serial) differ
-    $sid = ''; if ($script:FgIds -and $script:FgIds.ContainsKey([int]$d.Number)) { $sid = '    ' + $script:FgIds[[int]$d.Number].Short }
-    Add-FgToCard $St (New-FgRow -Icon 'disk' -Text ('Disk {0}{4}    {1}    {2}    {3}' -f $d.Number, $d.Model, (Format-FgSize $d.Size), $kind, $sid) -Color $titleCol -IconColor $titleCol -Bold -Width $W)
-    $sn = $d.Serial; if (-not $sn) { $sn = '(the disk reports none)' }
-    Add-FgToCard $St (New-FgRow -Icon 'serial' -Text ('Serial ' + $sn) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
-    $parts = @($d.Partitions)
+function Get-FgIdLine($D) {
+    # the shared card's ID line in Footgun's words: the disk's own ID (finding 5: two look-alike disks differ by it;
+    # test disks get none, the host's IDs must not show on them), the sector size and the serial (compare it with the
+    # drive's label)
+    $bits = @()
+    if ($script:FgIds -and $script:FgIds.ContainsKey([int]$D.Number)) { $bits += [string]$script:FgIds[[int]$D.Number].Short }
+    $ss = [int]$D.SectorSize; if ($ss -le 0) { $ss = 512 }
+    $bits += ([string]$ss + '-byte sectors')
+    $sn = ([string]$D.Serial).Trim()
+    $bits += $(if ($sn) { 'serial ' + $sn } else { 'serial: the disk reports none' })
+    return ($bits -join ', ')
+}
+
+function Get-FgPartsLine($D) {
+    $parts = @($D.Partitions)
     if ($parts.Count -eq 0) {
         $pt = 'No partitions (the disk is blank, or it is new)'
         # 535B: no partition table, but the whole disk can still be a ZFS / LUKS / RAID member
-        if ($d.PSObject.Properties['WholeId'] -and $d.WholeId) { $pt = 'No partitions, but the whole disk is ' + (Get-IanitorIdWhat $d.WholeId) }
+        if ($D.PSObject.Properties['WholeId'] -and $D.WholeId) { $pt = 'No partitions, but the whole disk is ' + (Get-IanitorIdWhat $D.WholeId) }
+        return $pt
     }
-    else {
-        $bits = @(); foreach ($p in $parts) {
-            $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }
-            $s += (Format-FgSize $p.Size); $nm = Get-FgPartName $p; if ($nm) { $s += ' ' + $nm }
-            $lb = $p.Label; if (-not $lb -and $p.PSObject.Properties['Id'] -and $p.Id -and $p.Id.Role -ne 'member') { $lb = $p.Id.Label }
-            if ($lb) { $s += ' "' + $lb + '"' }
-            $bits += $s }
-        $pt = $parts.Count.ToString() + ' partition' + $(if ($parts.Count -ne 1) { 's' } else { '' }) + ':  ' + ($bits -join ',  ')
-    }
-    Add-FgToCard $St (New-FgRow -Icon 'parts' -Text $pt -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
+    $bits = @(); foreach ($p in $parts) {
+        $s = ''; if ($p.Letter) { $s = $p.Letter + ': ' }
+        $s += (Format-FgSize $p.Size); $nm = Get-FgPartName $p; if ($nm) { $s += ' ' + $nm }
+        $lb = $p.Label; if (-not $lb -and $p.PSObject.Properties['Id'] -and $p.Id -and $p.Id.Role -ne 'member') { $lb = $p.Id.Label }
+        if ($lb) { $s += ' "' + $lb + '"' }
+        $bits += $s }
+    return ($parts.Count.ToString() + ' partition' + $(if ($parts.Count -ne 1) { 's' } else { '' }) + ':  ' + ($bits -join ',  '))
+}
+
+function Get-FgStripText($P) {
+    # a partition's words on the card's bar: letter, the file system (or what the probe found, 535B) and the size
+    $t = @(); if ($P.Letter) { $t += ($P.Letter + ':') }
+    $nm = Get-FgPartName $P; if ($nm) { $t += $nm }
+    return ((($t -join ' ').Trim()) + '  ' + (Format-FgSize $P.Size))
+}
+
+function Set-FgBack($Ctl, $Color) {
+    # Footgun's rows are drawn on the raised colour; on a chosen card (a lighter colour) they take the card's colour.
+    # The progress bar (dark) and the code box keep theirs.
+    if ($Ctl.BackColor -eq $IanitorTheme.SlateRise) { $Ctl.BackColor = $Color }
+    foreach ($x in @($Ctl.Controls)) { Set-FgBack $x $Color }
+}
+
+function New-FgCard($St) {
+    # one disk that can be wiped: the shared card (badge, model, size, the partition bar, the ID line) with Footgun's own
+    # rows under it (any Windows and its computer name, hidden areas, the method, the code, the countdown, the progress)
+    # and its own buttons: ONE "Wipe this disk..." per card, nothing pre-selected
+    $d = $St.Disk; $cw = Get-FgCardWidth; $W = Get-FgInnerWidth
+    $chosen = ($script:FgChosen -ge 0 -and [int]$d.Number -eq $script:FgChosen)
+    $back = $(if ($chosen) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateRise })
+    $inner = New-Object System.Windows.Forms.FlowLayoutPanel
+    $inner.FlowDirection = 'TopDown'; $inner.WrapContents = $false; $inner.AutoSize = $true; $inner.AutoSizeMode = 'GrowAndShrink'
+    $inner.BackColor = $IanitorTheme.SlateRise; $inner.Margin = New-Object System.Windows.Forms.Padding(0)
+    $St.Inner = $inner
+    $St.UiPhase = $null; $St.UiBar = $null; $St.UiInfo = $null; $St.UiStop = $null; $St.UiCount = $null; $St.UiCode = $null
     foreach ($win in @($d.Windows)) {   # not $w: PowerShell names ignore case, and $W is the width
         $t = 'Windows found on ' + $win.Letter + ':'; if ($win.ComputerName) { $t += '    computer name ' + $win.ComputerName }
         Add-FgToCard $St (New-FgRow -Icon 'windows' -Text $t -Color $IanitorTheme.Gold -IconColor $IanitorTheme.Info -Width $W)
-    }
-    if ($refused) {
-        foreach ($r in $d.Refuse) { Add-FgToCard $St (New-FgRow -Icon 'bad' -Text $r -Color $IanitorTheme.Bad -Width $W) }
-        Complete-FgCard $St; return
     }
     switch ($St.Mode) {
         'idle'      { Add-FgIdleRows $St $W }
@@ -369,13 +482,11 @@ function Build-FgCard($St) {
         'running'   { Add-FgRunningRows $St $W }
         'finished'  { Add-FgFinishedRows $St $W }
     }
-    Complete-FgCard $St
-}
-
-function Complete-FgCard($St) {
-    $inner = $St.Card.Tag
-    $St.Card.Height = $inner.PreferredSize.Height + 18
-    $St.Card.ResumeLayout()
+    Set-FgBack $inner $back
+    $card = New-IanitorDiskCard -Disk $d -Width $cw -NoIdLine -Lines @((Get-FgIdLine $d), (Get-FgPartsLine $d)) -Buttons @($inner) `
+        -Chosen:$chosen -PartText { param($p) Get-FgStripText $p } -Data @{ FgNumber = [int]$d.Number }
+    $St.Card = $card
+    return $card
 }
 
 function Add-FgIdleRows($St, [int]$W) {
@@ -443,9 +554,11 @@ function Show-FgMethodMenu($Button, [int]$Num) {
 function Start-FgConfirm([int]$Num) {
     $st = $script:FgCards[[string]$Num]
     if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'Footgun needs an elevated session (in the PE it always has one).' -Bad; return }
-    $st.Mode = 'confirm'; Build-FgCard $st; Update-FgLayout
-    $tb = $st.Card.Tag.Controls | Where-Object { $_ -is [System.Windows.Forms.TextBox] } | Select-Object -First 1
-    if ($tb) { [void]$tb.Focus() }
+    # 1426A: another tool may have started on this disk since the list was drawn
+    $busy = Get-FgInUseText $st.Disk
+    if ($busy) { Build-FgList; Update-FgLayout; Set-FgStatus ('Disk ' + $Num + ' cannot be wiped now. ' + $busy) -Bad; return }
+    $st.Mode = 'confirm'; $st.Typed = ''; Build-FgCard $st; Update-FgLayout
+    if ($st.UiCode) { [void]$st.UiCode.Focus() }
 }
 
 function Add-FgConfirmRows($St, [int]$W) {
@@ -464,6 +577,7 @@ function Add-FgConfirmRows($St, [int]$W) {
     $tb.Size = New-Object System.Drawing.Size(160, 26); $tb.Font = $IanitorTheme.MonoFont; $tb.CharacterCasing = 'Upper'
     $tb.BackColor = $IanitorTheme.SlateDark; $tb.ForeColor = $IanitorTheme.Text; $tb.BorderStyle = 'FixedSingle'
     $tb.Margin = New-Object System.Windows.Forms.Padding(24, 4, 0, 4); $tb.Tag = $d.Number
+    $St.UiCode = $tb
     Add-FgToCard $St $tb
     $br = New-FgButtonRow
     $go = New-FgButton -Text 'Wipe this disk' -Icon 'wipe' -Height 34; $go.Tag = $d.Number; $go.Enabled = $false; $go.ForeColor = $IanitorTheme.TextDim
@@ -474,13 +588,15 @@ function Add-FgConfirmRows($St, [int]$W) {
     $tb.Add_TextChanged({
         param($s, $e)
         $c = $script:FgCards[[string]$s.Tag]
-        $btn = $c.Card.Tag.Controls | ForEach-Object { if ($_ -is [System.Windows.Forms.FlowLayoutPanel]) { $_.Controls } } | Where-Object { $_.Text -eq 'Wipe this disk' } | Select-Object -First 1
+        $c.Typed = $s.Text   # kept, so a redraw of the list (another disk's wipe ending) does not lose what was typed
+        $btn = $c.Inner.Controls | ForEach-Object { if ($_ -is [System.Windows.Forms.FlowLayoutPanel]) { $_.Controls } } | Where-Object { $_.Text -eq 'Wipe this disk' } | Select-Object -First 1
         if ($btn) {
             $ok = ($s.Text.Trim() -ceq $c.Code)
             $btn.Enabled = $ok
             if ($ok) { $btn.ForeColor = $IanitorTheme.Bad; $btn.FlatAppearance.BorderColor = $IanitorTheme.Bad } else { $btn.ForeColor = $IanitorTheme.TextDim; $btn.FlatAppearance.BorderColor = $IanitorTheme.Line }
         }
     })
+    if ($St.Typed) { $tb.Text = $St.Typed }   # the same check as typing it: the button turns on only for the right code
 }
 
 function Start-FgCountdown([int]$Num) {
@@ -506,6 +622,15 @@ function Add-FgCountdownRows($St, [int]$W) {
 
 function Start-FgWorker($St) {
     $d = $St.Disk
+    # 1426A: the count reached zero; if another tool started on this disk meanwhile, nothing is written (the worker
+    # checks the same again right before it writes)
+    $busy = Get-FgInUseText $d
+    if ($busy) {
+        $St.Mode = 'idle'; $St.Note = ''
+        Build-FgCard $St; Update-FgLayout
+        Set-FgStatus ('Disk ' + $d.Number + ': NOT wiped, nothing was written. ' + $busy) -Bad
+        return
+    }
     $dir = Get-FgWorkDir
     $id = 'disk' + $d.Number + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
     $St.StatusPath = Join-Path $dir ($id + '.status.json'); $St.StopPath = Join-Path $dir ($id + '.stop'); $St.JobFile = Join-Path $dir ($id + '.job.json')
@@ -633,6 +758,8 @@ function Invoke-FgMakeUsable([int]$Num) {
     # 139B: GPT + one empty NTFS partition named "Wiped <date>"
     $st = $script:FgCards[[string]$Num]; $d = $st.Disk
     if (-not (Show-FgAsk -Title 'Make it usable' -Lines @(('Disk ' + $Num + ' will be set up as one empty NTFS partition named "Wiped ' + (Get-Date -Format 'yyyy-MM-dd') + '" (GPT partition table).'), 'The disk is already wiped, so nothing more is lost.') -OkText 'Make it usable')) { return }
+    $busy = Get-FgInUseText $d   # 1426A
+    if ($busy) { Set-FgStatus ('Disk ' + $Num + ' was not changed. ' + $busy) -Bad; return }
     if ($d.Fake) { $st.Note = 'Test disk: a real disk would now get GPT + an empty NTFS partition.'; Build-FgCard $st; Update-FgLayout; return }
     try {
         $now = Get-Disk -Number $Num
@@ -742,13 +869,7 @@ function Update-FgLayout {
     }
     $script:FgSection.Location = New-Object System.Drawing.Point(20, $y); $y += $script:FgSection.Height + 4
     $script:FgList.Location = New-Object System.Drawing.Point(18, $y)
-    $cw = Get-FgCardWidth
-    foreach ($c in @($script:FgList.Controls)) {
-        if ($c.Tag -is [System.Windows.Forms.FlowLayoutPanel] -and $c.Width -ne $cw) {
-            $num = $null; foreach ($k in $script:FgCards.Keys) { if ($script:FgCards[$k].Card -eq $c) { $num = $k } }
-            if ($num) { Build-FgCard $script:FgCards[$num] }
-        }
-    }
+    if ((Get-FgCardWidth) -ne $script:FgListW) { Build-FgList }   # the cards follow the window's width
 }
 
 $fw = 900; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
@@ -783,7 +904,9 @@ $sec = New-FgRow -Icon 'disk' -Text 'Disks' -Bold -Width 300; $sec.BackColor = $
 $sec.Tag.ForeColor = $IanitorTheme.WhiteWarm
 $script:FgSection = $sec; $page.Root.Controls.Add($sec)
 
-$list = New-IanitorCardList -Y 200; $script:FgList = $list; $page.Root.Controls.Add($list)
+# the shared list places its cards itself (Add-IanitorDiskList), so a plain panel, sized by Build-FgList
+$list = New-Object System.Windows.Forms.Panel; $list.BackColor = $IanitorTheme.Slate; $list.Location = New-Object System.Drawing.Point(18, 200)
+$script:FgList = $list; $page.Root.Controls.Add($list)
 
 $script:FgTimer = New-Object System.Windows.Forms.Timer; $script:FgTimer.Interval = 250
 $script:FgTimer.Add_Tick({ Update-FgTick })
@@ -803,8 +926,13 @@ $form.Add_FormClosing({
 })
 $page.Root.Add_Resize({ Update-FgLayout })
 
+$script:FgFrom = $(if ($From) { Get-IanitorDiskToolName $From } else { '' })
+if ($Disk -ge 0) { $script:FgChosen = $Disk; $script:FgFolded = $true }   # 1422A 1425A; checked by Resolve-FgChosen
 Update-FgDisks
 Update-FgLayout
+if ($script:FgChosen -ge 0) {
+    Set-FgStatus ('Disk ' + $script:FgChosen + ' was chosen' + $(if ($script:FgFrom) { ' in ' + $script:FgFrom } else { '' }) + '. Compare its card with the real drive before you wipe it. "Change disk..." shows the other disks.')
+}
 if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'This session is not elevated: disks can be looked at, not wiped. In the PE Footgun always runs elevated.' -Bad }
 
 # ---------------------------------------------------------------------------
@@ -815,10 +943,12 @@ if ($RenderPng) {
     $form.ShowInTaskbar = $false
     $form.Add_Shown({
         $keys = @($script:FgCards.Keys | Where-Object { @($script:FgCards[$_].Disk.Refuse).Count -eq 0 } | Sort-Object { [int]$_ })
-        $k = [string]$RenderDisk; if (-not $script:FgCards.ContainsKey($k) -and $keys.Count) { $k = $keys[0] }
+        $k = [string]$RenderDisk
+        if (-not $script:FgCards.ContainsKey($k) -and $script:FgChosen -ge 0) { $k = [string]$script:FgChosen }
+        if (-not $script:FgCards.ContainsKey($k) -and $keys.Count) { $k = $keys[0] }
         $st = $script:FgCards[$k]
         switch ($RenderState) {
-            'confirm'   { $st.Mode = 'confirm'; Build-FgCard $st; $tb = $st.Card.Tag.Controls | Where-Object { $_ -is [System.Windows.Forms.TextBox] } | Select-Object -First 1; if ($tb) { $tb.Text = $st.Code.Substring(0, 4) } }
+            'confirm'   { $st.Mode = 'confirm'; $st.Typed = $st.Code.Substring(0, 4); Build-FgCard $st }
             'countdown' { $st.Mode = 'countdown'; Build-FgCard $st; $st.UiCount.Text = 'Wiping disk ' + $st.Disk.Number + ' in 7 seconds...' }
             'running'   { $st.Mode = 'running'; $st.Status = [pscustomobject]@{ State = 'writing'; Phase = 'Writing random data'; Pct = 41; Eta = 4500; Speed = 182; CanStop = $true; Message = ''; Result = ''; Refused = $false }; Build-FgCard $st }
             'done'      { $st.Mode = 'finished'; $st.CertPath = 'D:\ianitorpe\logs\footgun-disk' + $st.Disk.Number + '-example.txt'; $st.Status = [pscustomobject]@{ State = 'done'; Result = 'WIPED'; Message = 'Wiped in 0:42. Sample: 256 of 256 places held data before the erase; none of them came back unchanged. PASSED.'; Refused = $false }; Build-FgCard $st }
@@ -844,11 +974,40 @@ if ($SelfTest -and $script:FgFake) {
     $script:StStep = 0; $script:StWait = $null
     function Write-St([string]$Name, [bool]$Ok, [string]$Detail = '') { $script:StOut.Add(('{0,-4} {1}  {2}' -f $(if ($Ok) { 'PASS' } else { 'FAIL' }), $Name, $Detail)) }
     function Find-StButton($St, [string]$Text) {
-        foreach ($c in @($St.Card.Tag.Controls)) { if ($c -is [System.Windows.Forms.FlowLayoutPanel]) { foreach ($b in $c.Controls) { if ($b.Text -eq $Text) { return $b } } } }
+        if (-not $St -or -not $St.Inner) { return $null }   # a refused disk has no card, so no buttons
+        foreach ($c in @($St.Inner.Controls)) { if ($c -is [System.Windows.Forms.FlowLayoutPanel]) { foreach ($b in $c.Controls) { if ($b.Text -eq $Text) { return $b } } } }
         return $null
     }
-    function Find-StBox($St) { return ($St.Card.Tag.Controls | Where-Object { $_ -is [System.Windows.Forms.TextBox] } | Select-Object -First 1) }
+    function Find-StBox($St) { return $St.UiCode }
     function Get-StCard([int]$N) { return $script:FgCards[[string]$N] }
+    # the list as drawn: the disks that have a card, the "Cannot be used:" text, the "Change disk..." button
+    function Get-StShown { return @(foreach ($c in @($script:FgList.Controls)) { if ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('IdcCard')) { [int]$c.Tag.FgNumber } }) }
+    function Get-StOffText { foreach ($c in @($script:FgList.Controls)) { if ($c -is [System.Windows.Forms.Label] -and $c.Text -like 'Cannot be used:*') { return $c.Text } }; return '' }
+    function Get-StChange { foreach ($c in @($script:FgList.Controls)) { if ($c -is [System.Windows.Forms.ButtonBase] -and $c.Text -eq 'Change disk...') { return $c } }; return $null }
+    function Get-StChosenCards { return @(foreach ($c in @($script:FgList.Controls)) { if ($c.Tag -is [hashtable] -and $c.Tag.ContainsKey('IdcCard') -and $c.Tag.Chosen) { [int]$c.Tag.FgNumber } }) }
+    function Get-StStatus { if ($script:FgStatus.Visible) { return [string]$script:FgStatus.Tag.Text }; return '' }
+    function Test-StOld([int]$N) { try { return [System.IO.File]::ReadAllText((Get-StCard $N).Disk.Path).Contains('OLD DATA - must be gone') } catch { return $false } }
+    function Complete-St {
+        $stTimer.Stop()
+        $fails = @($script:StOut | Where-Object { $_ -like 'FAIL*' }).Count
+        $script:StOut.Add($(if ($fails) { [string]$fails + ' FAILED' } else { 'ALL PASS' }))
+        [System.IO.File]::WriteAllLines($SelfTest, $script:StOut)
+        $form.Close()
+    }
+    function Start-StCountdown([int]$N) {
+        # Wipe this disk... -> the code -> the countdown, as a person would; the count is stopped (or refused) later
+        $st = Get-StCard $N
+        $wb = Find-StButton $st 'Wipe this disk...'
+        Write-St ('disk ' + $N + ': its own Wipe this disk... button') ($null -ne $wb)
+        $wb.PerformClick()
+        Write-St ('disk ' + $N + ': the confirm asks for the code') ($st.Mode -eq 'confirm' -and $null -ne (Find-StBox $st))
+        $tb = Find-StBox $st; $go = Find-StButton $st 'Wipe this disk'
+        $tb.Text = 'WRONG1'; $wrongOff = -not $go.Enabled
+        $tb.Text = $st.Code; $rightOn = $go.Enabled
+        Write-St ('disk ' + $N + ': Wipe stays off with a wrong code, on with the right one') ($wrongOff -and $rightOn) ('code ' + $st.Code)
+        $go.PerformClick()
+        Write-St ('disk ' + $N + ': the 10-second countdown started, with STOP') (($st.Mode -eq 'countdown') -and ($null -ne (Find-StButton $st 'STOP')))
+    }
     function Invoke-StConfirm([int]$N) {
         $st = Get-StCard $N
         (Find-StButton $st 'Wipe this disk...').PerformClick()
@@ -862,10 +1021,79 @@ if ($SelfTest -and $script:FgFake) {
     $stTimer = New-Object System.Windows.Forms.Timer; $stTimer.Interval = 500
     $stTimer.Add_Tick({
         try {
+            if ($SelfTestCase -eq 'handoff') {
+                # opened as Disk General's "Wipe this disk..." does: -Disk 2 (the HDD test disk)
+                switch ($script:StStep) {
+                    0 {
+                        Write-St 'handoff: only the chosen disk has a card' (((Get-StShown) -join ',') -eq [string]$Disk) ((Get-StShown) -join ',')
+                        Write-St 'handoff: its card is marked chosen' (((Get-StChosenCards) -join ',') -eq [string]$Disk)
+                        Write-St 'handoff: Change disk... is there' ($null -ne (Get-StChange))
+                        Write-St 'handoff: nothing started by itself (every card idle)' (@($script:FgCards.Values | Where-Object { $_.Mode -ne 'idle' }).Count -eq 0)
+                        Write-St 'handoff: the window says which disk was chosen, and from where' ((Get-StStatus) -match ('Disk ' + $Disk + ' was chosen in Disk General')) (Get-StStatus)
+                        Start-StCountdown $Disk
+                        $script:StWait = (Get-Date).AddSeconds(2); $script:StStep = 1
+                    }
+                    1 {
+                        if ((Get-Date) -lt $script:StWait) { return }
+                        $st = Get-StCard $Disk
+                        (Find-StButton $st 'STOP').PerformClick()
+                        Write-St 'handoff: STOP in the countdown returns to idle, no worker started' (($st.Mode -eq 'idle') -and (-not $st.StatusPath))
+                        Write-St 'handoff: the test disk still holds its old data' (Test-StOld $Disk)
+                        (Get-StChange).PerformClick()   # runs after this tick (BeginInvoke)
+                        $script:StWait = (Get-Date).AddSeconds(1); $script:StStep = 2
+                    }
+                    2 {
+                        if ((Get-Date) -lt $script:StWait) { return }
+                        Write-St 'handoff: Change disk... shows every disk that can be wiped' (((Get-StShown) -join ',') -eq '0,2,3,4,5') ((Get-StShown) -join ',')
+                        Write-St 'handoff: after Change disk... nothing is chosen' ((Get-StChosenCards).Count -eq 0 -and $script:FgChosen -eq -1)
+                        Write-St 'handoff: Change disk... is gone' ($null -eq (Get-StChange))
+                        Write-St 'handoff: the stick is in the Cannot be used list' ((Get-StOffText) -match 'Disk 1 .*stick') (Get-StOffText)
+                        Complete-St
+                    }
+                }
+                return
+            }
+            if ($SelfTestCase -eq 'refused') {
+                # -Disk 1 is the test stick: it must stay refused, nothing chosen, nothing folded
+                Write-St 'refused: the refused disk has no card and no Wipe button' (-not ((Get-StShown) -contains $Disk) -and $null -eq (Find-StButton (Get-StCard $Disk) 'Wipe this disk...'))
+                Write-St 'refused: not folded (no Change disk...), every usable disk shows' ($null -eq (Get-StChange) -and ((Get-StShown) -join ',') -eq '0,2,3,4,5') ((Get-StShown) -join ',')
+                Write-St 'refused: nothing is chosen' ((Get-StChosenCards).Count -eq 0 -and $script:FgChosen -eq -1)
+                Write-St 'refused: the window says why' ((Get-StStatus) -match ('Disk ' + $Disk + ' cannot be wiped: .*stick')) (Get-StStatus)
+                Write-St 'refused: the Cannot be used list names it' ((Get-StOffText) -match ('Disk ' + $Disk + ' .*stick')) (Get-StOffText)
+                Write-St 'refused: every usable card is idle' (@($script:FgCards.Values | Where-Object { $_.Mode -ne 'idle' }).Count -eq 0)
+                Complete-St; return
+            }
+            if ($SelfTestCase -eq 'inuse') {
+                # the test wrote an in-use note for disk 2 (Effigi copying from it); -Disk 2 asks for that disk
+                switch ($script:StStep) {
+                    0 {
+                        Write-St 'inuse: the disk in use has no card and no Wipe button' (-not ((Get-StShown) -contains 2) -and $null -eq (Find-StButton (Get-StCard 2) 'Wipe this disk...')) ((Get-StShown) -join ',')
+                        Write-St 'inuse: the Cannot be used list says by what' ((Get-StOffText) -match 'Disk 2 .*In use: Effigi is copying from this disk') (Get-StOffText)
+                        Write-St 'inuse: -Disk on it is refused (not chosen, not folded)' ($script:FgChosen -eq -1 -and $null -eq (Get-StChange))
+                        Write-St 'inuse: the window says why' ((Get-StStatus) -match 'Disk 2 cannot be wiped: In use: Effigi') (Get-StStatus)
+                        # another tool starts on disk 0 during its countdown: the wipe must not start
+                        Start-StCountdown 0
+                        [void](Set-IanitorDiskInUse -Tool 'disk-general' -Doing 'changing its partitions' -Writes $true -Disk (Get-StCard 0).Disk -ProcessId ([int]$env:IANITOR_TEST_PID))
+                        $script:StWait = (Get-Date).AddSeconds(12); $script:StStep = 1
+                    }
+                    1 {
+                        $st = Get-StCard 0
+                        if ($st.Mode -eq 'countdown' -and (Get-Date) -lt $script:StWait) { return }
+                        Write-St 'inuse: at zero the count gives up, no worker started' ($st.Mode -eq 'idle' -and -not $st.StatusPath) $st.Mode
+                        Write-St 'inuse: the window says nothing was written, and why' ((Get-StStatus) -match 'Disk 0: NOT wiped, nothing was written\. In use: Disk General') (Get-StStatus)
+                        Write-St 'inuse: the test disk still holds its old data' (Test-StOld 0)
+                        Write-St 'inuse: disk 0 is now in the Cannot be used list' ((Get-StOffText) -match 'Disk 0 .*In use: Disk General') (Get-StOffText)
+                        Complete-St
+                    }
+                }
+                return
+            }
             switch ($script:StStep) {
                 0 {
                     Write-St 'stick card has no Wipe button' ($null -eq (Find-StButton (Get-StCard 1) 'Wipe this disk...'))
+                    Write-St 'the stick is in the Cannot be used list with its reason' ((Get-StOffText) -match 'Disk 1 .*stick') (Get-StOffText)
                     Write-St 'nothing pre-selected (every usable card is idle)' (@($script:FgCards.Values | Where-Object { $_.Mode -ne 'idle' }).Count -eq 0)
+                    Write-St 'no -Disk: no card chosen, nothing folded' ((Get-StChosenCards).Count -eq 0 -and $null -eq (Get-StChange) -and ((Get-StShown) -join ',') -eq '0,2,3,4,5') ((Get-StShown) -join ',')
                     Write-St 'USB SSD card offers Overwrite anyway, no Wipe' (($null -ne (Find-StButton (Get-StCard 4) 'Overwrite anyway')) -and ($null -eq (Find-StButton (Get-StCard 4) 'Wipe this disk...')))
                     Write-St 'frozen SSD card offers Check again' ($null -ne (Find-StButton (Get-StCard 3) 'Check again'))
                     Write-St 'HDD card offers Unhide it first' ($null -ne (Find-StButton (Get-StCard 2) 'Unhide it first'))
@@ -901,11 +1129,7 @@ if ($SelfTest -and $script:FgFake) {
                     $ct = ''; if ($b.CertPath -and (Test-Path -LiteralPath $b.CertPath)) { $ct = [System.IO.File]::ReadAllText($b.CertPath) }
                     Write-St 'disk 5: certificate says spare cells NOT reached' ($ct -match 'Spare cells:\s+NOT reached')
                     Write-St 'disk 0: never touched (no old-data loss)' ([System.IO.File]::ReadAllText((Get-StCard 0).Disk.Path).Contains('OLD DATA - must be gone'))
-                    $stTimer.Stop()
-                    $fails = @($script:StOut | Where-Object { $_ -like 'FAIL*' }).Count
-                    $script:StOut.Add($(if ($fails) { [string]$fails + ' FAILED' } else { 'ALL PASS' }))
-                    [System.IO.File]::WriteAllLines($SelfTest, $script:StOut)
-                    $form.Close()
+                    Complete-St
                 }
             }
         } catch {

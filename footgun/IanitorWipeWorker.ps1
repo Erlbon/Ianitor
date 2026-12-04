@@ -14,6 +14,9 @@
   serial, size, model, connection and partition layout as confirmed), and it must not have become the stick, the PE's
   source or the running system. The disk must go offline, or nothing is written; the identity is checked once more
   right before the disk is opened. A FAKE job writes only to its test file, never to a device path.
+  1426A (4 Dec 2026): the worker writes the disk suite's "in use" note (IanitorDiskShared.ps1: Footgun is wiping this
+  disk) when it starts and removes it when it ends, whatever happened; a disk another tool is using is NOT wiped, checked
+  at the start and again with each same-disk check (also the last one, right before the disk is opened).
 #>
 param([Parameter(Mandatory = $true)][string]$Job)
 
@@ -110,7 +113,36 @@ function Complete-Wipe([string]$State, [string]$Result, [string]$Message) {
     $script:St.State = $State; $script:St.Result = $Result; $script:St.Message = $Message; $script:St.CanStop = $false
     Add-Log $Message
     Write-Certificate $Result
+    Clear-InUse
     Write-Status -Force
+}
+
+# ---------------------------------------------------------------------------
+# 1426A: the "in use" note (IanitorDiskShared.ps1, loaded by IanitorWipe.ps1; a build without it has no notes)
+# ---------------------------------------------------------------------------
+
+$script:InUseOn = $false
+$script:InUseDisk = [pscustomobject]@{ Number = [int]$J.DiskNumber; UniqueId = [string]$J.UniqueId; Serial = [string]$J.Serial }
+
+function Set-InUse {
+    if (-not (Get-Command Set-IanitorDiskInUse -ErrorAction SilentlyContinue)) { return }
+    try { [void](Set-IanitorDiskInUse -Tool 'footgun' -Doing 'wiping this disk' -Writes $true -Disk $script:InUseDisk); $script:InUseOn = $true }
+    catch { Add-Log ('Could not write the "in use" note: ' + $_.Exception.Message) }
+}
+
+function Clear-InUse {
+    if (-not $script:InUseOn) { return }
+    try { Clear-IanitorDiskInUse -Tool 'footgun' -Number ([int]$J.DiskNumber) } catch { }
+    $script:InUseOn = $false
+}
+
+function Test-InUse {
+    # '' = no other tool is using the disk; else why it is NOT wiped
+    if (-not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
+    $t = ''
+    try { $t = [string](Get-IanitorInUseText -Disk $script:InUseDisk -ForWriting $true -ExceptProcessId $PID) } catch { $t = '' }
+    if ($t) { return ('Disk ' + $J.DiskNumber + ': ' + $t + ' NOT WIPED, nothing written.') }
+    return ''
 }
 
 # ---------------------------------------------------------------------------
@@ -121,7 +153,9 @@ function Test-StillSameDisk([switch]$IdentityOnly) {
     # 254: the disk under this number must still be the confirmed one: unique id, serial, size, model, bus and the
     # partition layout stored in the job. -IdentityOnly is the last check right before the disk is opened (it is offline
     # by then, so its letters are gone and the stick/source refusals cannot be worked out again; they were checked just
-    # before it went offline).
+    # before it went offline). 1426A: and no other tool may be using it (test disks too).
+    $busy = Test-InUse
+    if ($busy) { return $busy }
     if ($J.Fake) { return '' }
     $now = @(Get-FgDisks -NoProbe -NoHive | Where-Object { $_.Number -eq [int]$J.DiskNumber })
     if ($now.Count -eq 0) { return 'Disk ' + $J.DiskNumber + ' is gone. NOT WIPED, nothing written.' }
@@ -364,6 +398,11 @@ try {
     Add-Log ('Footgun started: ' + (Get-FgMethodName $J.Method) + $(if ($J.FullCheck) { ', full check ticked' } else { '' }) + '.')
     Write-Certificate 'RUNNING (if this line is still here, the wipe never finished: treat the disk as NOT wiped)'
     Write-Status -Force
+    # 1426A: another tool on this disk? Asked before the note is written (a note of an earlier Footgun run on the same
+    # disk has the same file name) and again after it (two tools starting at once both see each other and both stop)
+    $why = Test-InUse
+    if ($why) { $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
+    Set-InUse
     $why = Test-TargetPath
     if ($why) { $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }
     $why = Test-StillSameDisk
@@ -441,4 +480,5 @@ try {
 } finally {
     if ($fs) { try { $fs.Dispose() } catch { } }
     if ($h) { try { $h.Dispose() } catch { } }
+    Clear-InUse   # 1426A: also when stopped or failed (Complete-Wipe has usually done it already)
 }
