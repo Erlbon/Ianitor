@@ -659,9 +659,9 @@ try {
                 if (Test-Path -LiteralPath $lic) { Copy-IbTree $lic (Join-Path $etTo 'licenses') @() }
                 else { Add-IbNote ('Missing: the licence files for Copy to a new disk, not found in ' + $lic + '. Add them before you give this stick to someone.') }
             }
-            $effigiTools = $true
             # 1316A: SOURCE.txt (where the source is) and the notices of what sgdisk64 has built in, from the repo
             Copy-IbTree (Join-Path $S.RepoRoot 'effigi\licenses') (Join-Path $etTo 'licenses') @()
+            $effigiTools = $true
             Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
     } catch { Add-IbNote ('Left out: Copy to a new disk (' + $_.Exception.Message + ').') }
