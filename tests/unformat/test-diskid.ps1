@@ -6,6 +6,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'owntools\IanitorCommon.ps1')
 . (Join-Path $repo 'footgun\IanitorWipe.ps1')
+. (Join-Path $repo 'owntools\IanitorDiskShared.ps1')   # Format-IanitorDiskSize (1506) replaced Format-UfSize
 $script:ok = 0; $script:fail = 0
 function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
     if ($Pass) { $script:ok++; '{0,-4} {1}' -f 'OK', $Name } else { $script:fail++; '{0,-4} {1}  {2}' -f 'FAIL', $Name, $Detail }
@@ -14,7 +15,7 @@ function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
 # the window's own functions, without its window
 $src = [System.IO.File]::ReadAllText((Join-Path $repo 'owntools\ianitor-unformat.ps1'))
 $ast = [System.Management.Automation.Language.Parser]::ParseInput($src, [ref]$null, [ref]$null)
-$want = @('Get-UfSafeId', 'Format-UfSize', 'Get-UfDiskPatientId', 'Get-UfDiskLine', 'Get-UfStatePaths', 'Get-UfOwnerKey', 'Save-UfOwner', 'Test-UfOwner', 'Get-UfSaved')
+$want = @('Get-UfSafeId','Get-UfDiskPatientId', 'Get-UfDiskLine', 'Get-UfStatePaths', 'Get-UfOwnerKey', 'Save-UfOwner', 'Test-UfOwner', 'Get-UfSaved')
 foreach ($f in $ast.FindAll({ param($a) $a -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $false)) {
     if ($want -contains $f.Name) { . ([scriptblock]::Create($f.Extent.Text)) }
 }

@@ -217,6 +217,7 @@ Check ($c.Count -eq 16 -and $c[0] -eq 0x271C17 -and $c[6] -eq 0x3DA3E8) 'console
 # ---------------------------------------------------------------------------------------------------------------------
 if (-not $NoWindow) {
     Write-Host 'Window'
+    $env:IANITOR_INUSE_DIR = (Join-Path $Work 'inuse')   # the in-use notes of this test only, not the machine's
     $window = Join-Path $repo 'owntools\ianitor-testdisk.ps1'
     $pats = @(
         [ordered]@{ Number = 1; Model = 'Lost GPT test disk'; Bus = 'SATA'; Media = 'SSD'; Serial = 'lostgpt'; Health = 'Healthy'; ReadUnc = 0; Wear = 3; Image = (Join-Path $img 'win-lost.img'); Size = 512110190592 },
@@ -244,6 +245,106 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto2 -RenderPatient 3 -AutoJob mend 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Mended) 'through the window: the GPT boot sector mended' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+
+    # -----------------------------------------------------------------------------------------------------------------
+    # Part 3: the shared disk card and list, the hand-off, the in-use notes, Copy it first, closing (1421A 1425A 1426A 1427A 1508)
+    # -----------------------------------------------------------------------------------------------------------------
+    Write-Host 'Window: hand-off, in-use notes, Copy it first, closing'
+    $inuse = Join-Path $Work 'inuse'; if (Test-Path -LiteralPath $inuse) { Remove-Item -LiteralPath $inuse -Recurse -Force }
+    $env:IANITOR_INUSE_DIR = $inuse
+    . (Join-Path $repo 'owntools\IanitorDiskShared.ps1')
+    function Get-WinInfo([string[]]$More, [string]$Name) {
+        $out = Join-Path $png ('h-' + $Name + '.png')
+        Remove-Item -LiteralPath $out, ($out + '.info.txt'), ($out + '.error.txt') -Force -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-TestDisk', ('"' + $TestDisk + '"'),
+            '-WorkDir', ('"' + (Join-Path $Work 'win-work') + '"'), '-RenderPng', ('"' + $out + '"')) + $More) -WindowStyle Hidden -PassThru
+        if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { } }
+        $h = @{ Text = '' }
+        if (Test-Path -LiteralPath ($out + '.info.txt')) {
+            $all = @(Get-Content -LiteralPath ($out + '.info.txt'))
+            foreach ($l in $all) { if ($l -match '^(HandState|Chosen|Folded|Line|Note|EffigiArgs)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
+            $h.Text = ($all -join "`n")
+        }
+        return $h
+    }
+    $h = Get-WinInfo @('-RenderState', 'handoff') 'none'
+    Check ($h.HandState -eq 'none' -and $h.Chosen -eq 'none') 'opened without -Disk: all disks, nothing chosen' ($h.HandState + '/' + $h.Chosen)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'chosen'
+    Check ($h.HandState -eq 'chosen' -and $h.Chosen -eq '4' -and $h.Folded -eq 'True') 'opened with -Disk 4: chosen, the others folded behind Change disk' ($h.HandState + '/' + $h.Chosen + '/' + $h.Folded)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '9') 'missing'
+    Check ($h.HandState -eq 'missing' -and $h.Chosen -eq 'none' -and $h.Line) 'disk 9 is gone: all disks, nothing chosen, a line says so' ($h.HandState + '/' + $h.Chosen + '/' + $h.Line)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4', '-DiskKey', 'not-this-disk') 'changed'
+    Check ($h.HandState -eq 'changed' -and $h.Chosen -eq 'none' -and $h.Line) 'the disk at that number is another one now: nothing chosen, a line says so' ($h.HandState + '/' + $h.Chosen + '/' + $h.Line)
+
+    # another tool is on the disk: a warning on the card, not a refusal (the search only reads)
+    $sleeper = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 300') -WindowStyle Hidden -PassThru
+    try {
+        [void](Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying this disk' -Writes $false -Disk ([pscustomobject]@{ Number = 4; UniqueId = ''; Serial = 'healthy' }) -ProcessId $sleeper.Id)
+        $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'inuse-read'
+        Check ($h.Chosen -eq '4' -and $h.Text -match 'Effigi') 'another tool reading the disk: still chosen, the card names the tool' ($h.Chosen + ' ' + $h.Text.Length)
+        # a writer on disk 1: the search runs, the write is refused and says by what
+        Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue
+        [void](Set-IanitorDiskInUse -Tool 'footgun' -Doing 'wiping this disk' -Writes $true -Disk ([pscustomobject]@{ Number = 1; UniqueId = ''; Serial = 'lostgpt' }) -ProcessId $sleeper.Id)
+        $busyW = Join-Path $img 'win-busy.img'; Copy-Item -LiteralPath $lostGpt -Destination $busyW -Force
+        $pats2 = @([ordered]@{ Number = 1; Model = 'Lost GPT test disk'; Bus = 'SATA'; Media = 'SSD'; Serial = 'lostgpt'; Health = 'Healthy'; ReadUnc = 0; Wear = 3; Image = $busyW; Size = 512110190592 })
+        $json2 = Join-Path $Work 'patients-busy.json'; [System.IO.File]::WriteAllText($json2, ($pats2 | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+        $auto3 = Join-Path $png 'auto-write-busy.png'
+        $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json2 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto3 -RenderPatient 1 -AutoJob write 2>&1 | Out-String
+        $sum = $null; try { $sum = Get-Content -LiteralPath ($auto3 + '.json') -Raw | ConvertFrom-Json } catch { }
+        Check ($sum -and -not $sum.Wrote -and $sum.Note -match 'Footgun') 'a disk another tool is writing: the write is refused and says by what' $(if ($sum) { [string]$sum.Note } else { $o })
+        Check ($sum -and $sum.Found -match '32768/1015680') 'the search itself still ran on it (it only reads)'
+        Check ((Get-Item -LiteralPath $busyW).Length -gt 0 -and (Read-At $busyW 512 8)[0] -eq 0) 'and the refused disk was not written'
+    } finally { try { $sleeper.Kill() } catch { }; Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # the notes the window itself leaves while it works, and removes after
+    $auto4 = Join-Path $png 'auto-write-notes.png'
+    $pw = Join-Path $img 'win-notes.img'; Copy-Item -LiteralPath $lostGpt -Destination $pw -Force
+    $pats3 = @([ordered]@{ Number = 1; Model = 'Lost GPT test disk'; Bus = 'SATA'; Media = 'SSD'; Serial = 'lostgpt'; Health = 'Healthy'; ReadUnc = 0; Wear = 3; Image = $pw; Size = 512110190592 })
+    $json3 = Join-Path $Work 'patients-notes.json'; [System.IO.File]::WriteAllText($json3, ($pats3 | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json3 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto4 -RenderPatient 1 -AutoJob write 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto4 + '.json') -Raw | ConvertFrom-Json } catch { }
+    Check ($sum -and $sum.Wrote) 'notes run: the write went through' $o
+    Check ($sum -and [string]$sum.NotesSearch -match 'testdisk:1:False') 'the search leaves a reading note on its disk' $(if ($sum) { [string]$sum.NotesSearch } else { '' })
+    Check ($sum -and [string]$sum.NotesWrite -match 'testdisk:1:True') 'writing the table leaves a writing note' $(if ($sum) { [string]$sum.NotesWrite } else { '' })
+    Check ($sum -and -not [string]$sum.NotesAfterWrite) 'and both are gone when the work is done' $(if ($sum) { [string]$sum.NotesAfterWrite } else { '' })
+
+    # Copy it first: Effigi gets this disk, its key and who is asking (test mode records the arguments, it opens nothing)
+    $env:IANITOR_TEST_COPYFIRST = '1'
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'copyfirst'
+    Remove-Item Env:\IANITOR_TEST_COPYFIRST
+    Check ($h.EffigiArgs -match '-OldDisk 4' -and $h.EffigiArgs -match '-DiskKey \S+' -and $h.EffigiArgs -match '-From testdisk' -and $h.EffigiArgs -match '-FromPid \d+') 'Copy it first: Effigi gets -OldDisk,-DiskKey, -From testdisk, -FromPid' $h.EffigiArgs
+    . (Join-Path $repo 'owntools\IanitorDiskCard.ps1')
+    $ga = Get-IanitorDiskToolArgs -Tool testdisk -Disk 2 -DiskKey 'k'
+    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk General passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
+
+    # closing: idle = closes; working = asks "Stop it and close?", No keeps it, Yes closes (1508)
+    function Test-Close([string]$Answers, [bool]$Working) {
+        $env:IANITOR_TEST_CLOSEANSWERS = $Answers
+        $extra = @(); if ($Working) { $extra = @('-AutoSearch') }
+        $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-TestDisk', ('"' + $TestDisk + '"'),
+            '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
+        $res = [ordered]@{ Proc = $p; AliveAfterNo = $null; Closed = $false }
+        try {
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            if ($Working) { Start-Sleep -Seconds 3 }
+            [void]$p.CloseMainWindow()
+            if ($Working) {
+                Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
+                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+            }
+            $res.Closed = $p.WaitForExit(40000)
+        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
+        return $res
+    }
+    $c = Test-Close '' $false
+    Check $c.Closed 'idle: a close from outside (what Effigi sends) closes the window at once'
+    $c = Test-Close 'No,Yes' $true
+    Check ($c.AliveAfterNo -eq $true) 'searching: the first close asks, the answer No keeps the window' ([string]$c.AliveAfterNo)
+    Check $c.Closed 'searching: the second close, answered Yes, closes it'
+    Start-Sleep -Seconds 2
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match 'images with space' })
+    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count)
+    Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
 }
 
 Write-Host ''

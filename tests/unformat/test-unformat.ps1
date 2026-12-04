@@ -102,6 +102,7 @@ Check ($r.result.table -eq 'MBR' -and @($r.result.partitions)[0].fs -eq 'exFAT')
 
 if (-not $NoWindow) {
     Write-Host '4. Window'
+    $env:IANITOR_INUSE_DIR = (Join-Path $Work 'inuse')   # the in-use notes of this test only, not the machine's
     $json = Join-Path $Work 'images.json'
     $ims = @(
         [ordered]@{ Number = 1; Model = 'WDC WD10EZEX (test image D)'; Bus = 'SATA'; Media = 'HDD'; Serial = 'disk-d'; Health = 'Healthy'; ReadUnc = 0; Wear = $null; Image = (Join-Path $img 'D-system.vhd') },
@@ -141,6 +142,108 @@ if (-not $NoWindow) {
         $score = (& python -I $Scorer (Join-Path $Source 'A-quick-manifest-before.csv') ([string]$s.Restore.out) 'window A' 2>&1 | Out-String)
         Check ($score -match 'USER FILES \(60\): exact 0\s+name 59') 'window restore of A scores 59 by name (folders lost)'
     } else { Check $false 'window restore of A' }
+
+    # -----------------------------------------------------------------------------------------------------------------
+    # Part 3: the shared disk card and list, the hand-off, the in-use notes, Copy it first, closing (1421A 1425A 1426A 1427A 1508)
+    # -----------------------------------------------------------------------------------------------------------------
+    Write-Host '5. Window: hand-off, in-use notes, Copy it first, closing'
+    $inuse = Join-Path $Work 'inuse'; if (Test-Path -LiteralPath $inuse) { Remove-Item -LiteralPath $inuse -Recurse -Force }
+    $env:IANITOR_INUSE_DIR = $inuse
+    . (Join-Path $repo 'owntools\IanitorCommon.ps1')
+    . (Join-Path $repo 'owntools\IanitorDiskShared.ps1')
+    . (Join-Path $repo 'owntools\IanitorDiskCard.ps1')
+    function Get-WinInfo([string[]]$More, [string]$Name) {
+        $out = Join-Path $renders ('h-' + $Name + '.png')
+        Remove-Item -LiteralPath $out, ($out + '.info.txt'), ($out + '.error.txt') -Force -ErrorAction SilentlyContinue
+        $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-Python', ('"' + $Python + '"'),
+            '-Worker', ('"' + $worker + '"'), '-WorkDir', ('"' + $wd + '"'), '-RenderPng', ('"' + $out + '"')) + $More) -WindowStyle Hidden -PassThru
+        if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { } }
+        $h = @{ Text = '' }
+        if (Test-Path -LiteralPath ($out + '.info.txt')) {
+            $all = @(Get-Content -LiteralPath ($out + '.info.txt'))
+            foreach ($l in $all) { if ($l -match '^(HandState|Chosen|Folded|Line|Note|EffigiArgs)=(.*)$') { $h[$Matches[1]] = $Matches[2] } }
+            $h.Text = ($all -join "`n")
+        }
+        return $h
+    }
+    $h = Get-WinInfo @('-RenderState', 'handoff') 'none'
+    Check ($h.HandState -eq 'none' -and $h.Chosen -eq 'none') 'opened without -Disk: all disks, nothing chosen' ($h.HandState + '/' + $h.Chosen)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '2') 'chosen'
+    Check ($h.HandState -eq 'chosen' -and $h.Chosen -eq '2' -and $h.Folded -eq 'True') 'opened with -Disk 2: chosen, the others folded behind Change disk' ($h.HandState + '/' + $h.Chosen + '/' + $h.Folded)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '9') 'missing'
+    Check ($h.HandState -eq 'missing' -and $h.Chosen -eq 'none' -and $h.Line) 'disk 9 is gone: all disks, nothing chosen, a line says so' ($h.HandState + '/' + $h.Chosen + '/' + $h.Line)
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '2', '-DiskKey', 'not-this-disk') 'changed'
+    Check ($h.HandState -eq 'changed' -and $h.Chosen -eq 'none' -and $h.Line) 'the disk at that number is another one now: nothing chosen, a line says so' ($h.HandState + '/' + $h.Chosen + '/' + $h.Line)
+    Check ($h.Text -notmatch 'kB|bytes') 'sizes in the shared words (binary units), no kB or bytes' ''
+
+    $sleeper = Start-Process -FilePath $ps -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 300') -WindowStyle Hidden -PassThru
+    try {
+        # another tool is on the disk: a warning on the card, the scan still allowed (it only reads)
+        [void](Set-IanitorDiskInUse -Tool 'effigi' -Doing 'copying this disk' -Writes $false -Disk ([pscustomobject]@{ Number = 2; UniqueId = ''; Serial = 'disk-a' }) -ProcessId $sleeper.Id)
+        $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '2') 'inuse-read'
+        Check ($h.Chosen -eq '2' -and $h.Text -match 'Effigi') 'another tool reading the disk: still chosen, the card names the tool' ($h.Chosen + ' ' + $h.Text.Length)
+        # a writer on the restore target: the restore is refused and says by what (the target disk is pretended with a test hook)
+        Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue
+        [void](Set-IanitorDiskInUse -Tool 'footgun' -Doing 'wiping this disk' -Writes $true -Disk ([pscustomobject]@{ Number = 7; UniqueId = 'test-target-7'; Serial = '' }) -ProcessId $sleeper.Id)
+        $env:IANITOR_TEST_TARGETDISK = '7'
+        $outB = Join-Path $Work 'window-out-busy'
+        $png = Join-Path $renders 'auto-busy-target.png'
+        & $ps @common -RenderPng $png -AutoJob restore -RenderPatient 1 -TargetDir $outB | Out-Null
+        $s = $null; try { $s = Get-Content -LiteralPath ($png + '.json') -Raw | ConvertFrom-Json } catch { }
+        Check ($s -and -not $s.Restore -and -not $s.Target -and ([string]$s.TargetWhy + [string]$s.Note) -match 'Footgun') 'a target another tool is writing: no restore, and the card says by what' $(if ($s) { [string]$s.TargetWhy + [string]$s.Note } else { 'no summary' })
+        Check (-not (Test-Path -LiteralPath $outB) -or @(Get-ChildItem -LiteralPath $outB -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'and nothing was written to it'
+        # the notes the window itself leaves while it works, and removes after
+        Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue
+        $png = Join-Path $renders 'auto-notes.png'
+        & $ps @common -RenderPng $png -AutoJob restore -RenderPatient 1 -TargetDir (Join-Path $Work 'window-out-notes') | Out-Null
+        $s = $null; try { $s = Get-Content -LiteralPath ($png + '.json') -Raw | ConvertFrom-Json } catch { }
+        Check ($s -and [string]$s.Notes.Scan -match 'unformat:1:False') 'the scan leaves a reading note on the formatted disk' $(if ($s) { [string]$s.Notes.Scan } else { 'no summary' })
+        Check ($s -and [string]$s.Notes.Restore -match 'unformat:1:False' -and [string]$s.Notes.Restore -match 'unformat:7:True') 'the restore reads the formatted disk and writes a note on the target disk' $(if ($s) { [string]$s.Notes.Restore } else { 'no summary' })
+        Check ($s -and -not [string]$s.Notes.After) 'and all of them are gone when the work is done' $(if ($s) { [string]$s.Notes.After } else { 'no summary' })
+    } finally { Remove-Item Env:\IANITOR_TEST_TARGETDISK -ErrorAction SilentlyContinue; try { $sleeper.Kill() } catch { }; Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue }
+
+    # Copy it first: Effigi gets this disk, its key and who is asking (test mode records the arguments, it opens nothing)
+    $env:IANITOR_TEST_COPYFIRST = '1'
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '2') 'copyfirst'
+    Remove-Item Env:\IANITOR_TEST_COPYFIRST
+    Check ($h.EffigiArgs -match '-OldDisk 2' -and $h.EffigiArgs -match '-DiskKey \S+' -and $h.EffigiArgs -match '-From unformat' -and $h.EffigiArgs -match '-FromPid \d+') 'Copy it first: Effigi gets -OldDisk,-DiskKey, -From unformat, -FromPid' $h.EffigiArgs
+    $ga = Get-IanitorDiskToolArgs -Tool unformat -Disk 2 -DiskKey 'k'
+    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk General passes the disk to Recover formatted disk: nothing dropped' (($ga.Dropped) -join ',')
+
+    # closing: idle = closes; working = asks, No keeps it, Yes closes and stops the worker (1508)
+    # a slow stand-in for the worker (waits 40 s, then is the worker), so the scan is surely still running at the close
+    $slow = Join-Path $Work 'slow-worker.py'
+    [IO.File]::WriteAllLines($slow, @('import runpy, sys, time', 'time.sleep(40)', ('runpy.run_path(r"' + $worker + '", run_name="__main__")')))
+    function Test-Close([string]$Answers, [bool]$Working) {
+        $env:IANITOR_TEST_CLOSEANSWERS = $Answers
+        $wk = $(if ($Working) { $slow } else { $worker })
+        $extra = @(); if ($Working) { $extra = @('-AutoScan') }
+        $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-Python', ('"' + $Python + '"'),
+            '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
+        $res = [ordered]@{ AliveAfterNo = $null; Closed = $false }
+        try {
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            if ($Working) { Start-Sleep -Seconds 3 }
+            [void]$p.CloseMainWindow()
+            if ($Working) {
+                Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
+                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+            }
+            $res.Closed = $p.WaitForExit(40000)
+        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
+        return $res
+    }
+    $c = Test-Close '' $false
+    Check $c.Closed 'idle: a close from outside (what Effigi sends) closes the window at once'
+    $c = Test-Close 'No,Yes' $true
+    Check ($c.AliveAfterNo -eq $true) 'scanning: the first close asks, the answer No keeps the window' ([string]$c.AliveAfterNo)
+    Check $c.Closed 'scanning: the second close, answered Yes, closes it'
+    Start-Sleep -Seconds 3
+    # the window asks the worker to stop (a flag file) and goes; the real worker saves and ends by itself, the slow stand-in
+    # never looks, so it is ended here
+    Check (@(Get-ChildItem -LiteralPath (Join-Path $Work 'win-close') -Recurse -Filter 'stop-*.flag' -ErrorAction SilentlyContinue).Count -ge 1) 'Yes: the worker was asked to stop (stop flag written)'
+    foreach ($lp in @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'slow-worker' })) { try { Stop-Process -Id $lp.ProcessId -Force } catch { } }
+    Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
 }
 Write-Host ''
 Write-Host ('{0} OK, {1} failed' -f $script:Ok, $script:Fail) -ForegroundColor $(if ($script:Fail) { 'Red' } else { 'Green' })
