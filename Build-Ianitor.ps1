@@ -265,6 +265,10 @@ try {
         elseif ($t.required) { throw ($t.name + ' has no download and no local folder was chosen. Tick another source or choose a folder.') }
         else { Write-Log ('   ' + $t.name + ': not in this build') }
     }
+    # 1317A / 1314B: a GPL or LGPL tool whose source is not in this build still goes in, with a note at the end
+    foreach ($g in @(Get-IbGplGaps $manifest @($tools.Keys))) {
+        Add-IbNote ('No GPL source in this build for: ' + $g.Name + '. Do not give this stick to anyone else until it has it.')
+    }
     $seven = Join-Path $tools['7zip'] '7z.exe'
     if (-not (Test-Path -LiteralPath $seven)) {
         if (-not $Plan) { throw ('7z.exe was not found in ' + $tools['7zip'] + '.') }
@@ -615,13 +619,8 @@ try {
         $et = Get-IbTool 'effigi-tools'
         if ($et -and $tools['effigi-tools']) {
             $etFrom = $tools['effigi-tools']; $etTo = Join-Path $web 'effigi'
-            $pins = $et.pin; $bad = @()
-            foreach ($n in @($pins.Keys)) {
-                $p = Join-Path $etFrom $n
-                if (-not (Test-Path -LiteralPath $p)) { $bad += ($n + ' missing'); continue }
-                $h = (Get-FileHash -Algorithm SHA256 -LiteralPath $p).Hash.ToLowerInvariant()
-                if ($h -ne ([string]$pins[$n]).ToLowerInvariant()) { $bad += ($n + ' has another SHA-256 (' + $h.Substring(0, 12) + '...)') }
-            }
+            $pins = $et.pin
+            $bad = @(Get-IbPinProblems $etFrom $pins)
             if ($bad.Count) { throw ('not the pinned files in ' + $etFrom + ': ' + ($bad -join '; ')) }
             if (-not $Plan) {
                 New-Item -ItemType Directory -Force -Path $etTo | Out-Null
@@ -631,6 +630,8 @@ try {
                 else { Add-IbNote ('Missing: the licence files for Copy to a new disk, not found in ' + $lic + '. Add them before you give this stick to someone.') }
             }
             $effigiTools = $true
+            # 1316A: SOURCE.txt (where the source is) and the notices of what sgdisk64 has built in, from the repo
+            Copy-IbTree (Join-Path $S.RepoRoot 'effigi\licenses') (Join-Path $etTo 'licenses') @()
             Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
     } catch { Add-IbNote ('Left out: Copy to a new disk (' + $_.Exception.Message + ').') }
@@ -1029,8 +1030,29 @@ try {
     foreach ($id in $stickParts) {
         $t = Get-IbTool $id
         try {
-            $xd = @('/XD', '.git', '__pycache__'); if ($id -eq 'clamav') { $xd += 'db' }   # never a local signature db
-            Copy-IbTree $tools[$id] (Join-Path $stage $t.stick) $xd
+            if ($t.pin) {
+                # a pinned part (effigi-source): exactly the pinned files, each SHA-256 checked
+                $bad = @(Get-IbPinProblems $tools[$id] $t.pin)
+                if ($bad.Count) { throw ('not the pinned files in ' + $tools[$id] + ': ' + ($bad -join '; ')) }
+                $pinTo = Join-Path $stage $t.stick
+                if ($Plan) { Write-Log ('   copy ' + @($t.pin.Keys).Count + ' pinned files ' + $tools[$id] + ' -> ' + $pinTo) }
+                else {
+                    New-Item -ItemType Directory -Force -Path $pinTo | Out-Null
+                    foreach ($n in @($t.pin.Keys)) { Copy-Item -LiteralPath (Join-Path $tools[$id] $n) -Destination $pinTo -Force }
+                }
+            } else {
+                $xd = @('/XD', '.git', '__pycache__'); if ($id -eq 'clamav') { $xd += 'db' }   # never a local signature db
+                Copy-IbTree $tools[$id] (Join-Path $stage $t.stick) $xd
+            }
+            # 1315C: our patches, build script and BUILD.txt beside the pinned upstream source
+            if ($id -eq 'effigi-source') { Copy-IbTree (Join-Path $S.RepoRoot 'effigi\source') (Join-Path $stage ($t.stick + '\ianitor')) @() }
+            # 1317A: 7-Zip's own licence text (only 7z.exe and 7z.dll go into System32) beside its source
+            if ($id -eq '7zip-source' -and $tools['7zip']) {
+                $sevenLic = Join-Path $tools['7zip'] 'License.txt'
+                if ($Plan) { Write-Log ('   copy ' + $sevenLic + ' -> <stick>\ianitorpe\7zip') }
+                elseif (Test-Path -LiteralPath $sevenLic) { Copy-Item -LiteralPath $sevenLic -Destination (Join-Path $stageIan '7zip') -Force }
+                else { Add-IbNote ('Missing: 7-Zip''s License.txt, not found in ' + $tools['7zip'] + '.') }
+            }
             Write-Log ('   ' + $t.name + ' -> <stick>' + $bs + $t.stick)
         } catch { Add-IbNote ('Left out: ' + $t.name + ' is not on the stick (' + $_.Exception.Message + ').') }
     }

@@ -1,7 +1,7 @@
 <#
   IanitorEffigi.ps1 - Effigi ("Copy to a new disk", card 504): the engine. PURE LIBRARY: dot-source it; it runs nothing
   on load and has no window code. PowerShell 5.1, ASCII only. Our own code (MIT); it drives GNU ddrescue, sgdisk64
-  (GPT fdisk) and ntfs-3g's ntfscat / ntfscluster (GPL tools, shipped beside it with their source offer).
+  (GPT fdisk) and ntfs-3g's ntfscat / ntfscluster (GPL tools; their full source is on the stick, ianitorpe\effigi\source).
 
   Decisions: 510-529 (the disk-copy thread's answers file), 557-567, item 1B (rawdev ntfs build after its read test),
   item 4B ($Bitmap read with libntfs, read only, the failing volume is never mounted). Plan: the disk-copy thread's

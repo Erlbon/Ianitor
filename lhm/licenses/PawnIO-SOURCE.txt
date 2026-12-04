@@ -1,6 +1,13 @@
 PawnIO (the sensor driver installed by PawnIO_setup.exe 2.2.0)
 Licence: GNU General Public License version 2 (see PawnIO-COPYING.txt), with the author's exception for programs
 that talk to PawnIO only through its device IO control interface, as stated in the project's README.
-Source code: https://github.com/namazso/PawnIO
-Signed releases: https://github.com/namazso/PawnIO.Setup/releases (project site: https://pawnio.eu)
 Unmodified; Ianitor ships the official signed installer and runs it as is.
+
+PawnIO.Modules 0.2.2 (the sensor modules built into LibreHardwareMonitorLib.dll 0.9.6)
+Licence: GNU Lesser General Public License version 2.1 (text in LibreHardwareMonitor-THIRD-PARTY-NOTICES.txt).
+
+Source code, on this stick in \ianitorpe\lhm\source:
+  PawnIO-2.2.0.tar.gz            https://github.com/namazso/PawnIO, tag 2.2.0
+  PawnPP-e64e4c37....tar.gz      https://github.com/namazso/PawnPP, the submodule commit of that tag (MPL-2.0)
+  PawnIO.Modules-0.2.2.tar.gz    https://github.com/namazso/PawnIO.Modules, tag 0.2.2
+Signed releases: https://github.com/namazso/PawnIO.Setup/releases (project site: https://pawnio.eu)

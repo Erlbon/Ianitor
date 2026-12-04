@@ -14,7 +14,7 @@
       "url": "https://github.com/Erlbon/dossier/releases/download/v2026-11-23-04/dossier.exe",
       "sha256": "5b55c0225b045c12a92333c2e4246775b872492776f665ee07937d93ec1fcb06", "size": 64841996, "unpack": "copy",
       "pe": { "folder": "Dossier", "exe": "dossier.exe" },
-      "page": "https://github.com/Erlbon/dossier/releases",
+      "page": "https://github.com/Erlbon/dossier/releases", "gplSource": "own: Dossier is our own program; its source is its own repo",
       "note": "The PE build copied a dist\\dossier folder so far; whether the one-file dossier.exe runs in the PE is a VM check."
     },
     {
@@ -32,14 +32,23 @@
       "note": "7z.exe + 7z.dll go to System32 (Dossier finds 7-Zip on the PATH). The build also reads the Windows image with it."
     },
     {
-      "id": "sumatra", "name": "SumatraPDF", "licence": "GPL-3.0", "closed": false, "default": true,
+      "id": "7zip-source", "name": "7-Zip 26.06 source (LGPL Corresponding Source)", "licence": "LGPL-2.1 (+ unRAR restriction)", "closed": false, "default": true,
+      "url": "https://github.com/ip7z/7zip/releases/download/26.06/7z2606-src.7z",
+      "sha256": "e0364d39e8208557d939472c9a12d02ed1c12f45ca402e3b408bcaa63b36dd93", "size": 1554409, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\7zip\\source", "page": "https://github.com/ip7z/7zip/releases/tag/26.06",
+      "sourceOf": "7zip", "subName": "its source (LGPL): 7-Zip 26.06",
+      "note": "1317A (4 Dec 2026): the official source archive of the same release, on the stick's data partition; the build puts 7-Zip's License.txt beside it (ianitorpe\\7zip). Hash = GitHub's digest, checked 4 Dec 2026."
+    },
+    {
+      "id": "sumatra", "name": "SumatraPDF", "licence": "GPL-3.0", "closed": false, "default": false,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "SumatraPDF", "exe": "SumatraPDF.exe" }, "page": "https://www.sumatrapdfreader.org/"
+      "pe": { "folder": "SumatraPDF", "exe": "SumatraPDF.exe" }, "page": "https://www.sumatrapdfreader.org/", "gplGap": "1402B (4 Dec 2026): off the stick by default, its source is about 70 MB; Dossier opens PDFs. A build that ticks it on has no source for it",
+      "note": "1402B: not in a normal build any more; a smaller backup PDF reader is the secondary backup tools thread's task."
     },
     {
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/"
+      "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/", "gplGap": "1317A: its source is not on the stick yet (Effigi GPL thread, 4 Dec 2026)"
     },
     {
       "id": "crystaldiskinfo", "name": "CrystalDiskInfo", "licence": "MIT", "closed": false, "default": true,
@@ -79,15 +88,27 @@
       "note": "clamav-1.4.7.tar.gz, 46,034,197 bytes, PGP-checked 1 Dec 2026; ships with every stick."
     },
     {
-      "id": "lhm", "name": "Hardware sensors (LibreHardwareMonitor and PawnIO)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
+      "id": "lhm", "name": "Hardware sensors (LibreHardwareMonitor and PawnIO)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), LGPL-2.1 (PawnIO modules inside LHM), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "zip",
       "pe": null, "web": "lhm", "page": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor",
       "note": "197A: the 24 library DLLs (lib\\*.dll) and PawnIO_setup.exe flat into X:\\Windows\\Web\\Ianitor\\lhm, with lhm\\licenses from this repo. PawnIO installs at run time; the build adds no driver."
     },
     {
+      "id": "lhm-source", "name": "PawnIO source (GPL Corresponding Source for the sensor driver and its modules)", "licence": "GPL-2.0 (PawnIO driver), LGPL-2.1 (PawnIO.Modules), MPL-2.0 (PawnPP)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\lhm\\source", "page": "https://github.com/namazso/PawnIO (tag 2.2.0), https://github.com/namazso/PawnIO.Modules (tag 0.2.2)",
+      "sourceOf": "lhm", "subName": "its source (GPL): PawnIO 2.2.0 and its modules 0.2.2",
+      "pin": {
+        "PawnIO-2.2.0.tar.gz": "680272355562e3f3b450c4be78e33863ebb2b7811356c28cb032dc7e6ddf44f7",
+        "PawnPP-e64e4c37b2d8ba0d8ee57205faf8183aee12c438.tar.gz": "a7a4c76ea1ca5a4291e805ef8490fc2cdd93ba69bc1e5f25ec50eb5a8f892962",
+        "PawnIO.Modules-0.2.2.tar.gz": "27a6c0bb267f5dce3ebbb4b316501bfcbe7b1b1cf8bd3b21c7fa562520c73053"
+      },
+      "note": "1317A (4 Dec 2026): GitHub's archives of PawnIO 2.2.0 (the driver in PawnIO_setup.exe 2.2.0), its PawnPP submodule at that tag's commit, and PawnIO.Modules 0.2.2 (built into LibreHardwareMonitorLib 0.9.6, LHM commit 'Update PawnIO modules to 2.2'). A local folder only (ToolPaths: lhm-source), each file pinned. lhm\\licenses\\PawnIO-SOURCE.txt says where it is."
+    },
+    {
       "id": "effigi-tools", "name": "Copy to a new disk tools (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
       "url": null, "sha256": null, "size": 0, "unpack": "copy",
-      "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin; build notes, patches and source in ianitor-tools)",
+      "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin); its GPL source is the entry effigi-source",
       "pin": {
         "ddrescue.exe": "c633b606fd0f5d58013525a6d6a8fde23ec99c01e743bdce35efbf339e754a98",
         "sgdisk64.exe": "7c7dbbe9f30e95420772c36b83535f17f31d7674085fc5091cc47b3cd53f3ca9",
@@ -99,7 +120,22 @@
         "msys-iconv-2.dll": "26245bdadc04ef282ec7f64a434cb0390a1965da9c2e329cad546926c0510e36",
         "msys-intl-8.dll": "50f7de0c712d867ddca2c9eb8562ca6ee2d69e120e798ec6126ad29dd1ed5402"
       },
-      "note": "Card 504 (Effigi, Copy to a new disk). A local folder only (ToolPaths: the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin. Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
+      "note": "Card 504 (Effigi, Copy to a new disk). A local folder only (ToolPaths: the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
+    },
+    {
+      "id": "effigi-source", "name": "Copy to a new disk tools: source (GPL Corresponding Source)", "licence": "GPL-3.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv, gettext)", "closed": false, "default": true,
+      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\effigi\\source", "page": "https://ftp.gnu.org/gnu/ddrescue/, https://git.code.sf.net/p/gptfdisk/code, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
+      "sourceOf": "effigi-tools", "subName": "its source (GPL): ddrescue, GPT fdisk, ntfs-3g, MSYS2 runtime",
+      "pin": {
+        "ddrescue-1.30.tar.lz": "2264622d309d6c87a1cfc19148292b8859a688e9bc02d4702f5cd4f288745542",
+        "gptfdisk-1.0.10.2-e32052d.tar.gz": "4ec8407019b6d69686a9705a93b88ffea90b2b03092ccc94504d34ad21ba9207",
+        "ntfs-3g-ff38bd6-rawdev.tar.gz": "c7a634ede5363d3430ca28e91a9e5c7f58c76125277cb4741d982786a10976c7",
+        "msys2-runtime-3.6.12-1.src-trimmed.tar.xz": "86af9cadc8caa41afa70b1f0cc8fbbf7ec597d223c33b6a872842f27dd7685c2",
+        "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0",
+        "gettext-0.22.5-1.src.tar.zst": "e07a0b3e6716aae86dc0edd2dcdc8864731d56051345592b53659a3840ccfbd8"
+      },
+      "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. A local folder only (ToolPaths: effigi-source), each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
     }
   ]
 }
