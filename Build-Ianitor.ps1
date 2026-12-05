@@ -614,7 +614,7 @@ try {
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
-    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
+    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
         $p = Join-Path $src.OwnTools $f
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }

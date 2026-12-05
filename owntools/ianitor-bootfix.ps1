@@ -5,7 +5,9 @@
     1. Rebuild boot files: Windows' own bcdboot writes fresh boot files for the chosen Windows to its EFI partition
        (bcdboot <W>:\Windows /s <S>: /f UEFI). Fixes the common "no boot device" / "boot configuration data missing"
        cases. Other entries in the boot menu stay. UEFI only in v1; BIOS/MBR machines are named, not repaired.
-    2. Check disk: chkdsk <W>: /f /x in its own window (file-system errors on the Windows drive).
+    2. Check disk: chkdsk <W>: /f /x, run hidden INSIDE this window (1559A) with a progress line, a plain verdict ("No
+       problems found on C:", "Fixed N problems", "Errors left") and "Show the full report"; the runner and the verdict
+       are Disk General's, shared in IanitorChkdsk.ps1.
   Not in plain WinPE, so not used: bootrec and Startup Repair (WinRE only), sfc. Offline DISM repair is a later round
   (it needs a source that matches the broken Windows).
 
@@ -37,6 +39,9 @@ $ErrorActionPreference = 'Stop'
 # the shared helpers first: the stick rule (300) and the saved-session check (310) are needed before the window
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
+# 1559A: Check disk runs inside the window, with Disk General's chkdsk runner and verdict (optional: an image without
+# the file still gets the rest of Boot repair, and says so when Check disk is pressed)
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1')) { . (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1') }
 # firmware boot entries (550C): optional - an image without these files still gets the rest of Boot repair
 $script:EbLoaded = ''
 try {
@@ -211,13 +216,93 @@ function Invoke-Rebuild($i) {
     }
 }
 
-function Invoke-CheckDisk($i) {
-    # long-running and it talks to the user (dismount), so it gets its own console window
-    $argsLine = '/c start "Check disk ' + $i.Letter + '" "' + (Join-Path $Sys 'cmd.exe') + '" /k chkdsk ' + $i.Letter + ' /f /x'
-    Write-FixLog ('> cmd.exe ' + $argsLine)
-    if ($DryRun) { Write-FixLog '  (dry run: not started)'; return }
-    Start-Process -FilePath (Join-Path $Sys 'cmd.exe') -ArgumentList $argsLine
-    Write-FixLog ('chkdsk started in its own window for ' + $i.Letter)
+# ---- 1559A: Check disk runs inside this window (the runner and the verdict are Disk General's: IanitorChkdsk.ps1) ----
+
+$script:BfChk = $null
+$script:BfLastLog = ''
+
+function Set-BfRun([string]$Text, $Color, [bool]$Report) {
+    # the one line under the cards: what the check is doing, then its verdict
+    $script:BfRunText.Text = $Text; $script:BfRunText.ForeColor = $Color
+    $script:BfRunBtn.Visible = $Report
+    $script:BfRunPanel.Visible = $true
+    Set-BfLayout
+}
+
+function Get-BfChkdskWords($V, [string]$Letter) {
+    # the shared verdict (Result) in Boot repair's own plain words
+    $L = $Letter.TrimEnd(':') + ':'
+    switch ($V.Result) {
+        'clean' { return @{ Text = ('No problems found on ' + $L); Kind = 'good' } }
+        'ok'    { return @{ Text = ('No problems found on ' + $L); Kind = 'good' } }
+        'fixed' {
+            $n = [int]$V.Fixed
+            if ($n -gt 1) { return @{ Text = ('Fixed ' + $n + ' problems on ' + $L); Kind = 'good' } }
+            if ($n -eq 1) { return @{ Text = ('Fixed 1 problem on ' + $L); Kind = 'good' } }
+            return @{ Text = ('Fixed the problems found on ' + $L); Kind = 'good' }
+        }
+        'left'  { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad' } }
+        'found' { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad' } }
+        default { return @{ Text = [string]$V.Text; Kind = [string]$V.Kind } }
+    }
+}
+
+function Start-BfChkdsk($i) {
+    if ($script:BfChk) { Write-FixLog 'check disk: one is already running, wait for it to finish'; return $false }
+    $letter = $i.Letter.TrimEnd(':')
+    Write-FixLog ('> chkdsk ' + $letter + ': /f /x   (runs inside this window, no separate console)')
+    if ($DryRun) { Write-FixLog '  (dry run: not started)'; return $true }
+    if (-not (Get-Command Start-IanitorChkdsk -ErrorAction SilentlyContinue)) { Write-FixLog 'check disk: IanitorChkdsk.ps1 is not in this build, so chkdsk cannot be run here'; return $false }
+    $dir = Split-Path -Parent $LogFile
+    try {
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $script:BfChk = Start-IanitorChkdsk -Letter $letter -Repair -LogDir $dir
+    } catch { Write-FixLog ('could not start chkdsk: ' + $_.Exception.Message); return $false }
+    $script:BfLastLog = $script:BfChk.Log
+    Write-FixLog ('chkdsk started for ' + $i.Letter + '; its full report is ' + $script:BfLastLog)
+    Set-BfRun ('Check disk on ' + $letter + ': starting...  Repairs cannot be stopped: let it finish and do not switch the PC off.') $IanitorTheme.Text $false
+    $script:BfTimer.Start()
+    return $true
+}
+
+function Update-BfChkdsk {
+    # the timer tick: a progress line while chkdsk runs, the plain verdict when it ends
+    $c = $script:BfChk
+    if (-not $c) { $script:BfTimer.Stop(); return }
+    $text = Read-IanitorChkdskText $c.Log
+    $el = (Get-Date) - $c.Start
+    $els = ('{0}:{1:00}' -f [int][Math]::Floor($el.TotalMinutes), $el.Seconds)
+    if (-not $c.Proc.HasExited) {
+        $st = Get-IanitorChkdskState $text
+        $parts = @('Check disk on ' + $c.Letter + ':')
+        if ($st.Stage) { $parts += $st.Stage } else { $parts += 'starting' }
+        if ($st.Pct -ge 0) { $parts += ([string]$st.Pct + '%') }
+        $parts += ('running ' + $els)
+        Set-BfRun (($parts -join '  -  ') + '.  Do not switch the PC off.') $IanitorTheme.Text $false
+        return
+    }
+    $script:BfTimer.Stop()
+    $code = -1; try { $code = [int]$c.Proc.ExitCode } catch { }
+    $text = Read-IanitorChkdskText $c.Log
+    $v = Get-IanitorChkdskVerdict $c $text $code
+    $w = Get-BfChkdskWords $v $c.Letter
+    $col = switch ($w.Kind) { 'good' { $IanitorTheme.Good } 'bad' { $IanitorTheme.Bad } 'warn' { $IanitorTheme.Warn } default { $IanitorTheme.Text } }
+    Set-BfRun ($w.Text + '  (took ' + $els + ')') $col $true
+    Write-FixLog ('check disk: ' + $w.Text + ' (chkdsk exit ' + $code + ', ' + $els + '). Full report: ' + $c.Log)
+    $script:BfChk = $null
+    Save-LogToStick
+}
+
+function Open-BfReport {
+    # the Logs viewer at chkdsk's own text (69A); Dossier's or Microsoft's notepad when the viewer is not beside this tool
+    $p = $script:BfLastLog
+    if (-not $p -or -not (Test-Path -LiteralPath $p)) { Write-FixLog 'the chkdsk report is not there any more'; return }
+    $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
+    try {
+        if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
+        elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $p + '"')) | Out-Null }
+        else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }
+    } catch { Write-FixLog ('could not open the report: ' + $_.Exception.Message) }
 }
 
 function Save-LogToStick {
@@ -403,12 +488,12 @@ if ($Installs.Count -eq 0) {
             $it = $this.Tag
             $msg = "Repair the file system on $($it.Letter)?`r`n`r`n" +
                    "Windows' check tool (chkdsk) will fix errors on the disk. It may move damaged files into a folder named FOUND.000. If the disk is failing, copy your files off first.`r`n`r`n" +
-                   'It can take hours, and must not be stopped. Leave its window open until it says it is done.'
+                   'It can take hours, and must not be stopped. Its progress shows in this window; leave it open until it says it is done.'
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'check disk: cancelled'; return }
             # chkdsk /f writes to the Windows drive itself
             if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'check disk: cancelled (saved Windows session kept)'; return }
-            Invoke-CheckDisk $it; Save-LogToStick
+            [void](Start-BfChkdsk $it); Save-LogToStick
         })
         $card.Controls.Add($cb)
         $panel.Controls.Add($card)
@@ -784,8 +869,23 @@ foreach ($l in $script:EarlyLog) { $LogBox.AppendText($l + "`r`n") }
 $script:EarlyLog.Clear()
 Write-FixLog ('found: ' + $(if ($Installs.Count) { ($Installs | ForEach-Object { $_.Name + ' on ' + $_.Letter }) -join ', ' } else { 'no Windows' }))
 
-$credit = New-IanitorCredit -Text "Built on Windows' own bcdboot, chkdsk and bcdedit. UEFI only."
+$credit = New-IanitorCredit -Text "Built on Windows' own bcdboot, chkdsk and bcdedit."
 $form.Controls.Add($credit)
+
+# 1559A: the disk check runs in this window; its progress line, then its plain verdict and "Show the full report"
+$script:BfRunPanel = New-Object System.Windows.Forms.Panel
+$script:BfRunPanel.BackColor = $IanitorTheme.SlateRise; $script:BfRunPanel.Visible = $false
+$script:BfRunText = New-IanitorLabel -Text ''
+$script:BfRunText.Location = New-Object System.Drawing.Point(10, 8)
+$script:BfRunPanel.Controls.Add($script:BfRunText)
+$script:BfRunBtn = New-IanitorButton -Text 'Show the full report' -Width 170 -Height 28
+$script:BfRunBtn.Visible = $false
+$script:BfRunBtn.Add_Click({ Open-BfReport })
+$script:BfRunPanel.Controls.Add($script:BfRunBtn)
+$form.Controls.Add($script:BfRunPanel)
+$script:BfTimer = New-Object System.Windows.Forms.Timer
+$script:BfTimer.Interval = 1000
+$script:BfTimer.Add_Tick({ Update-BfChkdsk })
 
 # the cards keep the height the bar gives them; the log takes the rest; the credit sits at the bottom in full
 # (at 1024x768 its second line was cut off)
@@ -795,12 +895,18 @@ function Set-BfLayout {
     if ($cw -lt 200 -or $ch -lt 200) { return }
     $credit.MaximumSize = New-Object System.Drawing.Size(($cw - 40), 0)
     $cy = $ch - $credit.GetPreferredSize((New-Object System.Drawing.Size(($cw - 40), 0))).Height - 8
-    $max = $cy - 92 - 8 - 26 - 60 - 8          # the log box keeps at least 60 px
+    $rh = 0; if ($script:BfRunPanel -and $script:BfRunPanel.Visible) { $rh = 38 }   # 1559A: the disk check's line, between the cards and the log
+    $max = $cy - 92 - 8 - 26 - 60 - 8 - $rh    # the log box keeps at least 60 px
     $ph = [Math]::Max(150, [Math]::Min($script:PanelH, $max))
     $panel.Size = New-Object System.Drawing.Size(($cw - 36), $ph)
     $split.Location = New-Object System.Drawing.Point(18, (92 + $ph)); $split.Size = New-Object System.Drawing.Size(($cw - 36), 8)
-    $logHead.Location = New-Object System.Drawing.Point(20, (92 + $ph + 8))
-    $ly = 92 + $ph + 8 + 26
+    if ($rh) {
+        $script:BfRunPanel.Location = New-Object System.Drawing.Point(18, (92 + $ph + 8)); $script:BfRunPanel.Size = New-Object System.Drawing.Size(($cw - 36), 34)
+        $script:BfRunBtn.Location = New-Object System.Drawing.Point(($cw - 36 - $script:BfRunBtn.Width - 4), 3)
+        $script:BfRunText.MaximumSize = New-Object System.Drawing.Size(($cw - 36 - $script:BfRunBtn.Width - 24), 0)
+    }
+    $logHead.Location = New-Object System.Drawing.Point(20, (92 + $ph + 8 + $rh))
+    $ly = 92 + $ph + 8 + $rh + 26
     $LogBox.Location = New-Object System.Drawing.Point(20, $ly)
     $LogBox.Size = New-Object System.Drawing.Size(($cw - 40), [Math]::Max(40, $cy - 8 - $ly))
     $credit.Location = New-Object System.Drawing.Point(22, $cy)
