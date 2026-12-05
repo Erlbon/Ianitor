@@ -337,6 +337,46 @@ $lm = Read-TdMftLog -Path $fm
 Check ($lm.Kind -eq 'fix-mirror' -and $lm.MftByte -eq 100 -and $lm.MirrByte -eq 200 -and $lm.Size -eq 4096 -and $lm.Exited) 'Read-TdMftLog reads the areas and the repair'
 Remove-Item -LiteralPath $fm -Force
 
+Write-Host 'Rebuild the boot sector (1556A)'
+Check ((Get-TdCommand -Job bsdry -Table gpt -Part 2) -eq 'partition_gpt,advanced,2,boot,rebuildbs,list') 'the dry run command'
+Check ((Get-TdCommand -Job bsfix -Table gpt -Part 2) -eq 'partition_gpt,advanced,2,boot,rebuildbs,noconfirm,write') 'the write command'
+$bsBad = Join-Path $img 'bsbad.img'; Copy-Item -LiteralPath $healthy -Destination $bsBad -Force
+Write-At $bsBad ($ntfsStart * 512) (New-Object byte[] 512); Write-At $bsBad (($ntfsStart + $ntfsLen - 1) * 512) (New-Object byte[] 512)
+$sb0 = Get-TdNtfsBootState -Target $bsBad -Start $ntfsStart -Length $ntfsLen
+Check ($sb0.Primary -eq 'bad' -and $sb0.Backup -eq 'bad') 'both boot sectors gone: our check says so' ($sb0.Primary + '/' + $sb0.Backup)
+$bsDir = Join-Path $Work 'bs-runs'
+$jd = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $bsBad) -Job bsdry -WorkRoot $bsDir -Table gpt -Part 2
+$until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jd) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+$planBs = Get-TdBsPlan -Path $jd.Log
+Check ($planBs.CanWrite -and $planBs.Text -match '^Rebuilt: NTFS, .+, MFT at cluster \d+, files readable \(Show files\)\.$') 'the dry run says what it rebuilt' $planBs.Text
+Check (@($planBs.Files | Where-Object { $_.Name -eq 'System Volume Information' -and $_.Dir }).Count -eq 1) 'and lists the files it makes readable' ((@($planBs.Files) | ForEach-Object { $_.Name }) -join ', ')
+Check (((Read-At $bsBad ($ntfsStart * 512) 512) | Where-Object { $_ -ne 0 }).Count -eq 0) 'the dry run wrote nothing: the boot sector is still zero'
+$stsm = Get-Content -LiteralPath $jd.Status -ErrorAction SilentlyContinue
+Check ([bool]($stsm -match 'phase=rebuild-bs')) 'the MFT search wrote its status line (phase rebuild-bs)' ([string]$stsm)
+$bsSave = Join-Path $Work 'bs-save'
+if (Test-Path -LiteralPath $bsSave) { Remove-Item -LiteralPath $bsSave -Recurse -Force }
+[void](Save-TdBootSectors -Target $bsBad -Start $ntfsStart -Length $ntfsLen -SaveDir $bsSave)
+Check (@(Get-ChildItem -LiteralPath $bsSave -Filter 'bootsector-*.bin').Count -eq 2) 'both old boot sectors were saved before the write'
+$jw = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $bsBad) -Job bsfix -WorkRoot $bsDir -Table gpt -Part 2
+$until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jw) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+$lgw = Read-TdBsLog -Path $jw.Log
+$sb1 = Get-TdNtfsBootState -Target $bsBad -Start $ntfsStart -Length $ntfsLen
+Check ($lgw.Written -and $sb1.Primary -eq 'ok' -and $sb1.Backup -eq 'ok') 'the write run rebuilt the boot sector and its backup copy' ($sb1.Primary + '/' + $sb1.Backup)
+$rd = Run $bsBad 'partlist' 'gpt' 2
+Check (@($rd.Files | Where-Object { $_.Name -eq 'System Volume Information' }).Count -eq 1) 'Show files lists the partition after the rebuild'
+$fk = Join-Path $Work 'fake-bs.log'
+[System.IO.File]::WriteAllLines($fk, @('rebuild_NTFS_BS', 'Failed to rebuild NTFS boot sector.', 'TestDisk exited normally.'))
+$pk = Get-TdBsPlan -Path $fk
+Check (-not $pk.CanWrite -and $pk.Text -match 'found no MFT') 'a failed rebuild: no write offered, and why' $pk.Text
+[System.IO.File]::WriteAllLines($fk, @('rebuild_NTFS_BS', 'Search mft stopped:       1000/2000'))
+$pk = Get-TdBsPlan -Path $fk
+Check (-not $pk.CanWrite -and $pk.Text -match 'stopped') 'a stopped search: no write offered' $pk.Text
+$fs2 = Join-Path $Work 'fake-bs-status.txt'
+[System.IO.File]::WriteAllText($fs2, 'TESTDISK-STATUS 1 state=running phase=rebuild-bs sector=250000 total=1000000 found=0 elapsed=30')
+$pg = Get-TdProgress ([pscustomobject]@{ Status = $fs2; Screen = (Join-Path $Work 'none.txt') })
+Check ($pg -and $pg.Pct -eq 25 -and $pg.What -eq 'Looking for the MFT' -and $pg.Phase -eq 'rebuild-bs' -and $pg.Eta -eq 90) 'progress from the rebuild-bs status line: percent, time left' ($pg | ConvertTo-Json -Compress)
+Remove-Item -LiteralPath $fk, $fs2 -Force
+
 Write-Host 'Log reader on made-up lines'
 $fake = Join-Path $Work 'fake.log'
 [System.IO.File]::WriteAllLines($fake, @('Disk x.img - 536 MB / 512 MiB - CHS 66 255 63, sector size=512', 'Partition table type: Intel', 'Syntax error in command line: dump'))
@@ -394,6 +434,22 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json5 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto5 -RenderPatient 1 -AutoJob mendmft 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto5 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Shown -and $sum.MftMended -and -not $sum.MftDiffer) 'through the window: the MFT button shows and mends it' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+
+    # 1556A: both boot sectors gone: the button, the dry run (files shown, nothing written), the write, read back
+    $bsW = Join-Path $img 'win-bs.img'; Copy-Item -LiteralPath $healthy -Destination $bsW -Force
+    Write-At $bsW ($ntfsStart * 512) (New-Object byte[] 512); Write-At $bsW (($ntfsStart + $ntfsLen - 1) * 512) (New-Object byte[] 512)
+    $bp = @([ordered]@{ Number = 1; Model = 'Boot rebuild test disk'; Bus = 'NVMe'; Media = 'SSD'; Serial = 'bsrebuild'; Health = 'Healthy'; ReadUnc = 0; Wear = 1; Image = $bsW })
+    $json6 = Join-Path $Work 'patients-bs.json'
+    [System.IO.File]::WriteAllText($json6, ($bp | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+    $auto6 = Join-Path $png 'auto-rebuildbs.png'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json6 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto6 -RenderPatient 1 -AutoJob rebuildbs 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto6 + '.json') -Raw | ConvertFrom-Json } catch { }
+    $sj = $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    Check ($sum -and $sum.Shown -and $sum.BusyStep -eq 'bsdry') 'through the window: both boot sectors gone, the Rebuild button runs the dry run' $sj
+    Check ($sum -and $sum.CanWrite -and $sum.PlanText -match '^Rebuilt: NTFS, .+, MFT at cluster \d+, files readable' -and $sum.PlanFiles -match 'System Volume Information') 'the dry run shows what was rebuilt and the files' $sj
+    Check ($sum -and $sum.BootAfterDry -eq 'bad') 'and nothing was written by the dry run' $sj
+    Check ($sum -and $sum.Rebuilt -and $sum.BootNow -eq 'ok') 'writing it rebuilds the boot sector, read back' $sj
+    Check ($sum -and $sum.Done -match 'rebuilt and read back') 'and the window says so' $sj
 
     # an error inside the window (here: a timer tick) goes to the log and the note line, never to .NET's own box;
     # with the box the window would hang until killed, so a run that does not end in 60 s fails
