@@ -757,6 +757,14 @@ function Stop-TdFromButton {
     if ($script:Td.Step -in @('quick', 'deeper') -and $j.PSObject.Properties['Status']) { Request-TdStop $j } else { Stop-TdJob $j }
 }
 
+function Get-TdLogProblem([string]$Path) {
+    # the first lines of a TestDisk log that look like an error ('' when none)
+    try {
+        $l = @(Get-Content -LiteralPath $Path -ErrorAction Stop | Where-Object { $_ -match "(?i)error|failed|can't|cannot|not valid|invalid|bad " } | Select-Object -First 2)
+        return (($l | ForEach-Object { $_.Trim().TrimEnd('.') + '.' }) -join ' ')
+    } catch { return '' }
+}
+
 function Complete-TdRun {
     # a run has ended: read its log and move on
     $j = $script:Td.Job; $state = Test-TdJob $j
@@ -782,6 +790,12 @@ function Complete-TdRun {
         { $_ -in @('list', 'listdeep', 'partlist') } {
             if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); $script:Td.FilesFor = ''; break }
             $script:Td.Files = @($r.Files)
+            if (-not @($r.Files).Count) {
+                # an empty answer says so, and why when TestDisk's log has a reason (never silence)
+                $prob = Get-TdLogProblem $j.Log
+                $script:Td.Note = $(if ($prob) { 'TestDisk listed no files: ' + $prob + ' Its log: ' + $j.Log } else { 'TestDisk listed no files. The partition may be empty, or TestDisk could not read it. Its log: ' + $j.Log })
+                $script:Td.NoteBad = [bool]$prob
+            }
         }
         { $_ -in @('write', 'writedeep') } {
             $ok = ($r.Wrote -and -not $why)
@@ -1370,6 +1384,9 @@ if ($RenderPng -or $RenderAll) {
                 $sum.Wrote = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.Checked)
                 $sum.After = @(@($script:Td.Result.Current) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ' '
                 $sum.Backup = $(if ($script:Td.Backup) { $script:Td.Backup.Folder } else { '' })
+                # after the write "Show files" must list the partition's top folder (VM round 1: it showed nothing)
+                $fq = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' -or (Get-TdCurrentNo $_) -gt 0 })[0]
+                if ($fq) { Start-TdFiles $fq; Invoke-TdWait; $sum.FilesAfterWrite = @(@($script:Td.Files) | ForEach-Object { $_.Name }) -join ',' ; $sum.FilesShown = [bool]($script:Td.FilesFor -and $null -ne $script:Td.Files); $sum.FilesNote = $script:Td.Note }
             } elseif ($AutoJob -eq 'mendmft') {
                 $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' })[0]
                 $sum.Shown = [bool]($q -and (Get-TdMftCached $q).Differ)
