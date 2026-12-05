@@ -160,6 +160,45 @@ $rd = Read-TdLog -Path $jDrop.Log
 Check ($rd.Exited -and -not $rd.Wrote) 'a table whose only find is left out is not written' ("wrote=" + $rd.Wrote)
 Remove-Item -LiteralPath $dropImg -Force
 
+Write-Host 'An exact copy is on hand (1563A)'
+. (Join-Path $repo 'owntools\IanitorEffigi.ps1')
+function New-FakeCopy([string]$Root, $Old, $New, [bool]$Done) {
+    $f = New-EffigiCopyFolder -Root $Root -Old $Old -New $New -Mode 'every-byte'
+    [System.IO.File]::WriteAllText((Join-Path $f 'plan.json'), '{"Areas":[{"Name":"all","InPos":0,"Size":1048576,"OutPos":0}]}')
+    $hdr = '# Mapfile'; $st = '0x00000000  +  1'
+    [System.IO.File]::WriteAllLines((Join-Path $f 'domain.map'), @($hdr, $st, '0x00000000  0x00100000  +'))
+    [System.IO.File]::WriteAllLines((Join-Path $f 'copy.map'), @($hdr, $st, $(if ($Done) { '0x00000000  0x00100000  +' } else { '0x00000000  0x00080000  +' }), $(if ($Done) { '0x00100000  0x00000000  ?' } else { '0x00080000  0x00080000  ?' })))
+    return $f
+}
+$cr = Join-Path $Work 'copies-root'
+$pOld = [pscustomobject]@{ Kind = 'disk'; Source = 'x'; Number = 3; Model = 'Old M'; Serial = 'OLDSER1234'; Size = [int64]1GB; Parts = @(); Refuse = @() }
+$pNew = [pscustomobject]@{ Kind = 'disk'; Source = 'y'; Number = 5; Model = 'New M'; Serial = 'NEWSER5678'; Size = [int64]2GB; Parts = @(); Refuse = @() }
+$mkEf = { param($p) [pscustomobject]@{ ImageFile = ''; Model = $p.Model; Serial = $p.Serial; Size = $p.Size; Partitions = @(); Number = $p.Number; Style = 'GPT' } }
+$eo = & $mkEf $pOld; $eo | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $eo)
+$en = & $mkEf $pNew; $en | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $en)
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNew) -Root $cr)) 'no copies folder: no line'
+$fc = New-FakeCopy $cr $eo $en $true
+$o1 = Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNew) -Root $cr
+Check ($o1 -and -not $o1.IsImage -and $o1.Target.Number -eq 5 -and $o1.Where -eq 'Disk 5' -and [long]$o1.Bad -eq 0) 'a finished every-byte copy on a disk that is here: found, names the disk' ($o1 | ConvertTo-Json -Compress -Depth 2)
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld) -Root $cr)) 'the copy disk is not here now: no line'
+Check ($null -eq (Get-TdExactCopy -Patient $pNew -Others @($pOld, $pNew) -Root $cr)) 'another disk has no copy: no line'
+$pNewRef = $pNew.PSObject.Copy(); $pNewRef.Refuse = @('in use')
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNewRef) -Root $cr)) 'a copy disk that cannot be used is not offered'
+Remove-Item -LiteralPath $fc -Recurse -Force
+$fc = New-FakeCopy $cr $eo $en $false
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNew) -Root $cr)) 'a copy that is not finished is not offered'
+Remove-Item -LiteralPath $fc -Recurse -Force
+# a copy made to an image file: offered while the file exists
+$imgCopy = Join-Path $Work 'copy-target.img'; [System.IO.File]::WriteAllBytes($imgCopy, (New-Object byte[] 1024))
+$ei = [pscustomobject]@{ ImageFile = $imgCopy; Model = ''; Serial = ''; Size = [int64]1024; Partitions = @(); Number = -1; Style = '' }; $ei | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $ei)
+$fc = New-FakeCopy $cr $eo $ei $true
+$o2 = Get-TdExactCopy -Patient $pOld -Others @($pOld) -Root $cr
+Check ($o2 -and $o2.IsImage -and $o2.Where -eq 'image file copy-target.img') 'a copy in an image file: offered, names the file' ($o2 | ConvertTo-Json -Compress)
+Remove-Item -LiteralPath $imgCopy -Force
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld) -Root $cr)) 'the image file is gone: no line'
+Remove-Item -LiteralPath $fc -Recurse -Force
+Check ((Format-TdMade (Get-Date '2026-12-05 12:26:00') -replace '^on .*', 'on') -in @('today at 12:26', 'on') -and (Format-TdMade (Get-Date).Date.AddHours(9).AddMinutes(5)) -eq 'today at 09:05' -and (Format-TdMade (Get-Date).Date.AddDays(-1).AddHours(9)) -eq 'yesterday at 09:00') 'times in plain words (today, yesterday, a date)'
+
 Write-Host 'Stop and show what was found (1555A)'
 $fk = Join-Path $Work 'fake-status.txt'
 [System.IO.File]::WriteAllText($fk, "TESTDISK-STATUS 1 state=running phase=deeper sector=250 total=1000 found=2 elapsed=30`n")
@@ -393,6 +432,21 @@ if (-not $NoWindow) {
         }
         return $h
     }
+    # 1563A: disk 4 (serial healthy) has a finished every-byte copy on disk 3 (serial bootgpt): the window offers it
+    $wcr = Join-Path $Work 'copies-win'
+    $wo = [pscustomobject]@{ ImageFile = ''; Model = 'Healthy test disk'; Serial = 'healthy'; Size = [int64]((Get-Item -LiteralPath $healthy).Length); Partitions = @(); Number = 4; Style = 'GPT' }; $wo | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $wo)
+    $wn = [pscustomobject]@{ ImageFile = ''; Model = 'Boot sector test disk'; Serial = 'bootgpt'; Size = [int64]((Get-Item -LiteralPath (Join-Path $img 'win-boot.img')).Length); Partitions = @(); Number = 3; Style = 'GPT' }; $wn | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $wn)
+    [void](New-FakeCopy $wcr $wo $wn $true)
+    $env:IANITOR_TEST_COPIESROOT = $wcr
+    try {
+        $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'copy-offer'
+        Check ($h.Text -match 'An exact copy of this disk was made today at \d\d:\d\d \(Disk 3\)\.' -and $h.Text -match 'Search the copy instead' -and $h.Text -match 'Safer for a failing disk: it is not read again\.') 'a finished copy on disk 3: the line, the button and the dim line show under the chosen disk' $h.Text
+        $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '3') 'copy-none'
+        Check ($h.Text -notmatch 'exact copy') 'the copy disk itself shows no line'
+    } finally { Remove-Item Env:\IANITOR_TEST_COPIESROOT -ErrorAction SilentlyContinue }
+    $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'copy-off'
+    Check ($h.Text -notmatch 'exact copy') 'without a copies folder there is no line'
+
     $h = Get-WinInfo @('-RenderState', 'handoff') 'none'
     Check ($h.HandState -eq 'none' -and $h.Chosen -eq 'none') 'opened without -Disk: all disks, nothing chosen' ($h.HandState + '/' + $h.Chosen)
     $h = Get-WinInfo @('-RenderState', 'handoff', '-Disk', '4') 'chosen'
