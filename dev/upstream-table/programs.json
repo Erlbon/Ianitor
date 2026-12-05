@@ -44,7 +44,7 @@
    "sent": [
     "[Issue 241](https://github.com/tuxera/ntfs-3g/issues/241) (5 Dec): parts 1 and 2. Part 3 stays ours."
    ],
-   "issues_read": "Yes, 5 Dec 2026: 64 open issues and 25 open PRs read. Notes kept on the build machine. Open question for Effigi: issue 225 (ntfsresize shrink), not yet checked against ff38bd6.",
+   "issues_read": "Yes, 5 Dec 2026: 64 open issues and 25 open PRs read. Notes kept on the build machine. Issue 225 (ntfsresize shrink leaves part of a file outside the volume) checked 5 Dec 2026: still open, the bug is in ff38bd6. Effigi does not shrink yet; before it does, apply the reporter's one-line fix and check every shrink with ntfsresize -i.",
    "ahead_note": ""
   },
   {
