@@ -1,0 +1,576 @@
+{
+ "programs": [
+  {
+   "id": "testdisk-photorec-and-fidentify",
+   "group": "Rescue tools (own build)",
+   "program": "TestDisk, PhotoRec (and fidentify)",
+   "repo": "cgsecurity/testdisk",
+   "repo_note": "",
+   "ours_ref": "02941e1",
+   "compare_ref": null,
+   "manifest_token": "02941e1",
+   "ours_label": "git 02941e1 (7.3-WIP; not the 7.2 release of 22 Feb 2024)",
+   "patches": [
+    "Nine patches in testdisk/source/patches:",
+    "photorec-image-min = upstream PR 214 unchanged (by AIVensk, not ours; our test report is a comment on it)",
+    "photorec-status-file = status file + stop file for PhotoRec-I (ours only)",
+    "testdisk-01-gpt-phantoms = no phantom NTFS partitions on GPT, 4K backup offsets (upstream report drafted, not sent yet)",
+    "02-gpt-quick-1mib = Quick Search steps 1 MiB on GPT",
+    "03-status-command = /cmd status,N,S",
+    "04-status-file = TestDisk status file",
+    "05-repairmft-cmd = MFT mirror repair in /cmd",
+    "06-gpt-boot-menu = Rebuild BS reachable on GPT in /cmd",
+    "07-copy-chosen = /cmd copychosen, undeletechosen"
+   ],
+   "sent": [
+    "Posted upstream (5 Dec): [issue 221](https://github.com/cgsecurity/testdisk/issues/221) configure.ac uuid checks swapped; [issue 222](https://github.com/cgsecurity/testdisk/issues/222) /logjson sector underflow; [issue 223](https://github.com/cgsecurity/testdisk/issues/223) /cmd resume and /logname refused as last arguments; [comment on 134](https://github.com/cgsecurity/testdisk/issues/134#issuecomment-7439125863) resume with a space in the path; [comment on PR 214](https://github.com/cgsecurity/testdisk/pull/214#issuecomment-7439275846) our test results. Patches 02-07 and the status files: not sent (our own features)."
+   ],
+   "issues_read": "Yes, 4 Dec 2026: all 82 open issues and 14 open PRs read (85 open now: three are ours). Notes kept on the build machine.",
+   "ahead_note": ""
+  },
+  {
+   "id": "ntfs-3g-ntfsprogs-inside-effigi-library-",
+   "group": "Rescue tools (own build)",
+   "program": "ntfs-3g ntfsprogs (inside Effigi; library also inside TestDisk)",
+   "repo": "tuxera/ntfs-3g",
+   "repo_note": "",
+   "ours_ref": "ff38bd6",
+   "compare_ref": null,
+   "manifest_token": "ff38bd6",
+   "ours_label": "git ff38bd6 (ntfsprogs 2026.11.30), patched tree ntfs-3g-ff38bd6-rawdev",
+   "patches": [
+    "effigi/source/patches/ntfs-3g-cygwin-rawdev.patch (v2): (1) device.c uses the msys block-device ioctls (size, sector size, partition start); (2) unix_io.c falls back to lseek+read/write when pread gives ESPIPE; (3) lock and dismount the Windows volume before writing to /dev/sdXN (ours, Windows-only)."
+   ],
+   "sent": [
+    "[Issue 241](https://github.com/tuxera/ntfs-3g/issues/241) (5 Dec): parts 1 and 2. Part 3 stays ours."
+   ],
+   "issues_read": "Yes, 5 Dec 2026: 64 open issues and 25 open PRs read. Notes kept on the build machine. Open question for Effigi: issue 225 (ntfsresize shrink), not yet checked against ff38bd6.",
+   "ahead_note": ""
+  },
+  {
+   "id": "e2fsprogs-libext2fs-com-err-libuuid-insi",
+   "group": "Rescue tools (own build)",
+   "program": "e2fsprogs (libext2fs, com_err, libuuid inside TestDisk)",
+   "repo": "tytso/e2fsprogs",
+   "repo_note": "(GitHub mirror; home is kernel.org)",
+   "ours_ref": "v1.47.4",
+   "compare_ref": null,
+   "manifest_token": "1.47.4",
+   "ours_label": "v1.47.4",
+   "patches": [
+    "None (source pinned, unchanged)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "libjpeg-turbo-inside-testdisk-photorec",
+   "group": "Rescue tools (own build)",
+   "program": "libjpeg-turbo (inside TestDisk/PhotoRec)",
+   "repo": "libjpeg-turbo/libjpeg-turbo",
+   "repo_note": "",
+   "ours_ref": "3.2.1",
+   "compare_ref": null,
+   "manifest_token": "3.2.1",
+   "ours_label": "3.2.1",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "zlib-inside-testdisk-msys2-package-1-3-2",
+   "group": "Rescue tools (own build)",
+   "program": "zlib (inside TestDisk; MSYS2 package 1.3.2-1)",
+   "repo": "madler/zlib",
+   "repo_note": "",
+   "ours_ref": "v1.3.2",
+   "compare_ref": null,
+   "manifest_token": "zlib",
+   "ours_label": "v1.3.2",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "msys2-runtime-msys-2-0-dll-in-testdisk-a",
+   "group": "Rescue tools (own build)",
+   "program": "MSYS2 runtime (msys-2.0.dll, in TestDisk and Effigi)",
+   "repo": "msys2/msys2-runtime",
+   "repo_note": "",
+   "ours_ref": "cygwin-3.6.12",
+   "compare_ref": null,
+   "manifest_token": "3.6.12",
+   "ours_label": "3.6.12 (source tree at tag cygwin-3.6.12)",
+   "patches": [
+    "None (their package, history trimmed to the tag tree; README-ianitor.txt in our source archive)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": "mostly MSYS2 patches on top of the Cygwin tag, not necessarily newer Cygwin code",
+   "rel_override": "none on GitHub"
+  },
+  {
+   "id": "recuperabit-recover-formatted-disk",
+   "group": "Rescue tools (own build)",
+   "program": "RecuperaBit (Recover formatted disk)",
+   "repo": "Lazza/RecuperaBit",
+   "repo_note": "",
+   "ours_ref": "90930dc8e104bb2198c1596004d355066d314d4b",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "1.1.6, unchanged",
+   "patches": [
+    "None. Ianitor's own driver ianitor_unformat.py imports it."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 36 open issues and PRs today).",
+   "ahead_note": ""
+  },
+  {
+   "id": "7-zip-7z-exe-7z-dll-7zr",
+   "group": "Disks, sensors, health",
+   "program": "7-Zip (7z.exe, 7z.dll, 7zr)",
+   "repo": "ip7z/7zip",
+   "repo_note": "",
+   "ours_ref": "26.06",
+   "compare_ref": null,
+   "manifest_token": "26.06",
+   "ours_label": "26.06",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "librehardwaremonitor-librehardwaremonito",
+   "group": "Disks, sensors, health",
+   "program": "LibreHardwareMonitor (LibreHardwareMonitorLib.dll)",
+   "repo": "LibreHardwareMonitor/LibreHardwareMonitor",
+   "repo_note": "",
+   "ours_ref": "v0.9.6",
+   "compare_ref": null,
+   "manifest_token": "0.9.6",
+   "ours_label": "v0.9.6",
+   "patches": [
+    "None (shipped unmodified)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 569 open issues and PRs today).",
+   "ahead_note": ""
+  },
+  {
+   "id": "diskinfotoolkit-inside-lhm",
+   "group": "Disks, sensors, health",
+   "program": "DiskInfoToolkit (inside LHM)",
+   "repo": "Blacktempel/DiskInfoToolkit",
+   "repo_note": "",
+   "ours_ref": "25319eae5781e75bcf141e844ceab2afe94d40ea",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "DLL 1.1.2",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "ramspdtoolkit-ndd-inside-lhm",
+   "group": "Disks, sensors, health",
+   "program": "RAMSPDToolkit-NDD (inside LHM)",
+   "repo": "Blacktempel/RAMSPDToolkit",
+   "repo_note": "",
+   "ours_ref": "3b47b960e0830fef344624ad5e389675d5f0a1ce",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "DLL 1.4.2",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "blacksharp-core-inside-lhm",
+   "group": "Disks, sensors, health",
+   "program": "BlackSharp.Core (inside LHM)",
+   "repo": "Blacktempel/BlackSharp",
+   "repo_note": "",
+   "ours_ref": "c70b735c6cec123ee8a046ac4a0bc6c606f52cf0",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "DLL 1.0.7",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "hidsharp-inside-lhm",
+   "group": "Disks, sensors, health",
+   "program": "HidSharp (inside LHM)",
+   "repo": "SeekHisKingdom/HIDSharp",
+   "repo_note": "",
+   "ours_ref": "v2.6.4",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "2.6.4",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "microsoft-net-libraries-inside-lhm-syste",
+   "group": "Disks, sensors, health",
+   "program": "Microsoft .NET libraries inside LHM (System.* 10.0.x, Bcl.*, others)",
+   "repo": "dotnet/dotnet",
+   "repo_note": "(also dotnet/runtime, dotnet/maintenance-packages)",
+   "ours_ref": "c2435c3e0f46de784341ac3ed62863ce77e117b4",
+   "compare_ref": "skip",
+   "manifest_token": null,
+   "ours_label": "source commit c2435c3 (10.0.x)",
+   "patches": [
+    "None (shipped unmodified, licence notices only)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": "not meaningful: ours is a release-branch commit and the history has diverged"
+  },
+  {
+   "id": "pawnio-driver-pawnio-setup-exe",
+   "group": "Disks, sensors, health",
+   "program": "PawnIO driver (PawnIO_setup.exe)",
+   "repo": "namazso/PawnIO",
+   "repo_note": ", namazso/PawnIO.Setup (signed installer)",
+   "ours_ref": "2.2.0",
+   "compare_ref": null,
+   "manifest_token": "2.2.0",
+   "ours_label": "2.2.0",
+   "patches": [
+    "None (official signed installer, run as is)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; PawnIO has 0 open, PawnIO.Setup 4).",
+   "ahead_note": ""
+  },
+  {
+   "id": "pawnio-modules-built-into-lhm",
+   "group": "Disks, sensors, health",
+   "program": "PawnIO.Modules (built into LHM)",
+   "repo": "namazso/PawnIO.Modules",
+   "repo_note": "",
+   "ours_ref": "0.2.2",
+   "compare_ref": null,
+   "manifest_token": "0.2.2",
+   "ours_label": "0.2.2",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 57 open issues and PRs today).",
+   "ahead_note": ""
+  },
+  {
+   "id": "pawnpp-submodule-of-pawnio",
+   "group": "Disks, sensors, health",
+   "program": "PawnPP (submodule of PawnIO)",
+   "repo": "namazso/PawnPP",
+   "repo_note": "",
+   "ours_ref": "e64e4c37b2d8ba0d8ee57205faf8183aee12c438",
+   "compare_ref": null,
+   "manifest_token": "e64e4c37",
+   "ours_label": "commit e64e4c3",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "crystaldiskinfo-diskinfo64-exe",
+   "group": "Disks, sensors, health",
+   "program": "CrystalDiskInfo (DiskInfo64.exe)",
+   "repo": "hiyohiyo/CrystalDiskInfo",
+   "repo_note": "",
+   "ours_ref": null,
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "9.9.5 (release number only; build date not found)",
+   "patches": [
+    "None (theming skin files only: theming/crystaldiskinfo)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 131 open issues and PRs today).",
+   "ahead_note": "release only, no commit known"
+  },
+  {
+   "id": "clamav-virus-scan",
+   "group": "Disks, sensors, health",
+   "program": "ClamAV (Virus scan)",
+   "repo": "Cisco-Talos/clamav",
+   "repo_note": "(clamav/clamav does not exist)",
+   "ours_ref": "clamav-1.4.7",
+   "compare_ref": null,
+   "manifest_token": "1.4.7",
+   "ours_label": "1.4.7 (newest of the 1.4 line)",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 474 open issues and PRs today).",
+   "ahead_note": "counted against main, which is the 1.5 line; says little about 1.4"
+  },
+  {
+   "id": "bleachbit-peroxide-engine",
+   "group": "Desktop and PEroxide",
+   "program": "BleachBit (PEroxide engine)",
+   "repo": "bleachbit/bleachbit",
+   "repo_note": "",
+   "ours_ref": "v6.0.6",
+   "compare_ref": null,
+   "manifest_token": "6.0.6",
+   "ours_label": "v6.0.6",
+   "patches": [
+    "BleachBit's own files are unchanged. Our patch set P1-P5 lives beside it in peroxide/peroxide.py and peroxide/cleaners/peroxide_extra.xml (GPL-3.0): P1 offline target, P2 path guard, P3 allow list, P4 extra cleaners, P5 one child per user profile."
+   ],
+   "sent": [
+    "None sent (our code is a wrapper, not a fix)."
+   ],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "python-embeddable-inside-the-peroxide-en",
+   "group": "Desktop and PEroxide",
+   "program": "Python (embeddable, inside the PEroxide engine)",
+   "repo": "python/cpython",
+   "repo_note": "(builds come from python.org)",
+   "ours_ref": "v3.13.9",
+   "compare_ref": "3.13",
+   "manifest_token": null,
+   "ours_label": "3.13.9",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 9414 open issues and PRs).",
+   "ahead_note": "counted on branch 3.13; main is far ahead and diverged",
+   "rel_override": "none on GitHub (not checked on python.org)"
+  },
+  {
+   "id": "psutil-inside-peroxide",
+   "group": "Desktop and PEroxide",
+   "program": "psutil (inside PEroxide)",
+   "repo": "giampaolo/psutil",
+   "repo_note": "",
+   "ours_ref": "release-7.2.2",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "7.2.2",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "pywin32-trimmed-inside-peroxide",
+   "group": "Desktop and PEroxide",
+   "program": "pywin32 (trimmed, inside PEroxide)",
+   "repo": "mhammond/pywin32",
+   "repo_note": "",
+   "ours_ref": "b312",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "b312",
+   "patches": [
+    "Trimmed (parts BleachBit never imports are removed by assemble_proto.py); no code changes."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": ""
+  },
+  {
+   "id": "cairo-desktop-our-fork-roda-rodape-in-th",
+   "group": "Desktop and PEroxide",
+   "program": "Cairo Desktop, our fork Roda (RodaPE in the PE)",
+   "repo": "cairoshell/cairoshell",
+   "repo_note": "(our fork: Erlbon/Roda)",
+   "ours_ref": "v0.4.434",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "v0.4.434 (fork point)",
+   "patches": [
+    "Roda itself: Erlbon/Roda, 99 commits on top of v0.4.434 (head 979fa4d, 2026-12-04): own mark, renames, changes in ProgramsMenu, MenuBar and more."
+   ],
+   "sent": [
+    "None sent. Roda is a fork; its changes were not made as fixes for Cairo."
+   ],
+   "issues_read": "Partly: 4 Dec 2026 the commits since the fork were read; Cairo's open issues were not.",
+   "ahead_note": ""
+  },
+  {
+   "id": "managedshell-library-under-cairo-and-rod",
+   "group": "Desktop and PEroxide",
+   "program": "ManagedShell (library under Cairo and Roda)",
+   "repo": "cairoshell/ManagedShell",
+   "repo_note": "",
+   "ours_ref": null,
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "NuGet 0.0.337 (release only; no tags, no commit known)",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found).",
+   "ahead_note": "release only, no commit known",
+   "rel_override": "NuGet 0.0.374 (read from nuget.org on 4 Dec 2026, not a gh call)"
+  },
+  {
+   "id": "dossier-file-manager-our-own-program",
+   "group": "Own and build helpers",
+   "program": "Dossier (file manager; our own program)",
+   "repo": "Erlbon/dossier",
+   "repo_note": "",
+   "ours_ref": "v2026-11-23-04",
+   "compare_ref": null,
+   "manifest_token": "v2026-11-23-04",
+   "ours_label": "v2026-11-23-04",
+   "patches": [
+    "Our own program."
+   ],
+   "sent": [],
+   "issues_read": "Not applicable (0 open issues).",
+   "ahead_note": "our own newer commits"
+  },
+  {
+   "id": "pinget-portable-winget-the-builder-insta",
+   "group": "Own and build helpers",
+   "program": "pinget (portable winget; the builder installs the ADK with it)",
+   "repo": "Devolutions/pinget",
+   "repo_note": "",
+   "ours_ref": "v0.14.1",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "v0.14.1",
+   "patches": [
+    "None."
+   ],
+   "sent": [],
+   "issues_read": "No: only a count (3 open issues, 27 Nov 2026); the issues themselves were not read.",
+   "ahead_note": ""
+  },
+  {
+   "id": "pawnio-setup",
+   "group": "Disks, sensors, health",
+   "program": "PawnIO installer (PawnIO_setup.exe, signed)",
+   "repo": "namazso/PawnIO.Setup",
+   "repo_note": "",
+   "ours_ref": "2.2.0",
+   "compare_ref": null,
+   "manifest_token": null,
+   "ours_label": "release 2.2.0",
+   "patches": [
+    "None (official signed installer, run as is)."
+   ],
+   "sent": [],
+   "issues_read": "No (no record found; 4 open).",
+   "ahead_note": ""
+  }
+ ],
+ "our_reports": [
+  "cgsecurity/testdisk#221",
+  "cgsecurity/testdisk#222",
+  "cgsecurity/testdisk#223",
+  "cgsecurity/testdisk#134",
+  "cgsecurity/testdisk#214",
+  "tuxera/ntfs-3g#241"
+ ],
+ "watch_issue_lists": [
+  "cgsecurity/testdisk",
+  "tuxera/ntfs-3g"
+ ],
+ "non_github": [
+  {
+   "program": "ddrescue 1.30",
+   "where": "GNU (ftp.gnu.org; the Savannah git URL and the GitHub mirror carry no source)",
+   "notes": "Unpatched. Ours: Effigi, BUILD-NOTES.md. Issues read: no record found."
+  },
+  {
+   "program": "GPT fdisk (sgdisk) 1.0.10.2, commit e32052d",
+   "where": "SourceForge git: git.code.sf.net/p/gptfdisk/code",
+   "notes": "Patch gptfdisk-1.0.10.2-mingw-stat64.patch (removes the fstat64/stat64 macros that clash with current MinGW headers). Sent upstream: no. Issues read: no record found. Version and upstream dates not checked (not GitHub)."
+  },
+  {
+   "program": "libiconv 1.19.1, gettext 0.22.5, ncurses 6.6",
+   "where": "GNU / invisible-island (MSYS2 source packages)",
+   "notes": "Unpatched; shipped as MSYS2's own packages with their sources. No upstream checks done."
+  },
+  {
+   "program": "qemu-img 11.0.1 (Image converter in Effigi)",
+   "where": "qemu.org, via MSYS2 mingw-w64-x86_64-qemu-image-util 11.0.1-1; GitHub only has a mirror",
+   "notes": "Unpatched; 31 DLLs from MSYS2 with their licences (glib2, gnutls, nettle, gmp and others). No upstream checks done."
+  },
+  {
+   "program": "Python embeddable build 3.13.9",
+   "where": "python.org (same version as the cpython row)",
+   "notes": "Download source; see the Python row."
+  },
+  {
+   "program": "Macrorit Partition Expert",
+   "where": "macrorit.com, closed source, free for home use, off by default",
+   "notes": "No source; no checks."
+  },
+  {
+   "program": "Windows ADK and WinPE add-on 10.1.26100.9457; Windows image parts (Wi-Fi etc.)",
+   "where": "Microsoft",
+   "notes": "Not open source; the builder installs the ADK with pinget."
+  },
+  {
+   "program": "smartmontools",
+   "where": "smartmontools.org",
+   "notes": "Only named in theming/rebuild-plan.md (credits); not in tools-manifest.json. Not found as shipped; check before listing it."
+  }
+ ],
+ "manifest_known": [
+  "rodape",
+  "dossier",
+  "7zr",
+  "7zip",
+  "7zip-source",
+  "sumatra",
+  "testdisk",
+  "testdisk-source",
+  "crystaldiskinfo",
+  "macrorit",
+  "peroxide-engine",
+  "peroxide-source",
+  "clamav",
+  "clamav-source",
+  "lhm",
+  "lhm-source",
+  "effigi-tools",
+  "effigi-source",
+  "effigi-qemu",
+  "effigi-qemu-source"
+ ]
+}
