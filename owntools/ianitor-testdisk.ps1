@@ -323,6 +323,20 @@ function New-TdRow {
     return $row
 }
 
+function New-TdTickRow($Item, [string]$Text, [int]$Width, [bool]$Enabled = $true) {
+    # 1554A: a find with a tick box ("write this one")
+    $row = New-Object System.Windows.Forms.Panel; $row.BackColor = $IanitorTheme.SlateRise
+    $row.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 2)
+    $cb = New-Object System.Windows.Forms.CheckBox
+    $cb.Text = $Text; $cb.AutoSize = $false; $cb.Size = New-Object System.Drawing.Size($Width, 22); $cb.Location = New-Object System.Drawing.Point(0, 0)
+    $cb.FlatStyle = 'Flat'; $cb.BackColor = $IanitorTheme.SlateRise; $cb.ForeColor = $IanitorTheme.WhiteWarm; $cb.Font = $IanitorTheme.UiFontBold
+    $cb.Checked = (Test-TdTicked $Item); $cb.Enabled = $Enabled; $cb.Tag = $Item.Key
+    $cb.Add_CheckedChanged({ param($s, $e)
+        if ([bool]$script:Td.Ticks[[string]$s.Tag] -ne $s.Checked) { $script:Td.Ticks[[string]$s.Tag] = $s.Checked; Show-TdView } })
+    $row.Size = New-Object System.Drawing.Size($Width, 24); $row.Controls.Add($cb)
+    return $row
+}
+
 function New-TdButton {
     param([string]$Text, [string]$Icon, $IconColor = $null, [int]$Height = 32)
     $w = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $IanitorTheme.UiFont).Width + 52
@@ -371,6 +385,8 @@ function New-TdBar([int]$Pct, [int]$W) {
 $script:Td = @{ Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Table = 'gpt'; TableGuess = ''; SmartOk = $false
                 Result = $null; Kind = ''; Seconds = 0; Files = $null; FilesFor = ''; Backup = $null; Done = $null; Note = ''; NoteBad = $false
                 WentOffline = $false; Pending = $null; Boot = @{}
+                # 1554A: a tick per find (Ticks: key -> bool), worked out once per search result (TickFor)
+                TickFor = $null; TickPlan = @(); Ticks = @{}
                 # 1500 1501: what the hand-off came to (read once, at the first look); 1425A: the list folded on that disk
                 Hand = $null; ReadOnce = $false; Folded = $false; EffigiProc = $null; Args = '' }
 
@@ -515,10 +531,28 @@ function Get-TdMissing {
     return @(@($r.Proposed) | Where-Object { $pp = $_; -not @(@($r.Current) | Where-Object { $_.Start -eq $pp.Start -and $_.Size -eq $pp.Size }).Count })
 }
 
+function Get-TdTickItems {
+    # 1554A: Get-TdTickPlan's entries for the current result; the user's ticks live in $script:Td.Ticks
+    $r = $script:Td.Result; if (-not $r) { return @() }
+    if (-not [object]::ReferenceEquals($script:Td.TickFor, $r)) {
+        $script:Td.TickPlan = @(Get-TdTickPlan -Result $r); $script:Td.Ticks = @{}
+        foreach ($it in $script:Td.TickPlan) { $script:Td.Ticks[$it.Key] = $it.Tick }
+        $script:Td.TickFor = $r
+    }
+    return @($script:Td.TickPlan)
+}
+function Test-TdTicked($Item) { return [bool]$script:Td.Ticks[$Item.Key] }
+function Get-TdTickedMissing { return @(Get-TdTickItems | Where-Object { -not $_.InTable -and (Test-TdTicked $_) }) }
+function Get-TdPlanned {
+    # the partitions the table would hold after the write: the ones in it now, and the ticked finds
+    return @(Get-TdTickItems | Where-Object { $_.InTable -or (Test-TdTicked $_) } | ForEach-Object { $_.Part })
+}
+
 function Get-TdDropped {
     # partitions in the current table that the proposed table would no longer hold
     $r = $script:Td.Result; if (-not $r) { return @() }
-    return @(@($r.Current) | Where-Object { $cc = $_; -not @(@($r.Proposed) | Where-Object { $_.Start -eq $cc.Start -and $_.Size -eq $cc.Size }).Count })
+    $pl = @(Get-TdPlanned)
+    return @(@($r.Current) | Where-Object { $cc = $_; -not @($pl | Where-Object { $_.Start -eq $cc.Start -and $_.Size -eq $cc.Size }).Count })
 }
 
 function Get-TdCurrentNo($P) {
@@ -543,9 +577,9 @@ function Get-TdBootState($P) {
 # Jobs
 # ---------------------------------------------------------------------------
 
-function Start-TdRun([string]$Job, [int]$Part = 1) {
+function Start-TdRun([string]$Job, [int]$Part = 1, [int[]]$Drop = @()) {
     $p = $script:Td.Cur
-    $script:Td.Job = Start-TdJob -Exe $script:Exe -Device (Get-TdDev $p) -Job $Job -WorkRoot $script:Work -Table $script:Td.Table -Part $Part
+    $script:Td.Job = Start-TdJob -Exe $script:Exe -Device (Get-TdDev $p) -Job $Job -WorkRoot $script:Work -Table $script:Td.Table -Part $Part -Drop $Drop
     $script:Td.Step = $Job
     Set-TdRunNote $Job   # 1503: the note goes with the TestDisk process that reads (or writes) the disk
     $script:Timer.Start()
@@ -613,7 +647,13 @@ function Invoke-TdBackup([string]$Reason) {
 
 function Start-TdWrite {
     $p = $script:Td.Cur; $r = $script:Td.Result
-    if (-not $r -or -not @(Get-TdMissing).Count) { return }
+    if (-not $r -or -not @(Get-TdTickedMissing).Count) { return }
+    # 1554A: two ticked partitions that overlap cannot both be in the table; a find left out must be one TestDisk can drop
+    $ov = Get-TdOverlap @(Get-TdPlanned)
+    if ($ov) { $script:Td.Note = ('Nothing was written: ' + $ov + ' overlap, so both cannot be in the table. Untick one of them.'); $script:Td.NoteBad = $true; Show-TdView; return }
+    $left = @(Get-TdTickItems | Where-Object { -not $_.InTable -and -not (Test-TdTicked $_) })
+    if (@($left | Where-Object { $_.DropNo -le 0 }).Count) { $script:Td.Note = 'Nothing was written: this TestDisk cannot leave a find out of the table. Tick every find, or use the full TestDisk.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    $dropNos = @($left | ForEach-Object { [int]$_.DropNo })
     # 1426A: a disk another tool is working on is not written (and the line says which tool)
     $busy = Get-TdWriteBusy $p
     if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
@@ -623,10 +663,10 @@ function Start-TdWrite {
     $busy = Get-TdWriteBusy $p   # right before writing: the confirm and the backup took time
     if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
     $script:Td.Backup = $b.Backup
-    $script:Td.Pending = [pscustomobject]@{ Proposed = @($r.Proposed); Kind = $script:Td.Kind }
+    $script:Td.Pending = [pscustomobject]@{ Proposed = @(Get-TdPlanned); Kind = $script:Td.Kind }
     try { $script:Td.WentOffline = $(if ($p.Kind -eq 'disk') { Enter-TdWrite $p.Number } else { $false }) }
     catch { $script:Td.Note = ('Nothing was written: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
-    Start-TdRun $(if ($script:Td.Kind -eq 'deeper') { 'writedeep' } else { 'write' })
+    Start-TdRun $(if ($script:Td.Kind -eq 'deeper') { 'writedeep' } else { 'write' }) 1 $dropNos
     Show-TdView
 }
 
@@ -918,7 +958,7 @@ function Show-TdConfirm([switch]$Render, [string]$Png = '') {
     $now = New-IanitorLabel -Text 'Now on the disk' -Dim; $now.Location = New-Object System.Drawing.Point(20, $y); $f.Controls.Add($now)
     $aft = New-IanitorLabel -Text 'After writing' -Dim; $aft.Location = New-Object System.Drawing.Point(320, $y); $f.Controls.Add($aft); $y += 22
     $nl = @(); foreach ($q in @($r.Current)) { $nl += (Get-TdPartText $q $ss) }; if (-not $nl.Count) { $nl = @('no partitions') }
-    $al = @(); foreach ($q in @($r.Proposed)) { $al += (Get-TdPartText $q $ss) }
+    $al = @(); foreach ($q in @(Get-TdPlanned)) { $al += (Get-TdPartText $q $ss) }
     $a = New-IanitorLabel -Text ($nl -join "`r`n"); $a.MaximumSize = New-Object System.Drawing.Size(290, 0); $a.Location = New-Object System.Drawing.Point(20, $y)
     if (-not @($r.Current).Count) { $a.ForeColor = $IanitorTheme.Bad }
     $f.Controls.Add($a)
@@ -1116,9 +1156,12 @@ function Show-TdView {
         $first = $true
         foreach ($q in @($r.Proposed)) {
             $inTable = [bool](Get-TdCurrentNo $q)
-            $c.Controls.Add((New-TdRow -Icon 'part' -Text (Get-TdPartText $q $ss) -Bold -Color $IanitorTheme.WhiteWarm -Width $w))
+            $tk = @(Get-TdTickItems | Where-Object { $_.Key -eq ([string]$q.Start + '/' + $q.Size) })[0]
+            if ($inTable -or -not $tk) { $c.Controls.Add((New-TdRow -Icon 'part' -Text (Get-TdPartText $q $ss) -Bold -Color $IanitorTheme.WhiteWarm -Width $w)) }
+            else { $c.Controls.Add((New-TdTickRow $tk (Get-TdPartText $q $ss) $w (-not $busy))) }
             $lines = @()
             if ($inTable) { $c.Controls.Add((New-TdRow -Icon 'ok' -Text 'In the partition table.' -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width $w -Indent 26)) }
+            elseif ($tk -and -not (Test-TdTicked $tk)) { $c.Controls.Add((New-TdRow -Icon 'warn' -Text $(if ($tk.Why) { $tk.Why } else { 'Left out: it will not be written. Tick it to write it.' }) -Color $IanitorTheme.Amber -Width $w -Indent 26)) }
             else { $c.Controls.Add((New-TdRow -Icon 'warn' -Text 'Missing from the partition table: step 4 writes it back.' -Color $IanitorTheme.Amber -Width $w -Indent 26)) }
             $boot = $null
             if ($q.Fs -eq 'NTFS' -or $q.BackupBoot) { $boot = Get-TdBootState $q }
@@ -1168,7 +1211,7 @@ function Show-TdView {
     $list.Controls.Add($c)
 
     # 4  Write back
-    $miss = @(Get-TdMissing)
+    $miss = @(Get-TdTickedMissing)
     $d = $script:Td.Done
     $c = New-TdCard -Title '4  Write back' -Icon 'write' -Off:(-not $miss.Count -and -not $d -and -not $script:Td.Backup)
     if ($d) {
@@ -1182,10 +1225,10 @@ function Show-TdView {
         $c.Controls.Add((New-TdRow -Icon '' -Text ((Get-TdBackupLine) + ' TestDisk then writes the table it found: ' + $miss.Count + ' partition' + $(if ($miss.Count -ne 1) { 's' } else { '' }) + ' back into it. The files are not touched.') -Color $IanitorTheme.TextDim -Width $w))
         if (@(Get-TdDropped).Count) { $c.Controls.Add((New-TdRow -Icon 'warn' -Text ('The new table would no longer hold ' + @(Get-TdDropped).Count + ' partition(s) that are in it now; the confirm box names them.') -Color $IanitorTheme.Amber -Width $w)) }
     } elseif (-not $d -and -not $script:Td.Backup) {
-        $c.Controls.Add((New-TdRow -Icon '' -Text 'Nothing to write yet.' -Color $IanitorTheme.TextDim -Width $w))
+        $c.Controls.Add((New-TdRow -Icon '' -Text $(if (@(Get-TdMissing).Count) { 'Nothing is ticked: tick a partition above to write it.' } else { 'Nothing to write yet.' }) -Color $IanitorTheme.TextDim -Width $w))
     }
     $br = New-TdButtonRow
-    $b = New-TdButton 'Write these partitions to the disk' 'write'; $b.Enabled = ($miss.Count -gt 0 -and -not $busy)
+    $b = New-TdButton ('Write the ticked partition' + $(if ($miss.Count -ne 1) { 's' } else { '' }) + ' to the disk (' + $miss.Count + ')') 'write'; $b.Enabled = ($miss.Count -gt 0 -and -not $busy)
     if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
     $b.Add_Click({ Start-TdWrite }); $br.Controls.Add($b)
     $b = New-TdButton 'Put the old table back' 'undo'; $b.Enabled = ([bool]$script:Td.Backup -and [bool]$script:Td.Backup.CanRestore -and -not $busy)

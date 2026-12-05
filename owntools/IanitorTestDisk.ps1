@@ -47,8 +47,8 @@ $script:TdCommands = @{
     deeper    = '{0}analyze,search'                       # + Deeper Search
     list      = '{0}analyze,list'                         # the files at the top of the first find
     listdeep  = '{0}analyze,search,list'
-    write     = '{0}analyze,noconfirm,write'              # writes what Quick Search proposes
-    writedeep = '{0}analyze,search,noconfirm,write'       # writes what Deeper Search proposes
+    write     = '{0}analyze,{2}noconfirm,write'           # writes what Quick Search proposes; {2}: 1554A status,N,D for finds left out
+    writedeep = '{0}analyze,search,{2}noconfirm,write'    # writes what Deeper Search proposes
     partlist  = '{0}advanced,{1},list'                    # the files at the top of partition n of the current table
     mendmbr   = '{0}advanced,{1},boot,noconfirm,backupntfs'   # MBR: NTFS backup boot sector over the boot sector
     mftdry    = '{0}advanced,{1},boot,repairmft'              # 1553A (patch 05): logs what it found; writes nothing
@@ -74,19 +74,22 @@ function Get-TdDevice {
 }
 
 function Get-TdCommand {
-    param([Parameter(Mandatory = $true)][string]$Job, [string]$Table = '', [int]$Part = 1)
+    # -Drop: 1554A (patch 03): the numbers (as on TestDisk's "structure N" lines) of the finds left out; each is set to D
+    param([Parameter(Mandatory = $true)][string]$Job, [string]$Table = '', [int]$Part = 1, [int[]]$Drop = @())
     if (-not $script:TdCommands.ContainsKey($Job)) { throw ('No tested TestDisk command for "' + $Job + '".') }
     $pre = ''
     if ($Table -eq 'gpt') { $pre = 'partition_gpt,' } elseif ($Table -eq 'mbr') { $pre = 'partition_i386,' }
-    return ($script:TdCommands[$Job] -f $pre, $Part)
+    $st = ''
+    foreach ($n in @($Drop)) { if ($n -gt 0) { $st += ('status,' + $n + ',D,') } }
+    return ($script:TdCommands[$Job] -f $pre, $Part, $st)
 }
 
 function Start-TdJob {
     # one TestDisk run in a new folder under $WorkRoot. Returns the job: Proc, Dir, Log, Screen, Job, Command, Started.
     param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device,
           [Parameter(Mandatory = $true)][string]$Job, [Parameter(Mandatory = $true)][string]$WorkRoot,
-          [string]$Table = '', [int]$Part = 1)
-    $cmd = Get-TdCommand -Job $Job -Table $Table -Part $Part
+          [string]$Table = '', [int]$Part = 1, [int[]]$Drop = @())
+    $cmd = Get-TdCommand -Job $Job -Table $Table -Part $Part -Drop $Drop
     $dir = Join-Path $WorkRoot ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Job + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $screen = Join-Path $dir 'screen.txt'
@@ -224,7 +227,7 @@ function Read-TdLog {
     # SyntaxError, Exited, NoneFound, Errors. Partitions as ConvertFrom-TdPartLine gives them.
     param([Parameter(Mandatory = $true)][string]$Path)
     $r = [pscustomobject]@{ Table = ''; Geo = $null; Sector = 512; Current = @(); Found = @(); Proposed = @(); Files = @()
-                            Wrote = $false; SyntaxError = ''; Exited = $false; NoneFound = $false; Errors = @(); Lines = 0 }
+                            Wrote = $false; SyntaxError = ''; Exited = $false; NoneFound = $false; Errors = @(); Lines = 0; Structure = @() }
     if (-not (Test-Path -LiteralPath $Path)) { $r.Errors = @('TestDisk wrote no log.'); return $r }
     # TestDisk can still hold its log for a moment after it has exited: read it shared, and try again for 3 s
     $lines = $null
@@ -242,6 +245,7 @@ function Read-TdLog {
     $files = New-Object System.Collections.Generic.List[object]
     $norec = New-Object System.Collections.Generic.List[string]
     $sec = 'head'; $last = $null
+    $struct =New-Object System.Collections.Generic.List[object]
     foreach ($raw in $lines) {
         $l = $raw.TrimEnd()
         if (-not $r.Geo) {
@@ -250,6 +254,15 @@ function Read-TdLog {
         }
         $ss = [regex]::Match($l, 'sector size=(\d+)'); if ($ss.Success) { $r.Sector = [int]$ss.Groups[1].Value }
         if ($l -match '^Partition table type: (.+)$') { $r.Table = $Matches[1].Trim(); continue }
+        if ($l -match '^ask_structure_cli:') { $struct.Clear(); continue }
+        $sm = [regex]::Match($l, '^structure (\d+) (\S) ?(.*)$')
+        if ($sm.Success) {
+            # 1554A (patch 03): the list TestDisk starts from, numbered, with each status; the last list in the log counts
+            # (a Deeper Search run logs the Quick Search's list first)
+            $sp = ConvertFrom-TdPartLine (' ' + ($sm.Groups[3].Value -replace '^\s*[P*LEX]\s+', '')) $r.Geo
+            if ($sp) { $struct.Add([pscustomobject]@{ No = [int]$sm.Groups[1].Value; Status = $sm.Groups[2].Value; Start = $sp.Start; Size = $sp.Size }) }
+            continue
+        }
         if ($l -eq 'Current partition structure:') { $sec = 'current'; $last = $null; continue }
         if ($l -eq 'search_part()') { $sec = 'search'; $last = $null; continue }
         if ($l -eq 'interface_write()') { $sec = 'write'; $prop.Clear(); $last = $null; continue }
@@ -308,10 +321,50 @@ function Read-TdLog {
         $f = @($uniq | Where-Object { $_.Start -eq $p.Start -and $_.Size -eq $p.Size })
         if ($f.Count) { if (-not $p.Fs) { $p.Fs = $f[0].Fs; $p.Info = $f[0].Info }; if (-not $p.Label) { $p.Label = $f[0].Label }; $p.BackupBoot = $f[0].BackupBoot }
     }
+    $r.Structure = $struct.ToArray()
     $r.Current = $cur.ToArray(); $r.Found = $uniq.ToArray(); $r.Proposed = $prop.ToArray(); $r.Files = $files.ToArray()
     if ($r.SyntaxError) { $r.Errors += ('TestDisk did not understand the command at "' + $r.SyntaxError + '".') }
     if (-not $r.Exited) { $r.Errors += 'TestDisk did not finish normally.' }
     return $r
+}
+
+function Get-TdTickPlan {
+    # 1554A: one entry per partition TestDisk would write: Key, Part, InTable, Tick (the start state), Why (shown under an
+    # unticked one), DropNo (its number on TestDisk's "structure N" lines, 0 when unknown). Finds already in the table
+    # are fixed (InTable, no tick). A missing find ticks unless TestDisk itself starts it as D or it overlaps a partition
+    # that is in the table or an earlier ticked find.
+    param([Parameter(Mandatory = $true)]$Result)
+    $cur = @($Result.Current); $struct = @($Result.Structure)
+    $items = New-Object System.Collections.Generic.List[object]
+    $taken = New-Object System.Collections.Generic.List[object]
+    $nameOf = { param($p) $(if ($p.Label) { '"' + $p.Label + '"' } else { 'the partition from sector ' + $p.Start }) }
+    foreach ($q in @($Result.Proposed)) {
+        $inT = [bool]@($cur | Where-Object { $_.Start -eq $q.Start -and $_.Size -eq $q.Size }).Count
+        $s = @($struct | Where-Object { $_.Start -eq $q.Start -and $_.Size -eq $q.Size })[0]
+        $items.Add([pscustomobject]@{ Key = ([string]$q.Start + '/' + $q.Size); Part = $q; InTable = $inT; Tick = $true; Why = ''; DropNo = $(if ($s) { [int]$s.No } else { 0 }) })
+        if ($inT) { $taken.Add($q) }
+    }
+    foreach ($it in $items) {
+        if ($it.InTable) { continue }
+        $q = $it.Part
+        $s = @($struct | Where-Object { $_.Start -eq $q.Start -and $_.Size -eq $q.Size })[0]
+        $hit = @($taken | Where-Object { $_.Start -lt ($q.Start + $q.Size) -and $q.Start -lt ($_.Start + $_.Size) })[0]
+        if ($hit) { $it.Tick = $false; $it.Why = ('Left out: it overlaps ' + (& $nameOf $hit) + ', so both cannot be in the table. Tick it to write it instead.') }
+        elseif ($s -and $s.Status -eq 'D') { $it.Tick = $false; $it.Why = 'Left out: TestDisk itself does not want it in the table. Tick it to write it anyway.' }
+        else { $taken.Add($q) }
+    }
+    return $items.ToArray()
+}
+
+function Get-TdOverlap {
+    # the first pair of partitions (as text) that overlap in a list, or ''
+    param($Parts)
+    $l = @($Parts)
+    for ($i = 0; $i -lt $l.Count; $i++) { for ($k = $i + 1; $k -lt $l.Count; $k++) {
+        if ($l[$i].Start -lt ($l[$k].Start + $l[$k].Size) -and $l[$k].Start -lt ($l[$i].Start + $l[$i].Size)) {
+            return ($(if ($l[$i].Label) { '"' + $l[$i].Label + '"' } else { 'the partition from sector ' + $l[$i].Start }) + ' and ' + $(if ($l[$k].Label) { '"' + $l[$k].Label + '"' } else { 'the partition from sector ' + $l[$k].Start }))
+        } } }
+    return ''
 }
 
 function Compare-TdTables {
