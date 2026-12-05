@@ -36,6 +36,9 @@
 #   testdisk-03-status-command.patch  (1452) /cmd status,N,S sets a found partition's status before write
 #   testdisk-04-status-file.patch     (1454) TESTDISK_STATUS_FILE: a status line during the search, <file>.stop stops it
 #   testdisk-05-repairmft-cmd.patch   (1457) /cmd repairmft logs the repair it would make; noconfirm,repairmft makes it
+#   testdisk-06-gpt-boot-menu.patch   (1564A) /cmd reaches the NTFS boot sector menu on GPT: boot,rebuildbs,list / ...,write
+#   testdisk-07-copy-chosen.patch     (1557B) /cmd copychosen, undeletechosen: copy the paths in TESTDISK_COPY_LIST to
+#                                     TESTDISK_COPY_DEST
 #
 # A newer upstream commit: put its GitHub archive in ARCHIVES and set TD_ARCHIVE to its name and TD_SHA256 to its
 # SHA-256 (or change the two defaults below). A git snapshot (no ./configure in it) gets autoreconf -fi first.

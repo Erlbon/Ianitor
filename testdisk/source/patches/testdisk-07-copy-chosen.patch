@@ -1,0 +1,348 @@
+Ianitor patch for TestDisk: /cmd copies chosen files and folders to a chosen folder, and lists deleted files (questions 1557B and 1564A, 5 Dec 2026)
+
+Made against upstream's git code at commit 02941e1 (15 Nov 2026, 7.3-WIP), after testdisk-06-gpt-boot-menu.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+In /cmd, TestDisk could only copy everything ("filecopy", into the current folder) or undelete everything
+("allundelete", into the current folder). TestDisk-I lets the user tick files and folders and copy only those to
+a folder of his choice (another disk or the stick), and tick deleted files the same way.
+
+What this patch changes:
+- src/askloc.c, get_default_location(): when the environment variable TESTDISK_COPY_DEST is set, it is the
+  destination folder (used by filecopy, copychosen and allundelete/undeletechosen). Unset: unchanged.
+- src/dir.c, dir.h: new dir_copy_chosen() and a destination helper. The paths named in the file
+  TESTDISK_COPY_LIST (one per line, "/" separated, as the listing shows them, e.g. /Docs/letter.txt) are copied to
+  TESTDISK_COPY_DEST, keeping their folders; a folder is copied with everything below it. The log says, for each
+  path, "copy_chosen: <path>: ok", "failed", "folder, N ok, M failed" or "not found", and ends
+  "Copy chosen done! A ok, B failed, C not found". Works for every file system TestDisk can read (NTFS, FAT, ext).
+- src/dirpart.c: the "copychosen" word after "list" in the directory menu:
+    partition_gpt,advanced,2,list,fullpathname,copychosen
+- src/ntfs_udl.c: the "undeletechosen" word in the NTFS undelete menu. It undeletes only the entries of
+  TESTDISK_COPY_LIST (an inode number, or the file name as listed) into TESTDISK_COPY_DEST. The log ends
+  "NTFS undelete chosen done (ok/asked)". The listing that "undelete" logs is the list of deleted files, as before.
+Nothing is written to the disk being read. A deleted file whose space was used again comes back damaged; TestDisk
+cannot tell, and neither does this patch.
+
+GPL 2 or later, as TestDisk.
+
+
+--- a/src/askloc.c
++++ b/src/askloc.c
+@@ -85,6 +85,10 @@
+ char *get_default_location(void)
+ {
+   char dst_directory[4096];
++  /* Ianitor (patch 07): where /cmd copies go, when TESTDISK_COPY_DEST names a folder */
++  const char *dest=getenv("TESTDISK_COPY_DEST");
++  if(dest!=NULL && dest[0]!='\0')
++    return strdup(dest);
+   td_getcwd(dst_directory, sizeof(dst_directory));
+   return strdup(dst_directory);
+ }
+--- a/src/dir.c
++++ b/src/dir.c
+@@ -409,25 +409,171 @@
+   return 0;
+ }
+ 
++/* Ianitor (patch 07): the folder /cmd copies into: TESTDISK_COPY_DEST when set, else the current folder. Allocated; no
++   trailing slash (the copy appends "/name"). NULL when there is none. */
++static char *copy_destination(void)
++{
++  char *dst_directory=(char *)MALLOC(4096);
++  const char *dest=getenv("TESTDISK_COPY_DEST");
++  size_t len;
++  if(dest!=NULL && dest[0]!='\0' && strlen(dest)<4000)
++    strcpy(dst_directory, dest);
++  else
++  {
++    dst_directory[0]='.';
++    dst_directory[1]='\0';
++#ifdef HAVE_GETCWD
++    if(getcwd(dst_directory, 4096)==NULL)
++    {
++      free(dst_directory);
++      return NULL;
++    }
++#endif
++  }
++  len=strlen(dst_directory);
++  while(len>1 && (dst_directory[len-1]=='/' || dst_directory[len-1]=='\\'))
++    dst_directory[--len]='\0';
++  return dst_directory;
++}
++
+ void dir_whole_partition_copy(disk_t *disk, const partition_t *partition, dir_data_t *dir_data, const unsigned long int inode)
+ {
+   unsigned int copy_ok=0;
+   unsigned int copy_bad=0;
+-  char *dst_directory=(char *)MALLOC(4096);
+-  dst_directory[0]='.';
+-  dst_directory[1]='\0';
+-#ifdef HAVE_GETCWD
+-  if(getcwd(dst_directory, 4096)==NULL)
+-  {
+-    free(dst_directory);
++  char *dst_directory=copy_destination();
++  if(dst_directory==NULL)
+     return ;
+-  }
+-#endif
+   dir_data->local_dir=dst_directory;
+   dir_whole_partition_copy_aux(disk, partition, dir_data, inode, &copy_ok, &copy_bad);
+   log_info("Copy done! %u ok, %u failed", copy_ok, copy_bad);
+ }
+ 
++/* Ianitor (patch 07): copy one file or folder of the partition, named by its path ("/dir/name", "/" separated, as the
++   listing shows it), to the destination. A folder is copied with everything below it. */
++static void copy_chosen_path(disk_t *disk, const partition_t *partition, dir_data_t *dir_data, const unsigned long int root_inode, const char *path, unsigned int *copy_ok, unsigned int *copy_bad, unsigned int *not_found)
++{
++  char *work=strdup(path);
++  char *comp=work;
++  unsigned long int inode=root_inode;
++  int done=0;
++  strcpy(dir_data->current_directory, "/");
++  while(*comp=='/')
++    comp++;
++  while(done==0 && *comp!='\0')
++  {
++    char *next=strchr(comp, '/');
++    int last;
++    file_info_t dir_list;
++    struct td_list_head *walker;
++    const file_info_t *hit=NULL;
++    if(next!=NULL)
++    {
++      *next='\0';
++      next++;
++      while(*next=='/')
++	next++;
++    }
++    last=(next==NULL || *next=='\0');
++    TD_INIT_LIST_HEAD(&dir_list.list);
++    dir_data->get_dir(disk, partition, dir_data, inode, &dir_list);
++    td_list_for_each(walker, &dir_list.list)
++    {
++      const file_info_t *f=td_list_entry_const(walker, const file_info_t, list);
++      if(strcmp(f->name, comp)==0 && strcmp(f->name, ".")!=0 && strcmp(f->name, "..")!=0)
++      {
++	hit=f;
++	break;
++      }
++    }
++    if(hit==NULL)
++    {
++      log_info("copy_chosen: %s: not found\n", path);
++      (*not_found)++;
++      done=1;
++    }
++    else
++    {
++      if(strcmp(dir_data->current_directory, "/"))
++	strcat(dir_data->current_directory, "/");
++      strcat(dir_data->current_directory, hit->name);
++      if(LINUX_S_ISDIR(hit->st_mode)!=0)
++      {
++	if(last)
++	{
++	  unsigned int ok0=*copy_ok, bad0=*copy_bad;
++	  dir_whole_partition_copy_aux(disk, partition, dir_data, hit->st_ino, copy_ok, copy_bad);
++	  log_info("copy_chosen: %s: folder, %u ok, %u failed\n", path, *copy_ok-ok0, *copy_bad-bad0);
++	  done=1;
++	}
++	else
++	  inode=hit->st_ino;
++      }
++      else if(last)
++      {
++	if(dir_data->copy_file(disk, partition, dir_data, hit)==0)
++	{
++	  (*copy_ok)++;
++	  log_info("copy_chosen: %s: ok\n", path);
++	}
++	else
++	{
++	  (*copy_bad)++;
++	  log_info("copy_chosen: %s: failed\n", path);
++	}
++	done=1;
++      }
++      else
++      {
++	log_info("copy_chosen: %s: not found (%s is not a folder)\n", path, hit->name);
++	(*not_found)++;
++	done=1;
++      }
++    }
++    delete_list_file(&dir_list);
++    if(next==NULL)
++      break;
++    comp=next;
++  }
++  free(work);
++}
++
++/* Ianitor (patch 07): "copychosen" after "list": the paths named, one per line, in the file TESTDISK_COPY_LIST are
++   copied to TESTDISK_COPY_DEST (else the current folder), keeping their folders. The log says what became of each:
++   "copy_chosen: <path>: ok | failed | not found", then "Copy chosen done! A ok, B failed, C not found". */
++void dir_copy_chosen(disk_t *disk, const partition_t *partition, dir_data_t *dir_data, const unsigned long int inode)
++{
++  unsigned int copy_ok=0;
++  unsigned int copy_bad=0;
++  unsigned int not_found=0;
++  const char *listname=getenv("TESTDISK_COPY_LIST");
++  char line[4096];
++  FILE *f;
++  char *dst_directory;
++  if(listname==NULL || listname[0]=='\0' || (f=fopen(listname, "r"))==NULL)
++  {
++    log_info("copy_chosen: no list of files (TESTDISK_COPY_LIST)\n");
++    return ;
++  }
++  dst_directory=copy_destination();
++  if(dst_directory==NULL)
++  {
++    fclose(f);
++    return ;
++  }
++  dir_data->local_dir=dst_directory;
++  while(fgets(line, sizeof(line), f)!=NULL)
++  {
++    size_t len=strlen(line);
++    while(len>0 && (line[len-1]=='\n' || line[len-1]=='\r'))
++      line[--len]='\0';
++    if(len==0)
++      continue;
++    copy_chosen_path(disk, partition, dir_data, inode, line, &copy_ok, &copy_bad, &not_found);
++  }
++  fclose(f);
++  log_info("Copy chosen done! %u ok, %u failed, %u not found\n", copy_ok, copy_bad, not_found);
++}
++
+ int filesort(const struct td_list_head *a, const struct td_list_head *b)
+ {
+   const file_info_t *file_a=td_list_entry_const(a, const file_info_t, list);
+--- a/src/dir.h
++++ b/src/dir.h
+@@ -73,6 +73,9 @@
+   @*/
+ void dir_whole_partition_copy(disk_t *disk_car, const partition_t *partition, dir_data_t *dir_data, const unsigned long int inode);
+ 
++/* Ianitor (patch 07): copy the files and folders named in the file TESTDISK_COPY_LIST (one path per line) */
++void dir_copy_chosen(disk_t *disk_car, const partition_t *partition, dir_data_t *dir_data, const unsigned long int inode);
++
+ /*@
+   @ requires \valid(str + (0 .. 9));
+   @ assigns str[0 .. 9];
+--- a/src/dirpart.c
++++ b/src/dirpart.c
+@@ -169,6 +169,7 @@
+       {
+ 	int recursive=0;
+ 	int copy_files=0;
++	int copy_chosen=0;
+ 	if(current_cmd!=NULL && *current_cmd!=NULL)
+ 	{
+ 	  int do_continue;
+@@ -191,6 +192,11 @@
+ 	      copy_files=1;
+ 	      do_continue=1;
+ 	    }
++	    else if(check_command(current_cmd, "copychosen", 10)==0)
++	    {
++	      copy_chosen=1;	/* Ianitor (patch 07) */
++	      do_continue=1;
++	    }
+ 	  } while(do_continue==1);
+ 	}
+ 	if(recursive>0)
+@@ -216,6 +222,8 @@
+ 	}
+ 	if(copy_files>0)
+ 	  dir_whole_partition_copy(disk,partition,&dir_data,dir_data.current_inode);
++	if(copy_chosen>0)
++	  dir_copy_chosen(disk,partition,&dir_data,dir_data.current_inode);
+ 	dir_data.close(&dir_data);
+       }
+       break;
+--- a/src/ntfs_udl.c
++++ b/src/ntfs_udl.c
+@@ -1621,6 +1621,67 @@
+   opts.dest=NULL;
+ }
+ 
++/* Ianitor (patch 07): "undeletechosen": undelete only the entries named in the file TESTDISK_COPY_LIST, one per line,
++   either the inode number (digits only) or the file name as listed, into TESTDISK_COPY_DEST (else the current folder).
++   The log ends "NTFS undelete chosen done (ok/asked)". */
++static void ntfs_undelete_chosen(dir_data_t *dir_data, const file_info_t *dir_list)
++{
++  unsigned int file_ok=0;
++  unsigned int asked=0;
++  const struct ntfs_dir_struct *ls=(const struct ntfs_dir_struct *)dir_data->private_dir_data;
++  const char *listname=getenv("TESTDISK_COPY_LIST");
++  FILE *f;
++  char line[4096];
++  char *dst_path;
++  if(listname==NULL || listname[0]=='\0' || (f=fopen(listname, "r"))==NULL)
++  {
++    log_info("NTFS undelete chosen: no list of files (TESTDISK_COPY_LIST)\n");
++    return ;
++  }
++  dst_path=get_default_location();
++  dir_data->local_dir=dst_path;
++  opts.dest=dst_path;
++  while(fgets(line, sizeof(line), f)!=NULL)
++  {
++    size_t len=strlen(line);
++    const struct td_list_head *file_walker = NULL;
++    int is_num, i, hit=0;
++    while(len>0 && (line[len-1]=='\n' || line[len-1]=='\r'))
++      line[--len]='\0';
++    if(len==0)
++      continue;
++    is_num=1;
++    for(i=0; i<(int)len; i++)
++      if(line[i]<'0' || line[i]>'9')
++	is_num=0;
++    asked++;
++    td_list_for_each(file_walker,&dir_list->list)
++    {
++      const file_info_t *file_info=td_list_entry_const(file_walker, const file_info_t, list);
++      if((is_num!=0 && file_info->st_ino==strtoull(line, NULL, 10)) ||
++	  (is_num==0 && strcmp(file_info->name, line)==0))
++      {
++	hit=1;
++	if(undelete_file(ls->vol, file_info->st_ino) < 0)
++	  log_info("undelete_chosen: %s: failed\n", line);
++	else
++	{
++	  file_ok++;
++	  log_info("undelete_chosen: %s: ok\n", line);
++	}
++	break;
++      }
++    }
++    if(hit==0)
++      log_info("undelete_chosen: %s: not found\n", line);
++  }
++  fclose(f);
++  log_info("NTFS undelete chosen done (%u/%u)\n", file_ok, asked);
++  free(dst_path);
++  dir_data->local_dir=NULL;
++  opts.dest=NULL;
++}
++
+ static void ntfs_undelete_menu(const disk_t *disk_car, const partition_t *partition, dir_data_t *dir_data, file_info_t *dir_list, char**current_cmd)
+ {
+   log_list_file(disk_car, partition, dir_data, dir_list);
+@@ -1631,6 +1692,10 @@
+     {
+       ntfs_undelete_cli(dir_data, dir_list);
+     }
++    else if(check_command(current_cmd,"undeletechosen",14)==0)
++    {
++      ntfs_undelete_chosen(dir_data, dir_list);
++    }
+     return;	/* Quit */
+   }
+ #ifdef HAVE_NCURSES
