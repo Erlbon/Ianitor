@@ -45,7 +45,7 @@ param(
     [int]$RenderPatient = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [ValidateSet('', 'write', 'mend')]
+    [ValidateSet('', 'write', 'mend', 'mendmft')]
     [string]$AutoJob = '',
     [string]$TestDisk,
     [string]$WorkDir,
@@ -665,6 +665,56 @@ function Start-TdMend($P) {
     Show-TdView
 }
 
+function Get-TdMftCached($P) {
+    # 1553A: cached read-only look at a sound NTFS partition's MFT and its mirror (cleared with the boot cache)
+    $k = 'mft:' + [string]$P.Start + '/' + $P.Size
+    if (-not $script:Td.Boot.ContainsKey($k)) {
+        $ss = [int]$script:Td.Cur.Sector; if ($ss -le 0) { $ss = 512 }
+        $script:Td.Boot[$k] = Get-TdMftState -Target $script:Td.Cur.Source -Start $P.Start -Length $P.Size -Sector $ss
+    }
+    return $script:Td.Boot[$k]
+}
+
+function Start-TdMftMend($P) {
+    # 1553A: dry run, then what it would copy and which copy it trusts, then the confirm; the table saved first
+    $cur = $script:Td.Cur
+    try {
+        $ss = [int]$cur.Sector; if ($ss -le 0) { $ss = 512 }
+        $name = $(if ($P.Label) { '"' + $P.Label + '"' } else { 'at ' + (Format-IanitorDiskSize ([double]$P.Start * $ss)) })
+        $busy = Get-TdWriteBusy $cur
+        if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
+        $no = Get-TdCurrentNo $P
+        if ($no -le 0 -or -not $script:Exe) { $script:Td.Note = 'Nothing was written: TestDisk can only mend the MFT of a partition that is in the partition table.'; $script:Td.NoteBad = $true; Show-TdView; return }
+        $dir = Get-TdBackupDir
+        if (-not $dir) { $script:Td.Note = 'Nothing was written: no folder was chosen for the saved copies.'; $script:Td.NoteBad = $true; Show-TdView; return }
+        $save = Join-Path $dir 'mft'
+        $tbl = $script:Td.Table
+        $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+        try { $plan = Get-TdMftPlan -Exe $script:Exe -Device (Get-TdDev $cur) -WorkRoot $script:Work -Table $tbl -Part $no }
+        finally { [System.Windows.Forms.Cursor]::Current = $old }
+        if (-not $plan.CanFix) { $script:Td.Note = $plan.Text; $script:Td.NoteBad = $true; $script:Td.Boot = @{}; Show-TdView; return }
+        if (-not $script:Auto) {
+            $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nMend the MFT of the NTFS partition " + $name + '? The partition table and both MFT areas are saved first (the areas to ' + $save + '). The disk is taken offline while it is written, and checked after.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+            if ($a -ne 'OK') { return }
+        }
+        $b = Invoke-TdBackup 'TestDisk-I: before mending the MFT'
+        if (-not $b.Go) { $script:Td.Note = 'Nothing was written.'; $script:Td.NoteBad = $false; Show-TdView; return }
+        $busy = Get-TdWriteBusy $cur
+        if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
+        $script:Td.Backup = $b.Backup
+        $old = [System.Windows.Forms.Cursor]::Current; [System.Windows.Forms.Cursor]::Current = [System.Windows.Forms.Cursors]::WaitCursor
+        try {
+            $x = Invoke-TdDiskWork $cur 'mending the MFT on this disk' { Repair-TdMft -Exe $script:Exe -Device (Get-TdDev $cur) -WorkRoot $script:Work -Table $tbl -Part $no -Target $cur.Source -Start $P.Start -Length $P.Size -Sector $ss -Plan $plan -SaveDir $save -DiskNumber $(if ($cur.Kind -eq 'disk') { $cur.Number } else { -1 }) }
+        } finally { [System.Windows.Forms.Cursor]::Current = $old }
+        $script:Td.Boot = @{}
+        if ($x.Ok) { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = [string]$x.Message; What = 'mendmft' }; $script:Td.Note = ''; $script:Td.NoteBad = $false }
+        else { $script:Td.Note = [string]$x.Message; $script:Td.NoteBad = $true }
+    } catch {
+        $script:Td.Note = ('The MFT could not be mended: ' + $_.Exception.Message + '.'); $script:Td.NoteBad = $true
+    }
+    Show-TdView
+}
+
 function Start-TdUndo {
     $p = $script:Td.Cur; $b = $script:Td.Backup
     if (-not $b -or -not $b.CanRestore) { return }
@@ -1050,6 +1100,15 @@ function Show-TdView {
                 $c.Controls.Add((New-TdRow -Icon 'bad' -Text ('Its boot sector is broken, and its backup copy too. Use the full TestDisk (Advanced, Boot).') -Color $IanitorTheme.Bad -Width $w -Indent 26))
                 $canFiles = $false
             }
+            if ($boot -and $boot.Primary -eq 'ok' -and $q.Fs -eq 'NTFS') {
+                # 1553A: the MFT and its mirror copy differ
+                $mft = Get-TdMftCached $q
+                if ($mft.Ok -and $mft.Differ) {
+                    $c.Controls.Add((New-TdRow -Icon 'bad' -Text 'The MFT (the disk''s index of every file) and its mirror copy differ. "Mend the MFT" checks which one is sound and shows what it would copy before it writes anything.' -Color $IanitorTheme.Bad -Width $w -Indent 26))
+                    $b = New-TdButton 'Mend the MFT' 'mend'; $b.Tag = $q; $b.Enabled = (-not $busy -and $inTable -and [bool]$script:Exe); $b.Add_Click({ param($s, $e) Start-TdMftMend $s.Tag }); $br.Controls.Add($b)
+                    if (-not $inTable) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Write the table first (step 4); then the MFT can be mended here.' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                }
+            }
             if ($canFiles) {
                 $b = New-TdButton 'Show files' 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Start-TdFiles $s.Tag }); $br.Controls.Add($b)
             }
@@ -1291,6 +1350,12 @@ if ($RenderPng -or $RenderAll) {
                 $sum.Wrote = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.Checked)
                 $sum.After = @(@($script:Td.Result.Current) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ' '
                 $sum.Backup = $(if ($script:Td.Backup) { $script:Td.Backup.Folder } else { '' })
+            } elseif ($AutoJob -eq 'mendmft') {
+                $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' })[0]
+                $sum.Shown = [bool]($q -and (Get-TdMftCached $q).Differ)
+                if ($sum.Shown) { Start-TdMftMend $q }
+                $sum.MftMended = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.What -eq 'mendmft')
+                if ($q) { $sum.MftDiffer = [bool](Get-TdMftState -Target $script:Td.Cur.Source -Start $q.Start -Length $q.Size).Differ }
             } else {
                 $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.BackupBoot -or ((Get-TdBootState $_).Primary -eq 'bad') })[0]
                 if ($q) { Start-TdMend $q; Invoke-TdWait }
