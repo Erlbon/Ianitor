@@ -39,12 +39,15 @@ param(
     [switch]$TestItems,
     [string]$TestKeys = '',
     [double]$TestRoomH = 0,     # test only (857C): the panel's room in 1080-scale pixels, to render compact / scrolling tiles
+    [switch]$TestShowPlanned,   # test only (1706A): render as a developer build that shows the planned tiles
     [int]$AutoCloseSeconds = 0,
     [ValidateSet('left', 'right', 'bottom')][string]$Place = 'bottom'
 )
 $ErrorActionPreference = 'Stop'
 $InPE = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
 $Sys = Join-Path $env:SystemRoot 'System32'
+# 1706A: the planned tiles show only in a developer build (Build-Ianitor.ps1 leaves this flag when ShowPlanned is on)
+$ShowPlanned = [bool]$TestShowPlanned -or (Test-Path -LiteralPath (Join-Path $Sys 'ianitor-showplanned.flag'))
 if (-not $Dir) { $Dir = Join-Path $env:SystemRoot 'Web\Ianitor' }
 if (-not $Background) { $Background = Join-Path $Dir 'desktop.png' }
 $LogFile = Join-Path $env:SystemDrive 'ianitor-menu.log'
@@ -496,7 +499,8 @@ $Tools = @{
     'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'
                       Desc = 'Unlock an encrypted drive with its recovery key or password' }
     # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
-    # Take these out (or drop Planned when the tool lands) before a public release.
+    # 1706A (Erlend, 5 Dec 2026): shown only in a developer build (the builder's ShowPlanned switch leaves
+    # System32\ianitor-showplanned.flag); a user build hides them (Test-ToolHere). Drop Planned when the tool lands.
     'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Remove the password of a Windows account, or unlock it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
@@ -664,7 +668,7 @@ function Save-StickKeyboard([string]$Code) {
 }
 
 function Test-ToolHere($t) {
-    if ($t.Planned) { return $true }
+    if ($t.Planned) { return $ShowPlanned }   # 1706A: planned tiles only in a developer build
     if ($t.Unless -and (Test-Path -LiteralPath $t.Unless)) { return $false }   # a newer tool that replaces this one is here
     if ($RenderPng -or $DryRun) { return ($t.When -ne 'locked' -or $Ui.Locked) }
     if ($t.When -eq 'locked') { return [bool]$Ui.Locked }

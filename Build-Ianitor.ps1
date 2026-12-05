@@ -227,6 +227,7 @@ function Use-IbHive([string]$Name, [string]$File, [scriptblock]$Body) {
 
 $noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $cairoShell = [bool]$S.Options.CairoShell
 $devOverride = [bool]$S.Options.DevOverride   # 256: the boot overlay from \ianitorpe\override only in developer builds
+$showPlanned = [bool]$S.Options.ShowPlanned   # 1706A: planned tiles in the IanitorPE menu only in developer builds
 $bootSign = $(if ([string]$S.Output.BootSigning -eq '2023') { '2023' } else { '2011' })   # 314
 $giveAway = Test-IbGiveAway $S   # 1358B: the GPL source goes onto the stick only for a stick that is given away
 $ocNames = @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI',
@@ -236,7 +237,7 @@ try {
     if (-not $Plan -and -not (Test-IbAdmin)) { throw 'Run the builder as administrator: start it with Start-Builder.cmd.' }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
-    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
+    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
         $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter))
@@ -755,6 +756,10 @@ try {
         } else { Write-Log '   detailed sensors (LibreHardwareMonitorLib): not in this build; the Sensors tab keeps its ACPI view' }
     } catch { Add-IbNote ('Left out: hardware sensors (' + $_.Exception.Message + ').') }
     Save-IbText (Join-Path $sys32 'ianitor-build.txt') ((Format-IbBuildLine (Get-IbVersionLabel $S.RepoRoot) (Get-Date) $adk.PeVersion) + "`r`n")
+    # 1706A (Erlend, 5 Dec 2026): a user build hides the planned tiles; the Developer switch ShowPlanned leaves this flag,
+    # and the IanitorPE menu shows them (dimmed, marked "planned") only when it is there
+    if ($showPlanned) { Save-IbText (Join-Path $sys32 'ianitor-showplanned.flag') "1`r`n"; Write-Log '   planned tiles: shown (developer build)' }
+    else { Write-Log '   planned tiles: hidden' }
     $cairoSettings = [ordered]@{ IsFirstRun = $false; DesktopBackgroundType = 'cairoImageWallpaper'
         CairoBackgroundImagePath = 'X:\Windows\Web\Ianitor\desktop.png'; CairoBackgroundImageStyle = 3
         DesktopDirectory = 'X:\Windows\Web\Ianitor\Desktop'; EnableDynamicDesktop = $false
