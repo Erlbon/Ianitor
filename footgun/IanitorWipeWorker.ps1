@@ -1,5 +1,5 @@
 <#
-  IanitorWipeWorker.ps1 - Footgun's worker: ONE wipe of ONE disk, in its own hidden PowerShell process, so the window
+  IanitorWipeWorker.ps1 - Viper's worker: ONE wipe of ONE disk, in its own hidden PowerShell process, so the window
   stays responsive and several disks can be wiped at once (136B).
 
   Started by ianitor-footgun.ps1 with -Job <file.json>. It talks back through two small files:
@@ -14,7 +14,7 @@
   serial, size, model, connection and partition layout as confirmed), and it must not have become the stick, the PE's
   source or the running system. The disk must go offline, or nothing is written; the identity is checked once more
   right before the disk is opened. A FAKE job writes only to its test file, never to a device path.
-  1426A (4 Dec 2026): the worker writes the disk suite's "in use" note (IanitorDiskShared.ps1: Footgun is wiping this
+  1426A (4 Dec 2026): the worker writes the disk suite's "in use" note (IanitorDiskShared.ps1: Viper is wiping this
   disk) when it starts and removes it when it ends, whatever happened; a disk another tool is using is NOT wiped, checked
   at the start and again with each same-disk check (also the last one, right before the disk is opened).
 #>
@@ -77,7 +77,7 @@ function Write-Certificate([string]$Result) {
     $L.Add('THE WIPE')
     $L.Add('  Method:        ' + (Get-FgMethodName $J.Method) + '  [' + $J.Method + ']')
     if ($J.Method -eq 'random-ssd') { $L.Add('  Spare cells:   NOT reached. The drive refused its own erase; an overwrite reaches every sector Windows can see, not the drive''s spare cells.') }
-    if (Test-FgFirmwareMethod $J.Method) { $L.Add('  How:           the drive was told to erase itself; Footgun cannot see inside the drive, so the check below is what proves it.') }
+    if (Test-FgFirmwareMethod $J.Method) { $L.Add('  How:           the drive was told to erase itself; Viper cannot see inside the drive, so the check below is what proves it.') }
     if ($J.Method -like 'ata-secure*') { $L.Add('  Temporary drive password (only needed if the erase did not finish): ' + $J.AtaPassword) }
     $L.Add('  Hidden areas:  ' + $J.HiddenText)
     $L.Add('  Confirmed by:  typing ' + $(if ($J.CodeFromSerial) { 'the last 6 characters of the serial' } else { 'a random code shown on screen' }) + ' (' + $J.Code + '), then a 10-second countdown')
@@ -95,7 +95,7 @@ function Write-Certificate([string]$Result) {
     foreach ($logLine in $script:Log) { $L.Add('  ' + $logLine) }   # not $l: PowerShell names ignore case, $l is $L
     $L.Add('')
     $L.Add('Run on:          ' + $script:RunOn)
-    $L.Add('Tool:            Footgun, part of Ianitor. The random data cannot be recreated: its key existed only in memory.')
+    $L.Add('Tool:            Viper, part of Ianitor. The random data cannot be recreated: its key existed only in memory.')
     if ($J.Fake) { $L.Add('TEST RUN:        the target was a test file, not a disk: ' + $J.Path) }
     $body = ($L -join "`r`n")
     $sha = New-Object System.Security.Cryptography.SHA256Managed
@@ -395,10 +395,10 @@ function Invoke-Firmware($H, [uint64]$Size) {
 
 $fs = $null; $h = $null
 try {
-    Add-Log ('Footgun started: ' + (Get-FgMethodName $J.Method) + $(if ($J.FullCheck) { ', full check ticked' } else { '' }) + '.')
+    Add-Log ('Viper started: ' + (Get-FgMethodName $J.Method) + $(if ($J.FullCheck) { ', full check ticked' } else { '' }) + '.')
     Write-Certificate 'RUNNING (if this line is still here, the wipe never finished: treat the disk as NOT wiped)'
     Write-Status -Force
-    # 1426A: another tool on this disk? Asked before the note is written (a note of an earlier Footgun run on the same
+    # 1426A: another tool on this disk? Asked before the note is written (a note of an earlier Viper run on the same
     # disk has the same file name) and again after it (two tools starting at once both see each other and both stop)
     $why = Test-InUse
     if ($why) { $script:CheckLines.Add('Not run: nothing was written.'); Complete-Wipe -State 'failed' 'NOT WIPED' $why; exit 1 }

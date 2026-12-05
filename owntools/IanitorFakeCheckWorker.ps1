@@ -1,6 +1,6 @@
 <#
   IanitorFakeCheckWorker.ps1 - the Fake drive check's worker: ONE job on ONE drive, in its own hidden PowerShell
-  process, so the window stays responsive through a fill test of hours (Footgun's pattern).
+  process, so the window stays responsive through a fill test of hours (Viper's pattern).
 
   Started by ianitor-fakecheck.ps1 with -Job <file.json>. Job: Mode (probe | fill | fix | restore), Drive (the card:
   Number, Serial, Size, UniqueId, Model, Bus, Letter), Fake (a test-file drive, or null), StatusPath, StopPath,
@@ -11,7 +11,7 @@
   and stops a fill test when StopPath appears. An error nobody caught still ends in State 'failed' (the trap).
 
   Safety again, right before anything is written (a real drive only): the disk with that number must still be the
-  same drive (serial, size, unique id), must pass Footgun's refusals (not the IanitorPE stick, not the running system,
+  same drive (serial, size, unique id), must pass Viper's refusals (not the IanitorPE stick, not the running system,
   outside Ianitor only virtual test disks) and this tool's own (USB and SD only, not write-protected).
   The report goes to the stick by itself at the end of every job (807B).
   1426A (4 Dec 2026): every job writes to the drive, so the worker writes the disk suite's "in use" note

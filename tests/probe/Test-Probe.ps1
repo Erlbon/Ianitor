@@ -279,7 +279,7 @@ foreach ($r in @(@('disks-ext4.png', '0:3', 'confirm-delete-ext4.png', 'Delete..
     Check ('render ' + $r[2] + ' (the ' + $r[3] + ' confirm)') ((Test-Path -LiteralPath $cpng) -and (Get-Item -LiteralPath $cpng).Length -gt 3000) ''
 }
 
-# --- Footgun (535B): its test disk's TARGET FILE is probed at the partitions' offsets; the confirm shows the rows ---
+# --- Viper (535B): its test disk's TARGET FILE is probed at the partitions' offsets; the confirm shows the rows ---
 $b = New-Object byte[] (4 * $MB)
 Put-U16 $b ($MB + 1024 + 56) 0xEF53; Put-U32 $b ($MB + 1024 + 96) 0x40; Put-Ascii $b ($MB + 1024 + 120) 'home'
 Put-Raw $b (2 * $MB) ([byte[]]@(0x4C, 0x55, 0x4B, 0x53, 0xBA, 0xBE, 0, 2)); Put-Ascii $b (2 * $MB + 24) 'vault'
@@ -294,14 +294,14 @@ $fgPs = Join-Path $repo 'footgun\ianitor-footgun.ps1'
 foreach ($st in @('list', 'confirm')) {
     $png = Join-Path $pngDir ('footgun-' + $st + '.png'); if (Test-Path -LiteralPath $png) { Remove-Item -LiteralPath $png -Force }
     $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fgPs -FakeDisks $fgJson -RenderPng $png -RenderState $st -RenderDisk 3
-    Check ('Footgun render ' + $st) ((Test-Path -LiteralPath $png) -and (Get-Item -LiteralPath $png).Length -gt 5000) ''
+    Check ('Viper render ' + $st) ((Test-Path -LiteralPath $png) -and (Get-Item -LiteralPath $png).Length -gt 5000) ''
 }
 . (Join-Path $repo 'owntools\IanitorTheme.ps1'); . (Join-Path $repo 'footgun\IanitorWipe.ps1')
 $fd = @(Get-FgFakeDisks -Path $fgJson)[0]
-Check 'Footgun: partition 1 = ext4 (Linux), foreign' ((Get-FgPartName $fd.Partitions[0]) -eq 'ext4 (Linux)' -and $fd.Partitions[0].Foreign) (Get-FgPartName $fd.Partitions[0])
-Check 'Footgun: partition 2 = LUKS2 (Linux)' ((Get-FgPartName $fd.Partitions[1]) -eq 'LUKS2 (Linux)') (Get-FgPartName $fd.Partitions[1])
+Check 'Viper: partition 1 = ext4 (Linux), foreign' ((Get-FgPartName $fd.Partitions[0]) -eq 'ext4 (Linux)' -and $fd.Partitions[0].Foreign) (Get-FgPartName $fd.Partitions[0])
+Check 'Viper: partition 2 = LUKS2 (Linux)' ((Get-FgPartName $fd.Partitions[1]) -eq 'LUKS2 (Linux)') (Get-FgPartName $fd.Partitions[1])
 $fl = @(Get-FgForeignLines $fd)
-Check 'Footgun: two warning rows, partition-numbered' ($fl.Count -eq 2 -and $fl[0].Lines[0] -like 'Partition 1: WARNING: this holds a Linux file system (ext4, "home")*' -and $fl[1].Role -eq 'crypt') (($fl | ForEach-Object { $_.Lines[0] }) -join ' | ')
+Check 'Viper: two warning rows, partition-numbered' ($fl.Count -eq 2 -and $fl[0].Lines[0] -like 'Partition 1: WARNING: this holds a Linux file system (ext4, "home")*' -and $fl[1].Role -eq 'crypt') (($fl | ForEach-Object { $_.Lines[0] }) -join ' | ')
 
 # --- the VM round's disk (New-ProbeVhd.ps1): every partition found at its GPT offset ---
 $vhd = Join-Path $tmp 'probe-test.vhd'

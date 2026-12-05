@@ -54,7 +54,7 @@ function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Ref
     # stop by timing); the worker must stop at its first check and say "not wiped"
     if ($StopAfterMs) { Set-Content -LiteralPath $stop -Value 'stop' }
     $p = [System.Diagnostics.Process]::Start($psi)
-    # 1426A: while it runs, the worker's own "in use" note is there (Footgun, wiping, its process)
+    # 1426A: while it runs, the worker's own "in use" note is there (Viper, wiping, its process)
     $note = Join-Path $env:IANITOR_INUSE_DIR 'disk9-footgun.json'; $seen = $false
     while (-not $p.HasExited) {
         if (-not $seen -and (Test-Path -LiteralPath $note)) { try { $n = Get-Content -LiteralPath $note -Raw | ConvertFrom-Json; $seen = ($n.Doing -eq 'wiping this disk' -and [bool]$n.Writes -and [int]$n.Pid -eq $p.Id) } catch { } }

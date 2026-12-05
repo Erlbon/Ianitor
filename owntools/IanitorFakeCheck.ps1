@@ -18,7 +18,7 @@
   and can keep a small cache). Two kinds of file store for the fill test: 'folder' (real files on a volume, unbuffered)
   and 'fakevol' (test files laid end to end on a fake drive). Tests and renders use only the fake kinds.
 
-  Native calls by Reflection.Emit (the PE has no C# compiler for Add-Type; Footgun's pattern). Buffers for unbuffered
+  Native calls by Reflection.Emit (the PE has no C# compiler for Add-Type; Viper's pattern). Buffers for unbuffered
   I/O come from VirtualAlloc (page aligned).
 #>
 
@@ -126,7 +126,7 @@ function Get-FcVolumePaths {
 function Lock-FcVolumes {
     # FSCTL_LOCK_VOLUME + FSCTL_DISMOUNT_VOLUME on each volume, kept until Unlock-FcVolumes: Windows lets raw writes
     # over a volume only while it is locked, and nothing else writes to it meanwhile. Removable sticks cannot be taken
-    # offline (Footgun's way), so the probe locks instead. Returns @{ Handles; Failed }.
+    # offline (Viper's way), so the probe locks instead. Returns @{ Handles; Failed }.
     param([string[]]$Paths)
     $api = Initialize-FcNative
     $hs = New-Object System.Collections.Generic.List[object]; $failed = ''
@@ -824,15 +824,15 @@ function Get-FcReportName {
 }
 
 # ---------------------------------------------------------------------------
-# Which drives (803A): USB and SD only, plus virtual test disks; Footgun's refusals come first
+# Which drives (803A): USB and SD only, plus virtual test disks; Viper's refusals come first
 # ---------------------------------------------------------------------------
 
 $script:FcBuses = @('USB', 'SD', 'MMC', 'File Backed Virtual')
 
 function Add-FcRefusals {
-    # adds this tool's own rule to a Footgun-style disk card
+    # adds this tool's own rule to a Viper-style disk card
     param($Disk)
-    # 1507: Footgun's list words every refusal for a wipe; here the "outside" one is about a test (the shared words)
+    # 1507: Viper's list words every refusal for a wipe; here the "outside" one is about a test (the shared words)
     $r = @(foreach ($x in @($Disk.Refuse)) {
         if ([string]$x -match 'only virtual test disks \(VHD/VHDX\) can be wiped\.$' -and (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue)) { Get-IanitorWhy -Reason outside -Doing test } else { $x }
     })

@@ -1,4 +1,4 @@
-# render-all.ps1 - draws the Footgun window in each state from the test disks (files, never real disks)
+# render-all.ps1 - draws the Viper window in each state from the test disks (files, never real disks)
 $here = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'footgun'   # the repo's footgun folder
 $tool = Join-Path $here 'ianitor-footgun.ps1'
 $fake = Join-Path $PSScriptRoot 'fake-disks.json'

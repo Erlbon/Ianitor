@@ -1,5 +1,5 @@
 <#
-  IanitorWipe.ps1 - Footgun's library: the disk model, the safety checks, and the native calls that ask a drive what
+  IanitorWipe.ps1 - Viper's library: the disk model, the safety checks, and the native calls that ask a drive what
   it can do and tell it to erase itself. PURE LIBRARY: dot-source it; it runs nothing on load.
 
   Used by ianitor-footgun.ps1 (the window) and IanitorWipeWorker.ps1 (one wipe, in its own hidden process).
@@ -572,7 +572,7 @@ function Get-FgDisks {
     # every disk, with what the card shows and the reasons it may not be wiped. -NoProbe skips the identify commands,
     # -NoHive skips reading computer names (both for tests).
     # Disk suite (4 Dec 2026, part 2b): this stays here, unchanged in what it refuses. Its shared pieces (the stick
-    # finder, Get-Disk, the media map) are already in IanitorDiskShared.ps1 (part 1). The rest is Footgun's own disk
+    # finder, Get-Disk, the media map) are already in IanitorDiskShared.ps1 (part 1). The rest is Viper's own disk
     # object and refusal words, called by name by the Fake drive check and Recover formatted, and by the wipe worker
     # right before it writes; the worker loads only this file, and must keep every refusal even on a build that has not
     # shipped the shared file. Moving it would change nothing it refuses, only add a way for it to go missing.
@@ -583,7 +583,7 @@ function Get-FgDisks {
     # 253: the stick's (and the PE source's) disk NUMBER, found a second way: from the drive letter, not from the
     # disk's own partition list. A disk is refused when either way says it is the stick.
     # 1421A: way 1 (from the letter) by the shared finder; way 2 (the disk's own letters) is in the loop below, with
-    # the partitions Footgun reads anyway. The shared finder's X: map is not used: Footgun refuses X: by letter.
+    # the partitions Viper reads anyway. The shared finder's X: map is not used: Viper refuses X: by letter.
     $stickDisks = @{}; $srcDisks = @{}
     if ($script:FgHaveShared) {
         $sf = Get-IanitorStickDisks -StickLetters $stickLetters -PeSourceLetter $peSource -NoPartitionScan
@@ -637,7 +637,7 @@ function Get-FgDisks {
         $isStick = $stickDisks.ContainsKey([int]$d.Number)
         foreach ($l in $letters) { if ($stickLetters -contains $l) { $isStick = $true } }
         if ($isStick) { $refuse += (Get-FgWord 'stick' 'This is the IanitorPE stick. It cannot be wiped from here.') }
-        if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Footgun cannot tell whether this is the IanitorPE stick. Press "Look again".') }
+        if ($partsFailed) { $refuse += ('Its partitions could not be read (' + $partsFailed.Trim() + '), so Viper cannot tell whether this is the IanitorPE stick. Press "Look again".') }
         if ($peSource -and (($letters -contains $peSource) -or $srcDisks.ContainsKey([int]$d.Number)) -and -not $isStick) { $refuse += (Get-FgWord 'source' 'Ianitor was started from this disk. It cannot be wiped from here.') }
         if ($letters -contains 'X') { $refuse += (Get-FgWord 'running' 'This holds the running Ianitor (X:).') }
         if ($d.IsBoot -or $d.IsSystem) { $refuse += (Get-FgWord 'system' 'This is the disk the running system started from.') }
