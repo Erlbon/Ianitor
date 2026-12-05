@@ -64,6 +64,16 @@ def fetch(p):
             else:
                 d["ahead"] = cmp_["ahead_by"]
                 d["behind"] = cmp_["behind_by"]
+    pt = p.get("ported")
+    if pt:
+        # ported code: our state = the newest commit of that file on the day of the port; then count later changes
+        first = gh("repos/%s/commits?path=%s&until=%sT23:59:59Z&per_page=1" % (repo, pt["path"], pt["date"]))
+        if isinstance(first, list) and first:
+            d["ours_sha"] = first[0]["sha"][:7]
+            d["ours_date"] = day(first[0]["commit"]["committer"]["date"])
+        later = gh("repos/%s/commits?path=%s&since=%sT23:59:59Z&per_page=100" % (repo, pt["path"], pt["date"]))
+        if isinstance(later, list):
+            d["file_changes"] = len(later)
     return d
 
 
@@ -88,20 +98,42 @@ def fetch_lists(repos):
     return out
 
 
-def manifest_check(prog, manifest_text):
-    warn = []
+def read_drift_sources(prog):
+    """Returns (text, ids, known, what). 'manifest' mode (Ianitor): tools-manifest.json. 'csproj' mode (Roda): every
+    .csproj and .props file under the repo root, packages found vs. packages_known."""
+    mode = prog.get("drift", {}).get("mode", "manifest")
+    if mode == "csproj":
+        root = os.path.abspath(os.path.join(HERE, "..", ".."))
+        text = ""
+        for dp, dn, fn in os.walk(root):
+            dn[:] = [x for x in dn if x not in (".git", "bin", "obj", "out", "node_modules")]
+            for f in fn:
+                if f.endswith(".csproj") or f.endswith(".props"):
+                    text += open(os.path.join(dp, f), encoding="utf-8", errors="replace").read()
+        ids = sorted(set(re.findall(r'PackageReference Include="([^"]+)"', text)))
+        return text, ids, prog.get("packages_known", []), "project files"
+    if not os.path.exists(MANIFEST):
+        return None, [], [], "manifest"
+    text = open(MANIFEST, encoding="utf-8").read()
     try:
-        m = json.loads(manifest_text)
-        ids = [t["id"] for t in m["tools"]]
-    except Exception as e:
-        return ["manifest unreadable: %s" % e]
+        ids = [t["id"] for t in json.loads(text)["tools"]]
+    except Exception:
+        return None, [], [], "manifest"
+    return text, ids, prog.get("manifest_known", []), "manifest"
+
+
+def manifest_check(prog):
+    text, ids, known, what = read_drift_sources(prog)
+    if text is None:
+        return ["%s not found or unreadable" % what]
+    warn = []
     for i in ids:
-        if i not in prog["manifest_known"]:
-            warn.append("manifest has a new tool id '%s': add or map a row in programs.json (and add the id to manifest_known)" % i)
+        if i not in known:
+            warn.append("the %s has a new entry '%s': add or map a row in programs.json (and add it to the known list)" % (what, i))
     for p in prog["programs"]:
         tok = p.get("manifest_token")
-        if tok and tok not in manifest_text:
-            warn.append("%s: the manifest no longer mentions '%s': the pinned version probably changed; update ours_ref and ours_label in programs.json" % (p["repo"], tok))
+        if tok and tok not in text:
+            warn.append("%s: the %s no longer mention '%s': the pinned version probably changed; update ours_ref and ours_label in programs.json" % (p["repo"], what, tok))
     return warn
 
 
@@ -120,6 +152,8 @@ def diff(old, new, prog):
             if "ahead" in n and "ahead" in o:
                 a = " (commits since ours: %s -> %s)" % (o["ahead"], n["ahead"])
             ch.append("new commits   %s: head %s -> %s, %s%s" % (name, o.get("head"), n.get("head"), n.get("head_date"), a))
+        if n.get("file_changes") and n.get("file_changes") != o.get("file_changes"):
+            ch.append("ported file changed upstream  %s: %s change(s) since the port" % (name, n["file_changes"]))
         if o.get("ahead") == 0 and n.get("ahead", 0) > 0:
             ch.append("NOW BEHIND    %s: current before, %s commits ahead now" % (name, n["ahead"]))
     for rp, n in new["reports"].items():
@@ -138,9 +172,18 @@ def diff(old, new, prog):
     return ch
 
 
+def behind_n(d):
+    return d.get("ahead", d.get("file_changes", 0)) or 0
+
+
 def status(p, d):
     if not d or "err" in d:
         return ("unknown", "gh error")
+    if p.get("ported"):
+        n = d.get("file_changes")
+        if n is None:
+            return ("na", "not found")
+        return ("ok", "file unchanged") if n == 0 else ("behind", "%s changes" % n)
     if not p.get("ours_ref"):
         return ("na", "release only")
     if p.get("compare_ref") == "skip":
@@ -189,7 +232,10 @@ def ahead_text(p, d):
     if "err" in d:
         return "gh error: " + d["err"]
     base = ""
-    if p.get("ours_ref") and p.get("compare_ref") != "skip":
+    if p.get("ported"):
+        n = d.get("file_changes")
+        base = "not found" if n is None else ("none" if n == 0 else "%s%s change%s to the ported file since the port (%s)" % (n, "+" if n >= 100 else "", "" if n == 1 else "s", p["ported"]["date"]))
+    elif p.get("ours_ref") and p.get("compare_ref") != "skip":
         base = str(d["ahead"]) if "ahead" in d else "not found (%s)" % d.get("cmp_err", "")
     note = p.get("ahead_note", "")
     if base and note:
@@ -235,15 +281,18 @@ def build(prog, data, changes, warns, prev_date):
     for p in prog["programs"]:
         d = R.get(p["repo"] + "|" + p["id"], {"err": "no data"})
         rows.append((p, d, status(p, d)))
-    summary_behind = sorted([r for r in rows if r[2][0] == "behind"], key=lambda r: -r[1].get("ahead", 0))
+    summary_behind = sorted([r for r in rows if r[2][0] == "behind"], key=lambda r: -behind_n(r[1]))
     never = [r[0]["program"] for r in rows if read_state(r[0]["issues_read"]) == "no"]
     # ---- markdown
-    L = ["# Ianitor: every GitHub program, our version against upstream", "",
+    TITLE = prog.get("title", "Ianitor")
+    L = ["# %s: every GitHub program, our version against upstream" % TITLE, "",
          "Refreshed %s by `update.py` (gh calls, read-only). 'Commits since ours' = gh compare ahead_by. Edit `programs.json`, then run `python -I update.py`." % data["date"], ""]
     if warns:
-        L += ["## Warnings (manifest drift)", ""] + ["- " + w for w in warns] + [""]
+        L += ["## Warnings (drift)", ""] + ["- " + w for w in warns] + [""]
     L += ["## Changes since the last run (%s)" % (prev_date or "first run"), ""] + (["- " + c for c in changes] or ["- none"]) + [""]
-    L += ["## Our posted reports", ""]
+    for sa in prog.get("see_also", []):
+        L += ["See also: " + sa, ""]
+    L += ["## Our posted reports", ""] if data["reports"] else []
     for rp, n in data["reports"].items():
         L.append("- %s: %s" % (rp, ("%s, %s comments, updated %s: %s" % (n["state"], n["comments"], n["updated"], n["title"])) if "err" not in n else n["err"]))
     L += ["", "## Overview", "", "| Program | Ours | Newest release | Behind | Issues read |", "|---|---|---|---|---|"]
@@ -270,16 +319,19 @@ def build(prog, data, changes, warns, prev_date):
     open(os.path.join(OUT, "TABLE.md"), "w", encoding="utf-8", newline="\n").write("\n".join(L))
     # ---- html
     P = ['<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-         '<title>Ianitor upstream table</title><style>%s</style></head><body><main>' % CSS,
-         "<h1>Ianitor: our programs against upstream</h1>",
+         '<title>%s upstream table</title><style>%s</style></head><body><main>' % (html.escape(TITLE), CSS),
+         "<h1>%s: our programs against upstream</h1>" % html.escape(TITLE),
          '<div class="sub">Refreshed %s. Numbers from gh (read-only); "behind" = commits upstream since our version. Rerun: <code>python -I update.py</code></div>' % h(data["date"])]
     if warns:
-        P.append('<div class="box warn"><b>Manifest drift</b><ul>%s</ul></div>' % "".join("<li>%s</li>" % h(w) for w in warns))
+        P.append('<div class="box warn"><b>Drift</b><ul>%s</ul></div>' % "".join("<li>%s</li>" % h(w) for w in warns))
     P.append('<div class="box"><b>Changes since the last run (%s)</b><ul>%s</ul></div>' % (h(prev_date or "first run"), "".join("<li>%s</li>" % h(c) for c in changes) or "<li>none</li>"))
     P.append('<div class="box"><b>Most behind:</b> %s<br><b>Issues never read:</b> %s</div>' % (
-        h(", ".join("%s (%s)" % (r[0]["program"].split(" (")[0], r[1]["ahead"]) for r in summary_behind[:8])), h(", ".join(x.split(" (")[0] for x in never))))
-    P.append('<div class="box"><b>Our posted reports</b><ul>%s</ul></div>' % "".join(
-        "<li>%s: %s</li>" % (h(rp), h(("%s, %s comments, updated %s" % (n["state"], n["comments"], n["updated"])) if "err" not in n else n["err"])) for rp, n in data["reports"].items()))
+        h(", ".join("%s (%s)" % (r[0]["program"].split(" (")[0], behind_n(r[1])) for r in summary_behind[:8])), h(", ".join(x.split(" (")[0] for x in never))))
+    for sa in prog.get("see_also", []):
+        P.append('<div class="box"><b>See also:</b> %s</div>' % h(sa))
+    if data["reports"]:
+        P.append('<div class="box"><b>Our posted reports</b><ul>%s</ul></div>' % "".join(
+            "<li>%s: %s</li>" % (h(rp), h(("%s, %s comments, updated %s" % (n["state"], n["comments"], n["updated"])) if "err" not in n else n["err"])) for rp, n in data["reports"].items()))
     P.append('<h2>Overview</h2><table class="ov"><thead><tr><th>Program</th><th>Ours</th><th>Newest release</th><th>Behind</th><th>Issues read</th></tr></thead><tbody>')
     for p, d, st in rows:
         P.append('<tr><td>%s</td><td>%s</td><td>%s</td><td><span class="tag %s">%s</span></td><td><span class="tag %s">%s</span></td></tr>' % (
@@ -306,8 +358,7 @@ def build(prog, data, changes, warns, prev_date):
 
 def main():
     prog = json.load(open(os.path.join(HERE, "programs.json"), encoding="utf-8"))
-    mtext = open(MANIFEST, encoding="utf-8").read() if os.path.exists(MANIFEST) else ""
-    warns = manifest_check(prog, mtext) if mtext else ["manifest not found at " + MANIFEST]
+    warns = manifest_check(prog)
     dpath = os.path.join(OUT, "data.json")
     old = json.load(open(dpath, encoding="utf-8")) if os.path.exists(dpath) else {}
     if "repos" not in old:
@@ -334,7 +385,7 @@ def main():
         print("WARNING:", w)
     for c in changes:
         print(c)
-    print("most behind:", ", ".join("%s %s" % (r[0]["repo"], r[1]["ahead"]) for r in behind[:6]))
+    print("most behind:", ", ".join("%s %s" % (r[0]["repo"], behind_n(r[1])) for r in behind[:6]))
 
 
 main()

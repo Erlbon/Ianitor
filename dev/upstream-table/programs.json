@@ -409,43 +409,6 @@
    "ahead_note": ""
   },
   {
-   "id": "cairo-desktop-our-fork-roda-rodape-in-th",
-   "group": "Desktop and PEroxide",
-   "program": "Cairo Desktop, our fork Roda (RodaPE in the PE)",
-   "repo": "cairoshell/cairoshell",
-   "repo_note": "(our fork: Erlbon/Roda)",
-   "ours_ref": "v0.4.434",
-   "compare_ref": null,
-   "manifest_token": null,
-   "ours_label": "v0.4.434 (fork point)",
-   "patches": [
-    "Roda itself: Erlbon/Roda, 99 commits on top of v0.4.434 (head 979fa4d, 2026-12-04): own mark, renames, changes in ProgramsMenu, MenuBar and more."
-   ],
-   "sent": [
-    "None sent. Roda is a fork; its changes were not made as fixes for Cairo."
-   ],
-   "issues_read": "Partly: 4 Dec 2026 the commits since the fork were read; Cairo's open issues were not.",
-   "ahead_note": ""
-  },
-  {
-   "id": "managedshell-library-under-cairo-and-rod",
-   "group": "Desktop and PEroxide",
-   "program": "ManagedShell (library under Cairo and Roda)",
-   "repo": "cairoshell/ManagedShell",
-   "repo_note": "",
-   "ours_ref": null,
-   "compare_ref": null,
-   "manifest_token": null,
-   "ours_label": "NuGet 0.0.337 (release only; no tags, no commit known)",
-   "patches": [
-    "None."
-   ],
-   "sent": [],
-   "issues_read": "No (no record found).",
-   "ahead_note": "release only, no commit known",
-   "rel_override": "NuGet 0.0.374 (read from nuget.org on 4 Dec 2026, not a gh call)"
-  },
-  {
    "id": "dossier-file-manager-our-own-program",
    "group": "Own and build helpers",
    "program": "Dossier (file manager; our own program)",
@@ -572,5 +535,8 @@
   "effigi-source",
   "effigi-qemu",
   "effigi-qemu-source"
+ ],
+ "see_also": [
+  "Roda (RodaPE, the desktop in the PE; our fork of Cairo Desktop) keeps its own table, with Cairo Desktop, ManagedShell and the other libraries it uses: [Erlbon/Roda, dev/upstream-table](https://github.com/Erlbon/Roda/tree/main/dev/upstream-table)."
  ]
 }
