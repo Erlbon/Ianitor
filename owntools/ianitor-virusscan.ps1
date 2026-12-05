@@ -336,6 +336,53 @@ function Show-VsConfirm([string]$Title, [string[]]$Lines, [string]$OkText) {
     return ($d.ShowDialog($form) -eq 'OK')
 }
 
+function Get-VsMovedChoiceText($Items) {
+    # 1562A: the lines of the "drive letter changed" box, and what the first button says (testable: no window)
+    $its = @($Items)
+    $first = $its[0]
+    $same = ($its.Count -gt 0)
+    foreach ($q in $its) { if (-not $q.SameFolderPath -or $q.NewLetter -ne $first.NewLetter) { $same = $false } }
+    $lines = @((Get-IqMovedText $first))
+    if ($its.Count -gt 1) { $lines += ((Format-VsCount $its.Count 'file') + ' were quarantined that way. Your choice goes for all of them.') }
+    $lines += 'Ianitor will not guess where a file belongs, so choose:'
+    $btn = 'Put it back on ' + [string]$first.NewLetter + ': (same folder)'
+    if (-not $first.NewLetter) { $btn = 'Put it back in the same folder' }
+    return @{ Lines = $lines; SameText = $btn; SameOk = $same; FolderText = 'Put it back in a folder I choose...' }
+}
+
+function Show-VsMovedChoice($Items) {
+    # 1562A: two buttons instead of a refusal. Returns 'SameFolder', 'Folder' or '' (cancelled).
+    if ($script:VsMovedAnswer) { return [string]$script:VsMovedAnswer }   # test only
+    $t = Get-VsMovedChoiceText $Items
+    $d = New-IanitorForm -Title 'Put back: the drive letter changed' -Width 600 -Height 260
+    $d.FormBorderStyle = 'FixedDialog'; $d.MaximizeBox = $false; $d.MinimizeBox = $false; $d.StartPosition = 'CenterParent'
+    $d.MinimumSize = [System.Drawing.Size]::Empty
+    $y = 18
+    foreach ($ln in $t.Lines) {
+        $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(560, 0)
+        $l.Location = New-Object System.Drawing.Point(20, $y); $d.Controls.Add($l)
+        $y += $l.GetPreferredSize((New-Object System.Drawing.Size(560, 0))).Height + 8
+    }
+    $b1 = New-IanitorButton -Text $t.SameText -Width 270 -Height 32; $b1.DialogResult = 'Yes'; $b1.Enabled = [bool]$t.SameOk
+    $b1.FlatAppearance.BorderColor = $IanitorTheme.Amber; $b1.ForeColor = $IanitorTheme.Amber
+    $b2 = New-IanitorButton -Text $t.FolderText -Width 260 -Height 32; $b2.DialogResult = 'No'
+    $cn = New-IanitorButton -Text 'Cancel' -Width 110 -Height 32; $cn.DialogResult = 'Cancel'
+    $b1.Location = New-Object System.Drawing.Point(20, ($y + 8)); $b2.Location = New-Object System.Drawing.Point(300, ($y + 8)); $cn.Location = New-Object System.Drawing.Point(20, ($y + 48))
+    $d.Controls.Add($b1); $d.Controls.Add($b2); $d.Controls.Add($cn); $d.AcceptButton = $cn; $d.CancelButton = $cn
+    $d.ClientSize = New-Object System.Drawing.Size(600, ($y + 96))
+    $res = $d.ShowDialog($form)
+    if ($res -eq 'Yes') { return 'SameFolder' }
+    if ($res -eq 'No') { return 'Folder' }
+    return ''
+}
+
+function Get-VsMovedFolder {
+    # 1562A: the folder the user chooses for the "folder I choose" button (Ianitor's own picker; the Windows one is empty in WinPE)
+    if ($script:VsMovedFolder) { return [string]$script:VsMovedFolder }   # test only
+    $f = Select-IanitorFolder -Owner $form -Title 'Where should the file go?' -Note 'The quarantined file is put in the folder you pick, under its own name.' -NoX
+    return [string]$f
+}
+
 # ---------------------------------------------------------------- the window ------------------------------------------
 
 $form = New-IanitorForm -Title 'Ianitor - Virus scan' -Width 940 -Height 760
@@ -1078,6 +1125,17 @@ function Update-VsStageQ {
 
 function Invoke-VsUndo {
     $sel = @(Get-VsSelectedQ); if (-not $sel.Count) { return }
+    # 1562A: files quarantined when this Windows had another drive letter: ask where they go (two buttons), never guess
+    $mode = ''; $toFolder = ''
+    $moved = @($sel | Where-Object { $_.Moved })
+    if ($moved.Count) {
+        $mode = Show-VsMovedChoice $moved
+        if (-not $mode) { Set-VsStatus 'Cancelled: nothing was put back.' ''; return }
+        if ($mode -eq 'Folder') {
+            $toFolder = Get-VsMovedFolder
+            if (-not $toFolder) { Set-VsStatus 'Cancelled: nothing was put back.' ''; return }
+        }
+    }
     # 310: Put back writes into the Windows too
     if (-not (Confirm-IanitorSavedSession -Root $script:VsTarget.Root -Owner $form)) { Set-VsStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was put back.' ''; return }
     $ok = 0; $bad = @()
@@ -1085,9 +1143,9 @@ function Invoke-VsUndo {
     try {
         foreach ($q in $sel) {
             [System.Windows.Forms.Application]::DoEvents()   # 289
-            $r = Restore-IqItem $q
+            $r = $(if ($q.Moved) { Restore-IqItem $q $mode $toFolder } else { Restore-IqItem $q })
             if ($r.Ok) {
-                $ok++; Add-VsReport ('Put back: ' + $q.OriginalPath)
+                $ok++; Add-VsReport ('Put back: ' + $(if ($r.Dest) { $r.Dest } else { $q.OriginalPath }))
                 # the found row goes back to its signature (VM 2 Dec 07:30: it still said "quarantined" after Undo)
                 foreach ($h in @($script:VsHits | Where-Object { $_.Done -eq 'quarantined' -and [string]$_.Path -ieq [string]$q.OriginalPath })) { $h.Done = '' }
             } else { $bad += ([IO.Path]::GetFileName($q.OriginalPath) + ': ' + $r.Error) }
