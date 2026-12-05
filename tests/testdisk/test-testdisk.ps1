@@ -314,6 +314,7 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto -RenderPatient 1 -AutoJob write 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Wrote -and $sum.After -match '32768/1015680') 'through the window: found, backed up, written, read back' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    Check ($sum -and $sum.FilesShown -and $sum.FilesAfterWrite -match 'System Volume Information') 'through the window: Show files lists the top folder after the write' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
     $wl = Join-Path $img 'win-lost.img'
     Check ((Get-DiskGuidHex $wl 1) -ne $zeroG -and (Test-HdrCrc $wl 1)) 'through the window: the written disk has its own GUID (1434A)' (Get-DiskGuidHex $wl 1)
     $auto2 = Join-Path $png 'auto-mend.png'
