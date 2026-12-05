@@ -1214,6 +1214,22 @@ function Open-VsLog {
 
 # ---------------------------------------------------------------- signatures update -----------------------------------
 
+# Why did freshclam fail? Reads its own output (and log text) for the HTTP code. Returns 'blocked' (403), 'ratelimit' (429)
+# or 'other'. The cooldown state, freshclam.dat, is written by freshclam into --datadir = the stick's db folder, so a
+# cooldown survives a reboot (the PE X: drive is a RAM disk; the stick is not).
+function Get-VsFreshFailure([string]$Text) {
+    if ($Text -match '(?i)\b429\b|too many requests|retry-after|cool-?down') { return 'ratelimit' }
+    if ($Text -match '(?i)\b403\b|forbidden') { return 'blocked' }
+    return 'other'
+}
+
+function Get-VsFreshFailureMessage([string]$Kind) {
+    $tail = ' Pressing Update again at once makes the block longer. Try later (a day is safe) or from another network. The old signatures are kept.'
+    if ($Kind -eq 'blocked') { return 'The ClamAV download service refused this address (HTTP 403). This is usually a blocked location, not a broken network.' + $tail }
+    if ($Kind -eq 'ratelimit') { return 'The ClamAV download service is rate-limiting this address (HTTP 429): a cooldown is running.' + $tail }
+    return 'Could not update. Check the network, then press Update signatures again. The old signatures are kept.'
+}
+
 function Start-VsUpdate {
     $p = $script:VsPaths
     if ($script:VsProc -or $script:VsFresh -or -not $p.Conf) { return }
@@ -1244,7 +1260,14 @@ function Invoke-VsFreshTick {
     if ($script:VsFreshStopped) { $script:VsFreshStopped = $false; Set-VsStatus 'Update stopped by you. The old signatures are kept.' 'warn' }
     elseif ($code -eq 0 -and -not $changed) { Set-VsStatus 'Signatures checked: they are already up to date.' 'good' }
     elseif ($code -eq 0) { Set-VsStatus ('Signatures updated (' + $changed + ' file' + $(if ($changed -eq 1) { '' } else { 's' }) + ').') 'good' }
-    else { Set-VsStatus 'Could not update. Check the network, then press Update signatures again. The old signatures are kept.' 'warn' }
+    else {
+        $logText = ''
+        try { $lf = Join-Path $script:VsPaths.Logs 'ianitor-freshclam.txt'; if (Test-Path -LiteralPath $lf) { $logText = (Get-Content -LiteralPath $lf -Tail 30 -ErrorAction Stop) -join "`n" } } catch { }
+        # live output first; the log tail (may hold an older run) only when the output names no cause
+        $kind = Get-VsFreshFailure $out
+        if ($kind -eq 'other') { $kind = Get-VsFreshFailure $logText }
+        Set-VsStatus (Get-VsFreshFailureMessage $kind) 'warn'
+    }
     Show-VsSigs | Out-Null; Set-VsButtons
     if ($TestUpdate -and $RenderPng) { [Console]::WriteLine('update: ' + $script:VsStatus.Text); Save-VsPng }
 }
