@@ -67,7 +67,7 @@ Beside the PE, the stick (and the ISO) carries a folder `\ianitorpe`:
 - `drivers\storage` and `drivers\net`: put your own drivers here (one folder per driver, with its .inf, .sys
   and .cat); the PE loads them when it starts;
 - the PEroxide engine and ClamAV with their source code, when they are in the build;
-- `recuperabit`: the engine of Recover formatted disk (RecuperaBit, GPL-3.0-or-later, with its source).
+- `recuperabit`: the engine of Salvage (recover formatted disk) (RecuperaBit, GPL-3.0-or-later, with its source).
 
 `Update-IanitorStick.ps1` at the stick's root fetches fresh virus signatures on any Windows PC with internet:
 right-click it, **Run with PowerShell**.
@@ -105,7 +105,7 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `lhm\licenses\` | licence texts for LibreHardwareMonitorLib and PawnIO (shipped beside their DLLs) |
 | `theming\`, `art\` | app skins, the palette, background pictures and the icon |
 | `footgun\`, `samreset\` | the engines of Viper (disk wipe) and Account unlock |
-| `recuperabit\` | the Recover formatted disk worker and RecuperaBit's source |
+| `recuperabit\` | the Salvage (recover formatted disk) worker and RecuperaBit's source |
 | `wifi\` | the Wi-Fi injector and boot step. Its build inputs are made from your own Windows image and are not in git |
 | `tests\` | `tests\builder\check.ps1` (engine tests) and each tool's host tests |
 | `dev\` | the developer's VM round scripts. Their local folders come from ONE file, `dev\ianitor-dev-settings.json`. `Run-IanitorVm.ps1 -BuilderStick` boots what a user gets (a VHDX written by MakeWinPEMedia /UFD; `-FromIso` boots the ISO) |
@@ -119,7 +119,7 @@ Windows image, the tools' own download links (`tools-manifest.json`) or local fo
 - Windows PE, DISM and the ADK: Microsoft, from your own installation.
 - pinget: Devolutions, MIT.
 - PEroxide is built on BleachBit (GPL-3.0-or-later); Virus scan runs ClamAV (GPL-2.0); the sensors use
-  LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Recover formatted disk is built on RecuperaBit
+  LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Salvage (recover formatted disk) is built on RecuperaBit
   (Andrea Lazzarotto, GPL-3.0-or-later).
 - Each tool's maker and licence is listed in `tools-manifest.json` and shown in the window.
 

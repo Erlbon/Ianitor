@@ -125,7 +125,7 @@ Check ('5h 1508: TestDisk-I closed: opened on the copy (' + $i.plan + ')') ($i.o
 $i = Get-Info 'dg-open' @('-OldDisk', '1', '-NewDisk', '2', '-From', 'disk-general', '-FromPid', [string]$PID) 'done'
 Check ('5i 1511: Disk Generalmajor still open: to the front, Effigi stays (' + $i.plan + ')') ($i.ok -and $i.plan -like 'front*' -and $i.to -match 'card 2 chosen')
 $i = Get-Info 'uf-image' @('-OldDisk', '1', '-From', 'unformat') 'done-image'
-Check ('5j 1511: an image copy for Recover formatted disk says why there is no button (' + $i.noback + ')') ($i.ok -and $i.back -eq '' -and $i.noback -like 'Recover formatted disk works on disks, not image files:*')
+Check ('5j 1511: an image copy for Salvage (recover formatted disk) says why there is no button (' + $i.noback + ')') ($i.ok -and $i.back -eq '' -and $i.noback -like 'Salvage (recover formatted disk) works on disks, not image files:*')
 
 # 6. 1455A "Copy every byte (for TestDisk)": the states draw at 1024x768, the tick is offered for a disk, and a copy
 # through the window with -EveryByte sends EveryByte in the job and makes an every-byte copy folder

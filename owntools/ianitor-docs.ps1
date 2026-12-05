@@ -56,7 +56,7 @@ Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk Generalmajor or
     'Is a USB stick or SD card really as big as it says? Pick it in Disk Generalmajor and press Fake drive check.')   # 1210A
 
 Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
-    'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
+    'Salvage (recover formatted disk). If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
     'failing, use the Effigi tile (copy to a new disk) on the Disks tab.')
 
 Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a Windows that will not start. Windows repair ' +

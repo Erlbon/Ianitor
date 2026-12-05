@@ -160,7 +160,7 @@ Check '4e a script that takes -Disk and -From gets both' (($a.Args -join ' ') -e
 $a = Get-IanitorDiskToolArgs -Tool 'unformat' -Script $fake
 Check '4f no disk: no arguments' ($a.Args.Count -eq 0)
 Check '4g the way back''s button texts' ((Get-IanitorBackText 'testdisk') -eq 'Find lost partitions on the copy' -and (Get-IanitorBackText 'unformat') -eq 'Recover files from the copy' -and (Get-IanitorBackText 'disk-general') -eq 'Back to Disk Generalmajor' -and (Get-IanitorBackText 'footgun') -eq '')
-Check '4h tool names' ((Get-IanitorDiskToolName 'disk-general') -eq 'Disk Generalmajor' -and (Get-IanitorDiskToolName 'fakecheck') -eq 'Fake drive check')
+Check '4h tool names' ((Get-IanitorDiskToolName 'disk-general') -eq 'Disk Generalmajor' -and (Get-IanitorDiskToolName 'fakecheck') -eq 'Litmus (fake drive check)')
 $threw = $false; try { [void](Get-IanitorDiskToolArgs -Tool 'nosuchtool') } catch { $threw = $true }
 Check '4i an unknown tool is refused' $threw
 

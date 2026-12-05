@@ -1,5 +1,5 @@
 <#
-  IanitorFakeCheck.ps1 - the Fake drive check's engine: does a USB stick or SD card really hold what it says, and how
+  IanitorFakeCheck.ps1 - the Litmus (fake drive check)'s engine: does a USB stick or SD card really hold what it says, and how
   much of it is good. PURE LIBRARY: dot-source it; it runs nothing on load and has no window code.
 
   Our own code (MIT). It follows the METHOD of f3 (Fight Flash Fraud, Digirati, GPL-3; no f3 code is copied):
@@ -349,7 +349,7 @@ function Add-FcJournal($J, [int64]$Off, [byte[]]$Data) {
 function Read-FcJournal {
     param([string]$Path)
     $b = [System.IO.File]::ReadAllBytes($Path)
-    if ($b.Length -lt 16 -or [System.Text.Encoding]::ASCII.GetString($b, 0, 8) -ne 'IANFCJ01') { throw ($Path + ' is not a Fake drive check journal.') }
+    if ($b.Length -lt 16 -or [System.Text.Encoding]::ASCII.GetString($b, 0, 8) -ne 'IANFCJ01') { throw ($Path + ' is not a Litmus journal.') }
     $out = @{ Claimed = [BitConverter]::ToInt64($b, 8); Items = (New-Object System.Collections.Generic.List[object]); Torn = $false }
     $o = 16
     while ($o + 12 -le $b.Length) {
@@ -776,7 +776,7 @@ function Get-FcVerdictText {
 function Format-FcReport {
     param($Drive, $Probe, $Fill, $Fix, [string]$RunOn = '')
     $L = New-Object System.Collections.Generic.List[string]
-    $L.Add('FAKE DRIVE CHECK (made by Ianitor)')
+    $L.Add('LITMUS - FAKE DRIVE CHECK (made by Ianitor)')
     $L.Add(('Time:       ' + (Get-Date -Format 'yyyy-MM-dd HH:mm')))
     if ($RunOn) { $L.Add(('Run on:     ' + $RunOn)) }
     $L.Add(('Drive:      ' + [string]$Drive.Model + '  (disk ' + $Drive.Number + ', ' + $Drive.Bus + ')'))
@@ -837,7 +837,7 @@ function Add-FcRefusals {
         if ([string]$x -match 'only virtual test disks \(VHD/VHDX\) can be wiped\.$' -and (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue)) { Get-IanitorWhy -Reason outside -Doing test } else { $x }
     })
     if ($script:FcBuses -notcontains [string]$Disk.Bus) {
-        $r += ('This is an internal disk (' + $Disk.Bus + '). The Fake drive check tests USB sticks and SD cards only; a doubtful SSD can go in a USB box.')
+        $r += ('This is an internal disk (' + $Disk.Bus + '). Litmus tests USB sticks and SD cards only; a doubtful SSD can go in a USB box.')
     }
     if ($Disk.IsReadOnly) { $r += 'This drive is write-protected (a switch on an SD card?), so it cannot be tested.' }
     $Disk.Refuse = $r

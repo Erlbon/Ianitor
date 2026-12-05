@@ -43,7 +43,7 @@ function Add-LogCard([string]$Date, [string]$Body) {
     $list.Controls.Add($card)
 }
 
-Add-LogCard '3 December 2026' ('New: Recover formatted disk, Fake drive check, Viper, Virus scan, Startup doctor, ' +
+Add-LogCard '3 December 2026' ('New: Salvage (recover formatted disk), Litmus (fake drive check), Viper, Virus scan, Startup doctor, ' +
     'PEroxide dejunker, Wi-Fi, Hardware, Logs. Changed: the IanitorPE menu has five tabs by problem.')
 
 Add-LogCard '30 November 2026' ('New: the About menu (What is this?, Documentation, Changelog, Contact). Changed: the ' +

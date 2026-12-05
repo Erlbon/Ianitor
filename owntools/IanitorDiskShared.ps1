@@ -35,7 +35,7 @@
                                                 dot, never the PC's comma). THE RULE: binary units (1 GB = 1024 MB, as
                                                 Windows and every disk tool show it) on every card, list, line and
                                                 confirm. -Decimal (1 GB = 1000 MB) only where a size is set against
-                                                what is printed on the drive (Fake drive check, 1523): that window then
+                                                what is printed on the drive (Litmus (fake drive check), 1523): that window then
                                                 uses -Decimal for that drive everywhere and says once
                                                 Get-IanitorSizeUnitsNote.
     Get-IanitorSizeUnitsNote -Bytes <n>         'Windows shows this as 1.8 TB (it counts 1 TB as 1024 GB).'
@@ -115,7 +115,7 @@
                                                 'disk*.json' note)
     Get-IanitorDisksChanged [-Since <DateTime>] -> @{ Tool; Number; When } newer than -Since, else $null
   Hand-off (1427A 1428A): tools disk-general, effigi, footgun, fakecheck, unformat, testdisk
-    Get-IanitorDiskToolName -Tool <t>           'Disk Generalmajor', 'Effigi', 'Viper', 'Fake drive check', ...
+    Get-IanitorDiskToolName -Tool <t>           'Disk Generalmajor', 'Effigi', 'Viper', 'Litmus (fake drive check)', ...
     Get-IanitorDiskToolScript -Tool <t>         the script's full path ('' = not on this stick): beside this file,
                                                 then the repo folders (owntools\, footgun\)
     Get-IanitorDiskToolArgs -Tool <t> [-Disk <n>] [-DiskKey <k>] [-From <sender>] [-FromPid <pid>] [-Script <path>]
@@ -528,8 +528,8 @@ $script:IanitorDiskTools = [ordered]@{
     'disk-general' = @{ Name = 'Disk Generalmajor'; Script = 'ianitor-disks-hardware.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Back to Disk Generalmajor' }
     'effigi' = @{ Name = 'Effigi'; Script = 'ianitor-effigi.ps1'; Repo = 'owntools'; DiskParam = 'OldDisk'; Back = '' }
     'footgun' = @{ Name = 'Viper'; Script = 'ianitor-footgun.ps1'; Repo = 'footgun'; DiskParam = 'Disk'; Back = '' }
-    'fakecheck' = @{ Name = 'Fake drive check'; Script = 'ianitor-fakecheck.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = '' }
-    'unformat' = @{ Name = 'Recover formatted disk'; Script = 'ianitor-unformat.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Recover files from the copy' }
+    'fakecheck' = @{ Name = 'Litmus (fake drive check)'; Script = 'ianitor-fakecheck.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = '' }
+    'unformat' = @{ Name = 'Salvage (recover formatted disk)'; Script = 'ianitor-unformat.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Recover files from the copy' }
     'testdisk' = @{ Name = 'TestDisk-I'; Script = 'ianitor-testdisk.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Find lost partitions on the copy' }
 }
 
