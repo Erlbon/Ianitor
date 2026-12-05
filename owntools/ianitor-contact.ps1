@@ -63,7 +63,7 @@ Add-ContactCard 'Getting in touch' ('Questions, ideas and bug reports: Write to 
     'Who answers: Erlbon software is made by one person in spare time. Expect an answer in days, not hours.') `
     -Picture (Join-Path $PSScriptRoot 'erlbon-contact-qr-128.png')
 
-$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'Ianitor is not affiliated with Microsoft or with the Cairo Shell project; it builds on their work.'
+$closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'Ianitor is not affiliated with Microsoft. Its desktop, RodaPE, is a fork of the Cairo desktop; Ianitor builds on their work.'   # 1711A
 
 # an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
 Register-IanitorErrorCatch -Tool 'contact' -Form $form -RenderPng $RenderPng

@@ -96,7 +96,8 @@ function New-IbSettings([string]$RepoRoot) {
         ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
         # the engine's build switches; DevOverride (256): bake ianitor-override.ps1 into the boot line (developer test loop)
         # GiveAway (1358B, 4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
-        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false }
+        # ShowPlanned (1706A, 5 Dec 2026): the planned tiles show in the IanitorPE menu only in a developer build
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false; ShowPlanned = $false }
         # BootSigning (314): '2011' (older PCs) or '2023' (PCs with the 2023 Secure Boot certificate: MakeWinPEMedia /bootex)
         Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null; BootSigning = '2011' }
         Keyboard      = ''   # 303: the stick's keyboard (an id from the panel's list, e.g. no, us, de); '' = the panel's own default

@@ -474,7 +474,9 @@ $script:OptBoxes = @{ GiveAway = $cbGive }   # 1358B: filled from the settings l
 foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
                  @('CairoShell', 'RodaPE as the PE shell, an experiment'),
                  # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build
-                 @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'))) {
+                 @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'),
+                 # 1706A: a user build never shows a tile that starts nothing
+                 @('ShowPlanned', 'Show the planned tools in the IanitorPE menu (dimmed, marked "planned")'))) {
     $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false; $cb.Text = $o[1]; $cb.Tag = $o[0]
     $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
     $cb.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
