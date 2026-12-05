@@ -16,6 +16,11 @@ PEROXIDE PATCH SET (all here, nothing in BleachBit's own files is edited):
       shader caches, recycle bin of the target drive, NVIDIA installer leftovers.
   P5  Per profile: one child process per user profile (by SID), with the environment aimed at that profile
       and the target Windows; the parent merges the results and drops paths already counted.
+  P6  A locked file is SKIPPED, never scheduled. BleachBit's Command.Delete falls back to
+      Windows.delete_locked_file (MoveFileExW, delay until reboot) when a delete fails with error 32. In the PE
+      that would book the delete in the PE's own registry (PendingFileRenameOperations of the RAM disk), not in
+      the offline Windows, so it would never happen and the item would be reported as deleted. We replace that
+      function with one that records the path; the item is reported as skipped (n_deleted 0, size 0).
 
 Usage (python -I):
   peroxide.py list                         JSON list of the allowed options (id, cleaner, label, note, default)
@@ -174,6 +179,17 @@ def child(argv):
     # P1: an offline Windows runs nothing
     Cleaner.Cleaner.is_process_running = lambda self: False
 
+    # P6: a locked file on an offline target is skipped, not scheduled for the PE's next reboot
+    skipped = []
+    skipped_keys = set()
+
+    def skip_locked_file(pathname):
+        skipped.append(strip_ext(str(pathname)))
+        skipped_keys.add(os.path.normcase(strip_ext(str(pathname))))
+
+    import bleachbit.Windows as bb_windows
+    bb_windows.delete_locked_file = skip_locked_file
+
     out = open(tsv_path, 'w', encoding='utf-8', newline='\n')
 
     class Recorder:
@@ -190,6 +206,10 @@ def child(argv):
         def execute(self, really_delete):
             for ret in self.cmd.execute(really_delete):
                 if isinstance(ret, dict):
+                    if os.path.normcase(strip_ext(str(ret.get('path') or ''))) in skipped_keys:
+                        ret['n_deleted'] = 0
+                        ret['size'] = 0
+                        ret['label'] = 'Skipped (locked)'
                     size = ret.get('size')
                     out.write('%s\t%s\t%d\t%s\t%s\n' % (
                         self.opt, size if isinstance(size, int) else -1, ret.get('n_deleted', 0),
@@ -241,7 +261,7 @@ def child(argv):
             pass
         errors = w.total_errors
     out.close()
-    sys.stdout.write(json.dumps({'blocked': blocked, 'errors': errors, 'ran': sorted(
+    sys.stdout.write(json.dumps({'blocked': blocked, 'skipped': skipped, 'errors': errors, 'ran': sorted(
         c + '.' + i for c in ops for i in ops[c])}) + '\n')
 
 
@@ -266,6 +286,7 @@ def run(args):
     merged = {}
     seen = set()
     blocked = {}
+    skipped = []        # P6: locked files left alone (never scheduled for the PE's reboot)
     errors = 0
     item_errors = 0
     failed_users = []   # 283: a user whose child crashed is named, not silently left out of the total
@@ -296,6 +317,7 @@ def run(args):
             continue
         errors += info.get('errors', 0)
         item_errors += info.get('errors', 0)
+        skipped.extend(info.get('skipped', []))
         for b in info.get('blocked', []):
             blocked.setdefault(b[0], set()).add(b[1])
         if os.path.exists(tsv):
@@ -319,7 +341,7 @@ def run(args):
                         m['sample'].append(path)
         emit({'ev': 'profile_done', 'n': n + 1, 'sid': sid})
     result = {'target': target, 'mode': args['mode'], 'seconds': round(time.time() - t0, 1), 'errors': errors,
-              'item_errors': item_errors, 'failed_users': failed_users, 'options': merged, 'blocked': {k: sorted(v) for k, v in blocked.items()},
+              'item_errors': item_errors, 'failed_users': failed_users, 'skipped_locked': skipped, 'options': merged, 'blocked': {k: sorted(v) for k, v in blocked.items()},
               'total_bytes': sum(m['bytes'] for m in merged.values())}
     with open(args['out'], 'w', encoding='utf-8') as f:
         json.dump(result, f, indent=1)
