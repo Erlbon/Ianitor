@@ -1,6 +1,7 @@
 <#
-  Make-FootgunIcon.ps1 - writes footgun\ianitor-footgun.ico: Footgun's logo B (boot inside red crosshairs, colouring B1,
-  Erlend 1 Dec 2026), drawn by the same New-FgLogoBitmap as the Footgun window, at 16, 24, 32, 48 and 64 px.
+  Make-FootgunIcon.ps1 - writes footgun\ianitor-footgun.ico: the wiper's logo (5 Dec 2026, 1662A: the disc with a snake's head
+  on top, the tool is named Viper; before that a boot inside red crosshairs), drawn by the same New-FgLogoBitmap as the
+  window, at 16, 24, 32, 48 and 64 px.
   The IanitorPE panel and the Programs menu use <script name>.ico beside a tool's script as its icon (1 Dec 2026).
   Plain 32-bit icon images (no PNG inside), so every icon reader in the PE can open it. Dev tool, not shipped. ASCII only.
     powershell -File footgun\Make-FootgunIcon.ps1
