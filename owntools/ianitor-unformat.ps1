@@ -475,7 +475,7 @@ function New-UfBar([int]$Pct, [int]$W) {
 # ---------------------------------------------------------------------------
 
 $script:Uf = @{ Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Status = $null; Note = ''; NoteBad = $false
-                SmartOk = $false; ScanAnyway = $false; ScanResult = $null; Tree = $false; Filter = 'all'
+                SmartOk = $false; ScanAnyway = $false; ScanResult = $null; Tree = $false; TreeBroken = $false; Filter = 'all'
                 Target = ''; TargetWhy = ''; Restore = $null; Pr = $null; PrJob = $null; FindAt = -1
                 # 1500 1501: what the hand-off came to (read once, at the first look); 1425A: the list folded on that disk
                 Hand = $null; ReadOnce = $false; Folded = $false; EffigiProc = $null; Args = ''; PrNotes = @() }
@@ -567,7 +567,7 @@ function Get-UfWhy($P) {
 
 function Reset-UfPatient {
     $script:Uf.Step = 'idle'; $script:Uf.Status = $null; $script:Uf.Note = ''; $script:Uf.NoteBad = $false
-    $script:Uf.SmartOk = $false; $script:Uf.ScanAnyway = $false; $script:Uf.ScanResult = $null; $script:Uf.Tree = $false
+    $script:Uf.SmartOk = $false; $script:Uf.ScanAnyway = $false; $script:Uf.ScanResult = $null; $script:Uf.Tree = $false; $script:Uf.TreeBroken = $false
     $script:Uf.Filter = 'all'; $script:Uf.Target = ''; $script:Uf.TargetWhy = ''; $script:Uf.Restore = $null; $script:Uf.Pr = $null
     $script:Uf.FindAt = -1
     $script:M = @{}; if ($script:TreeView) { $script:TreeView.Nodes.Clear() }
@@ -958,11 +958,13 @@ function Show-UfView {
     $saved = $null; if (-not $busy -and -not $script:Uf.Tree) { $saved = Get-UfSaved $p }
     if ($script:Uf.Step -eq 'scanning') {
         $s = $script:Uf.Status; $pct = 0; if ($s) { $pct = [int]$s.pct }
-        $c.Controls.Add((New-UfBar $pct $w))
-        $msg = 'Starting'; if ($s) { $msg = [string]$s.message; if ($s.phase -eq 'scan') { $msg = ([string]$pct + ' %, ' + (Format-UfLeft $s.eta_s) + '. ' + $msg) } }
+        $isTree = ($script:Uf.Job -and $script:Uf.Job.Mode -eq 'tree')
+        if (-not $isTree) { $c.Controls.Add((New-UfBar $pct $w)) }
+        $msg = 'Starting'; if ($s) { $msg = [string]$s.message; if ($s.phase -eq 'scan' -and -not $isTree) { $msg = ([string]$pct + ' %, ' + (Format-UfLeft $s.eta_s) + '. ' + $msg) } }
         $c.Controls.Add((New-UfRow -Icon 'clock' -Text $msg -Width $w))
         if ($s -and $s.bad_blocks -and [int]$s.bad_blocks -gt 0) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$s.bad_blocks + ' blocks could not be read (they count as empty). The disk is failing: stop and copy it first if you can.') -Color $IanitorTheme.Warn -Width $w)) }
-        $c.Controls.Add((New-UfRow -Icon 'save' -Text 'Saved on the stick as it goes: if the PC stops, pick this disk again and the scan goes on from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+        if ($isTree) { $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Rebuilding the file list from the saved scan. The disk is not read again.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        else { $c.Controls.Add((New-UfRow -Icon 'save' -Text 'Saved on the stick as it goes: if the PC stops, pick this disk again and the scan goes on from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
         $br = New-UfButtonRow; $b = New-UfButton 'Stop (keeps what was read)' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfJob }); $br.Controls.Add($b); $c.Controls.Add($br)
     } elseif ($script:Uf.Tree) {
         $r = $script:Uf.ScanResult
@@ -977,10 +979,18 @@ function Show-UfView {
             $b = New-UfButton 'Go on from there' 'play'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Resume }); $br.Controls.Add($b)
             $b = New-UfButton 'Start again' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b)
             $c.Controls.Add($br)
-        } elseif ($saved -and $saved.Done -and $saved.HasTree) {
+        } elseif ($saved -and $saved.Done -and ($saved.HasTree -and -not $script:Uf.TreeBroken)) {
             $c.Controls.Add((New-UfRow -Icon 'save' -Text ('A finished scan of this disk is saved (' + $saved.Saved + ').') -Bold -Width $w))
             $br = New-UfButtonRow
             $b = New-UfButton 'Show what it found' 'folder'; $b.Add_Click({ Open-UfSavedTree }); $br.Controls.Add($b)
+            $b = New-UfButton 'Scan again' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b)
+            $c.Controls.Add($br)
+        } elseif ($saved -and $saved.Done) {
+            # 1558A: a finished scan whose list is gone or cannot be read is rebuilt from the saved state, not scanned again
+            $c.Controls.Add((New-UfRow -Icon 'save' -Text ('A finished scan of this disk is saved (' + $saved.Saved + ').') -Bold -Width $w))
+            $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Takes about a minute; the disk is not read again.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w))
+            $br = New-UfButtonRow
+            $b = New-UfButton 'Rebuild the file list from the saved scan' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfTreeRebuild }); $br.Controls.Add($b)
             $b = New-UfButton 'Scan again' 'refresh'; $b.Enabled = (-not $gate); $b.Add_Click({ Start-UfScan -Fresh }); $br.Controls.Add($b)
             $c.Controls.Add($br)
         } else {
@@ -1131,6 +1141,7 @@ function Start-UfScan([switch]$Resume, [switch]$Fresh) {
         $script:Uf.Note = ('The saved scan cannot be used for this disk (' + $(if (Test-UfOwner $p) { Test-UfOwner $p } else { 'it is gone' }) + '). Start the scan again.'); $script:Uf.NoteBad = $true
         Show-UfView; return
     }
+    $script:Uf.TreeBroken = $false
     if ($Fresh) { foreach ($f in @($sp.State, $sp.Side, $sp.Tree, $sp.Owner)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue } }
     Save-UfOwner $p
     $rest = @('--state', $sp.State, '--tree', $sp.Tree); if ($Resume) { $rest += '--resume' }
@@ -1145,8 +1156,19 @@ function Open-UfSavedTree {
     $p = $script:Uf.Cur; $sp = Get-UfStatePaths $p
     $why = Test-UfOwner $p
     if ($why) { $script:Uf.Note = ('The saved scan is not shown: ' + $why + '. Scan this disk again.'); $script:Uf.NoteBad = $true; Show-UfView; return }
-    try { Import-UfTree $sp.Tree } catch { $script:Uf.Note = ('The saved list could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true; Show-UfView; return }
+    try { Import-UfTree $sp.Tree } catch { $script:Uf.TreeBroken = $true; $script:Uf.Note = ('The saved list could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true; Show-UfView; return }
     $script:Uf.ScanResult = $null; Set-UfDefaultTarget; Show-UfTree; Show-UfView
+}
+
+function Start-UfTreeRebuild {
+    # 1558A: the worker's tree step rebuilds the list from the finished state file; the disk is not scanned again
+    $p = $script:Uf.Cur; if (-not $p -or (Get-UfScanGate)) { return }
+    $sp = Get-UfStatePaths $p
+    if (-not (Get-UfSaved $p)) { $script:Uf.Note = 'The saved scan cannot be used for this disk. Start the scan again.'; $script:Uf.NoteBad = $true; Show-UfView; return }
+    $script:Uf.Tree = $false; $script:Uf.Restore = $null; $script:M = @{}; $script:TreeView.Nodes.Clear()
+    $script:Uf.Step = 'scanning'
+    Start-UfWorkerJob 'tree' @('--state', $sp.State, '--tree', $sp.Tree)
+    Show-UfView
 }
 
 function Set-UfDefaultTarget {
@@ -1227,7 +1249,14 @@ function Update-UfStatus {
     $script:Timer.Stop()
     $script:Uf.Job = $null; $script:Uf.Step = 'idle'
     Clear-UfNotes $script:Uf.Notes; $script:Uf.Notes = @()
-    if ($j.Mode -eq 'scan') {
+    if ($j.Mode -eq 'tree') {
+        # 1558A: the list was rebuilt from the saved scan
+        if ($s.state -eq 'done') {
+            $script:Uf.ScanResult = $s.result; $script:Uf.Note = ''
+            try { Import-UfTree (Get-UfStatePaths $script:Uf.Cur).Tree; $script:Uf.TreeBroken = $false; Set-UfDefaultTarget; Show-UfTree } catch { $script:Uf.TreeBroken = $true; $script:Uf.Note = ('The list of files could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true }
+        } elseif ($s.state -eq 'stopped') { $script:Uf.Note = [string]$s.message; $script:Uf.NoteBad = $false }
+        else { $script:Uf.TreeBroken = $true; $script:Uf.Note = ('The file list could not be rebuilt: ' + [string]$s.message + ' Scan this disk again.'); $script:Uf.NoteBad = $true }
+    } elseif ($j.Mode -eq 'scan') {
         if ($s.state -eq 'done') {
             $script:Uf.ScanResult = $s.result; $script:Uf.Note = ''
             try { Import-UfTree (Get-UfStatePaths $script:Uf.Cur).Tree; Set-UfDefaultTarget; Show-UfTree } catch { $script:Uf.Note = ('The list of files could not be read: ' + $_.Exception.Message); $script:Uf.NoteBad = $true }
