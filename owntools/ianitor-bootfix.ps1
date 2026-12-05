@@ -4,7 +4,10 @@
   v1 does two things, each shown first and asked for:
     1. Rebuild boot files: Windows' own bcdboot writes fresh boot files for the chosen Windows to its EFI partition
        (bcdboot <W>:\Windows /s <S>: /f UEFI). Fixes the common "no boot device" / "boot configuration data missing"
-       cases. Other entries in the boot menu stay. UEFI only in v1; BIOS/MBR machines are named, not repaired.
+       cases. Other entries in the boot menu stay. 1560A: a BIOS/MBR PC is repaired too: bcdboot <W>:\Windows /f BIOS
+       /s <active partition>, then the MBR start code with bootsect /nt60 <S>: /mbr /force - only when bootsect.exe is
+       in the PE's System32 (it is NOT in WinPE or in the Windows image the build reads, so a stock stick does the BCD
+       part only and says so), and only after the disk's first sector and table are saved (IanitorPartBackup.ps1).
     2. Check disk: chkdsk <W>: /f /x, run hidden INSIDE this window (1559A) with a progress line, a plain verdict ("No
        problems found on C:", "Fixed N problems", "Errors left") and "Show the full report"; the runner and the verdict
        are Disk General's, shared in IanitorChkdsk.ps1.
@@ -42,6 +45,8 @@ $ErrorActionPreference = 'Stop'
 # 1559A: Check disk runs inside the window, with Disk General's chkdsk runner and verdict (optional: an image without
 # the file still gets the rest of Boot repair, and says so when Check disk is pressed)
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1')) { . (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1') }
+# 1560A: the partition-table backup saved before the MBR start code is written (optional: without it the MBR is not written)
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1')) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 # firmware boot entries (550C): optional - an image without these files still gets the rest of Boot repair
 $script:EbLoaded = ''
 try {
@@ -133,8 +138,13 @@ function Get-WindowsInstalls {
         if ($disk) {
             $esp = @(Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object { $_.GptType -eq $EspGuid })[0]
         }
+        # 1560A: a BIOS PC starts from the ACTIVE partition of an MBR disk
+        $active = $null
+        if ($disk -and $style -eq 'MBR') {
+            $active = @(Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object { $_.IsActive })[0]
+        }
         $list += [pscustomobject]@{ Letter = $root; Name = $name; Version = $ver; Disk = $(if ($disk) { $disk.Number } else { $null })
-                                    Style = $style; SizeGb = $sizeGb; Esp = $esp }
+                                    Style = $style; SizeGb = $sizeGb; Esp = $esp; Active = $active }
     }
     return $list
 }
@@ -147,6 +157,66 @@ function Format-EspText($i) {
     $s = 'EFI partition: disk {0}, partition {1} ({2:N0} MB)' -f $i.Esp.DiskNumber, $i.Esp.PartitionNumber, ($i.Esp.Size / 1MB)
     if ($i.Esp.DriveLetter) { $s += ', ' + $i.Esp.DriveLetter + ':' }
     return $s
+}
+
+function Format-BootPartText($i, [string]$Fw) {
+    # 1560A: what the rebuild writes to, by start mode: the EFI partition (UEFI) or the active partition (BIOS / MBR)
+    if ($Fw -ne 'BIOS') { return (Format-EspText $i) }
+    if ($i.Style -ne 'MBR') { return 'GPT disk: a BIOS PC cannot start from it' }
+    if (-not $i.Active) { return 'MBR disk with no active partition' }
+    $s = 'Active partition: disk {0}, partition {1} ({2:N0} MB)' -f $i.Active.DiskNumber, $i.Active.PartitionNumber, ($i.Active.Size / 1MB)
+    if ($i.Active.DriveLetter) { $s += ', ' + $i.Active.DriveLetter + ':' }
+    return $s
+}
+
+function Get-BfBootsect {
+    # 1560A: bootsect.exe writes the MBR start code. It is NOT in WinPE's own files nor in the Windows image the build
+    # reads (it comes with the ADK / a Windows setup disc), so a stick has it only if it was put in System32 by hand
+    $p = Join-Path $Sys 'bootsect.exe'
+    if (Test-Path -LiteralPath $p) { return $p }
+    return ''
+}
+
+function Get-BfRebuildPlan($i, [string]$Fw) {
+    # 1560A: where bcdboot writes and with which /f, or why it cannot be done on this PC
+    if ($Fw -eq 'UEFI') {
+        if (-not $i.Esp) { return @{ Ok = $false; Why = 'No EFI partition was found on this disk.' } }
+        return @{ Ok = $true; Mode = 'UEFI'; Part = $i.Esp; PartName = 'EFI partition'; OldBcd = 'EFI\Microsoft\Boot\BCD'; Flag = 'UEFI' }
+    }
+    if ($Fw -eq 'BIOS') {
+        if ($i.Style -ne 'MBR') { return @{ Ok = $false; Why = 'This PC starts in BIOS mode, but this Windows is on a GPT disk, which a BIOS PC cannot start from.' } }
+        if (-not $i.Active) { return @{ Ok = $false; Why = 'This MBR disk has no active partition, which a BIOS PC needs in order to start.' } }
+        return @{ Ok = $true; Mode = 'BIOS'; Part = $i.Active; PartName = 'active partition'; OldBcd = 'Boot\BCD'; Flag = 'BIOS' }
+    }
+    return @{ Ok = $false; Why = 'The start mode of this PC (UEFI or BIOS) could not be read.' }
+}
+
+function Get-BfRebuildMessage($it, [string]$Fw) {
+    $plan = Get-BfRebuildPlan $it $Fw
+    $m = "Rebuild the boot files for $($it.Name) on $($it.Letter)?`r`n`r`n"
+    if ($plan.Mode -eq 'BIOS') {
+        $m += "Windows' own tool (bcdboot) will write new BIOS boot files to the active partition ($(Format-BootPartText $it $Fw)).`r`n`r`n"
+        if (Get-BfBootsect) { $m += "It will also write the standard Windows start code to the disk's first sector (the MBR). The disk's partition table and first sector are saved first.`r`n`r`n" }
+        else { $m += "bootsect.exe is not on this stick, so only the boot configuration (BCD) is rebuilt. The start code in the disk's first sector (the MBR) is NOT rewritten.`r`n`r`n" }
+    } else {
+        $m += "Windows' own tool (bcdboot) will write new boot files to the EFI partition ($(Format-EspText $it)).`r`n`r`n"
+    }
+    return ($m + 'A copy of the old boot settings is saved first, if there are any. Other boot menu entries stay.')
+}
+
+function Save-BfMbr($i) {
+    # 1560A: backup before the MBR start code is written: the shared partition-table backup (first MiB of the disk with
+    # the MBR, the table and every extended record), on the stick, else beside the log. False = no backup, so no write.
+    $dir = Join-Path (Split-Path -Parent $LogFile) 'partbackups'
+    $st = Find-StickRoot
+    if ($st) { $dir = Join-Path $st 'ianitorpe\partbackups' }
+    if ($DryRun) { Write-FixLog ('(dry run) would save the first sector and the partition table of disk ' + $i.Disk + ' to ' + $dir); return $true }
+    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { Write-FixLog 'the partition-table backup helper is not in this build: the MBR start code is not written'; return $false }
+    try {
+        $r = Backup-IanitorPartTable -DiskNumber ([int]$i.Disk) -OutDir $dir -Reason 'before Boot repair writes the MBR start code'
+        if ($r.Ok) { Write-FixLog ('The first sector and partition table of disk ' + $i.Disk + ' are saved: ' + $r.Folder); return $true }
+        Write-FixLog ('could not save the first sector of disk ' + $i.Disk + ': ' + $r.Message + ' - the MBR start code is not written'); return $false
+    } catch { Write-FixLog ('could not save the first sector of disk ' + $i.Disk + ': ' + $_.Exception.Message + ' - the MBR start code is not written'); return $false }
 }
 
 function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
@@ -165,10 +235,11 @@ function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
     return $code
 }
 
-function Save-OldBcd($i, [string]$EspLetter) {
+function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = 'EFI\Microsoft\Boot\BCD') {
     # 282: keep a copy of the old boot store (dual-boot entries, the default) before bcdboot rewrites it:
     # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or beside the log when there is no stick
-    $src = $EspLetter + ':\EFI\Microsoft\Boot\BCD'
+    # (1560A: $Rel is Boot\BCD on a BIOS PC's active partition)
+    $src = $EspLetter + ':\' + $Rel
     if (-not (Test-Path -LiteralPath $src)) { Write-FixLog ('no old boot store at ' + $src + ' (that may be why Windows does not start)'); return }
     $dir = Split-Path -Parent $LogFile
     $st = Find-StickRoot
@@ -178,7 +249,7 @@ function Save-OldBcd($i, [string]$EspLetter) {
     try {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         Copy-Item -LiteralPath $src -Destination $dest -Force -ErrorAction Stop
-        Write-FixLog ('A copy of the old boot settings is saved: ' + $dest + '. To go back, copy it over \EFI\Microsoft\Boot\BCD on the EFI partition.')
+        Write-FixLog ('A copy of the old boot settings is saved: ' + $dest + '. To go back, copy it over \' + $Rel + ' on the ' + $(if ($Rel -like 'EFI*') { 'EFI' } else { 'active' }) + ' partition.')
     } catch {
         # the copy is a safety net, not the repair: go on, but say so
         Write-FixLog ('could not keep a copy of the old boot store: ' + $_.Exception.Message)
@@ -186,26 +257,45 @@ function Save-OldBcd($i, [string]$EspLetter) {
 }
 
 function Invoke-Rebuild($i) {
-    # bcdboot needs the EFI partition as a drive letter; give it one for the run and take it away after
-    $esp = $i.Esp
+    # bcdboot needs the boot partition as a drive letter; give it one for the run and take it away after.
+    # UEFI: the EFI partition (/f UEFI). 1560A, BIOS / MBR: the active partition (/f BIOS), then the MBR start code with
+    # bootsect when the stick has it; the same backup-first steps (old BCD, and the first sector before bootsect)
+    $plan = Get-BfRebuildPlan $i $Firmware
+    if (-not $plan.Ok) { Write-FixLog ('rebuild: ' + $plan.Why); return $false }
+    $esp = $plan.Part
+    $what = $plan.PartName
     $letter = if ($esp.DriveLetter) { [string]$esp.DriveLetter } else { '' }
     $added = $false
     try {
         if (-not $letter) {
-            if ($DryRun) { $letter = 'S'; Write-FixLog "(dry run) would give the EFI partition a drive letter, shown as S:" }
+            if ($DryRun) { $letter = 'S'; Write-FixLog "(dry run) would give the $what a drive letter, shown as S:" }
             else {
                 Add-PartitionAccessPath -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber -AssignDriveLetter -ErrorAction Stop
                 $letter = [string](Get-Partition -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber).DriveLetter
                 $added = $true
-                Write-FixLog "the EFI partition got drive letter $($letter):"
+                Write-FixLog "the $what got drive letter $($letter):"
             }
         }
-        if (-not $letter) { Write-FixLog 'could not give the EFI partition a drive letter: nothing done'; return $false }
-        Save-OldBcd $i $letter
-        $code = Invoke-Logged (Join-Path $Sys 'bcdboot.exe') @(($i.Letter + '\Windows'), '/s', ($letter + ':'), '/f', 'UEFI')
-        if ($code -eq 0) { Write-FixLog ('boot files rebuilt for ' + $i.Letter + '. Restart without the stick to try it.') }
-        else { Write-FixLog 'bcdboot reported an error (see above).' }
-        return ($code -eq 0)
+        if (-not $letter) { Write-FixLog "could not give the $what a drive letter: nothing done"; return $false }
+        Save-OldBcd $i $letter $plan.OldBcd
+        $bootsect = ''
+        if ($plan.Mode -eq 'BIOS') {
+            $bootsect = Get-BfBootsect
+            # the first sector is saved BEFORE anything is written; no backup, no MBR write (the BCD part still goes on)
+            if ($bootsect -and -not (Save-BfMbr $i)) { $bootsect = '' }
+        }
+        $code = Invoke-Logged (Join-Path $Sys 'bcdboot.exe') @(($i.Letter + '\Windows'), '/s', ($letter + ':'), '/f', $plan.Flag)
+        if ($code -ne 0) { Write-FixLog 'bcdboot reported an error (see above).'; return $false }
+        if ($plan.Mode -eq 'BIOS') {
+            if ($bootsect) {
+                $code2 = Invoke-Logged $bootsect @('/nt60', ($letter + ':'), '/mbr', '/force')
+                if ($code2 -ne 0) { Write-FixLog 'bootsect reported an error (see above): the boot configuration was rebuilt, the MBR start code may not have been written.'; return $false }
+                Write-FixLog ('boot files and MBR start code rebuilt for ' + $i.Letter + '. Restart without the stick to try it.')
+            } else {
+                Write-FixLog ('boot configuration (BCD) rebuilt for ' + $i.Letter + '. The MBR start code was NOT rewritten (bootsect.exe is not on this stick, or the first sector could not be saved). Restart without the stick to try it.')
+            }
+        } else { Write-FixLog ('boot files rebuilt for ' + $i.Letter + '. Restart without the stick to try it.') }
+        return $true
     } catch {
         Write-FixLog ('error: ' + $_.Exception.Message); return $false
     } finally {
@@ -403,7 +493,7 @@ $Locked = @(Get-LockedDrives)
 if ($Probe) {
     'Firmware: ' + $Firmware
     'Windows installs: ' + $Installs.Count
-    foreach ($i in $Installs) { '  {0}  {1} {2}  disk {3} ({4}), {5} GB  |  {6}' -f $i.Letter, $i.Name, $i.Version, $i.Disk, $i.Style, $i.SizeGb, (Format-EspText $i) }
+    foreach ($i in $Installs) { '  {0}  {1} {2}  disk {3} ({4}), {5} GB  |  {6}' -f $i.Letter, $i.Name, $i.Version, $i.Disk, $i.Style, $i.SizeGb, (Format-BootPartText $i $Firmware) }
     if ($Locked.Count) { 'Locked BitLocker drives: ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') }
     Show-EbProbe
     return
@@ -421,7 +511,10 @@ $form.Controls.Add($header)
 
 $subText = 'For a Windows that will not start. Each step shows what it will do and asks first.'
 if ($Firmware -eq 'UEFI') { $subText += ' This PC starts in UEFI mode.' }
-elseif ($Firmware -eq 'BIOS') { $subText += ' BIOS mode detected: this tool cannot rebuild boot files on this PC.' }
+elseif ($Firmware -eq 'BIOS') {
+    $subText += ' This PC starts in BIOS mode: the boot files are rebuilt on the active partition of an MBR disk'
+    if (Get-BfBootsect) { $subText += ', with the MBR start code.' } else { $subText += ' (bootsect.exe is not on this stick, so the MBR start code is not rewritten).' }
+}
 $sub = New-IanitorLabel -Text $subText -Dim
 $sub.MaximumSize = New-Object System.Drawing.Size(860, 0)
 $sub.Location = New-Object System.Drawing.Point(22, 48)
@@ -452,7 +545,7 @@ if ($Installs.Count -eq 0) {
         $info = New-IanitorLabel -Text ('Version {0}   Disk {1} ({2}), {3} GB' -f $i.Version, $i.Disk, $i.Style, $i.SizeGb) -Dim
         $info.Location = New-Object System.Drawing.Point(14, 32)
         $card.Controls.Add($info)
-        $espL = New-IanitorLabel -Text (Format-EspText $i) -Dim
+        $espL = New-IanitorLabel -Text (Format-BootPartText $i $Firmware) -Dim
         $espL.Location = New-Object System.Drawing.Point(14, 52)
         $card.Controls.Add($espL)
         # 310: the red saved-session banner for this Windows, above its buttons
@@ -468,13 +561,14 @@ if ($Installs.Count -eq 0) {
         $rb = New-IanitorButton -Text 'Rebuild boot files' -Width 160 -Height 28
         $rb.Location = New-Object System.Drawing.Point(14, $by0)
         $rb.Tag = $i
-        $rb.Enabled = ($Firmware -eq 'UEFI' -and $null -ne $i.Esp)
+        # 1560A: UEFI (EFI partition) and BIOS / MBR (active partition); the reason when it cannot be done is the tooltip
+        $rPlan = Get-BfRebuildPlan $i $Firmware
+        $rb.Enabled = [bool]$rPlan.Ok
+        if (-not $rPlan.Ok) { (New-Object System.Windows.Forms.ToolTip).SetToolTip($rb, [string]$rPlan.Why) }
         $rb.Add_Click({
             $it = $this.Tag
-            $msg = "Rebuild the boot files for $($it.Name) on $($it.Letter)?`r`n`r`n" +
-                   "Windows' own tool (bcdboot) will write new boot files to the EFI partition ($(Format-EspText $it)).`r`n`r`n" +
-                   "A copy of the old boot settings is saved first, if there are any. Other boot menu entries stay."
-            $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
+            $msg = Get-BfRebuildMessage $it $Firmware
+            $r =[System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'rebuild: cancelled'; return }
             if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'rebuild: cancelled (saved Windows session kept)'; return }
             [void](Invoke-Rebuild $it); Save-LogToStick
