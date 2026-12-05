@@ -132,7 +132,27 @@ Check (Has $r.Found $ntfsStart $ntfsLen) 'Deeper Search finds it too'
 Check (@($r.Found | Where-Object { $_.CannotRecover }).Count -ge 1) 'a find past the disk end is marked cannot be recovered'
 Check (-not (Has $r.Proposed 1048447 1015680)) 'that find is not in the proposed table'
 $pr = Get-TdProgress $r.Job
-Check ($null -ne $pr -and $pr.Pct -ge 90) 'the progress percent is read from the screen output' $(if ($pr) { [string]$pr.Pct } else { 'none' })
+Check ($null -ne $pr -and $pr.Pct -ge 90) 'the progress is read (status line or screen)' $(if ($pr) { [string]$pr.Pct } else { 'none' })
+Check ($pr.Found -ge 1 -and $pr.State -eq 'done') 'the status line says done and how many partitions were found' ($pr | ConvertTo-Json -Compress)
+
+Write-Host 'Stop and show what was found (1555A)'
+$fk = Join-Path $Work 'fake-status.txt'
+[System.IO.File]::WriteAllText($fk, "TESTDISK-STATUS 1 state=running phase=deeper sector=250 total=1000 found=2 elapsed=30`n")
+$fj = [pscustomobject]@{ Status = $fk; Screen = (Join-Path $Work 'none.txt') }
+$fp = Get-TdProgress $fj
+Check ($fp.Pct -eq 25 -and $fp.Found -eq 2 -and $fp.Eta -eq 90 -and $fp.What -eq 'Searching deeper') 'a status line gives percent, finds so far and the time left' ($fp | ConvertTo-Json -Compress)
+Check ((Format-TdSpan 72) -eq '1 min 12 s' -and (Format-TdSpan 5000) -eq '1 h 23 min' -and (Format-TdSpan 9) -eq '9 s') 'times in plain words'
+Remove-Item -LiteralPath $fk -Force
+$dev = Get-TdDevice -Kind image -Source $lostGpt
+$sj = Start-TdJob -Exe $TestDisk -Device $dev -Job deeper -WorkRoot $runs -Table gpt
+Request-TdStop $sj
+$until = (Get-Date).AddSeconds(120)
+while ((Test-TdJob $sj) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+$ss = Read-TdStatus $sj.Status
+Check ((Test-TdJob $sj) -eq 'done' -and -not $sj.Killed) 'a stop asked for ends TestDisk by itself, not killed' (Test-TdJob $sj)
+Check ($ss -and $ss.State -eq 'stopped') 'its last status line says stopped' ($ss | ConvertTo-Json -Compress)
+$sr = Read-TdLog -Path $sj.Log
+Check ($sr.Exited -and -not $sr.SyntaxError) 'and TestDisk finished normally, showing what it had'
 $w = Join-Path $img 'write-gpt.img'; Copy-Item -LiteralPath $lostGpt -Destination $w -Force
 $bk = Join-Path $Work 'partbackups'
 $b = Backup-IanitorPartTable -Path $w -OutDir $bk -Reason 'test: before TestDisk writes'

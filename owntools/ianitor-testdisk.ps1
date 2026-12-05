@@ -750,6 +750,13 @@ function Stop-TdRun {
     if ($script:Td.Job) { Stop-TdJob $script:Td.Job }
 }
 
+function Stop-TdFromButton {
+    # a search is asked to stop and show what it found (1555A); other runs, and a search with no status file, are stopped hard
+    $j = $script:Td.Job
+    if (-not $j) { return }
+    if ($script:Td.Step -in @('quick', 'deeper') -and $j.PSObject.Properties['Status']) { Request-TdStop $j } else { Stop-TdJob $j }
+}
+
 function Complete-TdRun {
     # a run has ended: read its log and move on
     $j = $script:Td.Job; $state = Test-TdJob $j
@@ -760,6 +767,7 @@ function Complete-TdRun {
     $r = Read-TdLog -Path $j.Log
     $secs = [int]((Get-Date) - $j.Started).TotalSeconds
     $step = $script:Td.Step
+    $askedStop = [bool]$j.StopAsked
     $script:Td.Step = 'idle'; $script:Td.Job = $null
     $why = ''
     if ($state -eq 'timeout') { $why = 'TestDisk took too long and was stopped.' }
@@ -769,6 +777,7 @@ function Complete-TdRun {
         { $_ -in @('quick', 'deeper') } {
             if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); break }
             $script:Td.Result = $r; $script:Td.Kind = $step; $script:Td.Seconds = $secs
+            if ($askedStop) { $script:Td.Note = 'You stopped the search early. This is what TestDisk had found so far; a partition further on the disk may be missing.'; $script:Td.NoteBad = $false }
         }
         { $_ -in @('list', 'listdeep', 'partlist') } {
             if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); $script:Td.FilesFor = ''; break }
@@ -823,6 +832,14 @@ function Get-TdBusyText($Pr) {
     $s = [int]((Get-Date) - $script:Td.Job.Started).TotalSeconds
     $w = @{ quick = 'Quick search'; deeper = 'Deeper search (it reads the whole disk; this can take hours on a big disk)'; list = 'Reading the files of the first find'; listdeep = 'Searching deeper again, then reading the files of the first find'
             partlist = 'Reading the files'; write = 'Writing the partition table'; writedeep = 'Searching deeper again (as before), then writing the table'; verify = 'Reading the disk again to check the table'; mendmbr = 'Mending the boot sector (TestDisk)' }[$script:Td.Step]
+    if ($Pr -and $Pr.Found -ge 0 -and $script:Td.Step -in @('quick', 'deeper')) {
+        # 1555A: "Searching deeper: sector X of Y - N partitions found so far - time taken, about T left"
+        $dot = ' ' + [char]0x00B7 + ' '
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $t = $Pr.What + ': sector ' + $Pr.At.ToString('N0', $inv) + ' of ' + $Pr.Of.ToString('N0', $inv) + $dot + $Pr.Found + ' partition' + $(if ($Pr.Found -ne 1) { 's' } else { '' }) + ' found so far' + $dot + (Format-TdSpan $s)
+        if ($script:Td.Job.StopAsked) { $t += ', stopping' } elseif ($Pr.Eta -ge 0) { $t += ', about ' + (Format-TdSpan $Pr.Eta) + ' left' }
+        return $t
+    }
     $t = $w + ', ' + $s + ' s'
     if ($Pr) { $t += ('  -  ' + $Pr.Pct + ' %') }
     return $t
@@ -1049,7 +1066,10 @@ function Show-TdView {
         $script:ProgressBar = New-TdBar $(if ($pr) { $pr.Pct } else { 0 }) $w; $c.Controls.Add($script:ProgressBar)
         if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist')) {
             $br = New-TdButtonRow 26
-            $b = New-TdButton 'Stop' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-TdRun }); $br.Controls.Add($b); $c.Controls.Add($br)
+            $search = ($script:Td.Step -in @('quick', 'deeper'))
+            $b = New-TdButton $(if ($search) { 'Stop and show what was found' } else { 'Stop' }) 'stop' $IanitorTheme.Bad
+            $b.Enabled = -not ($search -and $script:Td.Job.StopAsked)
+            $b.Add_Click({ Stop-TdFromButton; Show-TdView }); $br.Controls.Add($b); $c.Controls.Add($br)
         }
     } else {
         if ($gate) { $c.Controls.Add((New-TdRow -Icon 'info' -Text $gate -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }

@@ -93,19 +93,34 @@ function Start-TdJob {
     $dev = $Device; if ($dev -match '\s') { $dev = '"' + $dev + '"' }
     # testdisk_win.exe asks for elevation in its manifest. In the PE everything already runs as administrator; on the
     # laptop (tests on image files) RunAsInvoker lets it start without. Set for this one start only.
+    # 1555A (patch 04): TestDisk writes one status line a second to this file, and stops tidily when <file>.stop exists
+    $status = Join-Path $dir 'status.txt'
     $old = $env:__COMPAT_LAYER; $env:__COMPAT_LAYER = 'RunAsInvoker'
+    $oldSt = $env:TESTDISK_STATUS_FILE; $env:TESTDISK_STATUS_FILE = $status
     try {
         $p = Start-Process -FilePath $Exe -ArgumentList @('/log', '/cmd', $dev, $cmd) -WorkingDirectory $dir -WindowStyle Hidden -RedirectStandardOutput $screen -PassThru
-    } finally { $env:__COMPAT_LAYER = $old }
+    } finally { $env:__COMPAT_LAYER = $old; $env:TESTDISK_STATUS_FILE = $oldSt }
     $to = 0; if ($script:TdTimeouts.ContainsKey($Job)) { $to = [int]$script:TdTimeouts[$Job] }
-    return [pscustomobject]@{ Proc = $p; Dir = $dir; Log = (Join-Path $dir 'testdisk.log'); Screen = $screen; Job = $Job
+    return [pscustomobject]@{ Proc = $p; Dir = $dir; Log = (Join-Path $dir 'testdisk.log'); Screen = $screen; Job = $Job; Status = $status; StopAsked = $null
                               Command = $cmd; Device = $Device; Table = $Table; Part = $Part; Started = (Get-Date); Timeout = $to; Killed = '' }
+}
+
+function Request-TdStop($J) {
+    # 1555A: ask TestDisk to stop its search by itself (it then shows what it found so far). If it has not ended 60 s
+    # after the ask, Test-TdJob stops it the hard way.
+    if (-not $J -or $J.StopAsked -or $J.Proc.HasExited) { return }
+    try { [System.IO.File]::WriteAllText(($J.Status + '.stop'), 'stop') } catch { Stop-TdJob $J; return }
+    $J.StopAsked = Get-Date
 }
 
 function Test-TdJob($J) {
     # 'running' | 'done' | 'timeout' | 'stopped'
     if ($J.Killed) { return $J.Killed }
     if ($J.Proc.HasExited) { return 'done' }
+    if ($J.StopAsked -and ((Get-Date) - $J.StopAsked).TotalSeconds -gt 60) {
+        try { $J.Proc.Kill() } catch { }
+        $J.Killed = 'stopped'; return 'stopped'
+    }
     if ($J.Timeout -gt 0 -and ((Get-Date) - $J.Started).TotalSeconds -gt $J.Timeout) {
         try { $J.Proc.Kill() } catch { }
         $J.Killed = 'timeout'; return 'timeout'
@@ -120,9 +135,40 @@ function Stop-TdJob($J) {
     try { [void]$J.Proc.WaitForExit(5000) } catch { }
 }
 
+function Format-TdSpan([int]$Seconds) {
+    # 72 -> '1 min 12 s'; 5000 -> '1 h 23 min'
+    if ($Seconds -lt 60) { return ([string]$Seconds + ' s') }
+    if ($Seconds -lt 3600) { return ([string][int][Math]::Floor($Seconds / 60) + ' min ' + [string]($Seconds % 60) + ' s') }
+    return ([string][int][Math]::Floor($Seconds / 3600) + ' h ' + [string][int][Math]::Floor(($Seconds % 3600) / 60) + ' min')
+}
+
+function Read-TdStatus([string]$Path) {
+    # 1555A: TestDisk's status line (patch 04): State, Phase, Sector, Total, Found, Elapsed; or $null
+    if (-not $Path) { return $null }
+    $txt = ''
+    try {
+        $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try { $sr = New-Object System.IO.StreamReader($fs); $txt = $sr.ReadToEnd() } finally { $fs.Close() }
+    } catch { return $null }
+    $m = [regex]::Match($txt, 'TESTDISK-STATUS 1 state=(\w+) phase=([\w-]+) sector=(\d+) total=(\d+) found=(\d+) elapsed=(\d+)')
+    if (-not $m.Success) { return $null }
+    return [pscustomobject]@{ State = $m.Groups[1].Value; Phase = $m.Groups[2].Value; Sector = [int64]$m.Groups[3].Value; Total = [int64]$m.Groups[4].Value
+                              Found = [int]$m.Groups[5].Value; Elapsed = [int]$m.Groups[6].Value }
+}
+
 function Get-TdProgress($J) {
-    # the last "a/b: n%" TestDisk drew on its screen, or $null
-    if (-not $J -or -not (Test-Path -LiteralPath $J.Screen)) { return $null }
+    # 1555A: from the status line when TestDisk wrote one: Pct, At, Of (sectors), Found, Elapsed, Eta (seconds, -1 when
+    # not known yet), Phase, What. Else the last "a/b: n%" TestDisk drew on its screen (older builds), or $null.
+    if (-not $J) { return $null }
+    $st = $(if ($J.PSObject.Properties['Status']) { Read-TdStatus $J.Status } else { $null })
+    if ($st -and $st.Total -gt 0 -and $st.Phase -in @('quick', 'deeper')) {
+        $pct = [int][Math]::Min(100, [Math]::Floor($st.Sector * 100 / $st.Total))
+        $eta = -1
+        if ($st.Sector -gt 0 -and $st.Elapsed -ge 5 -and $st.State -eq 'running') { $eta = [int](($st.Total - $st.Sector) * $st.Elapsed / $st.Sector) }
+        return [pscustomobject]@{ Pct = $pct; At = $st.Sector; Of = $st.Total; Found = $st.Found; Elapsed = $st.Elapsed; Eta = $eta; Phase = $st.Phase; State = $st.State
+                                  What = $(if ($st.Phase -eq 'deeper') { 'Searching deeper' } else { 'Searching' }) }
+    }
+    if (-not (Test-Path -LiteralPath $J.Screen)) { return $null }
     $txt = ''
     try {
         $fs = [System.IO.File]::Open($J.Screen, 'Open', 'Read', 'ReadWrite')
@@ -137,7 +183,7 @@ function Get-TdProgress($J) {
     $m = $ms[$ms.Count - 1]
     $pct = [int]$m.Groups[3].Value
     if ($txt.LastIndexOf('Search') -gt $txt.LastIndexOf('Analyse')) { $what = 'Searching deeper' } else { $what = 'Searching' }
-    return [pscustomobject]@{ Pct = $pct; At = [int64]$m.Groups[1].Value; Of = [int64]$m.Groups[2].Value; What = $what }
+    return [pscustomobject]@{ Pct = $pct; At = [int64]$m.Groups[1].Value; Of = [int64]$m.Groups[2].Value; What = $what; Found = -1; Elapsed = 0; Eta = -1; Phase = ''; State = 'running' }
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
