@@ -64,6 +64,10 @@ $dev = Get-PrDevice -Kind image -Source $healthy
 # Commands and kinds (no PhotoRec)
 # ---------------------------------------------------------------------------------------------------------------------
 Write-Host 'Commands'
+Check ((Get-PrDevice -Kind disk -Number 0) -eq '/dev/sda') 'disk 0 goes to PhotoRec as /dev/sda'
+Check ((Get-PrDevice -Kind disk -Number 9) -eq '/dev/sdj') 'disk 9 goes to PhotoRec as /dev/sdj, not \\.\PhysicalDrive9'
+Check ((Get-PrDevice -Kind disk -Number 26) -eq '') 'disk 26 is refused'
+Check ((Get-PrDevice -Kind disk -Number -1) -eq '') 'no disk number is refused'
 Check ((Get-PrCommand -Part 2 -Types @('jpg', 'pdf')) -eq '2,options,keep_corrupted_file_no,fileopt,everything,disable,jpg,enable,pdf,enable,wholespace,search') 'a partition, two types, everywhere'
 Check ((Get-PrCommand -Part 0 -Everything -FreeOnly) -eq '255,options,keep_corrupted_file_no,fileopt,everything,enable,freespace,search') 'the whole disk is 255; everything; free space'
 $uf = 'jpg,png,gif,bmp,tif,psd,pdf,doc,zip,txt,mov,mkv,riff,asf,mpg' -split ','

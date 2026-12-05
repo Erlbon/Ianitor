@@ -18,7 +18,7 @@
     stops it with "Syntax error in command line").
 
   Get-PrExe [-Exe p]                         photorec_win.exe on the stick, or ''
-  Get-PrDevice -Kind disk|image -Number -Source   \\.\PhysicalDriveN (PhotoRec's own Windows name) or the image's path
+  Get-PrDevice -Kind disk|image -Number -Source   /dev/sdX (disk 0 = sda, up to 25) or the image's path
   Get-PrTypes -Kinds <names>                 the PhotoRec type names for kinds (pictures documents video music archives)
   Get-PrCommand -Part n [-Kinds k | -Types t | -Everything] [-FreeOnly] [-Table gpt|mbr|''] [-MinPixels n] [-MinBytes n]
                                              the /cmd string (-MinPixels/-MinBytes: skip small JPG/PNG, photorec-image-min.patch)
@@ -59,11 +59,11 @@ function Get-PrExe([string]$Exe = '') {
 }
 
 function Get-PrDevice {
-    # PhotoRec's Windows build lists disks as \\.\PhysicalDriveN; an image file goes by its full path
+    # PhotoRec's Windows build (msys) names disk 0 /dev/sda, disk 1 /dev/sdb ... (it rejects \\.\PhysicalDriveN). An image file goes by its full path.
     param([string]$Kind, [int]$Number = -1, [string]$Source = '')
     if ($Kind -eq 'image') { return [System.IO.Path]::GetFullPath($Source) }
-    if ($Number -lt 0) { return '' }
-    return ('\\.\PhysicalDrive' + $Number)
+    if ($Number -lt 0 -or $Number -gt 25) { return '' }
+    return ('/dev/sd' + [char](97 + $Number))
 }
 
 function Get-PrTypes([string[]]$Kinds) {
