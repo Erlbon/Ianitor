@@ -1,5 +1,5 @@
 <#
-  ianitor-unformat.ps1 - Recover formatted disk: get the files back from a disk that was formatted by mistake.
+  ianitor-unformat.ps1 - Salvage (recover formatted disk): get the files back from a disk that was formatted by mistake.
   Decisions 808A-819A (Erlend, 3 Dec 2026). One window, steps top to bottom (810A): 1 Patient, 2 Scan, 3 What was
   found, 4 Restore to, 5 Second try: PhotoRec.
 
@@ -556,7 +556,7 @@ function Get-UfAnswer([string]$Text, [string]$Buttons = 'YesNo', [string]$Icon =
         $env:IANITOR_TEST_CLOSEANSWERS = ($l | Select-Object -Skip 1) -join ','
         if ($a) { return $a }
     }
-    return [string][System.Windows.Forms.MessageBox]::Show($Text, 'Recover formatted disk', $Buttons, $Icon)
+    return [string][System.Windows.Forms.MessageBox]::Show($Text, 'Salvage (recover formatted disk)', $Buttons, $Icon)
 }
 
 function Get-UfWhy($P) {
@@ -1375,10 +1375,10 @@ if ($Probe) {
 # ---------------------------------------------------------------------------
 
 $fw = 820; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Recover formatted disk' -Width $fw -Height $fh
+$form = New-IanitorForm -Title 'Ianitor - Salvage (recover formatted disk)' -Width $fw -Height $fh
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
-$h = New-IanitorHeader 'Recover formatted disk'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
+$h = New-IanitorHeader 'Salvage (recover formatted disk)'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
 $sub = New-IanitorLabel -Text 'Get the files back from a disk that was formatted by mistake. The disk is only read, never written.' -Dim
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 # 1421A: the disks are the shared cards in the list below (step 1); here only the two buttons

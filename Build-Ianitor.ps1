@@ -629,10 +629,10 @@ try {
                      'ianitor-hardware.ps1', 'IanitorHardware.ps1',      # + the Hardware tool (201A, 2 Dec 2026)
                      'IanitorUefiVars.ps1',      # read-only UEFI variables: Hardware's Secure Boot check (730A)
                      'IanitorEfiBoot.ps1', 'IanitorUefiWrite.ps1',      # Boot repair's firmware boot entries (550C)
-                     'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Fake drive check (800A)
-                     'ianitor-unformat.ps1',      # Recover formatted disk (808A); its engine is a stick part (recuperabit)
+                     'ianitor-fakecheck.ps1', 'IanitorFakeCheck.ps1', 'IanitorFakeCheckWorker.ps1',   # Litmus (fake drive check) (800A)
+                     'ianitor-unformat.ps1',      # Salvage (recover formatted disk) (808A); its engine is a stick part (recuperabit)
                      'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
-                     'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Recover formatted disk (1439A)
+                     'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Salvage (recover formatted disk) (1439A)
                      'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1')) {   # Effigi, Copy to a new disk (504)
         try {
             $p = Join-Path $src.OwnTools $f
@@ -817,7 +817,7 @@ try {
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
                                $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
                                $(if ($newTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
-                               $(if ($newTool.unformat) { (Own 'Recover formatted disk' 'ianitor-unformat.ps1') }),
+                               $(if ($newTool.unformat) { (Own 'Salvage (recover formatted disk)' 'ianitor-unformat.ps1') }),
                                # 1430B: our build has no QPhotoRec; "PhotoRec-I" (our window) or the bare console PhotoRec
                                $(if ($newTool.photorec) { (Own 'PhotoRec-I' 'ianitor-photorec.ps1') } elseif ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\photorec_win.exe', '') }))
         'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
@@ -1128,8 +1128,8 @@ try {
         # LICENSE and SOURCE.txt) -> <stick>\ianitorpe\recuperabit. It runs on PEroxide's Python. NEW, so NON-FATAL.
         try {
             Copy-IbTree (Join-Path $S.RepoRoot 'recuperabit') (Join-Path $stage 'ianitorpe\recuperabit') @('/XD', '__pycache__')
-            Write-Log ('   Recover formatted disk: worker + RecuperaBit -> <stick>\ianitorpe\recuperabit' + $(if ($stickParts -contains 'peroxide-engine') { '' } else { ' (NO PEroxide Python in this build: the tool will say its engine is missing)' }))
-        } catch { Add-IbNote ('Recover formatted disk is not on the stick (' + $_.Exception.Message + ').') }
+            Write-Log ('   Salvage (recover formatted disk): worker + RecuperaBit -> <stick>\ianitorpe\recuperabit' + $(if ($stickParts -contains 'peroxide-engine') { '' } else { ' (NO PEroxide Python in this build: the tool will say its engine is missing)' }))
+        } catch { Add-IbNote ('Salvage (recover formatted disk) is not on the stick (' + $_.Exception.Message + ').') }
     }
     $sigDate = $null
     try {

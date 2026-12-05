@@ -1,5 +1,5 @@
 <#
-  ianitor-fakecheck.ps1 - Fake drive check: is this USB stick or SD card really as big as it says, and how much of it
+  ianitor-fakecheck.ps1 - Litmus (fake drive check): is this USB stick or SD card really as big as it says, and how much of it
   is good? So a technician does not copy a rescue onto a "2 TB" stick that really holds 32 GB.
   Decisions 800A-807B (Erlend, 3 Dec 2026): quick probe first (seconds, keeps the files), then an optional fill test
   (hours: checks every free byte and measures the real speeds), a "Make it usable at the real size" button for a fake,
@@ -742,10 +742,10 @@ function Save-FcReportAs {
 # ---------------------------------------------------------------------------
 
 $fw = 780; $fh = 680; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Fake drive check' -Width $fw -Height $fh
+$form = New-IanitorForm -Title 'Ianitor - Litmus (fake drive check)' -Width $fw -Height $fh
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
-$h = New-IanitorHeader 'Fake drive check'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
+$h = New-IanitorHeader 'Litmus (fake drive check)'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
 $sub = New-IanitorLabel -Text 'Is this USB stick or SD card as big as it says? Check it before you copy a rescue onto it.' -Dim
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 # 1421A: the drives are cards in the list below (the shared disk list), no longer a drop-down
@@ -771,13 +771,13 @@ $form.Add_FormClosing({
             Show-FcView; return
         }
         $msg = 'The check has not ended. Stop it and close the window?' + "`r`n`r`n" +
-               'If it was writing test blocks, the blocks it saved stay in the journal on the stick; the next Fake drive check on this drive offers to put them back first. Do not use the drive before that.'
-        $a = [System.Windows.Forms.MessageBox]::Show($msg, 'Fake drive check', 'YesNo', 'Warning', 'Button2')
+               'If it was writing test blocks, the blocks it saved stay in the journal on the stick; the next Litmus check on this drive offers to put them back first. Do not use the drive before that.'
+        $a = [System.Windows.Forms.MessageBox]::Show($msg, 'Litmus (fake drive check)', 'YesNo', 'Warning', 'Button2')
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
         if (-not (Test-FcWorkerGone)) { try { $script:Fc.Proc.Kill() } catch { } }
     }
     if ($script:Fc.Step -eq 'filling' -and -not $RenderPng) {
-        $a = [System.Windows.Forms.MessageBox]::Show('A fill test is running. Stop it and remove the test files?', 'Fake drive check', 'YesNo', 'Question')
+        $a = [System.Windows.Forms.MessageBox]::Show('A fill test is running. Stop it and remove the test files?', 'Litmus (fake drive check)', 'YesNo', 'Question')
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
         Stop-FcFill
     }
