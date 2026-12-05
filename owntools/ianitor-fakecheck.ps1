@@ -15,7 +15,7 @@
   Modes:
     ianitor-fakecheck.ps1                       the window, the first drive that can be tested chosen
     ianitor-fakecheck.ps1 -Disk N [-DiskKey K]  the window with disk N chosen and the others folded away behind "Change
-                                                disk..." (Disk General's "Fake drive check..." button, 1425A). A drive
+                                                disk..." (Disk Generalmajor's "Fake drive check..." button, 1425A). A drive
                                                 that cannot be tested (or is not the disk the sender meant any more,
                                                 -DiskKey) is never chosen: the list stays folded on its greyed card with
                                                 the reason (1500 1501)
@@ -27,7 +27,7 @@
     ianitor-fakecheck.ps1 -Probe                no window: the drives and why any is refused (read only)
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
-  IanitorDiskCard.ps1, IanitorWipe.ps1 (Footgun's disk list and refusals), IanitorFakeCheck.ps1 and
+  IanitorDiskCard.ps1, IanitorWipe.ps1 (Viper's disk list and refusals), IanitorFakeCheck.ps1 and
   IanitorFakeCheckWorker.ps1.
 #>
 [CmdletBinding()]
@@ -39,7 +39,7 @@ param(
     [ValidateSet('list', 'confirm', 'probing', 'fake', 'real', 'filling', 'filldone', 'fixconfirm', 'refused')]
     [string]$RenderState = 'list',
     [int]$RenderDrive = -1,
-    # 1210A/1211A: Disk General opens the check with this disk (its number) chosen; -1 = the first drive that can be tested
+    # 1210A/1211A: Disk Generalmajor opens the check with this disk (its number) chosen; -1 = the first drive that can be tested
     [int]$Disk = -1,
     # 1501: the disk's key (Get-IanitorDiskKeyArg) as the sender saw it; a different drive under that number is refused
     [string]$DiskKey = '',
@@ -351,7 +351,7 @@ function Get-FcInUseText($D) {
 }
 
 function Get-FcWhy($D) {
-    # why this drive cannot be tested, '' = it can: Footgun's and this tool's refusals (the first, strongest one; -Probe
+    # why this drive cannot be tested, '' = it can: Viper's and this tool's refusals (the first, strongest one; -Probe
     # lists them all), then a drive another tool is using. The drive of a running job keeps its card.
     if (@($D.Refuse).Count) { return [string]@($D.Refuse)[0] }
     if ((Test-FcBusy) -and $script:Fc.Cur -and $script:Fc.Cur.Number -eq $D.Number) { return '' }

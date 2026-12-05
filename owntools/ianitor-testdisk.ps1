@@ -153,12 +153,12 @@ function New-TdImagePatient([string]$Path, [int]$Number, [string]$Model, [string
 }
 
 function Convert-TdRefuse([string]$Text) {
-    # 1507: Footgun's refusal sentences (made for wiping) as the shared words; 'IanitorPE stick' stays the one name
+    # 1507: Viper's refusal sentences (made for wiping) as the shared words; 'IanitorPE stick' stays the one name
     if ($Text -match 'IanitorPE stick') { return (Get-IanitorWhy -Reason stick) }
     if ($Text -match 'started from this disk') { return (Get-IanitorWhy -Reason source) }
     if ($Text -match 'running Ianitor') { return (Get-IanitorWhy -Reason running) }
     if ($Text -match 'No media|no card or disk') { return (Get-IanitorWhy -Reason nomedia) }
-    return ($Text -replace ', so Footgun cannot tell', ', so this tool cannot tell')
+    return ($Text -replace ', so Viper cannot tell', ', so this tool cannot tell')
 }
 
 function Add-TdCard($P, $Ids = @{}, $Disk = $null) {
@@ -193,7 +193,7 @@ function Get-TdPatients {
         $ids = @{}; if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { $ids = Get-IanitorDiskIds }
         $sec = @{}; try { foreach ($d in @(Get-Disk -ErrorAction Stop)) { $sec[[int]$d.Number] = [int]$d.LogicalSectorSize } } catch { }
         foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
-            # Footgun's refusals are for wiping; here only the stick, the running Ianitor and its source disk are refused
+            # Viper's refusals are for wiping; here only the stick, the running Ianitor and its source disk are refused
             $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } | ForEach-Object { Convert-TdRefuse ([string]$_) })
             if (-not $script:IsPe) { $ref += 'Outside IanitorPE only image files can be used here: use "Open an image file".' }
             $h = $health[[string]$d.Number]
@@ -1430,7 +1430,7 @@ $imgBtn.Add_Click({
     $dlg.Filter = 'Disk images (*.img;*.dd;*.raw;*.bin;*.001)|*.img;*.dd;*.raw;*.bin;*.001|All files (*.*)|*.*'
     $dlg.Title = 'An image (a sector-by-sector copy) of the disk'
     if ($dlg.ShowDialog() -ne 'OK') { return }
-    if ($dlg.FileName -match '\.vhdx?$') { $script:Td.Note = 'A .vhd or .vhdx is not a plain image. Attach it in Disk General first; it then shows as a disk here.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    if ($dlg.FileName -match '\.vhdx?$') { $script:Td.Note = 'A .vhd or .vhdx is not a plain image. Attach it in Disk Generalmajor first; it then shows as a disk here.'; $script:Td.NoteBad = $true; Show-TdView; return }
     $x = New-TdImagePatient -Path $dlg.FileName -Number (100 + $script:TdExtra.Count) -Model ([System.IO.Path]::GetFileName($dlg.FileName))
     Add-TdCard $x
     $script:TdExtra.Add($x); $script:Td.Cur = $x; $script:Td.Folded = $true; Update-TdPatients; Show-TdView

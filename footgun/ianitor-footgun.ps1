@@ -1,5 +1,5 @@
 <#
-  ianitor-footgun.ps1 - Footgun, "Disk wiper" (1209): the Ianitor disk wipe tool (decisions Q130-141, Erlend 1 Dec 2026).
+  ianitor-footgun.ps1 - Viper, "Disk wiper" (1209): the Ianitor disk wipe tool (decisions Q130-141, Erlend 1 Dec 2026).
 
   The name says what it is: a tool that makes it easy to shoot yourself in the foot. So it is the most careful thing
   on the stick:
@@ -11,7 +11,7 @@
       STOP; the worker checks again that it is the same disk right before it writes
     - every wipe is checked (a sample always, every sector when ticked) and leaves a certificate in <stick>\ianitorpe\logs
   Every action is a visible button; keys are only shortcuts.
-  The disk suite (4 Dec 2026): the cards are the shared disk card and list (IanitorDiskCard.ps1, 1421A) with Footgun's
+  The disk suite (4 Dec 2026): the cards are the shared disk card and list (IanitorDiskCard.ps1, 1421A) with Viper's
   own lines, refusals and one Wipe button per card; a refused disk is in the dim "Cannot be used:" list with its reason.
   A disk another tool is using is refused and says by what (1426A); the worker writes its own "in use" note.
 
@@ -19,7 +19,7 @@
     ianitor-footgun.ps1                      the window: nothing chosen (Q130-141)
     ianitor-footgun.ps1 -Disk N [-DiskKey K] [-From <tool>] [-FromPid P]
                                              the window with disk N chosen and the others folded away behind "Change
-                                             disk..." (Disk General's "Wipe this disk...", 1422A 1425A). The Wipe button,
+                                             disk..." (Disk Generalmajor's "Wipe this disk...", 1422A 1425A). The Wipe button,
                                              the typed code, the countdown with STOP and the worker's checks are the
                                              same as always. A disk that is refused (or is not the disk the sender meant
                                              any more, -DiskKey) is never chosen: the list stays folded on its greyed
@@ -42,11 +42,11 @@ param(
     [int]$RenderDisk = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    # 1422A: the disk Disk General's "Wipe this disk..." came with (its number); -1 = nothing chosen (Q130-141)
+    # 1422A: the disk Disk Generalmajor's "Wipe this disk..." came with (its number); -1 = nothing chosen (Q130-141)
     [int]$Disk = -1,
     # 1501: the disk's key (Get-IanitorDiskKeyArg) as the sender saw it; a different disk under that number is refused
     [string]$DiskKey = '',
-    # the tool that opened Footgun (Get-IanitorDiskToolArgs passes both); only named in the window's first line
+    # the tool that opened Viper (Get-IanitorDiskToolArgs passes both); only named in the window's first line
     [string]$From = '',
     [int]$FromPid = 0,
     [string]$SelfTest,   # test only, needs -FakeDisks: clicks through the real window and writes the results here
@@ -95,7 +95,7 @@ function Get-FgAllDisks {
 # ---------------------------------------------------------------------------
 
 if ($Probe) {
-    'Footgun - disks (read-only report; nothing is written)'
+    'Viper - disks (read-only report; nothing is written)'
     'In the PE: ' + (Test-FgIsPe) + '   elevated: ' + (Test-FgAdmin) + '   PE source drive: ' + (Get-FgPeSourceLetter)
     ''
     foreach ($d in (Get-FgAllDisks)) {
@@ -272,7 +272,7 @@ $script:FgForm = $null
 $script:FgWorkDir = $null
 # 1422A 1425A: opened with -Disk N, that disk is chosen and the others are folded away until "Change disk..." is
 # pressed. Chosen only means "shown on its own": the Wipe button, the typed code, the 10-second countdown with STOP and
-# the worker's checks are the same as on any card. -1 = nothing chosen (Q130-141: from Footgun's own tile).
+# the worker's checks are the same as on any card. -1 = nothing chosen (Q130-141: from Viper's own tile).
 $script:FgChosen = -1; $script:FgChosenKey = ''; $script:FgFolded = $false; $script:FgListW = 0
 # 1500 1501: the first read asks Resolve-IanitorHandOff about -Disk (FgAsked). Chosen = FgChosen. A refused or changed
 # disk is NEVER chosen, but the list stays folded on its greyed card (FgFoldNumber) with the reason.
@@ -322,15 +322,15 @@ function New-FgState($Disk) {
 
 function Get-FgInUseText($D) {
     # 1426A: '' = no other tool is using this disk; else "In use: Effigi is copying from this disk (since 14:02). Wait
-    # until it has finished." Footgun writes, so a disk in use is refused whether the other tool reads or writes.
+    # until it has finished." Viper writes, so a disk in use is refused whether the other tool reads or writes.
     if (-not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
     try { return [string](Get-IanitorInUseText -Disk $D -ForWriting $true -ExceptProcessId $PID) } catch { return '' }
 }
 
 function Get-FgWhyDisk($D, [string]$Mode = 'idle') {
-    # why this disk cannot be wiped, '' = it can. Footgun's own refusals (Get-FgDisks) first, the strongest one (the
+    # why this disk cannot be wiped, '' = it can. Viper's own refusals (Get-FgDisks) first, the strongest one (the
     # card list shows one reason per disk; -Probe lists them all); then a disk another tool is using (1426A). A card
-    # whose wipe is counting down or running is Footgun's own work and keeps its card.
+    # whose wipe is counting down or running is Viper's own work and keeps its card.
     if (@($D.Refuse).Count) { return [string]@($D.Refuse)[0] }
     if ($Mode -in @('idle', 'confirm')) { return (Get-FgInUseText $D) }
     return ''
@@ -339,7 +339,7 @@ function Get-FgWhyDisk($D, [string]$Mode = 'idle') {
 function Get-FgWhy($St) { return (Get-FgWhyDisk $St.Disk $St.Mode) }
 
 function Get-FgHandText {
-    # 1522: the header's first words when the disk was chosen by the sender (Disk General): "Disk 2 was chosen in Disk
+    # 1522: the header's first words when the disk was chosen by the sender (Disk Generalmajor): "Disk 2 was chosen in Disk
     # General. Compare the model, serial, size and partitions on its card with the real drive."
     return ('Disk ' + $script:FgChosen + ' was chosen' + $(if ($script:FgFrom) { ' in ' + $script:FgFrom } else { '' }) + '. Compare the model, serial, size and partitions on its card with the real drive.')
 }
@@ -374,7 +374,7 @@ function Resolve-FgChosen {
         $script:FgHand = $h
         $script:FgChosenWhy = [string]$h.Line; $script:FgChosenBad = [bool]$h.Bad
         if ($h.State -eq 'chosen') {
-            # the header (Set-FgIntro, 1522) already says "Disk N was chosen in Disk General. Compare ..."; the status line
+            # the header (Set-FgIntro, 1522) already says "Disk N was chosen in Disk Generalmajor. Compare ..."; the status line
             # does not say it a second time, only how to see the others
             $script:FgChosenWhy = '"Change disk..." shows the other disks.'; $script:FgChosenBad = $false
             $script:FgChosen = $h.Asked; $script:FgChosenKey = Get-IanitorDiskKey $h.Disk; $script:FgFolded = $true; $script:FgFoldNumber = $h.Asked
@@ -466,7 +466,7 @@ function Build-FgList {
     # 1500: folded on the asked-for disk, chosen or not: a refused one is its greyed card (NewCard gets the item with its Why)
     $y = Add-IanitorDiskList -List $l -Width $cw -Items $items -Empty $empty -Folded:($script:FgFolded -and $script:FgFoldNumber -ge 0) -ChosenNumber $script:FgFoldNumber `
         -OnUnfold {
-            # "Change disk...": every disk shows and nothing is chosen any more, as from Footgun's own tile (Q130-141)
+            # "Change disk...": every disk shows and nothing is chosen any more, as from Viper's own tile (Q130-141)
             Unfold-FgList; Set-FgIntro
             Build-FgList; Update-FgLayout
             Set-FgStatus 'Every disk is shown. Nothing is chosen: pick the disk yourself and compare its card with the real drive.'
@@ -493,7 +493,7 @@ function Build-FgCard($St) {
 }
 
 function Get-FgIdLine($D) {
-    # the shared card's ID line in Footgun's words: the disk's own ID (finding 5: two look-alike disks differ by it;
+    # the shared card's ID line in Viper's words: the disk's own ID (finding 5: two look-alike disks differ by it;
     # test disks get none, the host's IDs must not show on them), the sector size and the serial (compare it with the
     # drive's label)
     $bits = @()
@@ -530,14 +530,14 @@ function Get-FgStripText($P) {
 }
 
 function Set-FgBack($Ctl, $Color) {
-    # Footgun's rows are drawn on the raised colour; on a chosen card (a lighter colour) they take the card's colour.
+    # Viper's rows are drawn on the raised colour; on a chosen card (a lighter colour) they take the card's colour.
     # The progress bar (dark) and the code box keep theirs.
     if ($Ctl.BackColor -eq $IanitorTheme.SlateRise) { $Ctl.BackColor = $Color }
     foreach ($x in @($Ctl.Controls)) { Set-FgBack $x $Color }
 }
 
 function New-FgCard($St) {
-    # one disk that can be wiped: the shared card (badge, model, size, the partition bar, the ID line) with Footgun's own
+    # one disk that can be wiped: the shared card (badge, model, size, the partition bar, the ID line) with Viper's own
     # rows under it (any Windows and its computer name, hidden areas, the method, the code, the countdown, the progress)
     # and its own buttons: ONE "Wipe this disk..." per card, nothing pre-selected
     $d = $St.Disk; $cw = Get-FgCardWidth; $W = Get-FgInnerWidth
@@ -588,7 +588,7 @@ function Add-FgIdleRows($St, [int]$W) {
         $b.Add_Click({ param($s, $e) Invoke-FgUnhide ([int]$s.Tag) }); $br.Controls.Add($b); Add-FgToCard $St $br
     }
     if ($hid.Dco -gt 0) {
-        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('Hidden space: ' + (Format-FgDiskSize $hid.Dco) + ' more (DCO). Footgun cannot unhide this part, so it will NOT be wiped. This is written in the certificate.') -Color $IanitorTheme.Warn -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'hidden' -Text ('Hidden space: ' + (Format-FgDiskSize $hid.Dco) + ' more (DCO). Viper cannot unhide this part, so it will NOT be wiped. This is written in the certificate.') -Color $IanitorTheme.Warn -Width $W)
     }
     if ($d.Ata -and $d.Ata.Ok -and $d.Ata.SecurityFrozen -and -not $St.Method) {
         Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This drive is "frozen": the PC locked its own erase command at start-up. You can: (1) wipe it in another PC; (2) on a desktop PC, unplug the drive''s power cable and plug it in again while the PC is running, then press Check again (at your own risk: some motherboards react badly to this); or (3) overwrite it, below.' -Color $IanitorTheme.Warn -Width $W)
@@ -607,7 +607,7 @@ function Add-FgIdleRows($St, [int]$W) {
     Add-FgToCard $St (New-FgRow -Icon 'method' -Text $mt -Width $W)
     if ($St.Method -eq 'random-ssd') { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'Overwrite only: the hidden spare space inside the drive is not reached. The certificate says so.' -Color $IanitorTheme.Bad -Width $W) }
     if (Test-FgFirmwareMethod $St.Method) {
-        Add-FgToCard $St (New-FgRow -Icon 'check' -Text 'Checked: Footgun reads a sample of the disk before and after the erase; none of it may come back unchanged.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
+        Add-FgToCard $St (New-FgRow -Icon 'check' -Text 'Checked: Viper reads a sample of the disk before and after the erase; none of it may come back unchanged.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)
     } else {
         $cb = New-Object System.Windows.Forms.CheckBox; $cb.Text = 'Check every sector afterwards (doubles the time). A sample is always checked.'
         $cb.AutoSize = $true; $cb.ForeColor = $IanitorTheme.Text; $cb.BackColor = $IanitorTheme.SlateRise; $cb.Checked = [bool]$St.FullCheck
@@ -661,7 +661,7 @@ function Show-FgMethodMenu($Button, [int]$Num) {
 
 function Start-FgConfirm([int]$Num) {
     $st = $script:FgCards[[string]$Num]
-    if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'Footgun needs an elevated session (in the PE it always has one).' -Bad; return }
+    if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'Viper needs an elevated session (in the PE it always has one).' -Bad; return }
     # 1426A: another tool may have started on this disk since the list was drawn
     $busy = Get-FgInUseText $st.Disk
     if ($busy) { Build-FgList; Update-FgLayout; Set-FgStatus (Get-IanitorRefusalLine -Number $Num -Doing wipe -Why $busy) -Bad; return }
@@ -680,7 +680,7 @@ function Add-FgConfirmRows($St, [int]$W) {
     foreach ($fl in @(Get-FgForeignLines $d)) {
         Add-FgToCard $St (New-FgRow -Icon ('role-' + $fl.Role) -Text (@($fl.Lines) -join '  ') -Color $IanitorTheme.Amber -Width $W)
     }
-    if ($d.IdWeak) { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This disk reports no serial number. Footgun knows it by its model, size and partitions. Do not plug disks in or out until the wipe has started.' -Color $IanitorTheme.Warn -Width $W) }
+    if ($d.IdWeak) { Add-FgToCard $St (New-FgRow -Icon 'warn' -Text 'This disk reports no serial number. Viper knows it by its model, size and partitions. Do not plug disks in or out until the wipe has started.' -Color $IanitorTheme.Warn -Width $W) }
     if (-not (Test-FgCertKept (Get-FgCertDir))) { Add-FgToCard $St (New-FgRow -Icon 'log' -Text $script:FgNoStickText -Color $IanitorTheme.Warn -Width $W) }
     $how = 'To go ahead, type the last 6 characters of its serial (also on the drive''s label):'
     if (-not $St.CodeFromSerial) { $how = 'This disk has no usable serial. To go ahead, type this code:' }
@@ -768,7 +768,7 @@ function Start-FgWorker($St) {
     if (-not $d.Ata -or -not $d.Ata.Ok) { $htext = 'not checked (only SATA disks answering ATA commands can hide areas; NVMe has none)' }
     if ($hid.Hpa -gt 0) { if ($St.HpaUnhidden) { $htext = 'an HPA of ' + (Format-FgSize $hid.Hpa) + ' was unhidden for this wipe' } else { $htext = 'an HPA of ' + (Format-FgSize $hid.Hpa) + ' was NOT reached' } }
     if ($hid.Dco -gt 0) { $htext += '; a DCO hides ' + (Format-FgSize $hid.Dco) + ', NOT reached' }
-    $pw = ''; if ($St.Method -like 'ata-secure*') { $pw = 'Footgun' + (Get-Random -Minimum 1000 -Maximum 9999) }
+    $pw = ''; if ($St.Method -like 'ata-secure*') { $pw = 'Viper' + (Get-Random -Minimum 1000 -Maximum 9999) }
     $em = 0; if ($d.Ata -and $d.Ata.Ok) { $em = $d.Ata.EraseMinutes; if ($St.Method -eq 'ata-secure-enhanced') { $em = $d.Ata.EnhancedEraseMinutes } }
     $flbas = -1; if ($d.Nvme -and $d.Nvme.Ok) { $flbas = $d.Nvme.Flbas }
     $job = [ordered]@{ Id = $id; DiskNumber = $d.Number; Path = $d.Path; Fake = [bool]$d.Fake; FakeRefuse = $false; FakeLie = $false
@@ -999,19 +999,19 @@ function Update-FgLayout {
 }
 
 $fw = 900; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Footgun (disk wiper)' -Width $fw -Height $fh   # 1209 (Erlend 4 Dec)
+$form = New-IanitorForm -Title 'Ianitor - Viper (disk wiper)' -Width $fw -Height $fh   # 1209 (Erlend 4 Dec)
 $form.MinimumSize = New-Object System.Drawing.Size(560, 420)
 try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-FgLogoBitmap 32).GetHicon()) } catch { }
 $script:FgForm = $form
 $page = New-IanitorScrollPage -Form $form
 $script:FgRoot = $page.Root
-[void](Add-IanitorPageFoot -Page $page -Form $form -Credit 'Footgun erases a whole disk so nobody can read it again. It either writes over every part of the disk itself, or tells the drive to erase itself. One pass is enough. Every wipe is checked, and a certificate is saved on the stick.')
+[void](Add-IanitorPageFoot -Page $page -Form $form -Credit 'Viper erases a whole disk so nobody can read it again. It either writes over every part of the disk itself, or tells the drive to erase itself. One pass is enough. Every wipe is checked, and a certificate is saved on the stick.')
 
 # header: the logo beside the name
 $head = New-Object System.Windows.Forms.Panel; $head.BackColor = $IanitorTheme.Slate; $head.Size = New-Object System.Drawing.Size(600, 52)
 $logo = New-Object System.Windows.Forms.PictureBox; $logo.Size = New-Object System.Drawing.Size(48, 48); $logo.Image = New-FgLogoBitmap 48
 $logo.Location = New-Object System.Drawing.Point(0, 2); $head.Controls.Add($logo)
-$h1 = New-IanitorHeader -Text 'Footgun'; $h1.Location = New-Object System.Drawing.Point(58, 2); $head.Controls.Add($h1)
+$h1 = New-IanitorHeader -Text 'Viper'; $h1.Location = New-Object System.Drawing.Point(58, 2); $head.Controls.Add($h1)
 $h2 = New-IanitorLabel -Text 'Wipe a disk, so nothing on it can be read back.' -Dim; $h2.Location = New-Object System.Drawing.Point(60, 30); $head.Controls.Add($h2)
 $script:FgHead = $head; $page.Root.Controls.Add($head)
 
@@ -1056,7 +1056,7 @@ $script:FgFrom = $(if ($From) { Get-IanitorDiskToolName $From } else { '' })
 $script:FgAsked = $Disk   # 1422A 1425A 1500: decided by Resolve-FgChosen on the first read (Resolve-IanitorHandOff)
 Update-FgDisks
 Update-FgLayout
-if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'This session is not elevated: disks can be looked at, not wiped. In the PE Footgun always runs elevated.' -Bad }
+if (-not (Test-FgAdmin) -and -not $script:FgFake) { Set-FgStatus 'This session is not elevated: disks can be looked at, not wiped. In the PE Viper always runs elevated.' -Bad }
 
 # ---------------------------------------------------------------------------
 # -RenderPng: put one card in a given state with made-up progress, draw, exit (tests only)
@@ -1149,7 +1149,7 @@ if ($SelfTest -and $script:FgFake) {
     $stTimer.Add_Tick({
         try {
             if ($SelfTestCase -eq 'handoff') {
-                # opened as Disk General's "Wipe this disk..." does: -Disk 2 (the HDD test disk)
+                # opened as Disk Generalmajor's "Wipe this disk..." does: -Disk 2 (the HDD test disk)
                 switch ($script:StStep) {
                     0 {
                         Write-St 'handoff: only the chosen disk has a card' (((Get-StShown) -join ',') -eq [string]$Disk) ((Get-StShown) -join ',')
@@ -1157,7 +1157,7 @@ if ($SelfTest -and $script:FgFake) {
                         Write-St 'handoff: Change disk... is there' ($null -ne (Get-StChange))
                         Write-St 'handoff: nothing started by itself (every card idle)' (@($script:FgCards.Values | Where-Object { $_.Mode -ne 'idle' }).Count -eq 0)
                         Write-St 'handoff: the status line says how to see the other disks (the header says which was chosen)' ((Get-StStatus) -match 'Change disk\.\.\." shows the other disks') (Get-StStatus)
-                        Write-St 'handoff: the header (1522) says it was chosen, not "Pick the disk yourself"' (((Get-StIntro) -like ('Disk ' + $Disk + ' was chosen in Disk General. Compare the model, serial, size and partitions on its card with the real drive.*')) -and ((Get-StIntro) -notmatch 'Pick the disk yourself')) (Get-StIntro)
+                        Write-St 'handoff: the header (1522) says it was chosen, not "Pick the disk yourself"' (((Get-StIntro) -like ('Disk ' + $Disk + ' was chosen in Disk Generalmajor. Compare the model, serial, size and partitions on its card with the real drive.*')) -and ((Get-StIntro) -notmatch 'Pick the disk yourself')) (Get-StIntro)
                         $cc = (Get-StCard $Disk).Card.Tag
                         Write-St 'handoff: the chosen card keeps the amber frame (not the red of a wipe)' ($cc.Chosen -and $cc.Accent.ToArgb() -eq $IanitorTheme.Amber.ToArgb())
                         Start-StCountdown $Disk
@@ -1208,10 +1208,10 @@ if ($SelfTest -and $script:FgFake) {
                 return
             }
             if ($SelfTestCase -eq 'changed') {
-                # -DiskKey of another disk: "not the disk Disk General meant"; folded on its greyed card, never chosen
+                # -DiskKey of another disk: "not the disk Disk Generalmajor meant"; folded on its greyed card, never chosen
                 Write-St 'changed: the disk is one greyed card with no Wipe button' (((Get-StShown) -join ',') -eq [string]$Disk -and $null -eq (Find-StButton (Get-StCard $Disk) 'Wipe this disk...') -and (Get-StCard $Disk).Card.Tag.Off) ((Get-StShown) -join ',')
                 Write-St 'changed: folded, nothing chosen' ($null -ne (Get-StChange) -and (Get-StChosenCards).Count -eq 0 -and $script:FgChosen -eq -1)
-                Write-St 'changed: the window says it is not the disk Disk General meant' ((Get-StStatus) -match ('Disk ' + $Disk + ' is not the disk Disk General meant any more')) (Get-StStatus)
+                Write-St 'changed: the window says it is not the disk Disk Generalmajor meant' ((Get-StStatus) -match ('Disk ' + $Disk + ' is not the disk Disk Generalmajor meant any more')) (Get-StStatus)
                 Complete-St; return
             }
             if ($SelfTestCase -eq 'inuse') {
@@ -1237,9 +1237,9 @@ if ($SelfTest -and $script:FgFake) {
                         $st = Get-StCard 0
                         if ($st.Mode -eq 'countdown' -and (Get-Date) -lt $script:StWait) { return }
                         Write-St 'inuse: at zero the count gives up, no worker started' ($st.Mode -eq 'idle' -and -not $st.StatusPath) $st.Mode
-                        Write-St 'inuse: the window says nothing was written, and why' ((Get-StStatus) -match 'Disk 0: NOT wiped, nothing was written\. In use: Disk General') (Get-StStatus)
+                        Write-St 'inuse: the window says nothing was written, and why' ((Get-StStatus) -match 'Disk 0: NOT wiped, nothing was written\. In use: Disk Generalmajor') (Get-StStatus)
                         Write-St 'inuse: the test disk still holds its old data' (Test-StOld 0)
-                        Write-St 'inuse: disk 0 is now in the Cannot be used list' ((Get-StOffText) -match 'Disk 0 .*In use: Disk General') (Get-StOffText)
+                        Write-St 'inuse: disk 0 is now in the Cannot be used list' ((Get-StOffText) -match 'Disk 0 .*In use: Disk Generalmajor') (Get-StOffText)
                         Complete-St
                     }
                 }

@@ -1,5 +1,5 @@
 <#
-  Make-DiskGeneralIcon.ps1 - writes owntools\ianitor-disks-hardware.ico, the logo of Disk General (Erlend 5 Dec 2026, pick C of
+  Make-DiskGeneralIcon.ps1 - writes owntools\ianitor-disks-hardware.ico, the logo of Disk Generalmajor (Erlend 5 Dec 2026, pick C of
   question 1658): Effigi's amber disc (same gradient and hub, whole, a little left of centre) with two gold stars in a column
   on its right rim, a dark gap ring round each star as Effigi's front disc has. Two stars = the Norwegian Generalmajor.
   Same route as Make-EffigiIcon.ps1: plain 32-bit icon images at 16, 24, 32, 48 and 64 px (no PNG inside). Dev tool, not

@@ -24,7 +24,7 @@
         [-Chosen] [-Live]     chosen = the accent edge and frame; Live = a click on a usable card runs -OnClick
         [-OnClick <scriptblock>] called as & $OnClick <card tag> after the click (BeginInvoke: it may rebuild the list)
         [-Data <hashtable>]   extra keys copied into the card's tag (e.g. @{ IsOld = $true })
-        [-Strip <Control>]    the tool's own strip instead of the bar (Disk General's clickable partition map); its
+        [-Strip <Control>]    the tool's own strip instead of the bar (Disk Generalmajor's clickable partition map); its
                               height is kept, its width set to the card's
         [-StripPaint <scriptblock>] called after the bar is drawn: & $StripPaint <control> <Graphics> <card tag>
                               (Effigi draws its copy progress over the bar here)
@@ -39,8 +39,8 @@
         amber, other data lavender: 1504), free space labelled 'free 12.0 GB' in dim text; pieces under 50 px have no
         label (the tooltip names them: Get-IanitorStripTipAt <ctl> <disk> <x>)
   Get-IanitorPartColor <part>, Get-IanitorPartText <part>, Get-IanitorSegmentText <segment>, Get-IanitorCardIdLine <disk>
-        partitions in Effigi's shape (Kind, IsNtfs, Fs, Name) or in Footgun's / Disk General's (Type, FileSystem,
-        Label, Letter) both work. Disk General's own map takes its fills from Get-IanitorPartColor.
+        partitions in Effigi's shape (Kind, IsNtfs, Fs, Name) or in Viper's / Disk Generalmajor's (Type, FileSystem,
+        Label, Letter) both work. Disk Generalmajor's own map takes its fills from Get-IanitorPartColor.
   Add-IanitorDiskList -List <Panel> -Width <px> -Items <@{ Disk; Why }[]> -NewCard <scriptblock> [-Y <px>]
         [-Empty <text>] [-Folded] [-ChosenNumber <n>] [-OnUnfold <scriptblock>] [-OffText <scriptblock>]
         [-Line <text>] [-LineBad]
@@ -96,11 +96,11 @@ function Get-IanitorDataOtherColor {
 }
 
 function Get-IanitorPartColor($Part) {
-    # the one colour per kind for every tool's bar (Disk General's map uses it too): EFI blue, MSR grey, recovery gold,
+    # the one colour per kind for every tool's bar (Disk Generalmajor's map uses it too): EFI blue, MSR grey, recovery gold,
     # NTFS amber, other data lavender
     $kind = [string](Get-IanitorDiskProp $Part 'Kind')
     if (-not $kind) {
-        # Footgun's / Disk General's shape: Windows' type name and file system
+        # Viper's / Disk Generalmajor's shape: Windows' type name and file system
         $t = [string](Get-IanitorDiskProp $Part 'Type')
         $kind = $(if ($t -match '^System|EFI') { 'efi' } elseif ($t -match '^Reserved|MSR') { 'msr' } elseif ($t -match '^Recovery') { 'recovery' } else { 'data' })
         if ($kind -eq 'data' -and [string](Get-IanitorDiskProp $Part 'FileSystem') -eq 'NTFS') { return $IanitorTheme.Amber }
@@ -215,7 +215,7 @@ function Get-IanitorChosenBack($Accent = $null) {
 }
 
 function Invoke-IanitorChosenEdge($G, $Card, [System.Drawing.Color]$Col, [bool]$Chosen) {
-    # the card's left edge, and for a chosen card a 2 px frame in the accent all round (shared: Disk General, Effigi)
+    # the card's left edge, and for a chosen card a 2 px frame in the accent all round (shared: Disk Generalmajor, Effigi)
     $b = New-Object System.Drawing.SolidBrush($Col); $G.FillRectangle($b, 0, 0, $(if ($Chosen) { 6 } else { 3 }), $Card.Height); $b.Dispose()
     if ($Chosen) { $pen = New-Object System.Drawing.Pen($Col, 2); $G.DrawRectangle($pen, 1, 1, ($Card.Width - 2), ($Card.Height - 2)); $pen.Dispose() }
 }

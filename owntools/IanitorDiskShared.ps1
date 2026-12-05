@@ -10,7 +10,7 @@
 
   API
   ---
-  The IanitorPE stick (ONE rule for every tool; Footgun's two-way rule, 253):
+  The IanitorPE stick (ONE rule for every tool; Viper's two-way rule, 253):
     Get-IanitorStickLetters                     every drive letter holding \ianitorpe\stick.id or \w11ppi\stick.id
                                                 (never X:), D..Z first, C: last
     Get-IanitorStickDisks [-StickLetters <s[]>] [-PeSourceLetter <s>] [-DiskLetters <hashtable>] [-NoPartitionScan]
@@ -39,7 +39,7 @@
                                                 uses -Decimal for that drive everywhere and says once
                                                 Get-IanitorSizeUnitsNote.
     Get-IanitorSizeUnitsNote -Bytes <n>         'Windows shows this as 1.8 TB (it counts 1 TB as 1024 GB).'
-    Test-IanitorSerialOk -Serial <s>            a real serial (6+ letters/digits, not a placeholder; Footgun 137C)
+    Test-IanitorSerialOk -Serial <s>            a real serial (6+ letters/digits, not a placeholder; Viper 137C)
     Get-IanitorStripSegments -Disk <d> [-MinFree <bytes>]
                                                 1504: the partition bar's pieces in order: partitions and the free space
                                                 between and after them (@{ Offset; Size; Part; Free }); free pieces
@@ -66,16 +66,16 @@
                                                 -> @{ Asked; State = none|chosen|refused|changed|missing; Disk; Chosen;
                                                 Why; Line; Bad; Fold; Key }. -Why: & $Why <disk> = the tool's own reason
                                                 ('' = usable). chosen: Chosen = the disk, Line 'Disk N was chosen in
-                                                Disk General. Compare its card with the real drive. "Change disk..."
+                                                Disk Generalmajor. Compare its card with the real drive. "Change disk..."
                                                 shows the other disks.'. refused: Chosen = $null, Why = the reason, Line
                                                 = Get-IanitorRefusalLine. changed (the key differs): Chosen = $null, Why
-                                                = Line = 'Disk N is not the disk Disk General meant any more (a disk was
+                                                = Line = 'Disk N is not the disk Disk Generalmajor meant any more (a disk was
                                                 plugged in or out).' (+ ' It is disk M now.' when found). missing: Line
-                                                'Disk N (asked for by Disk General) is not here any more.'. Fold = keep
+                                                'Disk N (asked for by Disk Generalmajor) is not here any more.'. Fold = keep
                                                 the list folded on disk N (chosen, refused, changed: Add-IanitorDiskList
                                                 -Folded -ChosenNumber N shows the greyed card with its reason and
                                                 "Change disk..."); missing: not folded, nothing chosen.
-  Windows on a disk (1502; Footgun's reading, cached):
+  Windows on a disk (1502; Viper's reading, cached):
     Get-IanitorWindowsOn -Letters <s[]> [-CacheKey <s>] [-NoHive]
                                                 @( @{ Letter; ComputerName } ) for each letter holding a Windows (never
                                                 X:); the computer name from its SYSTEM hive, read once per CacheKey +
@@ -97,11 +97,11 @@
                                                 '' = free. Writing: "In use: Effigi is copying from this disk (since
                                                 14:02). Wait until it has finished." Reading: "In use: ... (since 14:02).
                                                 You can go on; ..." (a warning). 1509: reading a disk being WIPED:
-                                                "Footgun is wiping this disk (since 15:56): what you copy will be partly
+                                                "Viper is wiping this disk (since 15:56): what you copy will be partly
                                                 or wholly erased." (-ReadWord copy; default 'what is read will be ...')
     Test-IanitorInUseWipe -Notes <notes>        $true when a note is a wipe (show the reading text in red, 1509)
     Test-IanitorProcessAlive -ProcessId <pid> [-Since <DateTime>]
-    1503, for tools that change a disk from their own process (Disk General, TestDisk-I):
+    1503, for tools that change a disk from their own process (Disk Generalmajor, TestDisk-I):
     Get-IanitorDoingText -What format|resize|delete|chkdsk|newpart|init|offline|readonly|restore|search|writetable
                                                 the note's words: 'formatting a partition on this disk', ...
     Invoke-IanitorDiskWork -Tool <t> -Disk <d> -What <w> | -Doing <text> [-Writes <bool>] -ScriptBlock <sb>
@@ -115,7 +115,7 @@
                                                 'disk*.json' note)
     Get-IanitorDisksChanged [-Since <DateTime>] -> @{ Tool; Number; When } newer than -Since, else $null
   Hand-off (1427A 1428A): tools disk-general, effigi, footgun, fakecheck, unformat, testdisk
-    Get-IanitorDiskToolName -Tool <t>           'Disk General', 'Effigi', 'Footgun', 'Fake drive check', ...
+    Get-IanitorDiskToolName -Tool <t>           'Disk Generalmajor', 'Effigi', 'Viper', 'Fake drive check', ...
     Get-IanitorDiskToolScript -Tool <t>         the script's full path ('' = not on this stick): beside this file,
                                                 then the repo folders (owntools\, footgun\)
     Get-IanitorDiskToolArgs -Tool <t> [-Disk <n>] [-DiskKey <k>] [-From <sender>] [-FromPid <pid>] [-Script <path>]
@@ -129,7 +129,7 @@
                                                 Pass -DiskKey (Get-IanitorDiskKeyArg <disk>) with every -Disk.
     Get-IanitorBackText -Tool <sender>          the one button Effigi offers when done (1427A): testdisk 'Find lost
                                                 partitions on the copy', unformat 'Recover files from the copy',
-                                                disk-general 'Back to Disk General'; '' = none
+                                                disk-general 'Back to Disk Generalmajor'; '' = none
     1508 1511, the sender still open (Windows-only):
     Show-IanitorWinProcessWindow -ProcessId <p> brings that process's window to the front -> $true / $false
     Close-IanitorWinProcessWindow -ProcessId <p> [-WaitSeconds 10]
@@ -217,14 +217,14 @@ function Start-IanitorWinScript([string]$Script, [string[]]$Arguments) {
 }
 
 function Test-IanitorWinWindowsOn([string]$Letter) {
-    # 1502 (Footgun's Test-FgWindowsOn): a Windows on this drive: its SYSTEM hive (or, when that folder cannot be
+    # 1502 (Viper's Test-FgWindowsOn): a Windows on this drive: its SYSTEM hive (or, when that folder cannot be
     # read, its kernel) is there
     try { if (Test-Path -LiteralPath ($Letter + ':\Windows\System32\config\SYSTEM') -ErrorAction Stop) { return $true } } catch { }
     try { return [bool](Test-Path -LiteralPath ($Letter + ':\Windows\System32\ntoskrnl.exe') -ErrorAction Stop) } catch { return $false }
 }
 
 function Read-IanitorWinComputerName([string]$Letter) {
-    # 1502 (Footgun's Read-FgComputerName): the computer name from an offline Windows' SYSTEM hive (reg.exe, so no
+    # 1502 (Viper's Read-FgComputerName): the computer name from an offline Windows' SYSTEM hive (reg.exe, so no
     # handle stays open; the winrepair pattern). '' when it cannot be read.
     $ErrorActionPreference = 'Continue'
     $hive = $Letter + ':\Windows\System32\config\SYSTEM'
@@ -463,7 +463,7 @@ function Resolve-IanitorHandOff {
 }
 
 # ---------------------------------------------------------------------------
-# Windows on a disk (1502; Footgun's reading, cached per disk and letter)
+# Windows on a disk (1502; Viper's reading, cached per disk and letter)
 # ---------------------------------------------------------------------------
 
 $script:IanitorWinNames = @{}
@@ -497,7 +497,7 @@ function Get-IanitorWindowsLine {
 }
 
 function Test-IanitorSerialOk([string]$Serial) {
-    # Footgun's rule (Get-FgConfirmCode, 137C): 6+ letters/digits and not a placeholder
+    # Viper's rule (Get-FgConfirmCode, 137C): 6+ letters/digits and not a placeholder
     $s = ($Serial -replace '[^A-Za-z0-9]', '').ToUpper()
     if ($s.Length -lt 6) { return $false }
     return -not ($s -match '^(0+|F+|1234567890.*|123456.*|DEFAULTSTRING|TOBEFILLEDBYOEM|NONE|UNKNOWN)$')
@@ -525,9 +525,9 @@ function Get-IanitorDiskKey {
 # ---------------------------------------------------------------------------
 
 $script:IanitorDiskTools = [ordered]@{
-    'disk-general' = @{ Name = 'Disk General'; Script = 'ianitor-disks-hardware.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Back to Disk General' }
+    'disk-general' = @{ Name = 'Disk Generalmajor'; Script = 'ianitor-disks-hardware.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Back to Disk Generalmajor' }
     'effigi' = @{ Name = 'Effigi'; Script = 'ianitor-effigi.ps1'; Repo = 'owntools'; DiskParam = 'OldDisk'; Back = '' }
-    'footgun' = @{ Name = 'Footgun'; Script = 'ianitor-footgun.ps1'; Repo = 'footgun'; DiskParam = 'Disk'; Back = '' }
+    'footgun' = @{ Name = 'Viper'; Script = 'ianitor-footgun.ps1'; Repo = 'footgun'; DiskParam = 'Disk'; Back = '' }
     'fakecheck' = @{ Name = 'Fake drive check'; Script = 'ianitor-fakecheck.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = '' }
     'unformat' = @{ Name = 'Recover formatted disk'; Script = 'ianitor-unformat.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Recover files from the copy' }
     'testdisk' = @{ Name = 'TestDisk-I'; Script = 'ianitor-testdisk.ps1'; Repo = 'owntools'; DiskParam = 'Disk'; Back = 'Find lost partitions on the copy' }
@@ -617,7 +617,7 @@ function Get-IanitorDiskInUse {
 }
 
 function Test-IanitorInUseWipe {
-    # 1509: a note that says the disk is being wiped (Footgun's, or any tool's "wiping ...")
+    # 1509: a note that says the disk is being wiped (Viper's, or any tool's "wiping ...")
     param($Notes = @())
     return [bool]@($Notes | Where-Object { $_ -and ([string]$_.Tool -eq 'footgun' -or [string]$_.Doing -like 'wiping*') }).Count
 }
@@ -665,7 +665,7 @@ function Get-IanitorDoingText([string]$What) {
 }
 
 function Invoke-IanitorDiskWork {
-    # 1503: a change made from the tool's own process (Disk General's format, resize, chkdsk /f, table restore;
+    # 1503: a change made from the tool's own process (Disk Generalmajor's format, resize, chkdsk /f, table restore;
     # TestDisk-I writing a table): the note is written first and removed in finally, also when the block throws
     param([Parameter(Mandatory = $true)][string]$Tool, [Parameter(Mandatory = $true)]$Disk, [string]$What = '', [string]$Doing = '',
           $Writes = $null, [Parameter(Mandatory = $true)][scriptblock]$ScriptBlock)
@@ -679,7 +679,7 @@ function Invoke-IanitorDiskWork {
 }
 
 function Set-IanitorDisksChanged {
-    # 1511: "a disk was changed" for a tool that stays open (Disk General re-reads when it sees a newer one)
+    # 1511: "a disk was changed" for a tool that stays open (Disk Generalmajor re-reads when it sees a newer one)
     param([Parameter(Mandatory = $true)][string]$Tool, [int]$Number = -1)
     $dir = Get-IanitorInUseDir
     try {

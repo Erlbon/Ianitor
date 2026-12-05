@@ -10,7 +10,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $repo = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repo 'owntools\IanitorTheme.ps1')
-# the logo function, taken from the Footgun window itself so the two can never differ
+# the logo function, taken from the Viper window itself so the two can never differ
 $src = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'ianitor-footgun.ps1'))
 $m = [regex]::Match($src, '(?ms)^function New-FgLogoBitmap \{.*?^\}')
 if (-not $m.Success) { throw 'New-FgLogoBitmap not found in ianitor-footgun.ps1' }

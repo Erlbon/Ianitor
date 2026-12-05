@@ -8,7 +8,7 @@
   target fills; 1439A one PhotoRec engine (IanitorPhotoRec.ps1) shared with Recover formatted disk's step 5.
   Settled by earlier rules: one window, steps top to bottom; SMART first ("Copy it first" / "Dig anyway"); the patient
   is only read and never a target; waited for until PhotoRec's last file is written (817A); "Open the full PhotoRec"
-  in the foot; "PhotoRec" with a raised amber "i" where we draw the name, "PhotoRec-I" in plain text; Disk General
+  in the foot; "PhotoRec" with a raised amber "i" where we draw the name, "PhotoRec-I" in plain text; Disk Generalmajor
   opens it with the disk chosen (-Disk n, 1420D).
   Skip small pictures (Erlend, 4 Dec 2026): 1462A under 100,000 pixels (width times height); 1463A no byte minimum;
   1464A ticked at the start; 1465A the words below; 1466A usable with Everything too; 1467A Recover formatted disk
@@ -133,9 +133,9 @@ function Get-PrPatients {
         if (Get-Command Get-HealthModel -ErrorAction SilentlyContinue) { try { foreach ($h in @(Get-HealthModel)) { $health[[string]$h.Number] = $h } } catch { } }
         $ids = @{}; if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { $ids = Get-IanitorDiskIds }
         foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
-            # Footgun's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
+            # Viper's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
             $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } |
-                     ForEach-Object { $_ -replace 'It cannot be wiped from here\.', 'PhotoRec-I does not dig in it.' -replace ', so Footgun cannot tell', ', so this tool cannot tell' })
+                     ForEach-Object { $_ -replace 'It cannot be wiped from here\.', 'PhotoRec-I does not dig in it.' -replace ', so Viper cannot tell', ', so this tool cannot tell' })
             if (-not $script:IsPe) { $ref += 'Outside Ianitor only image files can be used here: use "Open an image file".' }
             $h = $health[[string]$d.Number]
             $out.Add([pscustomobject]@{ Number = [int]$d.Number; Model = [string]$d.Model; Size = [int64]$d.Size; Bus = [string]$d.Bus
@@ -778,7 +778,7 @@ $imgBtn.Add_Click({
     $dlg.Filter = 'Disk images (*.img;*.dd;*.raw;*.bin;*.001)|*.img;*.dd;*.raw;*.bin;*.001|All files (*.*)|*.*'
     $dlg.Title = 'An image (a sector-by-sector copy) of the disk'
     if ($dlg.ShowDialog() -ne 'OK') { return }
-    if ($dlg.FileName -match '\.vhdx?$') { $script:Pr.Note = 'A .vhd or .vhdx is not a plain image. Attach it in Disk General first; it then shows as a disk here.'; $script:Pr.NoteBad = $true; Show-PrView; return }
+    if ($dlg.FileName -match '\.vhdx?$') { $script:Pr.Note = 'A .vhd or .vhdx is not a plain image. Attach it in Disk Generalmajor first; it then shows as a disk here.'; $script:Pr.NoteBad = $true; Show-PrView; return }
     $x = New-PrImagePatient -Path $dlg.FileName -Number (100 + $script:PrExtra.Count) -Model ([System.IO.Path]::GetFileName($dlg.FileName))
     $script:PrExtra.Add($x); $script:Pr.Cur = $x; Update-PrPatients; Show-PrView
 })

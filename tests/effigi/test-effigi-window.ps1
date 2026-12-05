@@ -94,7 +94,7 @@ Check ('4a Start fresh copies again: ' + $st.State + ' - ' + $st.Message) ($st.S
 Check '4b ... into a new copy folder (the old one kept)' (@(Get-ChildItem -LiteralPath $copies -Directory).Count -eq 2)
 
 # 5. the interface review's fixes (4 Dec 2026), read from each render's .info.txt: 1500 the hand-off rule, 1501
-# -DiskKey, 1502 the Windows line, 1508 the sender still open, 1511 Disk General to the front and the image line
+# -DiskKey, 1502 the Windows line, 1508 the sender still open, 1511 Disk Generalmajor to the front and the image line
 $fs = [IO.File]::Create((Join-Path $w 'stick.img')); $fs.SetLength(300MB); $fs.Close()
 $json5 = Join-Path $w 'disks5.json'
 '[{"Number":1,"Serial":"WD-OLD123456","Model":"Old Disk WD10","Image":"old.img"},{"Number":2,"Serial":"S5NEW987654","Model":"New Disk SSD","Image":"new.img","Windows":[{"Letter":"E","ComputerName":"RECEPTION-PC"}]},{"Number":3,"Serial":"STICK0001","Model":"SanDisk Ultra","Image":"stick.img","IsStick":true}]' | Set-Content -LiteralPath $json5 -Encoding ASCII
@@ -110,20 +110,20 @@ $i = Get-Info 'stick' @('-OldDisk', '3', '-From', 'disk-general')
 Check ('5a 1500: the stick handed over is NOT the From disk; folded on its greyed card, a red line (' + $i.hand + ')') ($i.ok -and $i.old -eq '-' -and $i.hand -eq 'refused | Disk 3 cannot be copied from. It is the IanitorPE stick.' -and $i.from -match '^text Disk 3 cannot be copied from\..* \|\| card 3 off \|\| button Change disk\.\.\.$')
 Check '5b 1500: ... and the To side does not call disk 3 the From disk' ($i.to -notmatch 'This is the From disk')
 $i = Get-Info 'missing' @('-OldDisk', '9', '-From', 'disk-general')
-Check ('5c 1500: a disk that is not there: nothing chosen, all disks shown, the line (' + $i.hand + ')') ($i.ok -and $i.old -eq '-' -and $i.hand -eq 'missing | Disk 9 (asked for by Disk General) is not here any more.' -and $i.from -match 'card 1 \|\| card 2' -and $i.from -notmatch 'Change disk')
+Check ('5c 1500: a disk that is not there: nothing chosen, all disks shown, the line (' + $i.hand + ')') ($i.ok -and $i.old -eq '-' -and $i.hand -eq 'missing | Disk 9 (asked for by Disk Generalmajor) is not here any more.' -and $i.from -match 'card 1 \|\| card 2' -and $i.from -notmatch 'Change disk')
 $k2 = Get-IanitorDiskKeyArg ([pscustomobject]@{ Number = 2; UniqueId = ('IMAGE-' + [IO.Path]::GetFullPath((Join-Path $w 'new.img'))) })
 $k1 = Get-IanitorDiskKeyArg ([pscustomobject]@{ Number = 1; UniqueId = ('IMAGE-' + [IO.Path]::GetFullPath((Join-Path $w 'old.img'))) })
 $i = Get-Info 'changed' @('-OldDisk', '1', '-DiskKey', $k2, '-From', 'disk-general')
-Check ('5d 1501: disk 1 with disk 2''s key: refused, it says where the meant disk is (' + $i.hand + ')') ($i.ok -and $i.old -eq '-' -and $i.hand -like 'changed | Disk 1 is not the disk Disk General meant any more (a disk was plugged in or out). It is disk 2 now.' -and $i.from -match 'card 1 off')
+Check ('5d 1501: disk 1 with disk 2''s key: refused, it says where the meant disk is (' + $i.hand + ')') ($i.ok -and $i.old -eq '-' -and $i.hand -like 'changed | Disk 1 is not the disk Disk Generalmajor meant any more (a disk was plugged in or out). It is disk 2 now.' -and $i.from -match 'card 1 off')
 $i = Get-Info 'rightkey' @('-OldDisk', '1', '-NewDisk', '2', '-DiskKey', $k1, '-From', 'disk-general')
-Check ('5e 1501: the right key: chosen and folded (' + $i.hand + ')') ($i.ok -and $i.old -eq '1' -and $i.hand -like 'chosen | Disk 1 was chosen in Disk General.*' -and $i.from -match 'card 1 chosen \|\| button Change disk')
+Check ('5e 1501: the right key: chosen and folded (' + $i.hand + ')') ($i.ok -and $i.old -eq '1' -and $i.hand -like 'chosen | Disk 1 was chosen in Disk Generalmajor.*' -and $i.from -match 'card 1 chosen \|\| button Change disk')
 Check ('5f 1502: the To card''s Windows line (' + $i.win + ')') ($i.win -eq '2: Windows found on E:, computer name RECEPTION-PC')
 $i = Get-Info 'td-open' @('-OldDisk', '1', '-NewDisk', '2', '-From', 'testdisk', '-FromPid', [string]$PID) 'done'
 Check ('5g 1508: TestDisk-I still open: asked to close first, never a second one (' + $i.plan + ')') ($i.ok -and $i.plan -eq 'ask | TestDisk-I is still open on disk 1. Close it and open it on the copy (disk 2)?')
 $i = Get-Info 'td-closed' @('-OldDisk', '1', '-NewDisk', '2', '-From', 'testdisk') 'done'
 Check ('5h 1508: TestDisk-I closed: opened on the copy (' + $i.plan + ')') ($i.ok -and $i.plan -like 'start*' -and $i.back -eq 'Find lost partitions on the copy')
 $i = Get-Info 'dg-open' @('-OldDisk', '1', '-NewDisk', '2', '-From', 'disk-general', '-FromPid', [string]$PID) 'done'
-Check ('5i 1511: Disk General still open: to the front, Effigi stays (' + $i.plan + ')') ($i.ok -and $i.plan -like 'front*' -and $i.to -match 'card 2 chosen')
+Check ('5i 1511: Disk Generalmajor still open: to the front, Effigi stays (' + $i.plan + ')') ($i.ok -and $i.plan -like 'front*' -and $i.to -match 'card 2 chosen')
 $i = Get-Info 'uf-image' @('-OldDisk', '1', '-From', 'unformat') 'done-image'
 Check ('5j 1511: an image copy for Recover formatted disk says why there is no button (' + $i.noback + ')') ($i.ok -and $i.back -eq '' -and $i.noback -like 'Recover formatted disk works on disks, not image files:*')
 

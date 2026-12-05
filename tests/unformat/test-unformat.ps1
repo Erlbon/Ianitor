@@ -190,7 +190,7 @@ if (-not $NoWindow) {
         $png = Join-Path $renders 'auto-busy-target.png'
         & $ps @common -RenderPng $png -AutoJob restore -RenderPatient 1 -TargetDir $outB | Out-Null
         $s = $null; try { $s = Get-Content -LiteralPath ($png + '.json') -Raw | ConvertFrom-Json } catch { }
-        Check ($s -and -not $s.Restore -and -not $s.Target -and ([string]$s.TargetWhy + [string]$s.Note) -match 'Footgun') 'a target another tool is writing: no restore, and the card says by what' $(if ($s) { [string]$s.TargetWhy + [string]$s.Note } else { 'no summary' })
+        Check ($s -and -not $s.Restore -and -not $s.Target -and ([string]$s.TargetWhy + [string]$s.Note) -match 'Viper') 'a target another tool is writing: no restore, and the card says by what' $(if ($s) { [string]$s.TargetWhy + [string]$s.Note } else { 'no summary' })
         Check (-not (Test-Path -LiteralPath $outB) -or @(Get-ChildItem -LiteralPath $outB -Recurse -File -ErrorAction SilentlyContinue).Count -eq 0) 'and nothing was written to it'
         # the notes the window itself leaves while it works, and removes after
         Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue
@@ -208,7 +208,7 @@ if (-not $NoWindow) {
     Remove-Item Env:\IANITOR_TEST_COPYFIRST
     Check ($h.EffigiArgs -match '-OldDisk 2' -and $h.EffigiArgs -match '-DiskKey \S+' -and $h.EffigiArgs -match '-From unformat' -and $h.EffigiArgs -match '-FromPid \d+') 'Copy it first: Effigi gets -OldDisk,-DiskKey, -From unformat, -FromPid' $h.EffigiArgs
     $ga = Get-IanitorDiskToolArgs -Tool unformat -Disk 2 -DiskKey 'k'
-    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk General passes the disk to Recover formatted disk: nothing dropped' (($ga.Dropped) -join ',')
+    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk Generalmajor passes the disk to Recover formatted disk: nothing dropped' (($ga.Dropped) -join ',')
 
     # closing: idle = closes; working = asks, No keeps it, Yes closes and stops the worker (1508)
     # a slow stand-in for the worker (waits 40 s, then is the worker), so the scan is surely still running at the close

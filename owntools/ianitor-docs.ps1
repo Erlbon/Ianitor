@@ -51,9 +51,9 @@ Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pi
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
-Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk General or CrystalDiskInfo. Is the PC too hot or unstable? ' +
+Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk Generalmajor or CrystalDiskInfo. Is the PC too hot or unstable? ' +
     'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader. ' +
-    'Is a USB stick or SD card really as big as it says? Pick it in Disk General and press Fake drive check.')   # 1210A
+    'Is a USB stick or SD card really as big as it says? Pick it in Disk Generalmajor and press Fake drive check.')   # 1210A
 
 Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
     'Recover formatted disk. If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
@@ -68,7 +68,7 @@ Add-DocCard 'Keyboard and time' ('In the IanitorPE menu, open Keyboard and pick 
     'for the US layout). Press Save as the stick''s default and the stick starts with this layout every time.')
 
 Add-DocCard 'Installing Windows' ('Before you install: save this PC''s keys and program list with Licence mover, set up ' +
-    'the partitions with Partition Expert, and wipe the disk with Footgun if you want it empty. Then press Install Windows.')
+    'the partitions with Partition Expert, and wipe the disk with Viper if you want it empty. Then press Install Windows.')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'How to make an Ianitor stick is explained in the README that comes with the builder, not here.'
 

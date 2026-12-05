@@ -46,7 +46,7 @@ if ($Probe) { Format-DiskReport -Disks (Get-DiskModel); return }
 
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-$form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 740 -Height 600   # 1207J, rule 318 (Erlend 4 Dec 2026)
+$form = New-IanitorForm -Title 'Ianitor - Disk Generalmajor' -Width 740 -Height 600   # 1207J, rule 318 (Erlend 4 Dec 2026)
 $form.Controls.Add((New-DiskPanel -Owner $form))
 if ($FakeDisks) { $script:DmIsAdmin = $true; Set-DmStatus 'Test disks from a file: nothing on any disk is read or changed.' }   # changes are refused by Invoke-DiskAction
 
