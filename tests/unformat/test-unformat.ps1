@@ -214,6 +214,35 @@ if (-not $NoWindow) {
     # a slow stand-in for the worker (waits 40 s, then is the worker), so the scan is surely still running at the close
     $slow = Join-Path $Work 'slow-worker.py'
     [IO.File]::WriteAllLines($slow, @('import runpy, sys, time', 'time.sleep(40)', ('runpy.run_path(r"' + $worker + '", run_name="__main__")')))
+    # find the window by its process: in test mode it is off screen, Opacity 0 and not in the taskbar, so
+    # Process.MainWindowHandle stays zero and CloseMainWindow does nothing (5 Dec 2026); WM_CLOSE is what CloseMainWindow sends
+    if (-not ('UfTestWin' -as [type])) {
+        Add-Type -TypeDefinition @'
+using System;
+using System.Text;
+using System.Runtime.InteropServices;
+public static class UfTestWin {
+    delegate bool EnumProc(IntPtr h, IntPtr l);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc f, IntPtr l);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
+    public static IntPtr Find(int pid) {
+        IntPtr found = IntPtr.Zero;
+        EnumWindows(delegate (IntPtr h, IntPtr l) {
+            uint p; GetWindowThreadProcessId(h, out p);
+            if (p != (uint)pid || !IsWindowVisible(h)) return true;
+            StringBuilder c = new StringBuilder(256); GetClassName(h, c, 256);
+            if (!c.ToString().StartsWith("WindowsForms10.Window")) return true;
+            found = h; return false;
+        }, IntPtr.Zero);
+        return found;
+    }
+    public static bool Close(IntPtr h) { return h != IntPtr.Zero && PostMessage(h, 0x0010, IntPtr.Zero, IntPtr.Zero); }
+}
+'@
+    }
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
         $wk = $(if ($Working) { $slow } else { $worker })
@@ -222,12 +251,13 @@ if (-not $NoWindow) {
             '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
         $res = [ordered]@{ AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $hw = [IntPtr]::Zero
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { $hw = [UfTestWin]::Find($p.Id); if ($hw -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void]$p.CloseMainWindow()
+            [void][UfTestWin]::Close($hw)
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+                if (-not $p.HasExited) { [void][UfTestWin]::Close($hw) }
             }
             $res.Closed = $p.WaitForExit(40000)
         } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
@@ -244,6 +274,15 @@ if (-not $NoWindow) {
     Check (@(Get-ChildItem -LiteralPath (Join-Path $Work 'win-close') -Recurse -Filter 'stop-*.flag' -ErrorAction SilentlyContinue).Count -ge 1) 'Yes: the worker was asked to stop (stop flag written)'
     foreach ($lp in @(Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'slow-worker' })) { try { Stop-Process -Id $lp.ProcessId -Force } catch { } }
     Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
+}
+# Salvage hands PhotoRec a disk by number (Get-PrDevice, /dev/sdX); the window's own Source (PhysicalDriveN) is not passed on
+Write-Host 'PhotoRec device name (Salvage)'
+$ufSrc = Get-Content -LiteralPath (Join-Path $repo 'owntools\ianitor-unformat.ps1') -Raw
+Check ($ufSrc -match 'Get-PrDevice -Kind \$p\.Kind -Number \$\(if \(\$p\.Kind -eq ''disk''\) \{ \[int\]\$p\.Number \}') 'Salvage passes the disk number to Get-PrDevice, not the PhysicalDrive source'
+& {
+    . (Join-Path $repo 'owntools\IanitorPhotoRec.ps1')
+    Check ((Get-PrDevice -Kind disk -Number 9 -Source '\\.\PhysicalDrive9') -eq '/dev/sdj') 'Salvage disk 9 (Source PhysicalDrive9) becomes /dev/sdj'
+    Check ((Get-PrDevice -Kind disk -Number 30 -Source '\\.\PhysicalDrive30') -eq '') 'Salvage disk 30 is refused (empty device)'
 }
 Write-Host ''
 Write-Host ('{0} OK, {1} failed' -f $script:Ok, $script:Fail) -ForegroundColor $(if ($script:Fail) { 'Red' } else { 'Green' })
