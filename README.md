@@ -143,8 +143,8 @@ Windows image, the tools' own download links (`tools-manifest.json`) or local fo
   LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Salvage (recover formatted disk) is built on RecuperaBit
   (Andrea Lazzarotto, GPL-3.0-or-later).
 - TestDisk-I and PhotoRec-I are our builds of TestDisk and PhotoRec (Christophe Grenier, GPL-2.0) with our
-  patches. Effigi uses GNU ddrescue (GPL-3.0), GPT fdisk's sgdisk (Rod Smith, GPL-2.0) and ntfs-3g's ntfsclone and
-  ntfsresize (GPL-2.0), and qemu-img (GPL-2.0) to convert images. Their sources ship on every stick that has them.
+  patches. Effigi uses GNU ddrescue (GPL-3.0), GPT fdisk's sgdisk (Rod Smith, GPL-2.0) and ntfs-3g's ntfscat and
+  ntfscluster (GPL-2.0), and qemu-img (GPL-2.0) to convert images. Their sources ship on every stick that has them.
 - The desktop, RodaPE, is built from [Roda](https://github.com/Erlbon/Roda), a fork of the
   [Cairo Desktop Environment](https://github.com/cairoshell/cairoshell) (Apache-2.0).
 - Each tool's maker and licence is listed in `tools-manifest.json` and shown in the window.
