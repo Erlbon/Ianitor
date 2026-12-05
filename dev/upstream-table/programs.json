@@ -61,7 +61,7 @@
     "None (source pinned, unchanged)."
    ],
    "sent": [],
-   "issues_read": "No (no record found).",
+   "issues_read": "Partly, 5 Dec 2026: the GitHub mirror's open issues and PRs searched for the parts TestDisk uses. The kernel.org mailing list is not readable from here. Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
@@ -95,8 +95,8 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found).",
-   "ahead_note": ""
+   "issues_read": "Partly, 5 Dec 2026: open issues searched; none hit the inflate calls TestDisk makes. Notes kept on the build machine.",
+   "ahead_note": "MSYS2 has shipped zlib 1.4-1 since 6 Nov 2026; our stick has 1.3.2-1 until TestDisk is rebuilt (a fresh pacman install now gives 1.4)."
   },
   {
    "id": "msys2-runtime-msys-2-0-dll-in-testdisk-a",
@@ -164,7 +164,7 @@
     "None (shipped unmodified)."
    ],
    "sent": [],
-   "issues_read": "No (no record found; 569 open issues and PRs today).",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (sensors we use, AMD GPU, hangs); not all 569 read. No open issue names the RX 6600. Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
@@ -181,7 +181,7 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found).",
+   "issues_read": "Partly, 5 Dec 2026: open issues read except 18 (mass-storage scan), not read in full. Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
@@ -215,7 +215,7 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found).",
+   "issues_read": "Yes, 5 Dec 2026: 0 open issues and 0 open PRs. Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
@@ -283,8 +283,8 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found; 57 open issues and PRs today).",
-   "ahead_note": ""
+   "issues_read": "Partly, 5 Dec 2026: open issues searched; issue 168 (licence of the SMBus and CrOS EC modules) noted, not every one of the 57 read. Notes kept on the build machine.",
+   "ahead_note": "0.2.2 holds for 8 of the 12 modules (AMDFamily0F, AMDFamily10, AMDFamily17, IntelMSR, RyzenSMU, SmbusI801, SmbusNCT6793, SmbusPIIX4); IsaBridgeEC, LpcACPIEC, LpcCrOSEC and LpcIO are older."
   },
   {
    "id": "pawnpp-submodule-of-pawnio",
@@ -334,7 +334,7 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found; 474 open issues and PRs today).",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (Windows, freshclam, clamscan.exe, WinPE, path, NTFS, memory); not all 474 read. Hits on our use: 1958 and 1948 (freshclam HTTP 403/429), 1817, 1315. Notes kept on the build machine.",
    "ahead_note": "counted against main, which is the 1.5 line; says little about 1.4"
   },
   {
@@ -353,7 +353,7 @@
    "sent": [
     "None sent (our code is a wrapper, not a fix)."
    ],
-   "issues_read": "No (no record found).",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched (Windows, offline, the cleaners we allow). Two hit our use: 2563 (crash cleaning a large file in the Recycle Bin, parent lock) and 1471 (offline mode request, which we already solve). Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
@@ -370,7 +370,7 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found; 9414 open issues and PRs).",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (embeddable, Windows, WinPE, the modules PEroxide imports); none hit our use. Not all 9414 read. Nine security releases (3.13.10 to 3.13.18) are behind us. Notes kept on the build machine.",
    "ahead_note": "counted on branch 3.13; main is far ahead and diverged",
    "rel_override": "none on GitHub (not checked on python.org)"
   },
@@ -388,7 +388,7 @@
     "None."
    ],
    "sent": [],
-   "issues_read": "No (no record found).",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword; none mention WinPE. Closed-issue searches hit the GitHub rate limit. Notes kept on the build machine.",
    "ahead_note": ""
   },
   {
