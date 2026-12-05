@@ -286,6 +286,13 @@ Check 'version: no VERSION file = development build' ((Get-IbVersionLabel $vr) -
 [IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`n")
 Check 'version: VERSION without git (a release zip) = the version' ((Get-IbVersionLabel $vr) -eq 'Ianitor 2026-12-05#01') (Get-IbVersionLabel $vr)
 if (Get-Command git -ErrorAction SilentlyContinue) {
+    # Under a git hook (pre-push) GIT_DIR and friends are set and would send these commands to the REAL repo
+    # (it made core.bare=true and clashed with the real release tag). Clear them for this block only.
+    $gitVars = @{}
+    foreach ($gv in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX')) {
+        $gitVars[$gv] = [Environment]::GetEnvironmentVariable($gv)
+        [Environment]::SetEnvironmentVariable($gv, $null)
+    }
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     & git -C $vr init -q 2>$null; & git -C $vr -c user.name=t -c user.email=t@example.invalid add VERSION 2>$null
     & git -C $vr -c user.name=t -c user.email=t@example.invalid commit -q -m r 2>$null
@@ -295,6 +302,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     Check 'version: git, at the tag = the version' ((Get-IbVersionLabel $vr) -eq 'Ianitor 2026-12-05#01') (Get-IbVersionLabel $vr)
     [IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`nchanged`n")
     Check 'version: git, at the tag but changed = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
+    foreach ($gv in $gitVars.Keys) { [Environment]::SetEnvironmentVariable($gv, $gitVars[$gv]) }
 } else { Write-Host 'SKIP version git cases (no git)' }
 
 Write-Host ('failures: ' + $fails)
