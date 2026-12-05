@@ -1,7 +1,7 @@
 <#
   IanitorProbe.ps1 - what is on a partition, read-only: the job Linux's blkid does (2 Dec 2026, 530B-535B).
 
-  PURE LIBRARY, no window code: dot-source it. Disks (IanitorDisks.ps1), Footgun and "Copy to a new disk" use it.
+  PURE LIBRARY, no window code: dot-source it. Disks (IanitorDisks.ps1), Viper and "Copy to a new disk" use it.
 
   It names a partition's real file system or role from two things:
     - the file system's own signature (superblock magic, label, UUID), read from the raw disk. The disk is opened
@@ -13,7 +13,7 @@
     Get-IanitorPartitionIds -DiskNumber N     one object per partition (and one for a RAW disk as a whole), keyed by
                                               DiskNumber + Offset: Name, IsNtfs, Label, Uuid, Family, Role, Pool ...
     Open-IanitorProbeSource -Path <dev|file>  + Resolve-IanitorPartitionId -Source -Offset -Size -GptType -MbrType
-    Get-IanitorIdInfoLine / Get-IanitorIdWarnLines   the shared wording for Disks and Footgun
+    Get-IanitorIdInfoLine / Get-IanitorIdWarnLines   the shared wording for Disks and Viper
   Reading a disk needs an elevated session (SYSTEM in the PE). Without it every call returns $null and the caller
   falls back to the partition type alone.
 
@@ -21,7 +21,7 @@
 #>
 
 # ---------------------------------------------------------------------------
-# Raw reading (CreateFileW by Reflection.Emit, as Footgun does: the PE has no C# compiler for Add-Type)
+# Raw reading (CreateFileW by Reflection.Emit, as Viper does: the PE has no C# compiler for Add-Type)
 # ---------------------------------------------------------------------------
 
 $script:IpApi = $null
@@ -619,7 +619,7 @@ function Get-IanitorIdShort($Id) {
 
 function Get-IanitorPartitionIds {
     # (was Get-IanitorDiskIds until 4 Dec 2026: that name is IanitorCommon's disk-ID table, and this one, loaded after
-    # it, took its place in Disks, Footgun and Unformat.)
+    # it, took its place in Disks, Viper and Unformat.)
     # one object per partition, keyed by DiskNumber + Offset; a RAW disk with no partitions gets one entry for the
     # whole disk (PartitionNumber 0, Offset 0). -Path: probe this file instead of \\.\PhysicalDriveN (tests).
     param([int]$DiskNumber, [string]$Path = '')

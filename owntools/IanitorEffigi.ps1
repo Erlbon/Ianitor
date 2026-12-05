@@ -10,7 +10,7 @@
   What it does for one old disk and one new disk:
     disks       Get-EffigiDisks: every disk with model, serial, size, sector size, its own partition-table reading
                 (GPT / MBR, read only) and what each partition holds (IanitorProbe.ps1). Disks without a usable serial
-                get a Footgun-style identity (model + size + layout). Test-EffigiNewDisk says in plain words why a disk
+                get a Viper-style identity (model + size + layout). Test-EffigiNewDisk says in plain words why a disk
                 cannot be the new disk (the stick, the old disk, smaller (514A), another sector size, ...).
     device      /dev/sdX from the disk number, CHECKED before every run: the first and last MiB read through /dev/sdX
                 (ddrescue) and through \\.\PhysicalDriveN (native read) must be the same bytes (test 1, 563A). Disk
@@ -112,7 +112,7 @@ function Get-EfDevice([int]$Number) {
 }
 
 function Get-EfSerialOk([string]$Serial) {
-    # Footgun's rule (Get-FgConfirmCode, 137C): a real serial has 6+ letters/digits and is not a placeholder
+    # Viper's rule (Get-FgConfirmCode, 137C): a real serial has 6+ letters/digits and is not a placeholder
     $s = ($Serial -replace '[^A-Za-z0-9]', '').ToUpper()
     if ($s.Length -lt 6) { return $false }
     return -not ($s -match '^(0+|F+|1234567890.*|123456.*|DEFAULTSTRING|TOBEFILLEDBYOEM|NONE|UNKNOWN)$')
@@ -250,7 +250,7 @@ function Read-EffigiTable {
 
 function Get-EfStickDisks {
     # the IanitorPE stick(s), the PE's own source drive and X: as disk numbers -> @{ <number> = 'why' }. The rule of
-    # Footgun's Get-FgStickLetters (every drive holding \ianitorpe\stick.id or \w11ppi\stick.id), found by letter.
+    # Viper's Get-FgStickLetters (every drive holding \ianitorpe\stick.id or \w11ppi\stick.id), found by letter.
     # 1421A: the shared finder (IanitorDiskShared.ps1), both ways of 253 (the letter's disk, and each disk's own
     # letters); the code below it only when a build has not shipped that file.
     # 1507: each in the suite's words (the stick, the drive IanitorPE started from, the running X:), the strongest first
@@ -304,7 +304,7 @@ function Add-EfPartitionIds($Disk) {
 }
 
 function Get-EfIdentity($Disk, [switch]$NoLayout) {
-    # what tells this disk again: the serial when it is a real one, else model + size + layout (Footgun's way).
+    # what tells this disk again: the serial when it is a real one, else model + size + layout (Viper's way).
     # -NoLayout: model + size only, for finding the NEW disk of a copy again (its layout changes as it is copied to)
     # an image file is told by its path (the same image again = the same pair, 517A)
     if ($Disk.ImageFile) { return ('image:' + ([IO.Path]::GetFullPath([string]$Disk.ImageFile)).ToLowerInvariant()) }

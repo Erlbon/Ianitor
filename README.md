@@ -104,7 +104,7 @@ powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 | `clamav\` | our `freshclam.conf` for Virus scan (ClamAV itself is fetched, never kept here) |
 | `lhm\licenses\` | licence texts for LibreHardwareMonitorLib and PawnIO (shipped beside their DLLs) |
 | `theming\`, `art\` | app skins, the palette, background pictures and the icon |
-| `footgun\`, `samreset\` | the engines of Footgun (disk wipe) and Account unlock |
+| `footgun\`, `samreset\` | the engines of Viper (disk wipe) and Account unlock |
 | `recuperabit\` | the Recover formatted disk worker and RecuperaBit's source |
 | `wifi\` | the Wi-Fi injector and boot step. Its build inputs are made from your own Windows image and are not in git |
 | `tests\` | `tests\builder\check.ps1` (engine tests) and each tool's host tests |

@@ -239,7 +239,7 @@ function New-IanitorCard {
 
 function Invoke-IanitorRoleIcon {
     # 533A: a partition's role, drawn on a 16-unit grid at ($X, $Y), $Size px: fs (a disk cylinder), crypt (a padlock),
-    # swap (two arrows), member (three stacked bars: part of a pool / RAID / LVM). Shared by Disks and Footgun.
+    # swap (two arrows), member (three stacked bars: part of a pool / RAID / LVM). Shared by Disks and Viper.
     param($G, [string]$Role, [float]$X, [float]$Y, [float]$Size = 16, $Color = $null)
     if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
     $k = $Size / 16.0
@@ -565,7 +565,7 @@ function ConvertTo-IanitorDiskId {
 
 function Format-IanitorDiskLayout {
     # 'GPT, 4 partitions: SYSTEM FAT32, WINDOWS NTFS, Recovery NTFS, 1 more'  /  'MBR, 1 partition: DATA NTFS'  /
-    # 'no partitions'. Partitions in Footgun's shape (Label, FileSystem; Size for the order is not needed).
+    # 'no partitions'. Partitions in Viper's shape (Label, FileSystem; Size for the order is not needed).
     param([string]$Style, $Partitions, [int]$Show = 3)
     $ps = @(@($Partitions) | Where-Object { $_ })
     $st = $(if ($Style -and $Style -ne 'RAW') { $Style + ', ' } else { '' })

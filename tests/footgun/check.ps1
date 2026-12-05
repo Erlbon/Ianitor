@@ -1,4 +1,4 @@
-# check.ps1 - parse check + ASCII check of every Footgun PE script (the Ianitor rule for PE scripts)
+# check.ps1 - parse check + ASCII check of every Viper PE script (the Ianitor rule for PE scripts)
 $files = Get-ChildItem -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'footgun') -Filter '*.ps1' | Where-Object { $_.Name -match '^(ianitor-footgun|IanitorWipe)' }
 $bad = 0
 foreach ($f in $files) {

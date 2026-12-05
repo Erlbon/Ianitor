@@ -40,7 +40,7 @@
     -Python <exe> -Worker <py> -PhotoRec <exe> -WorkDir <dir> -TargetDir <dir>
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorHealth.ps1 and IanitorWipe.ps1
-  (Footgun's disk list). ASCII only.
+  (Viper's disk list). ASCII only.
 #>
 [CmdletBinding()]
 param(
@@ -171,12 +171,12 @@ function New-UfImagePatient([string]$Path, [int]$Number, [string]$Model, [string
 }
 
 function Convert-UfRefuse([string]$Text) {
-    # 1507: Footgun's refusal sentences (made for wiping) as the shared words; 'IanitorPE stick' stays the one name
+    # 1507: Viper's refusal sentences (made for wiping) as the shared words; 'IanitorPE stick' stays the one name
     if ($Text -match 'IanitorPE stick') { return (Get-IanitorWhy -Reason stick) }
     if ($Text -match 'started from this disk') { return (Get-IanitorWhy -Reason source) }
     if ($Text -match 'running Ianitor') { return (Get-IanitorWhy -Reason running) }
     if ($Text -match 'No media|no card or disk') { return (Get-IanitorWhy -Reason nomedia) }
-    return ($Text -replace ', so Footgun cannot tell', ', so this tool cannot tell')
+    return ($Text -replace ', so Viper cannot tell', ', so this tool cannot tell')
 }
 
 function Add-UfCard($P, $Ids = @{}, $Disk = $null) {
@@ -232,7 +232,7 @@ function Get-UfPatients {
         if (Get-Command Get-HealthModel -ErrorAction SilentlyContinue) { try { foreach ($h in @(Get-HealthModel)) { $health[[string]$h.Number] = $h } } catch { } }
         $ids = @{}; if (Get-Command Get-IanitorDiskIds -ErrorAction SilentlyContinue) { $ids = Get-IanitorDiskIds }
         foreach ($d in @(Get-FgDisks -NoProbe -NoHive)) {
-            # Footgun's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
+            # Viper's refusals are for wiping; reading refuses only the stick, the running Ianitor and its source disk
             $ref = @(@($d.Refuse) | Where-Object { $_ -match 'IanitorPE stick|running Ianitor|started from this disk|could not be read|No media' } | ForEach-Object { Convert-UfRefuse ([string]$_) })
             if (-not $script:IsPe) { $ref += 'Outside IanitorPE only image files can be scanned here: use "Scan an image file".' }
             $h = $health[[string]$d.Number]
