@@ -14,7 +14,7 @@ Webpage: [erlbon.github.io/ianitor](https://erlbon.github.io/ianitor/)
 - **The builder**: the window and engine in this repository that make IanitorPE from your own ADK and Windows image.
 - **Our own tools**, each with its own name: Disk Generalmajor (disks at a glance, with Litmus, the fake drive check),
   Viper (disk wiper), Salvage (recover a formatted disk), Effigi (copy a failing disk to a new one),
-  TestDisk-I and PhotoRec-I (our patched builds of TestDisk and PhotoRec, with their own windows),
+  TestDisk-I and PhotoRec-I (our patched builds of TestDisk and PhotoRec, with their own graphical interfaces),
   PEroxide dejunker (built on BleachBit), Boot repair, Windows repair, Startup doctor, Account unlock, Hardware,
   Minidump reader and Licence mover.
 - **RodaPE**: the desktop. It is the IanitorPE build of [Roda](https://github.com/Erlbon/Roda), our fork of the Cairo
