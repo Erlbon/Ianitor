@@ -71,6 +71,7 @@ if (-not (Test-Path (Join-Path $script:TdShared 'IanitorTheme.ps1'))) { $script:
 $hl = Join-Path $script:TdShared 'IanitorHealth.ps1'; if (Test-Path -LiteralPath $hl) { . $hl }
 . (Join-Path $script:TdShared 'IanitorPartBackup.ps1')
 . (Join-Path $script:TdShared 'IanitorTestDisk.ps1')
+$ef = Join-Path $script:TdShared 'IanitorEffigi.ps1'; if (Test-Path -LiteralPath $ef) { try { . $ef } catch { } }   # 1563A: the every-byte copies Effigi made
 $wipeLib = Join-Path $PSScriptRoot 'IanitorWipe.ps1'
 if (-not (Test-Path -LiteralPath $wipeLib)) { $wipeLib = Join-Path (Split-Path -Parent $PSScriptRoot) 'footgun\IanitorWipe.ps1' }
 . $wipeLib
@@ -602,6 +603,29 @@ function Start-TdFiles($P) {
     Show-TdView
 }
 
+function Get-TdCopyOffer {
+    # 1563A: the exact copy of the chosen disk that is present now, or $null (tests: IANITOR_TEST_COPIESROOT names the folder)
+    $p = $script:Td.Cur
+    if (-not $p -or (Get-TdWhy $p)) { return $null }
+    $root = $(if ($script:Test) { [string]$env:IANITOR_TEST_COPIESROOT } else { Get-EffigiCopiesRoot })
+    if (-not $root) { return $null }
+    try { return (Get-TdExactCopy -Patient $p -Others $script:Td.Patients -Root $root) } catch { return $null }
+}
+
+function Switch-TdToCopy($Offer) {
+    # 1563A: the chosen disk becomes the copy (a disk, or an image file when the copy was made to one)
+    if (-not $Offer -or (Get-TdBusy)) { return }
+    try {
+        if ($Offer.IsImage) {
+            $x = New-TdImagePatient -Path ([string]$Offer.Target) -Number (100 + $script:TdExtra.Count) -Model ([System.IO.Path]::GetFileName([string]$Offer.Target))
+            Add-TdCard $x; $script:TdExtra.Add($x); $script:Td.Patients = @($script:Td.Patients) + @($x); $script:Td.Cur = $x
+        } else { $script:Td.Cur = $Offer.Target }
+        $script:Td.Folded = $true; Reset-TdPatient
+        $script:Td.Note = ('Searching the copy now (' + $Offer.Where + '); the original is not read again.'); $script:Td.NoteBad = $false
+    } catch { $script:Td.Note = ('The copy could not be chosen: ' + $_.Exception.Message + '.'); $script:Td.NoteBad = $true }
+    Show-TdView
+}
+
 function Get-TdBackupDir {
     # where the table backups go: the stick's \ianitorpe\partbackups; tests: under the work folder; no stick: a folder
     # the user picks (never X:, never on the disk being changed)
@@ -1096,6 +1120,17 @@ function Show-TdView {
     }
     if (Get-TdWhy $p) { $list.ResumeLayout(); return }
 
+    # 1563A: an exact copy of this disk is here: say so, and offer to search it instead
+    $offer = Get-TdCopyOffer
+    if ($offer) {
+        $made = Format-TdMade $offer.Made
+        $ot = $(if ([long]$offer.Bad -gt 0) { 'A copy of this disk was made ' + $made + ' (' + $offer.Where + '), but some areas of it could not be read.' } else { 'An exact copy of this disk was made ' + $made + ' (' + $offer.Where + ').' })
+        $r1 = New-TdRow -Icon 'ok' -Text $ot -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width (Get-TdCardWidth); $r1.BackColor = $IanitorTheme.Slate; $list.Controls.Add($r1)
+        $ob = New-TdButtonRow 26; $ob.BackColor = $IanitorTheme.Slate
+        $b = New-TdButton 'Search the copy instead' 'disk'; $b.Tag = $offer; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Switch-TdToCopy $s.Tag }); $ob.Controls.Add($b); $list.Controls.Add($ob)
+        $r2 = New-TdRow -Icon '' -Text 'Safer for a failing disk: it is not read again.' -Color $IanitorTheme.TextDim -Width (Get-TdCardWidth) -Indent 26; $r2.BackColor = $IanitorTheme.Slate; $list.Controls.Add($r2)
+    }
+
     # 2  Search
     $gate = Get-TdSearchGate
     $c = New-TdCard -Title '2  Search' -Icon 'search' -Off:([bool]$gate -and -not $busy)
@@ -1341,6 +1376,7 @@ function Get-TdAllText($Ctl) {
     $out = @()
     foreach ($c in @($Ctl.Controls)) {
         if ($c -is [System.Windows.Forms.Label] -and $c.Text) { $out += ($c.Text -replace "`r`n", ' / ') }
+        if ($c -is [System.Windows.Forms.Button] -and $c.Text) { $out += ('[button] ' + $c.Text) }
         if ($c.Controls.Count) { $out += @(Get-TdAllText $c) }
     }
     return $out

@@ -328,6 +328,42 @@ function Read-TdLog {
     return $r
 }
 
+function Get-TdExactCopy {
+    # 1563A: the newest finished every-byte copy ("Copy every byte (for TestDisk)", 1455A) of this disk that is PRESENT now,
+    # or $null. -Patient: Kind, Source, Number, Model, Serial, Size, Parts; -Others: the patients on offer (the copy
+    # disk is one of them); -Root: the copies folder on the stick. Needs IanitorEffigi.ps1 (Get-EffigiEveryByteCopies).
+    # Returns @{ Made; Bad; Target (the patient to switch to, or a path for an image); IsImage; Where }.
+    param($Patient, $Others, [string]$Root)
+    if (-not $Patient -or -not $Root -or -not (Get-Command Get-EffigiEveryByteCopies -ErrorAction SilentlyContinue)) { return $null }
+    $idOf = { param($p) [pscustomobject]@{ ImageFile = $(if ($p.Kind -eq 'image' -and -not [string]$p.Serial) { [string]$p.Source } else { '' }); Model = [string]$p.Model; Serial = [string]$p.Serial; Size = [int64]$p.Size; Partitions = @($p.Parts) } }
+    $old = & $idOf $Patient
+    $old | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $old)
+    foreach ($c in @(Get-EffigiEveryByteCopies -Root $Root -Old $old)) {
+        if (-not $c.Done) { continue }
+        if ($c.IsImage) {
+            if (-not (Test-Path -LiteralPath $c.Target -PathType Leaf)) { continue }
+            return @{ Made = $c.Made; Bad = $c.Bad; Target = [string]$c.Target; IsImage = $true; Where = ('image file ' + [System.IO.Path]::GetFileName([string]$c.Target)) }
+        }
+        foreach ($o in @($Others)) {
+            if (($o.Kind -ne 'disk' -and -not [string]$o.Serial) -or [int]$o.Number -eq [int]$Patient.Number -or @($o.Refuse).Count) { continue }   # (a test image with a serial stands in for a disk)
+            if ((Get-EfIdentity (& $idOf $o) -NoLayout) -eq [string]$c.Target) {
+                return @{ Made = $c.Made; Bad = $c.Bad; Target = $o; IsImage = $false; Where = ('Disk ' + $o.Number) }
+            }
+        }
+    }
+    return $null
+}
+
+function Format-TdMade($When) {
+    # 'today at 12:26', 'yesterday at 09:05', else 'on 3 Dec at 12:26'
+    if (-not $When) { return 'earlier' }
+    $d = [DateTime]$When; $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $t = $d.ToString('HH:mm', $inv)
+    if ($d.Date -eq (Get-Date).Date) { return ('today at ' + $t) }
+    if ($d.Date -eq (Get-Date).Date.AddDays(-1)) { return ('yesterday at ' + $t) }
+    return ('on ' + $d.ToString('d MMM', $inv) + ' at ' + $t)
+}
+
 function Get-TdTickPlan {
     # 1554A: one entry per partition TestDisk would write: Key, Part, InTable, Tick (the start state), Why (shown under an
     # unticked one), DropNo (its number on TestDisk's "structure N" lines, 0 when unknown). Finds already in the table
