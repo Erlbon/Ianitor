@@ -200,6 +200,59 @@ Check ([Convert]::ToBase64String($now) -eq [Convert]::ToBase64String($goodField)
 $st = Get-TdNtfsBootState -Target $bootMbr -Start $ntfsStart -Length $ntfsLen
 Check ($st.Primary -eq 'ok') 'our check agrees'
 
+Write-Host 'MFT and its mirror (1553A)'
+function B64([byte[]]$b) { return [Convert]::ToBase64String($b) }
+$st0 = Get-TdMftState -Target $healthy -Start $ntfsStart -Length $ntfsLen
+Check ($st0.Ok -and -not $st0.Differ) 'an undamaged partition: the copies match, so no button' $st0.Why
+$mftDir = Join-Path $Work 'mft-runs'
+$plan0 = Get-TdMftPlan -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $healthy) -WorkRoot $mftDir -Table gpt -Part 2
+Check (-not $plan0.CanFix -and $plan0.Kind -eq 'match') 'the dry run of an undamaged one says there is nothing to mend' $plan0.Kind
+# record 0 of the MFT with its FILE mark zeroed
+$mftBad = Join-Path $img 'mftbad.img'; Copy-Item -LiteralPath $healthy -Destination $mftBad -Force
+$sa = Get-TdMftState -Target $mftBad -Start $ntfsStart -Length $ntfsLen
+$goodRec = Read-At $mftBad $sa.MftByte 4
+Check ([System.Text.Encoding]::ASCII.GetString($goodRec) -eq 'FILE') 'record 0 of the MFT starts with FILE'
+Write-At $mftBad $sa.MftByte (New-Object byte[] 4)
+$sb = Get-TdMftState -Target $mftBad -Start $ntfsStart -Length $ntfsLen
+Check ($sb.Ok -and $sb.Differ) 'FILE mark zeroed: the copies differ, so the button shows'
+$mirBefore = Read-At $mftBad $sb.MirrByte $sb.Size
+$planB = Get-TdMftPlan -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $mftBad) -WorkRoot $mftDir -Table gpt -Part 2
+Check ($planB.CanFix -and $planB.Kind -eq 'fix-mft') 'the dry run trusts the mirror' $planB.Kind
+Check ($planB.Text -match 'mirror is trusted' -and $planB.Text -match 'copied over the MFT') 'the dry run text says which copy and what is copied' $planB.Text
+Check ((Read-At $mftBad $sb.MftByte 4) -join ',' -eq '0,0,0,0') 'the dry run wrote nothing'
+$saveM = Join-Path $Work 'mft-save'
+$xm = Repair-TdMft -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $mftBad) -WorkRoot $mftDir -Table gpt -Part 2 -Target $mftBad -Start $ntfsStart -Length $ntfsLen -Plan $planB -SaveDir $saveM
+Check $xm.Ok 'the repair ran' $xm.Message
+Check ([System.Text.Encoding]::ASCII.GetString((Read-At $mftBad $sb.MftByte 4)) -eq 'FILE') 'record 0 reads FILE again'
+Check ((B64 (Read-At $mftBad $sb.MirrByte $sb.Size)) -eq (B64 $mirBefore)) 'the mirror was not touched'
+Check (@(Get-ChildItem -LiteralPath $saveM -Filter 'mft*-before-*.bin').Count -eq 2) 'both areas were saved first'
+$sc = Get-TdMftState -Target $mftBad -Start $ntfsStart -Length $ntfsLen
+Check ($sc.Ok -and -not $sc.Differ) 'the copies match now: the button is gone'
+# the other way: the mirror damaged, the MFT sound
+$mirBad = Join-Path $img 'mirbad.img'; Copy-Item -LiteralPath $healthy -Destination $mirBad -Force
+Write-At $mirBad $sa.MirrByte (New-Object byte[] 4)
+$planM = Get-TdMftPlan -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $mirBad) -WorkRoot $mftDir -Table gpt -Part 2
+Check ($planM.CanFix -and $planM.Kind -eq 'fix-mirror' -and $planM.Text -match 'MFT is trusted') 'a damaged mirror: the MFT is trusted' $planM.Text
+$xm = Repair-TdMft -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $mirBad) -WorkRoot $mftDir -Table gpt -Part 2 -Target $mirBad -Start $ntfsStart -Length $ntfsLen -Plan $planM -SaveDir $saveM
+Check ($xm.Ok -and [System.Text.Encoding]::ASCII.GetString((Read-At $mirBad $sa.MirrByte 4)) -eq 'FILE') 'the mirror reads FILE again' $xm.Message
+# both copies bad: no way to tell them apart, nothing written
+$bothBad = Join-Path $img 'mftboth.img'; Copy-Item -LiteralPath $healthy -Destination $bothBad -Force
+Write-At $bothBad $sa.MftByte (New-Object byte[] 4); Write-At $bothBad $sa.MirrByte (New-Object byte[] 8)
+$mftB0 = B64 (Read-At $bothBad $sa.MftByte $sa.Size); $mirB0 = B64 (Read-At $bothBad $sa.MirrByte $sa.Size)
+$planX = Get-TdMftPlan -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $bothBad) -WorkRoot $mftDir -Table gpt -Part 2
+Check (-not $planX.CanFix -and $planX.Text -match 'cannot tell which one to trust') 'both copies bad: the dry run refuses' ($planX.Kind + ': ' + $planX.Text)
+$saveX = Join-Path $Work 'mft-save-none'
+$xx = Repair-TdMft -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $bothBad) -WorkRoot $mftDir -Table gpt -Part 2 -Target $bothBad -Start $ntfsStart -Length $ntfsLen -Plan $planX -SaveDir $saveX
+Check (-not $xx.Ok) 'the repair refuses'
+Check ((B64 (Read-At $bothBad $sa.MftByte $sa.Size)) -eq $mftB0 -and (B64 (Read-At $bothBad $sa.MirrByte $sa.Size)) -eq $mirB0) 'nothing was written'
+Check (-not (Test-Path -LiteralPath $saveX)) 'nothing was saved either (it never got that far)'
+# the log reader on made-up lines
+$fm = Join-Path $Work 'fake-mft.log'
+[System.IO.File]::WriteAllLines($fm, @('repair_MFT: MFT at byte 100, MFT mirror at byte 200, 4096 bytes each', 'repair_MFT: would fix MFT mirror using MFT (add noconfirm to do it)', 'TestDisk exited normally.'))
+$lm = Read-TdMftLog -Path $fm
+Check ($lm.Kind -eq 'fix-mirror' -and $lm.MftByte -eq 100 -and $lm.MirrByte -eq 200 -and $lm.Size -eq 4096 -and $lm.Exited) 'Read-TdMftLog reads the areas and the repair'
+Remove-Item -LiteralPath $fm -Force
+
 Write-Host 'Log reader on made-up lines'
 $fake = Join-Path $Work 'fake.log'
 [System.IO.File]::WriteAllLines($fake, @('Disk x.img - 536 MB / 512 MiB - CHS 66 255 63, sector size=512', 'Partition table type: Intel', 'Syntax error in command line: dump'))
@@ -227,6 +280,8 @@ if (-not $NoWindow) {
     Copy-Item -LiteralPath $lostGpt -Destination (Join-Path $img 'win-lost.img') -Force
     Copy-Item -LiteralPath $healthy -Destination (Join-Path $img 'win-boot.img') -Force
     Write-At (Join-Path $img 'win-boot.img') ($ntfsStart * 512 + 0x28) $broken
+    $mftW = Join-Path $img 'win-mft.img'; Copy-Item -LiteralPath $healthy -Destination $mftW -Force
+    Write-At $mftW $sa.MftByte (New-Object byte[] 4)
     $json = Join-Path $Work 'patients.json'
     [System.IO.File]::WriteAllText($json, ($pats | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
     $png = Join-Path $Work 'renders'; New-Item -ItemType Directory -Force -Path $png | Out-Null
@@ -245,6 +300,15 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto2 -RenderPatient 3 -AutoJob mend 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Mended) 'through the window: the GPT boot sector mended' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+
+    # 1553A: the MFT button through the window (dry run, confirm skipped in test runs, table saved, repair, read back)
+    $mp = @([ordered]@{ Number = 1; Model = 'MFT test disk'; Bus = 'NVMe'; Media = 'SSD'; Serial = 'mft'; Health = 'Healthy'; ReadUnc = 0; Wear = 1; Image = $mftW })
+    $json5 = Join-Path $Work 'patients-mft.json'
+    [System.IO.File]::WriteAllText($json5, ($mp | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+    $auto5 = Join-Path $png 'auto-mendmft.png'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json5 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto5 -RenderPatient 1 -AutoJob mendmft 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto5 + '.json') -Raw | ConvertFrom-Json } catch { }
+    Check ($sum -and $sum.Shown -and $sum.MftMended -and -not $sum.MftDiffer) 'through the window: the MFT button shows and mends it' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
 
     # an error inside the window (here: a timer tick) goes to the log and the note line, never to .NET's own box;
     # with the box the window would hang until killed, so a run that does not end in 60 s fails

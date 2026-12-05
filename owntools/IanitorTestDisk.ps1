@@ -30,6 +30,9 @@
   Compare-TdTables -A <parts> -B <parts>          -> $true when both hold the same partitions (start and size)
   Get-TdNtfsBootState -Target -Start -Length [-Sector]   -> @{ Primary; Backup; Why } (read only)
   Repair-TdNtfsBoot -Target -Start -Length [-Sector] -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
+  Get-TdMftState -Target -Start -Length [-Sector]  1553A: do the MFT and its mirror differ? (read only)
+  Get-TdMftPlan -Exe -Device -WorkRoot -Table -Part   the dry run (patch 05): which copy is trusted, what is copied
+  Repair-TdMft -Exe -Device -WorkRoot -Table -Part -Target -Start -Length -Plan -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
   Enter-TdWrite / Exit-TdWrite -DiskNumber n      offline before a write, online + reread after
   Set-TdGptDiskGuid -Target [-Sector] [-SaveDir] [-DiskNumber n]   1434A: a fresh disk GUID where TestDisk left zero
   Get-TdConsoleColors                              1395B: the console colour table for the full TestDisk
@@ -48,9 +51,11 @@ $script:TdCommands = @{
     writedeep = '{0}analyze,search,noconfirm,write'       # writes what Deeper Search proposes
     partlist  = '{0}advanced,{1},list'                    # the files at the top of partition n of the current table
     mendmbr   = '{0}advanced,{1},boot,noconfirm,backupntfs'   # MBR: NTFS backup boot sector over the boot sector
+    mftdry    = '{0}advanced,{1},boot,repairmft'              # 1553A (patch 05): logs what it found; writes nothing
+    mftfix    = '{0}advanced,{1},boot,noconfirm,repairmft'    # 1553A (patch 05): makes the repair it logged
 }
 # seconds; 0 = no limit (the deeper search can take hours; the user can stop it)
-$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300 }
+$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300; mftdry = 300; mftfix = 300 }
 
 function Get-TdExe([string]$Exe = '') {
     if ($Exe -and (Test-Path -LiteralPath $Exe)) { return $Exe }
@@ -378,6 +383,145 @@ function Repair-TdNtfsBoot {
         if ($s) { $s.Close() }
         if ($DiskNumber -ge 0) { Exit-TdWrite $DiskNumber $off }
     }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# The MFT and its mirror (1553A): found by reading both, mended by TestDisk's repairmft (patch 05)
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Get-TdMftState {
+    # read only. Differ: the MFT and its mirror (the first four records) are not the same. Needs a sound boot sector.
+    # Returns Ok, Differ, MftByte, MirrByte, Size (bytes each, as TestDisk compares), Why.
+    param([Parameter(Mandatory = $true)][string]$Target, [int64]$Start, [int64]$Length, [int]$Sector = 512)
+    $bad = { param($w) [pscustomobject]@{ Ok = $false; Differ = $false; MftByte = [int64]0; MirrByte = [int64]0; Size = 0; Why = $w } }
+    $s = $null
+    try {
+        $s = Open-PbStream -Target $Target
+        $bs = Read-TdSector $s $Start $Sector
+        $w = Test-TdNtfsSector -B $bs -Length $Length -Sector $Sector
+        if ($w) { return (& $bad ('boot sector: ' + $w)) }
+        $spc = [int]$bs[0x0D]
+        $clus = $(if ($spc -ge 0xF4) { [int64][Math]::Pow(2, 256 - $spc) } else { [int64]$spc * $Sector })
+        $cv = [int]$bs[0x40]; if ($cv -gt 127) { $cv -= 256 }
+        $rec = $(if ($cv -gt 0) { [int64]$cv * $clus } else { [int64][Math]::Pow(2, - $cv) })
+        if ($rec -lt 42 -or $rec -gt 65536) { return (& $bad 'odd MFT record size') }
+        $size = [int][Math]::Max($clus, 4 * $rec)
+        $mftB = $Start * $Sector + [BitConverter]::ToInt64($bs, 0x30) * $clus
+        $mirB = $Start * $Sector + [BitConverter]::ToInt64($bs, 0x38) * $clus
+        $buf = @()
+        foreach ($pos in @($mftB, $mirB)) {
+            $s.Position = $pos; $b = New-Object byte[] $size; $n = 0
+            while ($n -lt $size) { $r = $s.Read($b, $n, $size - $n); if ($r -le 0) { break }; $n += $r }
+            if ($n -ne $size) { return (& $bad 'short read of the MFT') }
+            $buf += , $b
+        }
+        $same = $true
+        for ($i = 0; $i -lt $size; $i++) { if ($buf[0][$i] -ne $buf[1][$i]) { $same = $false; break } }
+        return [pscustomobject]@{ Ok = $true; Differ = (-not $same); MftByte = $mftB; MirrByte = $mirB; Size = $size; Why = '' }
+    } catch {
+        return (& $bad $_.Exception.Message)
+    } finally { if ($s) { $s.Close() } }
+}
+
+function Read-TdMftLog {
+    # what one repairmft run said in its log. Kind: 'match' | 'fix-mirror' (MFT is trusted) | 'fix-mft' (the mirror is
+    # trusted) | 'both-ok' | 'both-bad' | 'fixed-mft' | 'fixed-mirror' | 'failed' | 'none'
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $r = [pscustomobject]@{ Kind = 'none'; MftByte = [int64]-1; MirrByte = [int64]-1; Size = 0; Text = ''; Exited = $false }
+    $lines = $null
+    for ($try = 0; $try -lt 15 -and $null -eq $lines; $try++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+            try { $sr = New-Object System.IO.StreamReader($fs); $lines = $sr.ReadToEnd() -split "`r?`n" } finally { $fs.Close() }
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if ($null -eq $lines) { $r.Text = 'The log of TestDisk could not be read.'; $r.Kind = 'failed'; return $r }
+    foreach ($l in $lines) {
+        $m = [regex]::Match($l, 'repair_MFT: MFT at byte (\d+), MFT mirror at byte (\d+), (\d+) bytes each')
+        if ($m.Success) { $r.MftByte = [int64]$m.Groups[1].Value; $r.MirrByte = [int64]$m.Groups[2].Value; $r.Size = [int]$m.Groups[3].Value; continue }
+        if ($l -match 'TestDisk exited normally') { $r.Exited = $true; continue }
+        if ($l -match 'MFT and MFT mirror match perfectly') { $r.Kind = 'match'; continue }
+        if ($l -match 'repair_MFT: would fix MFT mirror using MFT') { $r.Kind = 'fix-mirror'; continue }
+        if ($l -match 'repair_MFT: would fix MFT using MFT mirror') { $r.Kind = 'fix-mft'; continue }
+        if ($l -match 'Both MFT seems ok but they don''t match') { $r.Kind = 'both-ok'; continue }
+        if ($l -match 'MFT and MFT mirror are bad') { $r.Kind = 'both-bad'; continue }
+        if ($l -match '^MFT fixed\.') { $r.Kind = 'fixed-mft'; continue }
+        if ($l -match '^MFT mirror fixed\.') { $r.Kind = 'fixed-mirror'; continue }
+        if ($l -match '^Failed to fix MFT') { $r.Kind = 'failed'; $r.Text = $l.Trim(); continue }
+        if ($l -match "Boot sector not valid, can't repair MFT|Can't read NTFS|Invalid NTFS|Can't determine which MFT|Please quit TestDisk and reboot") { $r.Kind = 'failed'; $r.Text = $l.Trim(); continue }
+    }
+    return $r
+}
+
+function Invoke-TdMftRun {
+    # one repairmft run of TestDisk (job mftdry or mftfix), waited for. Returns Read-TdMftLog's answer plus Dir.
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device, [Parameter(Mandatory = $true)][string]$Job,
+          [Parameter(Mandatory = $true)][string]$WorkRoot, [string]$Table = '', [int]$Part = 1)
+    $j = Start-TdJob -Exe $Exe -Device $Device -Job $Job -WorkRoot $WorkRoot -Table $Table -Part $Part
+    while ((Test-TdJob $j) -eq 'running') { Start-Sleep -Milliseconds 200 }
+    if ($j.Killed) { return [pscustomobject]@{ Kind = 'failed'; MftByte = [int64]-1; MirrByte = [int64]-1; Size = 0; Text = 'TestDisk took too long and was stopped.'; Exited = $false; Dir = $j.Dir } }
+    $r = Read-TdMftLog -Path $j.Log
+    Add-Member -InputObject $r -NotePropertyName Dir -NotePropertyValue $j.Dir
+    return $r
+}
+
+function Get-TdMftPlan {
+    # the dry run: writes nothing. Returns Kind (as Read-TdMftLog), CanFix, Text (plain words: what would be copied and
+    # which copy is trusted, or why nothing can be done), MftByte, MirrByte, Size.
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device, [Parameter(Mandatory = $true)][string]$WorkRoot,
+          [string]$Table = '', [int]$Part = 1)
+    $r = Invoke-TdMftRun -Exe $Exe -Device $Device -Job mftdry -WorkRoot $WorkRoot -Table $Table -Part $Part
+    $can = $false
+    switch ($r.Kind) {
+        'fix-mirror' { $can = $true; $t = 'The MFT (the disk''s index of every file) and its mirror copy differ. The MFT reads as sound and the mirror does not, so the MFT is trusted: it would be copied over the mirror (' + $r.Size + ' bytes).' }
+        'fix-mft'    { $can = $true; $t = 'The MFT (the disk''s index of every file) and its mirror copy differ. The mirror reads as sound and the MFT does not, so the mirror is trusted: it would be copied over the MFT (' + $r.Size + ' bytes).' }
+        'match'      { $t = 'The MFT and its mirror copy are the same; there is nothing to mend.' }
+        'both-ok'    { $t = 'The MFT and its mirror copy differ, but both look sound, so TestDisk cannot tell which one to trust. Nothing was written. Windows'' chkdsk is the tool for this.' }
+        'both-bad'   { $t = 'Neither the MFT nor its mirror copy reads as sound, so TestDisk cannot tell which one to trust. Nothing was written.' }
+        'failed'     { $t = 'TestDisk could not check the MFT: ' + $(if ($r.Text) { $r.Text.TrimEnd('.') } else { 'no answer' }) + '. Nothing was written.' }
+        default      { $t = 'TestDisk gave no answer about the MFT. Nothing was written.' }
+    }
+    return [pscustomobject]@{ Kind = $r.Kind; CanFix = $can; Text = $t; MftByte = $r.MftByte; MirrByte = $r.MirrByte; Size = $r.Size }
+}
+
+function Repair-TdMft {
+    # 1553A: the repair a plan (Get-TdMftPlan, CanFix) described. Both areas are saved in $SaveDir first; the disk is
+    # offline while TestDisk writes and read again after; the result is read back (the two copies must now match).
+    # Returns @{ Ok; Message }.
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device, [Parameter(Mandatory = $true)][string]$WorkRoot,
+          [string]$Table = '', [int]$Part = 1, [Parameter(Mandatory = $true)][string]$Target, [int64]$Start, [int64]$Length, [int]$Sector = 512,
+          [Parameter(Mandatory = $true)]$Plan, [Parameter(Mandatory = $true)][string]$SaveDir, [int]$DiskNumber = -1)
+    if (-not $Plan.CanFix) { return @{ Ok = $false; Message = ($Plan.Text) } }
+    $off = $false; $ran = $false
+    try {
+        New-Item -ItemType Directory -Force -Path $SaveDir | Out-Null
+        $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+        $s = Open-PbStream -Target $Target
+        try {
+            foreach ($a in @(@('mft', $Plan.MftByte), @('mftmirror', $Plan.MirrByte))) {
+                $s.Position = [int64]$a[1]; $b = New-Object byte[] $Plan.Size; $n = 0
+                while ($n -lt $Plan.Size) { $r = $s.Read($b, $n, $Plan.Size - $n); if ($r -le 0) { break }; $n += $r }
+                if ($n -ne $Plan.Size) { throw ('short read of the ' + $a[0]) }
+                [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ($a[0] + '-' + $Start + '-before-' + $stamp + '.bin')), $b)
+            }
+        } finally { $s.Close() }
+        $off = Enter-TdWrite $DiskNumber
+        $ran = $true
+        $r = Invoke-TdMftRun -Exe $Exe -Device $Device -Job mftfix -WorkRoot $WorkRoot -Table $Table -Part $Part
+        if ($r.Kind -notin @('fixed-mft', 'fixed-mirror')) {
+            $why = $(if ($r.Text) { $r.Text.TrimEnd('.') } else { 'TestDisk did not say it fixed anything' })
+            return @{ Ok = $false; Message = ('The MFT was not mended: ' + $why + '. The old MFT and mirror are saved in ' + $SaveDir + '.') }
+        }
+    } catch {
+        $m = 'The MFT could not be mended: ' + $_.Exception.Message + '.'
+        if ($ran) { $m += ' TestDisk may have written; the old MFT and mirror are saved in ' + $SaveDir + '.' } else { $m += ' Nothing was written.' }
+        return @{ Ok = $false; Message = $m }
+    } finally {
+        if ($DiskNumber -ge 0) { Exit-TdWrite $DiskNumber $off }
+    }
+    $st = Get-TdMftState -Target $Target -Start $Start -Length $Length -Sector $Sector
+    if ($st.Ok -and -not $st.Differ) { return @{ Ok = $true; Message = ('MFT mended and read back OK: the MFT and its mirror copy are the same now. The old ones are saved in ' + $SaveDir + '.') } }
+    return @{ Ok = $false; Message = ('TestDisk said it mended the MFT, but the two copies still differ when read again. The old ones are saved in ' + $SaveDir + '.') }
 }
 
 function Set-TdGptDiskGuid {
