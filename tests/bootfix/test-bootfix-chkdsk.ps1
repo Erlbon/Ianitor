@@ -1,11 +1,11 @@
-# test-bootfix-chkdsk.ps1 - 1559A: Boot repair runs chkdsk INSIDE its window, with Disk General's runner and verdict.
+# test-bootfix-chkdsk.ps1 - 1559A: Boot repair runs chkdsk INSIDE its window, with Disk Generalmajor's runner and verdict.
 # No window, no real chkdsk, no disk: a fake chkdsk (a .cmd that prints canned text) is run through the shared runner,
 # and Boot repair's own functions are cut out of ianitor-bootfix.ps1 and run on mocks.
 #   1. shared runner + verdict (IanitorChkdsk.ps1): progress words, clean / fixed (with a count) / errors left /
 #      in use / stopped
 #   2. Boot repair: the click starts the runner (never a separate console), the progress line, the plain verdict
 #      ("No problems found on C:", "Fixed N problems", "Errors left"), "Show the full report" appears at the end
-#   3. Disk General uses the shared code (no second copy); the old console start is gone
+#   3. Disk Generalmajor uses the shared code (no second copy); the old console start is gone
 # Exit code = number of failures. Scratch only under the system temp folder, removed at the end. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -41,7 +41,7 @@ try {
     $st = Get-IanitorChkdskState $text
     Check ($st.Stage -like 'Checking the folders (stage 2 of 3)') 'progress words: the newest stage' $st.Stage
     $v = Get-IanitorChkdskVerdict $r $text 0
-    Check ($v.Result -eq 'fixed' -and $v.Fixed -eq 3 -and $v.Kind -eq 'good' -and $v.Text -eq 'chkdsk C: found problems and fixed them.') 'verdict fixed: three corrections counted, Disk General words kept' ([string]$v.Fixed + ' ' + $v.Text)
+    Check ($v.Result -eq 'fixed' -and $v.Fixed -eq 3 -and $v.Kind -eq 'good' -and $v.Text -eq 'chkdsk C: found problems and fixed them.') 'verdict fixed: three corrections counted, Disk Generalmajor words kept' ([string]$v.Fixed + ' ' + $v.Text)
     $c = [pscustomobject]@{ Letter = 'D'; Repair = $true; Stopped = $false }
     Check ((Get-IanitorChkdskVerdict $c ($cleanLines -join "`n") 0).Result -eq 'clean') 'verdict clean'
     $vl = Get-IanitorChkdskVerdict $c ($leftLines -join "`n") 1
@@ -123,10 +123,10 @@ try {
     Check ($d -and $script:BfChk -eq $null -and (@($script:Log | Where-Object { $_ -like '*dry run: not started*' }).Count -eq 1)) 'dry run: logged, nothing started'
     $DryRun = $false
 
-    Write-Host '3. Disk General shares the code'
+    Write-Host '3. Disk Generalmajor shares the code'
     $dg = [System.IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorDisks.ps1'))
-    Check ($dg.Contains('Start-IanitorChkdsk') -and $dg.Contains('Get-IanitorChkdskVerdict') -and $dg.Contains('Get-IanitorChkdskState') -and $dg.Contains('Read-IanitorChkdskText')) 'Disk General calls the shared runner, state, verdict and reader'
-    Check (-not ($dg -match 'made corrections to the file system')) 'Disk General has no second copy of the verdict'
+    Check ($dg.Contains('Start-IanitorChkdsk') -and $dg.Contains('Get-IanitorChkdskVerdict') -and $dg.Contains('Get-IanitorChkdskState') -and $dg.Contains('Read-IanitorChkdskText')) 'Disk Generalmajor calls the shared runner, state, verdict and reader'
+    Check (-not ($dg -match 'made corrections to the file system')) 'Disk Generalmajor has no second copy of the verdict'
     $bld = [System.IO.File]::ReadAllText((Join-Path $repo 'Build-Ianitor.ps1'))
     Check ($bld.Contains("'IanitorChkdsk.ps1'")) 'the build copies IanitorChkdsk.ps1 to the stick'
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }

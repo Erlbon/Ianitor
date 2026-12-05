@@ -2,7 +2,7 @@
   tests\disksuite\test-disksuite.ps1 - checks the disk suite's shared parts (owntools\IanitorDiskShared.ps1 and
   owntools\IanitorDiskCard.ps1, 1421A-1429A): in-use notes (1426A, with the folder override and a dead process),
   the "what changed" lines (1428A), the one IanitorPE stick finder (253, Storage cmdlets replaced by stand-ins; also
-  through Footgun's Get-FgStickLetters / Get-FgDisks and Effigi's Get-EfStickDisks), the hand-off arguments (1427A),
+  through Viper's Get-FgStickLetters / Get-FgDisks and Effigi's Get-EfStickDisks), the hand-off arguments (1427A),
   and a render smoke test of the card and the list (1425A folding). Section 5 and 6 also check the interface review's
   fixes: 1500 (folding on a refused disk, the hand-off rule), 1501 (-DiskKey), 1502 (the Windows line), 1503 (notes
   from a tool's own process), 1504 (the bar), 1505 (the Cannot be used list), 1506 (one invariant size format), 1507
@@ -64,7 +64,7 @@ Check '1o ... and its file is deleted' (-not (Test-Path -LiteralPath $fd))
 # a PID used again by a newer process: the note is older than the process
 $fr = Set-IanitorDiskInUse -Tool 'testdisk' -Doing 'searching this disk' -Writes $false -Disk $d3 -Since (Get-Date).AddDays(-2)
 Check '1p a note older than its process (PID used again) is dropped' (@(Get-IanitorDiskInUse -Disk $d3).Count -eq 0 -and -not (Test-Path -LiteralPath $fr))
-$t2 = Get-IanitorInUseText -Disk $d3 -ForWriting $true -Notes @([pscustomobject]@{ Tool = 'footgun'; ToolName = 'Footgun'; Doing = 'wiping this disk'; Writes = $true; Since = (Get-Date).AddDays(-1).ToString('o') })
+$t2 = Get-IanitorInUseText -Disk $d3 -ForWriting $true -Notes @([pscustomobject]@{ Tool = 'footgun'; ToolName = 'Viper'; Doing = 'wiping this disk'; Writes = $true; Since = (Get-Date).AddDays(-1).ToString('o') })
 Check '1q an older note says the day' ($t2 -match '\(since \d{1,2} [A-Z][a-z]{2} \d\d:\d\d\)') $t2
 $env:IANITOR_INUSE_DIR = $oldEnv
 
@@ -121,8 +121,8 @@ $ef = Get-EfStickDisks
 Check '3j Effigi''s Get-EfStickDisks uses the shared finder (both ways, source, X:)' ($ef.ContainsKey(4) -and $ef.ContainsKey(5) -and $ef.ContainsKey(0) -and $ef.ContainsKey(7) -and -not $ef.ContainsKey(6)) (($ef.Keys | Sort-Object) -join ',')
 Check '3j2 ... in the shared words (1507), the strongest reason per disk' ($ef[5] -eq 'This is the IanitorPE stick.' -and $ef[0] -eq 'IanitorPE was started from this disk.' -and $ef[7] -eq 'This disk holds the running IanitorPE (X:).') (($ef.Keys | Sort-Object | ForEach-Object { [string]$_ + '=' + $ef[$_] }) -join ' / ')
 . (Join-Path $repo 'footgun\IanitorWipe.ps1')
-Check '3k Footgun loads the shared file' ($script:FgHaveShared)
-Check '3l Footgun''s Get-FgStickLetters = the shared letters' ((@(Get-FgStickLetters) -join ',') -eq 'E,F') (@(Get-FgStickLetters) -join ',')
+Check '3k Viper loads the shared file' ($script:FgHaveShared)
+Check '3l Viper''s Get-FgStickLetters = the shared letters' ((@(Get-FgStickLetters) -join ',') -eq 'E,F') (@(Get-FgStickLetters) -join ',')
 function Test-FgIsPe { return $true }
 function Open-IanitorProbeSource { throw 'no disk is read in this test' }
 function Get-PhysicalDisk { return @() }
@@ -133,10 +133,10 @@ function Get-Disk {
 }
 $fg = @(Get-FgDisks -NoProbe -NoHive)
 $ref = @{}; foreach ($d in $fg) { $ref[$d.Number] = (@($d.Refuse) -join ' | ') }
-Check '3m Footgun refuses disk 4 (stick by letter) in the shared words (1507)' ($ref[4] -ceq (Get-IanitorWhy -Reason stick -Doing wipe)) $ref[4]
-Check '3n Footgun refuses disk 5 (stick letter on its own partitions)' ($ref[5] -match 'IanitorPE stick') $ref[5]
-Check '3o Footgun refuses disk 0 (the PE source) in the shared words (1507)' ($ref[0] -ceq (Get-IanitorWhy -Reason source -Doing wipe)) $ref[0]
-Check '3p Footgun does not refuse disk 6' ($ref[6] -eq '') $ref[6]
+Check '3m Viper refuses disk 4 (stick by letter) in the shared words (1507)' ($ref[4] -ceq (Get-IanitorWhy -Reason stick -Doing wipe)) $ref[4]
+Check '3n Viper refuses disk 5 (stick letter on its own partitions)' ($ref[5] -match 'IanitorPE stick') $ref[5]
+Check '3o Viper refuses disk 0 (the PE source) in the shared words (1507)' ($ref[0] -ceq (Get-IanitorWhy -Reason source -Doing wipe)) $ref[0]
+Check '3p Viper does not refuse disk 6' ($ref[6] -eq '') $ref[6]
 Remove-Item Function:\Get-Partition, Function:\Get-Disk, Function:\Get-PhysicalDisk, Function:\Get-Volume, Function:\Get-IanitorWinStickLetterHits, Function:\Get-IanitorWinPeSourceLetter -ErrorAction SilentlyContinue
 
 # ---------------------------------------------------------------------------
@@ -149,18 +149,18 @@ Check '4b Effigi: -OldDisk N -From <sender> -FromPid P' (($a.Args -join ' ') -eq
 $a = Get-IanitorDiskToolArgs -Tool 'fakecheck' -Disk 5 -From 'disk-general' -FromPid 4242
 Check '4c Fake drive check: -Disk N -From <sender> -FromPid P (part 2b)' (($a.Args -join ' ') -eq '-Disk 5 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
 $a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2 -From 'disk-general' -FromPid 4242
-Check '4d Footgun: found in footgun\ (repo fallback)' ($a.Script -eq (Join-Path $repo 'footgun\ianitor-footgun.ps1')) $a.Script
-Check '4d2 Footgun: -Disk N -From <sender> -FromPid P (1422A, part 2b)' (($a.Args -join ' ') -eq '-Disk 2 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
+Check '4d Viper: found in footgun\ (repo fallback)' ($a.Script -eq (Join-Path $repo 'footgun\ianitor-footgun.ps1')) $a.Script
+Check '4d2 Viper: -Disk N -From <sender> -FromPid P (1422A, part 2b)' (($a.Args -join ' ') -eq '-Disk 2 -From disk-general -FromPid 4242' -and -not $a.Dropped.Count) ($a.Args -join ' ')
 $a = Get-IanitorDiskToolArgs -Tool 'footgun' -Disk 2 -DiskKey 'u:FAKE-2' -From 'disk-general' -FromPid 4242
-Check '4d3 Footgun takes -DiskKey now (1501): passed, not dropped' (($a.Args -join ' ') -eq '-Disk 2 -DiskKey u:FAKE-2 -From disk-general -FromPid 4242' -and -not ($a.Dropped -contains 'DiskKey')) (($a.Args -join ' ') + ' / dropped: ' + ($a.Dropped -join ','))
+Check '4d3 Viper takes -DiskKey now (1501): passed, not dropped' (($a.Args -join ' ') -eq '-Disk 2 -DiskKey u:FAKE-2 -From disk-general -FromPid 4242' -and -not ($a.Dropped -contains 'DiskKey')) (($a.Args -join ' ') + ' / dropped: ' + ($a.Dropped -join ','))
 $fake = Join-Path $Work 'fake-tool.ps1'
 [IO.File]::WriteAllText($fake, ('param([int]$Disk = -1, [string]$From = ' + "''" + ')' + "`r`n" + '"disk $Disk from $From"'))
 $a = Get-IanitorDiskToolArgs -Tool 'testdisk' -Disk 7 -From 'effigi' -Script $fake
 Check '4e a script that takes -Disk and -From gets both' (($a.Args -join ' ') -eq '-Disk 7 -From effigi' -and -not $a.Dropped.Count) ($a.Args -join ' ')
 $a = Get-IanitorDiskToolArgs -Tool 'unformat' -Script $fake
 Check '4f no disk: no arguments' ($a.Args.Count -eq 0)
-Check '4g the way back''s button texts' ((Get-IanitorBackText 'testdisk') -eq 'Find lost partitions on the copy' -and (Get-IanitorBackText 'unformat') -eq 'Recover files from the copy' -and (Get-IanitorBackText 'disk-general') -eq 'Back to Disk General' -and (Get-IanitorBackText 'footgun') -eq '')
-Check '4h tool names' ((Get-IanitorDiskToolName 'disk-general') -eq 'Disk General' -and (Get-IanitorDiskToolName 'fakecheck') -eq 'Fake drive check')
+Check '4g the way back''s button texts' ((Get-IanitorBackText 'testdisk') -eq 'Find lost partitions on the copy' -and (Get-IanitorBackText 'unformat') -eq 'Recover files from the copy' -and (Get-IanitorBackText 'disk-general') -eq 'Back to Disk Generalmajor' -and (Get-IanitorBackText 'footgun') -eq '')
+Check '4h tool names' ((Get-IanitorDiskToolName 'disk-general') -eq 'Disk Generalmajor' -and (Get-IanitorDiskToolName 'fakecheck') -eq 'Fake drive check')
 $threw = $false; try { [void](Get-IanitorDiskToolArgs -Tool 'nosuchtool') } catch { $threw = $true }
 Check '4i an unknown tool is refused' $threw
 
@@ -169,7 +169,7 @@ Check '4i an unknown tool is refused' $threw
 # ---------------------------------------------------------------------------
 $form = New-Object System.Windows.Forms.Form; $form.Width = 700; $form.Height = 900; $form.BackColor = $IanitorTheme.Slate
 $list = New-Object System.Windows.Forms.Panel; $list.Location = New-Object System.Drawing.Point(10, 10); $list.Size = New-Object System.Drawing.Size(660, 860); $form.Controls.Add($list)
-# Effigi's shape (Kind, IsNtfs, Fs) and Footgun's (Type, FileSystem, Letter)
+# Effigi's shape (Kind, IsNtfs, Fs) and Viper's (Type, FileSystem, Letter)
 $efDisk = [pscustomobject]@{ Number = 1; Model = 'Old Disk WD10'; Size = [long]256MB; Bus = 'SATA'; Media = 'HDD'; Style = 'GPT'; DiskGuid = '2E76949D-0000-0000-0000-000000000000'; SectorSize = 512; Serial = 'WD-OLD123456'; SerialOk = $true; TableNote = ''
     Partitions = @([pscustomobject]@{ Offset = [long]1MB; Size = [long]32MB; Kind = 'efi'; IsNtfs = $false; Fs = 'FAT32'; Name = 'EFI system partition' }, [pscustomobject]@{ Offset = [long]50MB; Size = [long]150MB; Kind = 'data'; IsNtfs = $true; Fs = 'NTFS'; Name = 'Basic data partition' }) }
 $fgDisk = [pscustomobject]@{ Number = 4; Model = 'SanDisk Ultra'; Size = [uint64]32GB; Bus = 'USB'; Media = ''; Style = 'MBR'; SectorSize = 512; Serial = '0000'; UniqueId = 'U4'
@@ -177,7 +177,7 @@ $fgDisk = [pscustomobject]@{ Number = 4; Model = 'SanDisk Ultra'; Size = [uint64
 Check '5a the ID line (Effigi''s words)' ((Get-IanitorCardIdLine $efDisk) -eq 'GUID 2e76949d, 512-byte sectors, serial WD-OLD123456') (Get-IanitorCardIdLine $efDisk)
 Check '5b the ID line without a usable serial' ((Get-IanitorCardIdLine $fgDisk) -like 'sig 00000000, 512-byte sectors, no usable serial') (Get-IanitorCardIdLine $fgDisk)
 Check '5c partition text, Effigi''s shape' ((Get-IanitorPartText $efDisk.Partitions[1]) -eq ('Data NTFS  ' + (Format-IanitorDiskSize 150MB))) (Get-IanitorPartText $efDisk.Partitions[1])
-Check '5d partition text, Footgun''s shape' ((Get-IanitorPartText $fgDisk.Partitions[0]) -eq ('F: PHOTOS exFAT  ' + (Format-IanitorDiskSize 30GB))) (Get-IanitorPartText $fgDisk.Partitions[0])
+Check '5d partition text, Viper''s shape' ((Get-IanitorPartText $fgDisk.Partitions[0]) -eq ('F: PHOTOS exFAT  ' + (Format-IanitorDiskSize 30GB))) (Get-IanitorPartText $fgDisk.Partitions[0])
 $script:StripCalls = 0; $script:Clicked = $null
 $btn = New-IanitorButton -Text 'Wipe this disk...' -Width 140 -Height 30
 $card = New-IanitorDiskCard -Disk $efDisk -Width 640 -Lines @('A line of the tool''s own') -Warn @('In use: TestDisk-I is searching this disk (since 14:02). You can go on; both will be slower.') `
@@ -247,9 +247,9 @@ Check '5v 1505: the list covers its own text (what is seen is the children)' ($b
 $list.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, 660, 860))); $bmp.Save((Join-Path $Work 'list-off.png'), [System.Drawing.Imaging.ImageFormat]::Png)
 # 1502 1509: the Windows line and the red warning on a card
 $list.Controls.Clear()
-$c2 = New-IanitorDiskCard -Disk $efDisk -Width 640 -WindowsLine 'Windows found on C:, computer name SHOP-PC-07' -Danger @('Footgun is wiping this disk (since 15:56): what you copy will be partly or wholly erased.') -Live -OnClick { param($t) $script:Clicked = $t }
+$c2 = New-IanitorDiskCard -Disk $efDisk -Width 640 -WindowsLine 'Windows found on C:, computer name SHOP-PC-07' -Danger @('Viper is wiping this disk (since 15:56): what you copy will be partly or wholly erased.') -Live -OnClick { param($t) $script:Clicked = $t }
 $wl = @($c2.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] -and $_.Text -like 'Windows found on C:*' })
-$dg = @($c2.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] -and $_.Text -like 'Footgun is wiping*' })
+$dg = @($c2.Controls | Where-Object { $_ -is [System.Windows.Forms.Label] -and $_.Text -like 'Viper is wiping*' })
 Check '5w 1502: the card shows the Windows line in normal text' ($wl.Count -eq 1 -and $wl[0].ForeColor.ToArgb() -eq $IanitorTheme.Text.ToArgb())
 Check '5x 1509: -Danger is red and the card stays usable' ($dg.Count -eq 1 -and $dg[0].ForeColor.ToArgb() -eq $IanitorTheme.Bad.ToArgb() -and -not $c2.Tag.Off)
 $list.Controls.Add($c2); $list.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, 660, 860))); $bmp.Save((Join-Path $Work 'card-windows-danger.png'), [System.Drawing.Imaging.ImageFormat]::Png)
@@ -311,13 +311,13 @@ $why = { param($d) if ([int]$d.Number -eq 2) { Get-IanitorWhy stick } else { '' 
 $k1 = Get-IanitorDiskKeyArg $hd[0]; $k3 = Get-IanitorDiskKeyArg $hd[2]
 Check '6j 1501: the key is one command-line word' ($k1 -notmatch '[\s"&\\]' -and $k3 -notmatch '\s' -and $k1 -ne $k3) ($k1 + ' / ' + $k3)
 $h = Resolve-IanitorHandOff -Disks $hd -Number 1 -DiskKey $k1 -From 'disk-general' -Doing wipe -Why $why
-Check '6k 1500: the right disk is chosen, folded, with the one note line' ($h.State -eq 'chosen' -and $h.Chosen -eq $hd[0] -and $h.Fold -and -not $h.Bad -and $h.Line -eq 'Disk 1 was chosen in Disk General. Compare its card with the real drive. "Change disk..." shows the other disks.') $h.Line
+Check '6k 1500: the right disk is chosen, folded, with the one note line' ($h.State -eq 'chosen' -and $h.Chosen -eq $hd[0] -and $h.Fold -and -not $h.Bad -and $h.Line -eq 'Disk 1 was chosen in Disk Generalmajor. Compare its card with the real drive. "Change disk..." shows the other disks.') $h.Line
 $h = Resolve-IanitorHandOff -Disks $hd -Number 2 -From 'disk-general' -Doing wipe -Why $why
 Check '6l 1500: a refused disk is NEVER chosen; folded on it, its reason, a red line' ($h.State -eq 'refused' -and $null -eq $h.Chosen -and $h.Fold -and $h.Bad -and $h.Why -eq 'This is the IanitorPE stick.' -and $h.Line -eq 'Disk 2 cannot be wiped. It is the IanitorPE stick.') $h.Line
 $h = Resolve-IanitorHandOff -Disks $hd -Number 9 -From 'disk-general' -Why $why
-Check '6m 1500: a missing disk: nothing chosen, not folded, one red line' ($h.State -eq 'missing' -and $null -eq $h.Chosen -and -not $h.Fold -and $h.Bad -and $h.Line -eq 'Disk 9 (asked for by Disk General) is not here any more.') $h.Line
+Check '6m 1500: a missing disk: nothing chosen, not folded, one red line' ($h.State -eq 'missing' -and $null -eq $h.Chosen -and -not $h.Fold -and $h.Bad -and $h.Line -eq 'Disk 9 (asked for by Disk Generalmajor) is not here any more.') $h.Line
 $h = Resolve-IanitorHandOff -Disks $hd -Number 1 -DiskKey $k3 -From 'disk-general' -Why $why
-Check '6n 1501: another disk under the number is refused, and where the meant one is now is said' ($h.State -eq 'changed' -and $null -eq $h.Chosen -and $h.Fold -and $h.Bad -and $h.Why -eq 'Disk 1 is not the disk Disk General meant any more (a disk was plugged in or out). It is disk 3 now.') $h.Why
+Check '6n 1501: another disk under the number is refused, and where the meant one is now is said' ($h.State -eq 'changed' -and $null -eq $h.Chosen -and $h.Fold -and $h.Bad -and $h.Why -eq 'Disk 1 is not the disk Disk Generalmajor meant any more (a disk was plugged in or out). It is disk 3 now.') $h.Why
 $h = Resolve-IanitorHandOff -Disks $hd -Number 1 -DiskKey 'u:gone' -Why $why
 Check '6o 1501: the meant disk gone, no sender named' ($h.State -eq 'changed' -and $h.Why -eq 'Disk 1 is not the disk you came with any more (a disk was plugged in or out).') $h.Why
 $h = Resolve-IanitorHandOff -Disks $hd -Number 3 -Why $why
@@ -355,10 +355,10 @@ Check '6za 1503: ... also when the block throws' ($threw -and @(Get-IanitorDiskI
 $seen = @(Invoke-IanitorDiskWork -Tool 'testdisk' -Disk $d8 -What 'search' -ScriptBlock { @(Get-IanitorDiskInUse -Disk $d8) })
 Check '6zb 1503: a search is a reading note' ($seen.Count -eq 1 -and $seen[0].Writes -eq $false -and $seen[0].Doing -eq 'searching this disk for lost partitions')
 $hm = (Get-Date).ToString('HH:mm', [Globalization.CultureInfo]::InvariantCulture)
-$wipe = @([pscustomobject]@{ Tool = 'footgun'; ToolName = 'Footgun'; Doing = 'wiping this disk'; Writes = $true; Since = (Get-Date).ToString('o') })
+$wipe = @([pscustomobject]@{ Tool = 'footgun'; ToolName = 'Viper'; Doing = 'wiping this disk'; Writes = $true; Since = (Get-Date).ToString('o') })
 $tw = Get-IanitorInUseText -Disk $d8 -ForWriting $false -Notes $wipe -ReadWord 'copy'
-Check '6zc 1509: reading a disk being wiped says what it means' ($tw -eq ('Footgun is wiping this disk (since ' + $hm + '): what you copy will be partly or wholly erased.') -and (Test-IanitorInUseWipe $wipe)) $tw
-Check '6zd 1509: a writing tool still gets the plain refusal' ((Get-IanitorInUseText -Disk $d8 -ForWriting $true -Notes $wipe) -like 'In use: Footgun is wiping this disk*Wait until it has finished.')
+Check '6zc 1509: reading a disk being wiped says what it means' ($tw -eq ('Viper is wiping this disk (since ' + $hm + '): what you copy will be partly or wholly erased.') -and (Test-IanitorInUseWipe $wipe)) $tw
+Check '6zd 1509: a writing tool still gets the plain refusal' ((Get-IanitorInUseText -Disk $d8 -ForWriting $true -Notes $wipe) -like 'In use: Viper is wiping this disk*Wait until it has finished.')
 Check '6ze 1509: another note is no wipe' (-not (Test-IanitorInUseWipe @([pscustomobject]@{ Tool = 'effigi'; Doing = 'copying from this disk' })))
 $t0 = (Get-Date).AddSeconds(-1)
 Set-IanitorDisksChanged -Tool 'effigi' -Number 2

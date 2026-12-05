@@ -10,7 +10,7 @@
   panel in one window). Same verified logic as the earlier ianitor-diskman.ps1: see every disk and
   partition, bring a disk online, clear read-only, assign / change / remove a drive letter, set a
   partition active, create / delete a partition, resize, format, initialise a RAW disk. No one-stroke
-  whole-disk wipe here: "Wipe this disk..." opens Footgun. Every write is confirmed; data-losing ones make
+  whole-disk wipe here: "Wipe this disk..." opens Viper. Every write is confirmed; data-losing ones make
   you type the target first; deleting a system/boot/recovery partition warns before the confirm.
 
   The hub (1424B part 2a, 4 Dec 2026): the cards are the disk suite's shared card (IanitorDiskCard.ps1, 1421A) with
@@ -45,7 +45,7 @@ if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) 
 if (-not (Get-Command Start-IanitorChkdsk -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1') }   # 1559A: the chkdsk runner shared with Boot repair
 if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 # 1421A-1428A (part 2a, 4 Dec 2026): the disk suite's shared card and logic (IanitorDiskCard.ps1 loads
-# IanitorDiskShared.ps1). Disk General is the hub: its cards are the shared card with its own clickable map as the strip,
+# IanitorDiskShared.ps1). Disk Generalmajor is the hub: its cards are the shared card with its own clickable map as the strip,
 # the hub buttons open the other disk tools with the disk chosen, its writing actions refuse a disk another tool is using,
 # and it reads the disks again when a tool it opened ends or a disk comes or goes.
 if (-not (Get-Command New-IanitorDiskCard -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'IanitorDiskCard.ps1') }
@@ -55,7 +55,7 @@ if (-not (Get-Command New-IanitorDiskCard -ErrorAction SilentlyContinue)) { . (J
 # ---------------------------------------------------------------------------
 
 # 1506: every size in this file goes through Format-IanitorDiskSize (IanitorDiskShared.ps1: '59.6 GB', binary units, a dot on
-# every PC); Disk General has no size format of its own any more.
+# every PC); Disk Generalmajor has no size format of its own any more.
 
 function Get-DmVolumeForPartition {
     param($Partition)
@@ -252,7 +252,7 @@ function Test-DmStillSame {
 function Invoke-DiskAction {
     # -Disk (and -Part): checked again just before the action runs (255)
     # 1503: -What (format|resize|delete|chkdsk|newpart|init|offline|readonly|restore, Get-IanitorDoingText) or -Doing: the
-    # change runs inside Invoke-IanitorDiskWork, so every other disk tool sees "Disk General is formatting a partition on
+    # change runs inside Invoke-IanitorDiskWork, so every other disk tool sees "Disk Generalmajor is formatting a partition on
     # this disk" while it works and refuses the disk; the note is removed at the end, also when the change throws.
     param([scriptblock]$Action, [string]$OkMsg, $Disk = $null, $Part = $null, [string]$What = '', [string]$Doing = '')
     if ($Disk) { $iu = Get-DmInUseRefusal $Disk; if ($iu) { return @{ Ok = $false; Msg = $iu } } }   # 1426A: right before the change too
@@ -292,10 +292,10 @@ function Get-DmPartLine($Part) {
 # ---------------------------------------------------------------------------
 
 $script:DmFinder = $null    # the IanitorPE stick finder (Get-IanitorStickDisks), read with the disks
-$script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinIsPe); Footgun wipes only VHDs outside Ianitor
+$script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinIsPe); Viper wipes only VHDs outside Ianitor
 $script:DmHubList = @(
     # the order of the hub row; Text = the button, Icon = New-DmHubIcon's kind, Doing = Get-IanitorRefusalLine's verb.
-    # Wipe is last, in red (1517: the tool that destroys, as the tile group puts Footgun last).
+    # Wipe is last, in red (1517: the tool that destroys, as the tile group puts Viper last).
     @{ Tool = 'effigi'; Text = 'Copy to a new disk...'; Icon = 'copy'; Doing = 'copy' },
     @{ Tool = 'fakecheck'; Text = 'Fake drive check...'; Icon = 'check'; Doing = 'test' },
     @{ Tool = 'testdisk'; Text = 'Find lost partitions...'; Icon = 'find'; Doing = 'search' },
@@ -306,7 +306,7 @@ $script:DmStickLogsWhy = 'This is the IanitorPE stick: Ianitor writes its logs a
 
 function Get-DmInUseWriteText($Disk) {
     # 1426A: '' = no other tool is using this disk; else the shared words for a WRITING tool: 'In use: Effigi is copying
-    # from this disk (since 14:02). Wait until it has finished.' Disk General's own notes (1503) do not count.
+    # from this disk (since 14:02). Wait until it has finished.' Disk Generalmajor's own notes (1503) do not count.
     if (-not $Disk -or -not (Get-Command Get-IanitorInUseText -ErrorAction SilentlyContinue)) { return '' }
     try { return [string](Get-IanitorInUseText -Disk $Disk -ForWriting $true -ExceptProcessId $PID) } catch { return '' }
 }
@@ -347,7 +347,7 @@ function Get-DmWhere($Disk, $Finder = $null) {
 
 function Get-DmHubWhy {
     # why a hub button cannot apply to this disk ('' = it can). 1507: the words are the shared ones (Get-IanitorWhy: always
-    # "the IanitorPE stick"); WHAT is refused is what each tool refuses itself (Footgun's rules for the wipe), so the
+    # "the IanitorPE stick"); WHAT is refused is what each tool refuses itself (Viper's rules for the wipe), so the
     # hub refuses before the click what the tool would refuse; the tool still checks for itself when it opens.
     # 1513: a WRITING tool (wipe, fake check) is greyed while another tool uses the disk ("In use: ..."); a reading tool
     # (copy, find, recover) stays lit with the card's amber warning; Copy is greyed on the stick (Effigi's own refusal).
@@ -408,8 +408,8 @@ function Get-DmHubOpenText {
     # chosen then: part 3 teaches Recover formatted disk -Disk)
     param([string]$Tool, [int]$Number, [string[]]$Dropped = @())
     $nm = Get-IanitorDiskToolName $Tool
-    if (@($Dropped) -contains 'Disk' -or @($Dropped) -contains 'OldDisk') { return ($nm + ' is open: choose disk ' + $Number + ' there. Disk General reads the disks again when it closes.') }
-    return ($nm + ' is open with disk ' + $Number + ' chosen. Disk General reads the disks again when it closes.')
+    if (@($Dropped) -contains 'Disk' -or @($Dropped) -contains 'OldDisk') { return ($nm + ' is open: choose disk ' + $Number + ' there. Disk Generalmajor reads the disks again when it closes.') }
+    return ($nm + ' is open with disk ' + $Number + ' chosen. Disk Generalmajor reads the disks again when it closes.')
 }
 
 function ConvertTo-DmDiskSignature($Disks) {
@@ -446,7 +446,7 @@ function Resolve-DmChosen {
 
 function Get-DmChangeLines {
     # 1516: what changed between two reads, ONE LINE PER DISK with its model, the renumberings first (the one fact a
-    # tech must not miss):  "Disk 4 (Kingston DataTraveler): was disk 2, now 2 partitions". Disk General's own wording,
+    # tech must not miss):  "Disk 4 (Kingston DataTraveler): was disk 2, now 2 partitions". Disk Generalmajor's own wording,
     # built from the two lists (Compare-IanitorDiskLists, the shared one, says it as a run of sentences). A disk that
     # came or went: "Disk 3 (Model, 59.6 GB): was plugged in" / "was removed".
     param($Before = @(), $After = @())
@@ -552,7 +552,7 @@ function Select-DmBackupDir($Disk) {
 function Invoke-DmTableBackup($Disk, [string]$Reason) {
     # 536A / 538A: @{ Go = go ahead or not; Note = for the status line }
     $msg = ''
-    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { $msg = 'A part of Disk General is missing from this stick, so no backup can be made.' }
+    if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { $msg = 'A part of Disk Generalmajor is missing from this stick, so no backup can be made.' }
     else {
         $dirs = @(Get-DmBackupDirs)
         if ($dirs.Count) { $dir = [string]$dirs[0] } else { $dir = Select-DmBackupDir $Disk }
@@ -659,7 +659,7 @@ function Invoke-DmRestoreTable($Disk) {
     if (-not (Confirm-DmAdmin $Disk)) { return }
     $sw = Get-DmStickWarning $Disk
     if ($sw -like '*this disk is the IanitorPE stick*') { Set-DmStatus 'Not restored: this disk is the IanitorPE stick.' -Bad; return }
-    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disk General is missing from this stick, so no backup can be made.' -Bad; return }
+    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disk Generalmajor is missing from this stick, so no backup can be made.' -Bad; return }
     $noSerial = (-not $Disk.ImagePath -and -not $Disk.Serial)
     $list = @(Get-DmRestoreList $Disk)
     if (-not $list.Count) {
@@ -874,7 +874,7 @@ function Update-DmChangeBox {
 }
 
 # ---------------------------------------------------------------------------
-# 1428A: watch the tools Disk General opened, and the disks coming and going
+# 1428A: watch the tools Disk Generalmajor opened, and the disks coming and going
 # ---------------------------------------------------------------------------
 
 $script:DmWatch = New-Object System.Collections.ArrayList   # @{ Proc; Tool; Disk } per tool opened from the hub
@@ -882,7 +882,7 @@ $script:DmSig = ''; $script:DmTick = 0; $script:DmFoldTo = -1; $script:DmWatchPe
 
 function Start-DmHubTool([string]$Tool, $Disk) {
     # 1425A: the tool opens with this disk chosen (Start-IanitorDiskTool; -From disk-general gives Effigi its "Back to
-    # Disk General" button and our PID); its Process is kept so its end is noticed (1428A)
+    # Disk Generalmajor" button and our PID); its Process is kept so its end is noticed (1428A)
     $nm = Get-IanitorDiskToolName $Tool
     if ($script:DmFake) { Set-DmStatus ('Test disks: ' + $nm + ' is not opened (it would get disk ' + $Disk.Number + ').'); return }
     try {
@@ -1138,7 +1138,7 @@ function Get-DmWindowsLine($D) {
 }
 
 function New-DmCard($D, [string]$Why = '') {
-    # 1421A: the shared card in Effigi's look (badge, title, kind, ID/serial line), Disk General's own map as its strip
+    # 1421A: the shared card in Effigi's look (badge, title, kind, ID/serial line), Disk Generalmajor's own map as its strip
     # (click a partition or the free space, right-click for the menu), the in-use line (1426A), offline / read-only in
     # amber. A click on the card (not the map) selects the whole disk: gold edge and frame (Erlend 3 Dec).
     # 1518: the table style, health and flags ride on the kind line (a card loses a row). 1502: the Windows line.
@@ -1190,7 +1190,7 @@ function Build-DmList {
         if ($h -and $h.State -in @('refused', 'changed') -and [int]$d.Number -eq [int]$h.Asked) { $why = [string]$h.Why }
         @{ Disk = $d; Why = $why }
     })
-    # 1425A: opened with -Disk N (Effigi's "Back to Disk General" when this window was closed): that disk alone, and
+    # 1425A: opened with -Disk N (Effigi's "Back to Disk Generalmajor" when this window was closed): that disk alone, and
     # "Change disk..." unfolds the rest. 1500: its one line on top (red when it went wrong).
     $line = ''; $bad = $false
     if ($h -and $h.Line -and $h.State -ne 'none') { $line = [string]$h.Line; $bad = [bool]$h.Bad }
@@ -1900,7 +1900,7 @@ function New-DiskPanel {
     $script:DmStatus.Location = New-Object System.Drawing.Point(22, 114)
     $bottom.Controls.Add($script:DmStatus)
 
-    $credit = New-IanitorCredit -Text 'Disk General uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm. For harder jobs, use Partition Expert (Macrorit), also on this stick.'
+    $credit = New-IanitorCredit -Text 'Disk Generalmajor uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm. For harder jobs, use Partition Expert (Macrorit), also on this stick.'
     $credit.Location = New-Object System.Drawing.Point(22, 138)
     $bottom.Controls.Add($credit); $script:DmCredit = $credit
     $root.Controls.Add($bottom)
@@ -1909,7 +1909,7 @@ function New-DiskPanel {
     $top = New-Object System.Windows.Forms.Panel
     $top.Dock = 'Top'; $top.Height = 76; $top.BackColor = $IanitorTheme.Slate
 
-    $header = New-IanitorHeader -Text 'Disk General'   # 1207J (Erlend 4 Dec 2026: the heading too)
+    $header = New-IanitorHeader -Text 'Disk Generalmajor'   # 1207J (Erlend 4 Dec 2026: the heading too)
     $header.Location = New-Object System.Drawing.Point(20, 14); $top.Controls.Add($header)
 
     $sub = New-IanitorLabel -Text 'Click a partition, or a disk''s card (or its free space) for whole-disk actions and the other disk tools. Click it again to deselect.' -Dim

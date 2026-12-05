@@ -1,10 +1,10 @@
-# run-selftest.ps1 - fills the test disks' files with "old data", then lets the real Footgun window click through
+# run-selftest.ps1 - fills the test disks' files with "old data", then lets the real Viper window click through
 # itself (-SelfTest), once per case:
 #   flow     confirm codes, the countdown and its STOP, a real wipe, a refused firmware erase, Overwrite anyway
-#   handoff  -Disk 2 as Disk General's "Wipe this disk..." opens it (1422A 1425A): chosen, the others folded, the code,
+#   handoff  -Disk 2 as Disk Generalmajor's "Wipe this disk..." opens it (1422A 1425A): chosen, the others folded, the code,
 #            the countdown and STOP unchanged, "Change disk..." shows every disk with nothing chosen
 #   refused  -Disk 1 (the test stick): never chosen, the list folded on its greyed card (1500), says why in the shared words
-#   changed  -Disk 2 with another disk's -DiskKey (1501): "not the disk Disk General meant", folded on the greyed card
+#   changed  -Disk 2 with another disk's -DiskKey (1501): "not the disk Disk Generalmajor meant", folded on the greyed card
 #   inuse    a disk another tool is using (1426A): refused with what uses it; a tool starting during a countdown
 #            stops the wipe at zero, nothing written
 # Exit code 0 = every case passed.

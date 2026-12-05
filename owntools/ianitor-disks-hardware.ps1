@@ -1,5 +1,5 @@
 <#
-  ianitor-disks-hardware.ps1 - the Ianitor "Disk General" window (1207J; the file keeps its old name).
+  ianitor-disks-hardware.ps1 - the Ianitor "Disk Generalmajor" window (1207J; the file keeps its old name).
 
   One themed window with two tabs (decision B, 29 Nov: pair the disk tools; 225A, 1 Dec 2026: Sensors left this
   window - it is about the machine, not the drives - and is its own tool, ianitor-sensors.ps1):
@@ -13,7 +13,7 @@
     ianitor-disks-hardware.ps1             # the window
     ianitor-disks-hardware.ps1 -Disk N [-DiskKey K] [-From effigi]
                                            # 1425A: disk N chosen, the other disks folded away ("Change disk...");
-                                           # Effigi's "Back to Disk General" and the other disk tools open it so.
+                                           # Effigi's "Back to Disk Generalmajor" and the other disk tools open it so.
                                            # 1500 1501: a disk that cannot be used, or is another disk by now (-DiskKey
                                            # differs), is shown folded on its greyed card and NOT chosen; a missing
                                            # one: every disk, a red line
@@ -73,7 +73,7 @@ if ($Save) {
 # 1518: tall enough for three disk cards: 820 or more, else the screen's height less the taskbar and the title bar
 $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $winH = [Math]::Min(960, $wa.Height - 56); if ($winH -lt 600) { $winH = 600 }
-$form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 760 -Height $winH   # 1207J (4 Dec 2026), rule 318
+$form = New-IanitorForm -Title 'Ianitor - Disk Generalmajor' -Width 760 -Height $winH   # 1207J (4 Dec 2026), rule 318
 $form.MinimumSize = New-Object System.Drawing.Size(640, 480)
 Set-IanitorIcon $form 'ianitor-disks-hardware.ico'   # its own logo in the title bar and the taskbar (5 Dec 2026)
 

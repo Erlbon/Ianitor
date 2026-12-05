@@ -10,7 +10,7 @@
        part only and says so), and only after the disk's first sector and table are saved (IanitorPartBackup.ps1).
     2. Check disk: chkdsk <W>: /f /x, run hidden INSIDE this window (1559A) with a progress line, a plain verdict ("No
        problems found on C:", "Fixed N problems", "Errors left") and "Show the full report"; the runner and the verdict
-       are Disk General's, shared in IanitorChkdsk.ps1.
+       are Disk Generalmajor's, shared in IanitorChkdsk.ps1.
   Not in plain WinPE, so not used: bootrec and Startup Repair (WinRE only), sfc. Offline DISM repair is a later round
   (it needs a source that matches the broken Windows).
 
@@ -42,7 +42,7 @@ $ErrorActionPreference = 'Stop'
 # the shared helpers first: the stick rule (300) and the saved-session check (310) are needed before the window
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-# 1559A: Check disk runs inside the window, with Disk General's chkdsk runner and verdict (optional: an image without
+# 1559A: Check disk runs inside the window, with Disk Generalmajor's chkdsk runner and verdict (optional: an image without
 # the file still gets the rest of Boot repair, and says so when Check disk is pressed)
 if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1')) { . (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1') }
 # 1560A: the partition-table backup saved before the MBR start code is written (optional: without it the MBR is not written)
@@ -306,7 +306,7 @@ function Invoke-Rebuild($i) {
     }
 }
 
-# ---- 1559A: Check disk runs inside this window (the runner and the verdict are Disk General's: IanitorChkdsk.ps1) ----
+# ---- 1559A: Check disk runs inside this window (the runner and the verdict are Disk Generalmajor's: IanitorChkdsk.ps1) ----
 
 $script:BfChk = $null
 $script:BfLastLog = ''

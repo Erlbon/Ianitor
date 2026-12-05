@@ -611,7 +611,7 @@ try {
     foreach ($f in $own) { [void](Test-IbScript (Join-Path $src.OwnTools $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.OwnTools $f) -Destination $web -Force } }
     [void](Test-IbScript (Join-Path $src.Samreset 'samreset.ps1')); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Samreset 'samreset.ps1') -Destination $web -Force }
     foreach ($f in @('ianitor-footgun.ps1', 'IanitorWipe.ps1', 'IanitorWipeWorker.ps1')) { [void](Test-IbScript (Join-Path $src.Footgun $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Footgun $f) -Destination $web -Force } }
-    Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Footgun), all ASCII and parsing')
+    Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Viper), all ASCII and parsing')
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
     foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
@@ -708,7 +708,7 @@ try {
         virusscan = [bool]($newIn['ianitor-virusscan.ps1'] -and $newIn['IanitorQuarantine.ps1'])
         startupdoctor = [bool]($newIn['ianitor-startupdoctor.ps1'] -and $newIn['IanitorStartupScan.ps1'] -and $newIn['IanitorHive.ps1'] -and $newIn['IanitorQuarantine.ps1'])
         hardware = [bool]($newIn['ianitor-hardware.ps1'] -and $newIn['IanitorHardware.ps1'] -and $newIn['IanitorLhm.ps1'])
-        # Fake drive check (800A): window + engine + worker; it also needs Footgun's IanitorWipe.ps1 (copied above)
+        # Fake drive check (800A): window + engine + worker; it also needs Viper's IanitorWipe.ps1 (copied above)
         fakecheck = [bool]($newIn['ianitor-fakecheck.ps1'] -and $newIn['IanitorFakeCheck.ps1'] -and $newIn['IanitorFakeCheckWorker.ps1'])
         # Recover formatted disk (808A): the window here; the worker + RecuperaBit go on the stick (needs PEroxide's Python)
         unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
@@ -804,15 +804,15 @@ try {
     $menuLnk = 'X:\Windows\Web\Ianitor\IanitorPE menu.lnk'
     $apps = [ordered]@{
         # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): the panel's three tabs and their groups, each tool once (1205A).
-        # 225A: Disk General and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
-        # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk General.
-        'Disks: Check or change the disk' = @((Own 'Disk General' 'ianitor-disks-hardware.ps1'),
+        # 225A: Disk Generalmajor and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
+        # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk Generalmajor.
+        'Disks: Check or change the disk' = @((Own 'Disk Generalmajor' 'ianitor-disks-hardware.ps1'),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
-                               # 1210A/1211A: no Fake drive check entry; Disk General opens it from a USB/SD disk
+                               # 1210A/1211A: no Fake drive check entry; Disk Generalmajor opens it from a USB/SD disk
                                (Prog 'macrorit' 'Partition Expert' ''),
                                # 1398A: "TestDisk-I" in plain text (the menu cannot draw the raised "i")
                                $(if ($newTool.testdisk) { (Own 'TestDisk-I' 'ianitor-testdisk.ps1') } else { (Prog 'testdisk' 'TestDisk' '') }),
-                               (Own 'Footgun (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
+                               (Own 'Viper (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
         'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
                                $(if ($Plan -or (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe'))) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),

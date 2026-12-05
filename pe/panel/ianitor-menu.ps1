@@ -478,8 +478,8 @@ $Tools = @{
     'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
                       Desc = 'Create, resize, format or delete partitions' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
-    # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk General" - "Disks" said nothing on a tab called Disks
-    'diskshw'    = (New-OwnTool 'Disk General' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health; opens every disk tool with the disk chosen')
+    # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk Generalmajor" - "Disks" said nothing on a tab called Disks
+    'diskshw'    = (New-OwnTool 'Disk Generalmajor' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health; opens every disk tool with the disk chosen')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
@@ -489,7 +489,7 @@ $Tools = @{
     # 1185A (Erlend 4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); planned
     'apptransfer' = @{ Name = 'App Transfer'; Planned = $true; Desc = 'List this PC''s programs, for the new Windows to install' }
     # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Licence mover, Wi-Fi). Exception
-    # 1206A: the Footgun tile says "Footgun"; its window keeps "Footgun (disk wiper)" (1209)
+    # 1206A: the Viper tile says "Viper"; its window keeps "Viper (disk wiper)" (1209)
     'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
     'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
                       Desc = 'Install Windows from one of the installers on the stick' }
@@ -513,11 +513,11 @@ $Tools = @{
     'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
     # Wi-Fi (1 Dec): the connect panel (open + WPA2-Personal). Beta until a real PC shows the driver binding (gate G);
     # in the VM (no Wi-Fi) it opens and says there is no adapter.
-    # Footgun (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
-    # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Footgun" (the badge cut the long name).
-    'footgun'    = (& { $h = New-OwnTool 'Footgun' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    # Viper (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
+    # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Viper" (the badge cut the long name).
+    'footgun'    = (& { $h = New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
     # Fake drive check (800A-807B): no tile since 1210A/1211A (Erlend 4 Dec 2026, "more a practical afterthought than a
-    # main function"). Disk General opens it from a USB stick or SD card's card ("Fake drive check..." button).
+    # main function"). Disk Generalmajor opens it from a USB stick or SD card's card ("Fake drive check..." button).
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
     # the second try. Beta until a real formatted disk has been read in the PE (raw disk reads untested).
     'unformat'   = (& { $h = New-OwnTool 'Recover formatted disk' 'ianitor-unformat.ps1' 'Get the files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a real formatted disk in the PE'; $h })
@@ -547,7 +547,7 @@ $Tabs = @(
     # Off the panel for Roda's Programs menu (1176B, 1188): Web browser, Tailscale, Remote desktop, PuTTY, VNC viewer,
     # Wi-Fi (Roda's top bar has the Wi-Fi item now). Their $Tools entries stay for the Programs menu's sake.
     @{ Name = 'Disks'; Groups = @(
-        # 1182B: two headed groups; Footgun last in the first (it destroys). 1210A: the fake check is inside Disk General.
+        # 1182B: two headed groups; Viper last in the first (it destroys). 1210A: the fake check is inside Disk Generalmajor.
         @{ Title = 'Check or change the disk'; Sub = ''
            Tools = @('diskshw', 'cdi', 'partexp', 'testdisk', 'footgun') },
         # 1182B, 1175, 1187A: the files group (Dossier and Find files here; no separate Files tab)
@@ -1305,7 +1305,7 @@ function Update-LayoutTools([double]$s, [double]$tx) {
 function Get-ToolIcon($t) {
     # the program's own icon (the first icon in the exe), or the Ianitor doorway for our own tools; cached. $null = draw
     # the name's first letter instead (a tool whose icon cannot be read, or a render on a PC without the PE's files).
-    # an own tool with an icon of its own (1 Dec 2026, Footgun): <script name>.ico beside its script
+    # an own tool with an icon of its own (1 Dec 2026, Viper): <script name>.ico beside its script
     $ownIco = $null
     # (looked up in $Dir, where ianitor.ico is too: X:\Windows\Web\Ianitor in the PE, a test folder in a render)
     # (305: art\Make-ToolIcons.ps1 makes one per own tool; a tool with no script of its own, the memory test, names its

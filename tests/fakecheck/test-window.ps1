@@ -44,7 +44,7 @@ try {
     $s = Show-Case 'disk5-folded' @('-Disk', '5', '-From', 'disk-general', '-FromPid', [string]$PID)
     Check '-Disk 5: disk 5 chosen, only its card and Change disk...' ($s.Cur -eq '5' -and $s.Cards -eq '5' -and $s.Chosen -eq '5' -and $s.Change -eq 'True' -and $s.Folded -eq 'True') ($s.Cur + ' / ' + $s.Cards + ' ' + $s.Error)
     Check '-Disk 5: no Cannot be used list while folded' (-not $s.Off) $s.Off
-    Check '-Disk 5: the note says which, and from where' ($s.Note -match 'Disk 5 was chosen in Disk General') $s.Note
+    Check '-Disk 5: the note says which, and from where' ($s.Note -match 'Disk 5 was chosen in Disk Generalmajor') $s.Note
 
     # 1500 1501: a -Disk that cannot be tested is never chosen; the list stays folded on its greyed card, with the reason
     $s = Show-Case 'disk1-refused' @('-Disk', '1', '-From', 'disk-general')
@@ -54,11 +54,11 @@ try {
     Check '-Disk 1: no probe or fill card (nothing to run)' ($s.Sections -notmatch 'Quick probe' -and $s.Sections -notmatch 'Fill test') $s.Sections
 
     $s = Show-Case 'disk9-missing' @('-Disk', '9', '-From', 'disk-general')
-    Check '-Disk 9 (not there): nothing chosen, every drive shows, says so' ($s.Cur -eq 'none' -and $s.Cards -eq '3,4,5,6' -and $s.Folded -eq 'False' -and $s.Note -ceq 'Disk 9 (asked for by Disk General) is not here any more.') ($s.Cur + ' / ' + $s.Cards + ' / ' + $s.Note)
+    Check '-Disk 9 (not there): nothing chosen, every drive shows, says so' ($s.Cur -eq 'none' -and $s.Cards -eq '3,4,5,6' -and $s.Folded -eq 'False' -and $s.Note -ceq 'Disk 9 (asked for by Disk Generalmajor) is not here any more.') ($s.Cur + ' / ' + $s.Cards + ' / ' + $s.Note)
 
     # 1501: the disk key of another drive under that number: not the drive the sender meant; folded on its greyed card
     $s = Show-Case 'disk5-changed' @('-Disk', '5', '-DiskKey', 'u:another', '-From', 'disk-general')
-    Check '-DiskKey of another drive: not chosen, folded on the greyed card, says so' ($s.Cur -eq 'none' -and $s.Cards -eq '5' -and $s.Greyed -eq '5' -and $s.Folded -eq 'True' -and $s.Note -match '^Disk 5 is not the disk Disk General meant any more') ($s.Cur + ' / ' + $s.Cards + ' / ' + $s.Note)
+    Check '-DiskKey of another drive: not chosen, folded on the greyed card, says so' ($s.Cur -eq 'none' -and $s.Cards -eq '5' -and $s.Greyed -eq '5' -and $s.Folded -eq 'True' -and $s.Note -match '^Disk 5 is not the disk Disk Generalmajor meant any more') ($s.Cur + ' / ' + $s.Cards + ' / ' + $s.Note)
     $s = Show-Case 'disk5-key' @('-Disk', '5', '-DiskKey', 's:SMALL0000096_100663296', '-From', 'disk-general')
     Check '-DiskKey of this very drive: chosen as before' ($s.Cur -eq '5' -and $s.Chosen -eq '5' -and $s.Folded -eq 'True') ($s.Cur + ' / ' + $s.Note)
 
@@ -69,7 +69,7 @@ try {
     Check 'in use: disk 6 is the one greyed card, with its reason' ($s.Cards -eq '6' -and $s.Greyed -eq '6' -and $s.CardText -match 'In use: Effigi is copying from this disk' -and $s.Folded -eq 'True') ($s.Cards + ' / ' + $s.CardText)
     [void](Set-IanitorDiskInUse -Tool 'disk-general' -Doing 'changing its partitions' -Writes $true -Disk ([pscustomobject]@{ Number = 3; UniqueId = ''; Serial = '4C5300012309' }))
     $s = Show-Case 'inuse-first'
-    Check 'in use: without -Disk the first free drive is chosen (disk 4, not 3)' ($s.Cur -eq '4' -and $s.Off -match 'Disk 3 .*In use: Disk General is changing its partitions') ($s.Cur + ' / ' + $s.Off)
+    Check 'in use: without -Disk the first free drive is chosen (disk 4, not 3)' ($s.Cur -eq '4' -and $s.Off -match 'Disk 3 .*In use: Disk Generalmajor is changing its partitions') ($s.Cur + ' / ' + $s.Off)
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -527,7 +527,7 @@ if (-not $NoWindow) {
         $auto3 = Join-Path $png 'auto-write-busy.png'
         $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json2 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto3 -RenderPatient 1 -AutoJob write 2>&1 | Out-String
         $sum = $null; try { $sum = Get-Content -LiteralPath ($auto3 + '.json') -Raw | ConvertFrom-Json } catch { }
-        Check ($sum -and -not $sum.Wrote -and $sum.Note -match 'Footgun') 'a disk another tool is writing: the write is refused and says by what' $(if ($sum) { [string]$sum.Note } else { $o })
+        Check ($sum -and -not $sum.Wrote -and $sum.Note -match 'Viper') 'a disk another tool is writing: the write is refused and says by what' $(if ($sum) { [string]$sum.Note } else { $o })
         Check ($sum -and $sum.Found -match '32768/1015680') 'the search itself still ran on it (it only reads)'
         Check ((Get-Item -LiteralPath $busyW).Length -gt 0 -and (Read-At $busyW 512 8)[0] -eq 0) 'and the refused disk was not written'
     } finally { try { $sleeper.Kill() } catch { }; Remove-Item -LiteralPath $inuse -Recurse -Force -ErrorAction SilentlyContinue }
@@ -551,7 +551,7 @@ if (-not $NoWindow) {
     Check ($h.EffigiArgs -match '-OldDisk 4' -and $h.EffigiArgs -match '-DiskKey \S+' -and $h.EffigiArgs -match '-From testdisk' -and $h.EffigiArgs -match '-FromPid \d+') 'Copy it first: Effigi gets -OldDisk,-DiskKey, -From testdisk, -FromPid' $h.EffigiArgs
     . (Join-Path $repo 'owntools\IanitorDiskCard.ps1')
     $ga = Get-IanitorDiskToolArgs -Tool testdisk -Disk 2 -DiskKey 'k'
-    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk General passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
+    Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk Generalmajor passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
 
     # closing: idle = closes; working = asks "Stop it and close?", No keeps it, Yes closes (1508)
     function Test-Close([string]$Answers, [bool]$Working) {

@@ -1,7 +1,7 @@
 <#
-  tests\diskgeneral\test-diskgeneral.ps1 - Disk General as the disk suite's hub (1424B part 2a, 4 Dec 2026; phase 2, the
+  tests\diskgeneral\test-diskgeneral.ps1 - Disk Generalmajor as the disk suite's hub (1424B part 2a, 4 Dec 2026; phase 2, the
   review cards 1500-1518): the hub buttons and their refusals (1422A 1425A 1507 1513 1514 1515), the in-use refusal of
-  Disk General's own changes and the note it writes while it works (1426A 1503), the re-read when a tool it opened ends,
+  Disk Generalmajor's own changes and the note it writes while it works (1426A 1503), the re-read when a tool it opened ends,
   when a tool says "a disk was changed" or when a disk comes or goes (1428A 1511), what changed as one line per disk
   (1516), the hand-off arguments and the four states of a disk handed over (1500 1501), and the window itself with test
   disks (-FakeDisks; no disk is read or written): the shared cards with the Windows line (1502), the folded list, the two
@@ -53,7 +53,7 @@ $stickWhy = 'This is the IanitorPE stick.'
 Check '1a wipe: the stick (by its letter) is refused, in the shared words' ((Get-DmHubWhy -Disk $stick -Tool 'footgun' -Finder $finder) -eq $stickWhy) (Get-DmHubWhy -Disk $stick -Tool 'footgun' -Finder $finder)
 Check '1b wipe: the disk the system started from' ((Get-DmHubWhy -Disk $ssd -Tool 'footgun' -Finder $finder) -eq 'This is the disk the running Windows started from.')
 Check '1c wipe: a plain USB stick may be wiped' ((Get-DmHubWhy -Disk $usb -Tool 'footgun' -Finder $finder) -eq '')
-Check '1d wipe outside IanitorPE: only VHDs (Footgun''s rule)' ((Get-DmHubWhy -Disk $usb -Tool 'footgun' -Finder $finder -IsPe $false) -eq 'Outside IanitorPE only virtual test disks (VHD/VHDX) can be wiped.')
+Check '1d wipe outside IanitorPE: only VHDs (Viper''s rule)' ((Get-DmHubWhy -Disk $usb -Tool 'footgun' -Finder $finder -IsPe $false) -eq 'Outside IanitorPE only virtual test disks (VHD/VHDX) can be wiped.')
 $src = @{ Letters = @(); PeSource = 'F'; Stick = @{}; Source = @{}; Running = @{} }
 Check '1e wipe: the drive IanitorPE was started from' ((Get-DmHubWhy -Disk $usb -Tool 'footgun' -Finder $src) -eq 'IanitorPE was started from this disk.')
 Check '1f wipe: a card reader with no card' ((Get-DmHubWhy -Disk $reader -Tool 'footgun' -Finder $finder) -eq 'There is no card or disk in this drive.')
@@ -80,7 +80,7 @@ $h = @(Get-DmHubTools -Disk $usb -Finder $finder -Has { param($t) $t -ne 'unform
 Check '2f a tool not on this stick gets no button' (-not @($h | Where-Object { $_.Tool -eq 'unformat' }).Count -and $h.Count -eq 4)
 $h = @(Get-DmHubTools -Disk $usb -Finder $finder)
 Check '2g in the repo every hub tool is found' ($h.Count -eq 5) (@($h | ForEach-Object { $_.Tool }) -join ',')
-Check '2h the status after opening a tool that takes -Disk' ((Get-DmHubOpenText -Tool 'effigi' -Number 2) -eq 'Effigi is open with disk 2 chosen. Disk General reads the disks again when it closes.')
+Check '2h the status after opening a tool that takes -Disk' ((Get-DmHubOpenText -Tool 'effigi' -Number 2) -eq 'Effigi is open with disk 2 chosen. Disk Generalmajor reads the disks again when it closes.')
 Check '2i ... and one that does not take it yet (the status depends on what was DROPPED)' ((Get-DmHubOpenText -Tool 'unformat' -Number 2 -Dropped @('Disk', 'DiskKey', 'From')) -like 'Recover formatted disk is open: choose disk 2 there.*')
 Check '2i2 ... a tool that takes -Disk but not -DiskKey yet still opens with the disk chosen' ((Get-DmHubOpenText -Tool 'testdisk' -Number 2 -Dropped @('DiskKey', 'From', 'FromPid')) -like 'TestDisk-I is open with disk 2 chosen.*')
 Check '2i3 ... and after part 3 (nothing dropped)' ((Get-DmHubOpenText -Tool 'unformat' -Number 2 -Dropped @()) -like 'Recover formatted disk is open with disk 2 chosen.*')
@@ -97,9 +97,9 @@ Check '2n another disk: all lit' ((Get-DmDiskActionWhy -Disk $usb -Action 'offli
 # 3. the hand-off (1425A 1427A 1501): what Start-IanitorDiskTool passes
 # ---------------------------------------------------------------------------
 $a = Get-IanitorDiskToolArgs -Tool 'effigi' -Disk 2 -From 'disk-general' -FromPid 4242
-Check '3a Effigi gets -OldDisk, -From disk-general and our PID (its Back to Disk General)' (($a.Args -join ' ') -eq '-OldDisk 2 -From disk-general -FromPid 4242') ($a.Args -join ' ')
+Check '3a Effigi gets -OldDisk, -From disk-general and our PID (its Back to Disk Generalmajor)' (($a.Args -join ' ') -eq '-OldDisk 2 -From disk-general -FromPid 4242') ($a.Args -join ' ')
 $a = Get-IanitorDiskToolArgs -Tool 'disk-general' -Disk 3
-Check '3b Disk General takes -Disk (Effigi''s Back opens it with the copy chosen)' (($a.Args -join ' ') -eq '-Disk 3' -and -not @($a.Dropped).Count) ($a.Args -join ' ')
+Check '3b Disk Generalmajor takes -Disk (Effigi''s Back opens it with the copy chosen)' (($a.Args -join ' ') -eq '-Disk 3' -and -not @($a.Dropped).Count) ($a.Args -join ' ')
 $a = Get-IanitorDiskToolArgs -Tool 'disk-general' -Disk 3 -DiskKey 'U3' -From 'effigi'
 Check '3b2 ... and -DiskKey and -From (1501: another disk under that number is not chosen)' (($a.Args -join ' ') -eq '-Disk 3 -DiskKey U3 -From effigi' -and -not @($a.Dropped).Count) (($a.Args -join ' ') + ' dropped ' + ($a.Dropped -join ','))
 $a = Get-IanitorDiskToolArgs -Tool 'testdisk' -Disk 2 -From 'disk-general' -FromPid 4242
@@ -133,8 +133,8 @@ $extra = New-TestDisk 5 'Extra (test)' 'USB' 'U5' @($pE)
 $ln = @(Get-DmChangeLines -Before @($ssd, $stick, $usb, $reader) -After @($ssd, $stick, $usb4b, $extra))
 Check '4k one line per disk with its model, the renumbering FIRST (1516)' ($ln.Count -eq 3 -and $ln[0] -eq 'Disk 4 (Data stick (test)): was disk 2, now 2 partitions') ($ln -join ' / ')
 Check '4l ... then a disk plugged in (model, size), then one removed' ($ln[1] -eq 'Disk 5 (Extra (test), 32.0 GB): was plugged in' -and $ln[2] -eq 'Disk 3 (SD reader (test)): was removed') ($ln -join ' / ')
-$t = Get-DmChangeText -Before @($ssd, $stick, $usb, $reader) -After @($ssd, $stick, $usb4b, $extra) -Why 'Footgun has closed.'
-Check '4m the status line counts them and points to the list' ($t -eq 'Footgun has closed. Disks read again: 3 changes, listed at the top.') $t
+$t = Get-DmChangeText -Before @($ssd, $stick, $usb, $reader) -After @($ssd, $stick, $usb4b, $extra) -Why 'Viper has closed.'
+Check '4m the status line counts them and points to the list' ($t -eq 'Viper has closed. Disks read again: 3 changes, listed at the top.') $t
 $rd2 = New-TestDisk 3 'SD reader (test)' 'SD' 'U3' @($pF) (29.7 * $GB)
 $ln = @(Get-DmChangeLines -Before @($reader) -After @($rd2))
 Check '4n a card put in: one line' ($ln.Count -eq 1 -and $ln[0] -eq 'Disk 3 (SD reader (test)): now 1 partition, now holds a card or disk of 29.7 GB') ($ln -join ' / ')
@@ -144,7 +144,7 @@ Check '4o offline / online' ($ln.Count -eq 1 -and $ln[0] -eq 'Disk 2 (Data stick
 Check '4p nothing changed: no lines' (@(Get-DmChangeLines -Before @($ssd, $usb) -After @($ssd, $usb)).Count -eq 0)
 
 # ---------------------------------------------------------------------------
-# 5. in use (1426A 1513 1503): refusals before the click and right before the change, and the note Disk General writes
+# 5. in use (1426A 1513 1503): refusals before the click and right before the change, and the note Disk Generalmajor writes
 # ---------------------------------------------------------------------------
 $other = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
 Start-Sleep -Milliseconds 300
@@ -172,13 +172,13 @@ try {
     Check '5j every writing disk action is greyed with the In use text' (@('offline', 'readonly', 'newpart', 'init', 'restore', 'online', 'clearro', 'partwrite' | Where-Object { (Get-DmDiskActionWhy -Disk $usb -Action $_ -Finder $finder) -like 'In use: Effigi is copying from this disk (since *). Wait until it has finished.' }).Count -eq 8)
     Clear-IanitorDiskInUse -Tool 'effigi' -Number 2 -Force
 
-    # 1503: Disk General writes its own note while it works, and removes it at the end (also when the change throws)
+    # 1503: Disk Generalmajor writes its own note while it works, and removes it at the end (also when the change throws)
     $orig = ${function:Test-DmStillSame}
     ${function:Test-DmStillSame} = { '' }   # the test disk is not a real Get-Disk
     $script:Seen = $null
     $x = Invoke-DiskAction { $script:Seen = @(Get-IanitorDiskInUse -Disk $usb) } 'done' -Disk $usb -What 'format'
     Check '5k the change ran, with a note in place' ($x.Ok -and @($script:Seen).Count -eq 1) ([string]@($script:Seen).Count + ' ' + $x.Msg)
-    Check '5l ... Disk General''s, in the shared words, writing' ($script:Seen[0].Tool -eq 'disk-general' -and $script:Seen[0].Doing -eq 'formatting a partition on this disk' -and [bool]$script:Seen[0].Writes) ($script:Seen[0] | Out-String)
+    Check '5l ... Disk Generalmajor''s, in the shared words, writing' ($script:Seen[0].Tool -eq 'disk-general' -and $script:Seen[0].Doing -eq 'formatting a partition on this disk' -and [bool]$script:Seen[0].Writes) ($script:Seen[0] | Out-String)
     Check '5m ... removed at the end' (@(Get-IanitorDiskInUse -Disk $usb).Count -eq 0)
     $x = Invoke-DiskAction { throw 'boom' } 'done' -Disk $usb -What 'resize'
     Check '5n a change that throws: Failed, and the note is removed too' (-not $x.Ok -and $x.Msg -eq 'Failed: boom' -and @(Get-IanitorDiskInUse -Disk $usb).Count -eq 0) $x.Msg
@@ -311,7 +311,7 @@ try {
     $script:DmTick = 1; Set-DmStatus ''; Update-DmWatch
     Check '7i read once: the next look finds nothing new' ($script:DmStatus.Text -eq '') $script:DmStatus.Text
     Check '7i2 ... and the list stays until the next re-read' (@($script:DmChange.Lines).Count -eq 2)
-    # 1511: Effigi stays open after a copy and writes "a disk was changed"; Disk General reads again once
+    # 1511: Effigi stays open after a copy and writes "a disk was changed"; Disk Generalmajor reads again once
     Start-Sleep -Milliseconds 120
     Set-IanitorDisksChanged -Tool 'effigi' -Number 4
     $script:DmTick = 1; Update-DmWatch
@@ -330,8 +330,8 @@ try {
     $d4 = @($script:DmDisks | Where-Object { $_.Number -eq 4 })[0]
     $lg = Start-DmChkdsk -Letter 'F' -Repair -Disk $d4
     $notes = @(Get-IanitorDiskInUse -Disk $d4)
-    Check '7n a repair is running: a note, Disk General''s, with the child''s PID, in the shared words' ($lg -and $notes.Count -eq 1 -and $notes[0].Tool -eq 'disk-general' -and [int]$notes[0].Pid -eq [int]$script:DmChk.Proc.Id -and $notes[0].Doing -eq 'repairing a partition on this disk (chkdsk /f)' -and [bool]$notes[0].Writes) ($notes | Out-String)
-    Check '7o ... and another tool would be refused (it sees an In use text)' ((Get-IanitorInUseText -Disk $d4 -ForWriting $true) -like 'In use: Disk General is repairing a partition on this disk*')
+    Check '7n a repair is running: a note, Disk Generalmajor''s, with the child''s PID, in the shared words' ($lg -and $notes.Count -eq 1 -and $notes[0].Tool -eq 'disk-general' -and [int]$notes[0].Pid -eq [int]$script:DmChk.Proc.Id -and $notes[0].Doing -eq 'repairing a partition on this disk (chkdsk /f)' -and [bool]$notes[0].Writes) ($notes | Out-String)
+    Check '7o ... and another tool would be refused (it sees an In use text)' ((Get-IanitorInUseText -Disk $d4 -ForWriting $true) -like 'In use: Disk Generalmajor is repairing a partition on this disk*')
     $t0 = Get-Date
     while ($script:DmChk -and ((Get-Date) - $t0).TotalSeconds -lt 25) { Start-Sleep -Milliseconds 400; Update-DmChkdsk }
     Check '7p the check ended: its note is removed' (-not $script:DmChk -and @(Get-IanitorDiskInUse -Disk $d4).Count -eq 0 -and -not (Test-Path -LiteralPath (Get-IanitorInUseFile 'disk-general' 4))) ([string]@(Get-IanitorDiskInUse -Disk $d4).Count)

@@ -43,7 +43,7 @@
   disk that is not the one the sender meant is refused; 1502 "Windows found on C:, computer name ..." on the To cards;
   1508 the sender still open is not opened a second time (asked to close first); 1509 a From disk being wiped is
   warned about in red; 1510 "Look again" keeps the From and To disks only when they are the same disks; 1511 the To
-  card read again when done, "Back to Disk General" brings it to the front and Effigi stays, and an image copy says
+  card read again when done, "Back to Disk Generalmajor" brings it to the front and Effigi stays, and an image copy says
   why there is no button back. -RenderPng also writes <png>.info.txt (what was chosen and said) for the tests.
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
   IanitorDiskCard.ps1, IanitorEffigi.ps1, IanitorEffigiWorker.ps1, IanitorPartBackup.ps1, IanitorProbe.ps1; the tools
@@ -250,7 +250,7 @@ function Get-EfRoot {
 }
 
 function Get-EfConfirmCode($Disk) {
-    # 516A, Footgun's rule (137C): the last 6 characters of a real serial; else a made-up code shown on the screen
+    # 516A, Viper's rule (137C): the last 6 characters of a real serial; else a made-up code shown on the screen
     $s = ([string]$Disk.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
     if (Get-EfSerialOk $Disk.Serial) { return @{ Code = $s.Substring($s.Length - 6); FromSerial = $true } }
     $abc = 'ACDEFHJKLMNPRTUVWXY3479'; $r = New-Object System.Random
@@ -1109,7 +1109,7 @@ function Show-EfBand {
 
 function Get-EfBackText {
     # 1427A: the done band's button back to the sender ('' = none). Into an image file: TestDisk-I and Recover formatted
-    # disk work on disks, so no button; Disk General is still offered (it opens with nothing chosen).
+    # disk work on disks, so no button; Disk Generalmajor is still offered (it opens with nothing chosen).
     if (-not $From) { return '' }
     $t = Get-IanitorBackText $From
     if (-not $t -or -not $script:Ef.New) { return '' }
@@ -1123,13 +1123,13 @@ function Get-EfNoBackText {
     if (-not ($script:Ef.New.IsImageTarget -or (Test-EfConvert))) { return '' }
     $name = Get-IanitorDiskToolName $From
     $f = $(if ($script:Ef.New.ImageFile) { [string]$script:Ef.New.ImageFile } else { '' })
-    if ($f -match '\.vhdx?$') { return ($name + ' works on disks, not image files: attach the ' + [IO.Path]::GetExtension($f) + ' in Disk General, or copy to a disk instead.') }
+    if ($f -match '\.vhdx?$') { return ($name + ' works on disks, not image files: attach the ' + [IO.Path]::GetExtension($f) + ' in Disk Generalmajor, or copy to a disk instead.') }
     return ($name + ' works on disks, not image files: copy to a disk instead.')
 }
 
 function Get-EfBackPlan {
     # 1508 1511: what the done band's button does -> @{ Action = front | ask | start | none; Pid; Disk; Text }.
-    # front: Disk General (it sent us here) is still open: it comes to the front, Effigi stays open with its report.
+    # front: Disk Generalmajor (it sent us here) is still open: it comes to the front, Effigi stays open with its report.
     # ask:   the sender (TestDisk-I, Recover formatted disk) is still open, on the failing original: never a second
     #        one beside it (two look-alike windows, one on the disk the copy protects); it is asked to close first.
     # start: the sender is not open (any more): it is opened with the copy chosen.
@@ -1161,7 +1161,7 @@ function Invoke-EfBack {
     if ($FakeJson) { $script:Ef.Note = ('Test disks: ' + $name + ' is not opened (' + $p.Action + $(if ($p.Text) { ': ' + $p.Text } else { '' }) + '; it would get disk ' + $disk + ').'); $script:Ef.NoteBad = $false; Show-EfBand; return }
     if ($p.Action -eq 'front') {
         # 1511: Effigi stays open, so the copy folder and the list of damaged files stay on screen; the worker has told
-        # Disk General the To disk changed (Set-IanitorDisksChanged)
+        # Disk Generalmajor the To disk changed (Set-IanitorDisksChanged)
         $ok = Show-IanitorWinProcessWindow -ProcessId $p.Pid
         $script:Ef.Note = $(if ($ok) { $name + ' is in front again. Effigi stays open here with its report.' } else { $name + ' is still open behind this window. Effigi stays open here with its report.' }); $script:Ef.NoteBad = $false
         Show-EfBand; return
@@ -1319,7 +1319,7 @@ function Update-EfStatus {
 # ---------------------------------------------------------------------------
 
 $fw = 1000; $fh = 720; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Effigi (copy to a new disk)' -Width $fw -Height $fh   # Erlend 4 Dec, A: the name first, as Footgun
+$form = New-IanitorForm -Title 'Ianitor - Effigi (copy to a new disk)' -Width $fw -Height $fh   # Erlend 4 Dec, A: the name first, as Viper
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
 $h = New-IanitorHeader 'Effigi'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)

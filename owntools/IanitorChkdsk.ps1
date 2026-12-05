@@ -16,7 +16,7 @@
                                          @{ Text; Kind = good|bad|warn|info; Result; Fixed }, where Result is one of
                                          stopped | fixed | clean | inuse | left (a repair that left errors) |
                                          found (a check that found errors) | ok (exit 0, no words) | unknown.
-                                         Text is Disk General's wording; Boot repair words Result its own way.
+                                         Text is Disk Generalmajor's wording; Boot repair words Result its own way.
     Stop-IanitorChkdsk <run>             stops a READ-ONLY check (never a repair: half a repair can leave the file system
                                          worse off); returns $true when it was stopped
     Stop-IanitorProcessTree <pid>        the process and its children

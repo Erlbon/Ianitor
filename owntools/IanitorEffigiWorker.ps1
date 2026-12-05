@@ -1,6 +1,6 @@
 <#
   IanitorEffigiWorker.ps1 - Effigi's worker: ONE copy of ONE old disk to ONE new disk, in its own hidden PowerShell
-  process, so the window stays responsive through a copy of hours (Footgun's and the Fake drive check's pattern).
+  process, so the window stays responsive through a copy of hours (Viper's and the Fake drive check's pattern).
   PowerShell 5.1, ASCII only.
 
   -Job <file.json>:
@@ -83,7 +83,7 @@ function Clear-EfInUse {
 function Exit-EfJob([string]$State, [string]$Msg) {
     Clear-EfInUse
     Close-EfImages
-    # 1511: a tool still open beside Effigi (Disk General) is told that the To disk may have changed, so it reads the
+    # 1511: a tool still open beside Effigi (Disk Generalmajor) is told that the To disk may have changed, so it reads the
     # disks again (Get-IanitorDisksChanged); NON-FATAL
     if ([int]$script:Wj.NewNumber -ge 0 -and -not [string]$script:Wj.FakeJson -and (Get-Command Set-IanitorDisksChanged -ErrorAction SilentlyContinue)) { try { Set-IanitorDisksChanged -Tool 'effigi' -Number ([int]$script:Wj.NewNumber) } catch { } }
     $script:St.State = $State; $script:St.Message = $Msg
