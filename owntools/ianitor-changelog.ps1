@@ -25,7 +25,7 @@ $page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page
 $head = New-IanitorHeader -Text 'Changelog'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text 'What changed in IanitorPE, newest first. Dates show the day the work was done.' -Dim
+$intro = New-IanitorLabel -Text 'What changed in IanitorPE, newest first, by version. Your version is on the bottom line of the desktop.' -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, 48)
 $root.Controls.Add($intro)
 
@@ -43,16 +43,19 @@ function Add-LogCard([string]$Date, [string]$Body) {
     $list.Controls.Add($card)
 }
 
-Add-LogCard '3 December 2026' ('New: Salvage (recover formatted disk), Litmus (fake drive check), Viper, Virus scan, Startup doctor, ' +
-    'PEroxide dejunker, Wi-Fi, Hardware, Logs. Changed: the IanitorPE menu has five tabs by problem.')
+# 1710A (Erlend, 5 Dec 2026): one card per release, headed by its version, newest first; everything before the first
+# release is folded into one card. The same text goes into the GitHub release notes.
+Add-LogCard '2026-12-05#01 (5 December 2026, first tagged version)' ('New: Disk Generalmajor, the hub for every disk ' +
+    'tool; TestDisk-I and PhotoRec-I, our own builds of TestDisk and PhotoRec with their own windows. Changed: Effigi ' +
+    'also copies to and from image files; new names Viper, Litmus and Salvage; the IanitorPE menu has ' +
+    'three tabs (Disks, Windows, Hardware); Boot repair also mends BIOS/MBR PCs and runs Check disk in its window; ' +
+    'Wi-Fi joins WPA3 and hidden networks; Virus scan can undo a quarantine after the drive letter changed.')
 
-Add-LogCard '30 November 2026' ('New: the About menu (What is this?, Documentation, Changelog, Contact). Changed: the ' +
-    'time zone is Central European.')
-
-Add-LogCard '29 November 2026' ('New: tabs in the IanitorPE menu. Changed: the Programs menu is grouped; our own tools ' +
-    'replace the NirSoft utilities.')
-
-Add-LogCard '28 November 2026' 'First bootable rescue build.'
+Add-LogCard 'Before the first release (28 November - 3 December 2026)' ('The first bootable rescue build (28 November), ' +
+    'then the IanitorPE menu, the About menu (What is this?, Documentation, Changelog, Contact), and our own tools in ' +
+    'place of the NirSoft utilities: Effigi (copy to a new disk), Salvage, Litmus, Viper, Virus scan, Startup doctor, ' +
+    'PEroxide dejunker, Wi-Fi, Hardware, Logs, Boot repair, Windows repair, Account unlock, Minidump reader and ' +
+    'Licence mover.')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit ''
 
