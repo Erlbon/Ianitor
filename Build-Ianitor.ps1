@@ -754,7 +754,7 @@ try {
             Copy-IbTree (Join-Path $S.RepoRoot 'lhm\licenses') (Join-Path $lhmTo 'licenses') @()
         } else { Write-Log '   detailed sensors (LibreHardwareMonitorLib): not in this build; the Sensors tab keeps its ACPI view' }
     } catch { Add-IbNote ('Left out: hardware sensors (' + $_.Exception.Message + ').') }
-    Save-IbText (Join-Path $sys32 'ianitor-build.txt') ('build {0}  {1}  WinPE {2}  (Build-Ianitor){3}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm'), [char]0x00B7, $adk.PeVersion, "`r`n")
+    Save-IbText (Join-Path $sys32 'ianitor-build.txt') ((Format-IbBuildLine (Get-IbVersionLabel $S.RepoRoot) (Get-Date) $adk.PeVersion) + "`r`n")
     $cairoSettings = [ordered]@{ IsFirstRun = $false; DesktopBackgroundType = 'cairoImageWallpaper'
         CairoBackgroundImagePath = 'X:\Windows\Web\Ianitor\desktop.png'; CairoBackgroundImageStyle = 3
         DesktopDirectory = 'X:\Windows\Web\Ianitor\Desktop'; EnableDynamicDesktop = $false

@@ -302,6 +302,61 @@ function Format-IbSize([double]$Bytes) {
     return ('{0:N0} KB' -f ($Bytes / 1KB))
 }
 
+# ---------------------------------------------------------------- the version ----------------------------------------
+# Ianitor uses the Redactor scheme (Erlend, 5 Dec 2026): the date + that day's release number, "2026-12-05#01" in the
+# app and "v2026-12-05-01" as the git tag. Only a release has a number: the file VERSION in the repo holds the newest
+# release, and a build shows it only when it is built from exactly that release (HEAD is its tag and no tracked file is
+# changed). Every other build says "development build". Releases are made with dev\New-IanitorRelease.ps1.
+
+function Test-IbVersion([string]$Version) { return [bool]($Version -match '^\d{4}-\d{2}-\d{2}#\d{2,}$') }
+
+function ConvertTo-IbTag([string]$Version) {
+    if (-not (Test-IbVersion $Version)) { throw ('Not an Ianitor version (YYYY-MM-DD#NN): ' + $Version) }
+    return ('v' + ($Version -replace '#', '-'))
+}
+
+function Get-IbNextVersion([string]$Stored, [datetime]$Today = (Get-Date)) {
+    # Redactor's rule (version_bump.py): the same day counts up, a new day starts at #01, and the result is never older
+    # than the stored one (a stored date later than today keeps its date and counts up).
+    $day = $Today.ToString('yyyy-MM-dd')
+    if ([string]::IsNullOrWhiteSpace($Stored)) { return ($day + '#01') }
+    if (-not (Test-IbVersion $Stored)) { throw ('Not an Ianitor version (YYYY-MM-DD#NN): ' + $Stored) }
+    $sd, $sc = $Stored -split '#'
+    if ([string]::CompareOrdinal($sd, $day) -gt 0) { $day = $sd }
+    $n = 1
+    if ($sd -eq $day) { $n = [int]$sc + 1 }
+    return ('{0}#{1:D2}' -f $day, $n)
+}
+
+function Read-IbVersion([string]$RepoRoot) {
+    $p = Join-Path $RepoRoot 'VERSION'
+    if (-not (Test-Path -LiteralPath $p)) { return '' }
+    $v = ([string](Get-Content -LiteralPath $p -TotalCount 1)).Trim()
+    if (Test-IbVersion $v) { return $v }
+    return ''
+}
+
+function Get-IbVersionLabel([string]$RepoRoot) {
+    # 'Ianitor 2026-12-05#01' for a release build, otherwise 'development build'.
+    $v = Read-IbVersion $RepoRoot
+    if (-not $v) { return 'development build' }
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) { return ('Ianitor ' + $v) }   # a release's source zip
+    $git = Get-Command git -ErrorAction SilentlyContinue
+    if (-not $git) { return 'development build' }
+    $ErrorActionPreference = 'Continue'   # this function only: git's own stderr must not stop a build
+    try {
+        $tags = @(& $git.Source -C $RepoRoot tag --points-at HEAD 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $tags -notcontains (ConvertTo-IbTag $v)) { return 'development build' }
+        $changed = @(& $git.Source -C $RepoRoot status --porcelain --untracked-files=no 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $changed.Count) { return 'development build' }
+        return ('Ianitor ' + $v)
+    } catch { return 'development build' }
+}
+
+function Format-IbBuildLine([string]$Label, [datetime]$When, [string]$PeVersion) {
+    return ('{0}  {1}  build {2}  {1}  WinPE {3}' -f $Label, [char]0x00B7, $When.ToString('yyyy-MM-dd HH:mm'), $PeVersion)
+}
+
 # ---------------------------------------------------------------- the Windows source ---------------------------------
 
 function Read-IbCatalog([string]$XmlPath) {

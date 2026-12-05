@@ -268,5 +268,34 @@ if ($ServeFile) {
     } finally { try { Stop-Process -Id $srv.Id -Force } catch { } }
 }
 
+# ---- the version (Redactor scheme, Erlend 5 Dec 2026: date + that day's release number; numbers only on releases)
+$d5 = [datetime]'2026-12-05'
+Check 'version: first one' ((Get-IbNextVersion '' $d5) -eq '2026-12-05#01') (Get-IbNextVersion '' $d5)
+Check 'version: same day counts up' ((Get-IbNextVersion '2026-12-05#01' $d5) -eq '2026-12-05#02') (Get-IbNextVersion '2026-12-05#01' $d5)
+Check 'version: new day starts at 01' ((Get-IbNextVersion '2026-12-04#07' $d5) -eq '2026-12-05#01') (Get-IbNextVersion '2026-12-04#07' $d5)
+Check 'version: never older (clock behind)' ((Get-IbNextVersion '2026-12-06#03' $d5) -eq '2026-12-06#04') (Get-IbNextVersion '2026-12-06#03' $d5)
+Check 'version: tag form' ((ConvertTo-IbTag '2026-12-05#01') -eq 'v2026-12-05-01') (ConvertTo-IbTag '2026-12-05#01')
+$err = ''; try { ConvertTo-IbTag '2026-12-05' | Out-Null } catch { $err = $_.Exception.Message }
+Check 'version: bad form refused' ($err -match 'Not an Ianitor version') $err
+$line = Format-IbBuildLine 'Ianitor 2026-12-05#01' ([datetime]'2026-12-05 14:30') '10.1.26100.9457'
+Check 'version: build line' ($line -eq ('Ianitor 2026-12-05#01  ' + [char]0x00B7 + '  build 2026-12-05 14:30  ' + [char]0x00B7 + '  WinPE 10.1.26100.9457')) $line
+$vr = Join-Path $Work 'version-repo'
+if (Test-Path -LiteralPath $vr) { Remove-Item -LiteralPath $vr -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $vr | Out-Null
+Check 'version: no VERSION file = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
+[IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`n")
+Check 'version: VERSION without git (a release zip) = the version' ((Get-IbVersionLabel $vr) -eq 'Ianitor 2026-12-05#01') (Get-IbVersionLabel $vr)
+if (Get-Command git -ErrorAction SilentlyContinue) {
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    & git -C $vr init -q 2>$null; & git -C $vr -c user.name=t -c user.email=t@example.invalid add VERSION 2>$null
+    & git -C $vr -c user.name=t -c user.email=t@example.invalid commit -q -m r 2>$null
+    $ErrorActionPreference = $eap
+    Check 'version: git, no tag = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
+    & git -C $vr tag v2026-12-05-01 2>$null
+    Check 'version: git, at the tag = the version' ((Get-IbVersionLabel $vr) -eq 'Ianitor 2026-12-05#01') (Get-IbVersionLabel $vr)
+    [IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`nchanged`n")
+    Check 'version: git, at the tag but changed = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
+} else { Write-Host 'SKIP version git cases (no git)' }
+
 Write-Host ('failures: ' + $fails)
 exit $fails

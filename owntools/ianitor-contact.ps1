@@ -57,8 +57,8 @@ Add-ContactCard 'About the project' ('Ianitor is built on Microsoft Windows PE w
     'rescue launcher and tools added on top. It is made and maintained by its author for rescuing, repairing and ' +
     'reinstalling Windows machines.')
 
-Add-ContactCard 'Getting in touch' ('Questions, ideas and bug reports: Write to erlbon@proton.me. Say when you made ' +
-    'your stick and what you did.' + "`r`n`r`n" +
+Add-ContactCard 'Getting in touch' ('Questions, ideas and bug reports: Write to erlbon@proton.me. Say which version ' +
+    'you have (the bottom line on the desktop, for example "Ianitor 2026-12-05#01") and what you did.' + "`r`n`r`n" +
     'Security problems: Please do not post them in public. Write to erlbon@proton.me.' + "`r`n`r`n" +
     'Who answers: Erlbon software is made by one person in spare time. Expect an answer in days, not hours.') `
     -Picture (Join-Path $PSScriptRoot 'erlbon-contact-qr-128.png')
