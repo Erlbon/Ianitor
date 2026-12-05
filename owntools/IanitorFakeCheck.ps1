@@ -813,6 +813,8 @@ function Format-FcReport {
     }
     $L.Add('')
     $L.Add('Method after f3 (Fight Flash Fraud) by Digirati. Ianitor''s own code.')
+    # Erlend 5 Dec: a small easter egg, the report's last line on a fake verdict only
+    if ($Probe -and [string]$Probe.Verdict -eq 'fake') { $L.Add('Thought internalised: The stick lied about its size. You will never trust a 2 TB stick for 9 euros again.') }
     return ($L -join "`r`n")
 }
 
