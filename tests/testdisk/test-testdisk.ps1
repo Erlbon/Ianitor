@@ -135,6 +135,31 @@ $pr = Get-TdProgress $r.Job
 Check ($null -ne $pr -and $pr.Pct -ge 90) 'the progress is read (status line or screen)' $(if ($pr) { [string]$pr.Pct } else { 'none' })
 Check ($pr.Found -ge 1 -and $pr.State -eq 'done') 'the status line says done and how many partitions were found' ($pr | ConvertTo-Json -Compress)
 
+Write-Host 'Leave a find out (1554A)'
+$rq = Run $lostGpt 'quick' 'gpt'
+Check (@($rq.Structure).Count -eq 1 -and $rq.Structure[0].No -eq 1 -and $rq.Structure[0].Status -eq 'P' -and $rq.Structure[0].Start -eq $ntfsStart -and $rq.Structure[0].Size -eq $ntfsLen) 'the log reader numbers the finds as TestDisk does' (($rq.Structure | ConvertTo-Json -Compress))
+Check ((Get-TdCommand -Job write -Table gpt -Drop @(2, 3)) -eq 'partition_gpt,analyze,status,2,D,status,3,D,noconfirm,write') 'the write command sets the left-out finds to D'
+Check ((Get-TdCommand -Job writedeep -Table gpt) -eq 'partition_gpt,analyze,search,noconfirm,write') 'with nothing left out it is the old command'
+$mk = { param($n, $s, $z, $l) [pscustomobject]@{ No = 0; Start = [int64]$s; Size = [int64]$z; Label = $l; Fs = 'NTFS' } }
+$a = & $mk 1 2048 1000 'TDTEST'; $b = & $mk 2 2500 1000 'OLDDATA'; $c3 = & $mk 3 9000 500 'FREE'
+$fake = [pscustomobject]@{ Current = @($a); Proposed = @($a, $b, $c3); Structure = @(
+    [pscustomobject]@{ No = 1; Status = 'P'; Start = 2048; Size = 1000 }, [pscustomobject]@{ No = 2; Status = 'P'; Start = 2500; Size = 1000 }, [pscustomobject]@{ No = 3; Status = 'P'; Start = 9000; Size = 500 }) }
+$tp = @(Get-TdTickPlan -Result $fake)
+Check ($tp.Count -eq 3 -and $tp[0].InTable -and -not $tp[1].InTable) 'a partition already in the table is fixed, finds get a tick'
+Check ($tp[2].Tick -and -not $tp[2].Why -and $tp[2].DropNo -eq 3) 'a find that overlaps nothing starts ticked'
+Check (-not $tp[1].Tick -and $tp[1].Why -eq 'Left out: it overlaps "TDTEST", so both cannot be in the table. Tick it to write it instead.' -and $tp[1].DropNo -eq 2) 'an overlapping find starts unticked, with the reason' $tp[1].Why
+Check ((Get-TdOverlap @($a, $b)) -match 'TDTEST' -and -not (Get-TdOverlap @($a, $c3))) 'overlap is found, and not invented'
+$fakeD = [pscustomobject]@{ Current = @(); Proposed = @($a, $c3); Structure = @([pscustomobject]@{ No = 1; Status = 'D'; Start = 2048; Size = 1000 }, [pscustomobject]@{ No = 2; Status = 'P'; Start = 9000; Size = 500 }) }
+$tq = @(Get-TdTickPlan -Result $fakeD)
+Check (-not $tq[0].Tick -and $tq[0].Why -match 'TestDisk itself' -and $tq[1].Tick) 'a find TestDisk itself starts as D starts unticked'
+# the real thing: a find set to D is not written
+$dropImg = Join-Path $img 'drop.img'; Copy-Item -LiteralPath $lostGpt -Destination $dropImg -Force
+$jDrop = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $dropImg) -Job write -WorkRoot $runs -Table gpt -Drop @(1)
+while ((Test-TdJob $jDrop) -eq 'running') { Start-Sleep -Milliseconds 200 }
+$rd = Read-TdLog -Path $jDrop.Log
+Check ($rd.Exited -and -not $rd.Wrote) 'a table whose only find is left out is not written' ("wrote=" + $rd.Wrote)
+Remove-Item -LiteralPath $dropImg -Force
+
 Write-Host 'Stop and show what was found (1555A)'
 $fk = Join-Path $Work 'fake-status.txt'
 [System.IO.File]::WriteAllText($fk, "TESTDISK-STATUS 1 state=running phase=deeper sector=250 total=1000 found=2 elapsed=30`n")
