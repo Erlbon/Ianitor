@@ -42,6 +42,7 @@ if (-not (Get-Command Get-IanitorStorageProblem -ErrorAction SilentlyContinue) -
 if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorProbe.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorProbe.ps1') }
 # 536A-540A: the partition-table backup before every change to the table, and Restore table... (the Copy to a new disk
 # session's shared helper, a pure library beside this file). Without it a change asks "go on without a backup?" (538A).
+if (-not (Get-Command Start-IanitorChkdsk -ErrorAction SilentlyContinue)) { . (Join-Path $PSScriptRoot 'IanitorChkdsk.ps1') }   # 1559A: the chkdsk runner shared with Boot repair
 if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 # 1421A-1428A (part 2a, 4 Dec 2026): the disk suite's shared card and logic (IanitorDiskCard.ps1 loads
 # IanitorDiskShared.ps1). Disk General is the hub: its cards are the shared card with its own clickable map as the strip,
@@ -1504,16 +1505,11 @@ function Start-DmChkdsk {
     if ($script:DmFake -and -not $script:DmChkExe) { Set-DmStatus 'Test disks: nothing was checked.' -Bad; return $null }   # -FakeDisks: never a real volume
     $dir = Get-DmLogDir
     try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
-    $log = Join-Path $dir ('ianitor-chkdsk-' + $Letter + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
-    $flags = ''; if ($Repair) { $flags = ' /f /x' }
-    $exe = 'chkdsk.exe'; if ($script:DmChkExe) { $exe = '"' + $script:DmChkExe + '"' }   # test hook: a fake chkdsk
-    $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'cmd.exe'
-    $psi.Arguments = '/s /c "' + $exe + ' ' + $Letter + ':' + $flags + ' < nul > "' + $log + '" 2>&1"'
-    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
-    try { $proc = [System.Diagnostics.Process]::Start($psi) }
+    # 1559A: the runner is shared with Boot repair (IanitorChkdsk.ps1); -Exe is the test hook (a fake chkdsk)
+    try { $run = Start-IanitorChkdsk -Letter $Letter -Repair:$Repair -LogDir $dir -Exe ([string]$script:DmChkExe) }
     catch { Set-DmStatus ('Could not start chkdsk: ' + $_.Exception.Message) -Bad; return $null }
-    $script:DmChk = [pscustomobject]@{ Proc = $proc; Log = $log; Letter = $Letter; Repair = [bool]$Repair; Start = (Get-Date); Stopped = $false; Shown = -1; DiskNo = -1 }
+    $proc = $run.Proc; $log = $run.Log
+    $script:DmChk = [pscustomobject]@{ Proc = $proc; Log = $log; Letter = $Letter; Repair = [bool]$Repair; Start = $run.Start; Stopped = $false; Shown = -1; DiskNo = -1 }
     if ($Repair -and $Disk -and (Get-Command Set-IanitorDiskInUse -ErrorAction SilentlyContinue)) {
         try { [void](Set-IanitorDiskInUse -Tool 'disk-general' -Doing (Get-IanitorDoingText 'chkdsk') -Writes $true -Disk $Disk -ProcessId $proc.Id); $script:DmChk.DiskNo = [int]$Disk.Number } catch { }
     }
@@ -1532,48 +1528,12 @@ function Start-DmChkdsk {
     return $log
 }
 
-function Read-DmText([string]$Path) {
-    # the log so far, opened shared (chkdsk is still writing it)
-    try {
-        $fs = New-Object System.IO.FileStream($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, ([System.IO.FileShare]'ReadWrite, Delete'))
-        try { $sr = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::Default, $true); return $sr.ReadToEnd() } finally { $fs.Dispose() }
-    } catch { return '' }
-}
+# 1559A: the log reader, the progress words and the verdict are shared with Boot repair (IanitorChkdsk.ps1)
+function Read-DmText([string]$Path) { return (Read-IanitorChkdskText $Path) }
 
-function Get-DmChkdskState([string]$Text) {
-    # the newest progress figure and stage, in plain words
-    $pct = -1
-    $m = [regex]::Matches($Text, 'Total:\s*(\d+)\s*%')
-    if ($m.Count) { $pct = [int]$m[$m.Count - 1].Groups[1].Value }
-    $stage = ''
-    $ms = [regex]::Matches($Text, '(?im)^\s*Stage (\d+):|verifying Usn Journal')
-    if ($ms.Count) {
-        $last = $ms[$ms.Count - 1]
-        if ($last.Groups[1].Success) {
-            $n = [int]$last.Groups[1].Value
-            $words = switch ($n) { 1 { 'Checking the files' } 2 { 'Checking the folders' } 3 { 'Checking the security settings' }
-                                   4 { 'Checking the data in the files for bad sectors' } 5 { 'Checking the free space for bad sectors' } default { 'Stage ' + $n } }
-            $of = 3; if ($n -gt 3) { $of = 5 }
-            $stage = $words + ' (stage ' + $n + ' of ' + $of + ')'
-        } else { $stage = 'Checking the change journal' }
-    }
-    return @{ Pct = $pct; Stage = $stage }
-}
+function Get-DmChkdskState([string]$Text) { return (Get-IanitorChkdskState $Text) }
 
-function Get-DmChkdskVerdict($C, [string]$Text, [int]$Code) {
-    $L = $C.Letter + ':'
-    if ($C.Stopped) { return @{ Text = ('chkdsk ' + $L + ' stopped before the end. Nothing was changed.'); Kind = 'warn' } }
-    if ($Text -match '(?i)made corrections to the file system') { return @{ Text = ('chkdsk ' + $L + ' found problems and fixed them.'); Kind = 'good' } }
-    if ($Text -match '(?i)found no problems') { return @{ Text = ('chkdsk ' + $L + ' no problems found.'); Kind = 'good' } }
-    if ($Text -match '(?i)cannot lock|cannot open volume|cannot run because the volume is in use') {
-        return @{ Text = ($L + ' is in use, so chkdsk cannot check it. Close the programs that use it, then try again.'); Kind = 'bad' } }
-    if ($Text -match '(?i)found problems|errors found|run chkdsk with the /f') {
-        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' remain. Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad' } }
-        return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. Back up first if the disk may be failing.'); Kind = 'bad' }
-    }
-    if ($Code -eq 0) { return @{ Text = ('chkdsk ' + $L + ' finished without errors.'); Kind = 'good' } }
-    return @{ Text = ('chkdsk ' + $L + ' finished (exit code ' + $Code + '). Open the log to read what it said.'); Kind = 'info' }
-}
+function Get-DmChkdskVerdict($C, [string]$Text, [int]$Code) { return (Get-IanitorChkdskVerdict $C $Text $Code) }
 
 function Update-DmRaw([string]$Text) {
     if (-not $script:DmRaw -or -not $script:DmRaw.Visible) { return }
@@ -1615,17 +1575,11 @@ function Update-DmChkdsk {
     Update-DmActionsLayout
 }
 
-function Stop-DmTree([int]$Id) {
-    try { foreach ($k in @(Get-CimInstance Win32_Process -Filter ('ParentProcessId=' + $Id) -ErrorAction Stop)) { Stop-DmTree ([int]$k.ProcessId) } } catch { }
-    try { Stop-Process -Id $Id -Force -ErrorAction Stop } catch { }
-}
+function Stop-DmTree([int]$Id) { Stop-IanitorProcessTree $Id }
 
 function Stop-DmChkdsk {
     # only a read-only check can be stopped: stopping a repair halfway can leave the file system worse off
-    $c = $script:DmChk
-    if (-not $c -or $c.Repair) { return }
-    $c.Stopped = $true
-    Stop-DmTree $c.Proc.Id
+    [void](Stop-IanitorChkdsk $script:DmChk)
 }
 
 function Switch-DmRaw {
