@@ -27,7 +27,6 @@ $Icons = [ordered]@{
     'ianitor-peroxide'       = 'broom'
     'ianitor-startupdoctor'  = 'plug'
     'ianitor-hardware'       = 'chip'
-    'ianitor-disks-hardware' = 'disk'
     'ianitor-winrepair'      = 'wrench'
     'ianitor-bootfix'        = 'bootarrow'
     'ianitor-accountunlock'  = 'person'

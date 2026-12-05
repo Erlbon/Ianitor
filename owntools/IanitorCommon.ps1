@@ -68,8 +68,21 @@ function Set-IanitorIcon($Form, [string]$Own = '') {
     # the doorway icon in the title bar and the dock, instead of the WinForms default (Erlend, 30 Nov). In the PE it is
     # X:\Windows\Web\Ianitor\ianitor.ico (copied by the build); on the laptop, beside these scripts if present.
     # -Own: a tool's own icon file name (ianitor-disks-hardware.ico, 5 Dec 2026), tried first, the doorway if it is missing.
+    # Without it the icon is <the running tool's script name>.ico when there is one (the rule the panel tile uses, 1 Dec 2026):
+    # so Effigi, Fake drive check, TestDisk-I, Recover formatted disk and the wiper show their own logo in the title bar and
+    # on the taskbar button, with no line in each tool. The tool is the outermost script on the call stack.
     $cands = New-Object System.Collections.Generic.List[string]
-    if ($Own) { $cands.Add((Join-Path $PSScriptRoot $Own)); $cands.Add('X:\Windows\Web\Ianitor\' + $Own) }
+    $topDir = ''
+    if (-not $Own) {
+        try {
+            $top = @(Get-PSCallStack | Where-Object { $_.ScriptName } | Select-Object -Last 1)
+            if ($top.Count -gt 0 -and $top[0].ScriptName) { $Own = [System.IO.Path]::GetFileNameWithoutExtension([string]$top[0].ScriptName) + '.ico'; $topDir = [System.IO.Path]::GetDirectoryName([string]$top[0].ScriptName) }
+        } catch { }
+    }
+    if ($Own) {
+        if ($topDir) { $cands.Add((Join-Path $topDir $Own)) }
+        $cands.Add((Join-Path $PSScriptRoot $Own)); $cands.Add('X:\Windows\Web\Ianitor\' + $Own)
+    }
     $cands.Add((Join-Path $PSScriptRoot 'ianitor.ico')); $cands.Add('X:\Windows\Web\Ianitor\ianitor.ico')
     foreach ($p in $cands) {
         if (Test-Path -LiteralPath $p) {

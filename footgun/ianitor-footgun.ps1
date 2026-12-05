@@ -120,26 +120,39 @@ if ($Probe) {
 $script:FgIconCache = @{}
 
 function New-FgLogoBitmap {
-    # logo B (Erlend, 1 Dec: "We have to go B" + crosshairs around the whole boot): a boot inside the crosshairs
+    # the logo (Erlend 5 Dec 2026, 1662A, the wiper is named Viper): Effigi's amber disc with a snake's head on top of it, big and
+    # low, covering a good part of the disc. Slate square, amber disc, teal head, as the other tools of Disk Generalmajor.
+    # Drawn 8 times larger and scaled down, as the other own icons (art\Make-FamilyIcons.ps1 draws the rest of the family).
     param([int]$Size)
-    $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'
-    $k = $Size / 100.0; $pw = [float][Math]::Max(1.0, 3.6 * $k)
-    $ring = New-Object System.Drawing.Pen($IanitorTheme.Bad, $pw)
-    $g.DrawEllipse($ring, [float](10 * $k), [float](10 * $k), [float](80 * $k), [float](80 * $k))
-    foreach ($t in @(@(50, 2, 50, 20), @(50, 80, 50, 98), @(2, 50, 20, 50), @(80, 50, 98, 50))) {
-        $g.DrawLine($ring, [float]($t[0] * $k), [float]($t[1] * $k), [float]($t[2] * $k), [float]($t[3] * $k))
+    $big = 8 * $Size; $b = New-Object System.Drawing.Bitmap($big, $big)
+    $g = [System.Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'; $g.PixelOffsetMode = 'HighQuality'
+    $g.ScaleTransform($big / 100.0, $big / 100.0)
+    $slate = [System.Drawing.Color]::FromArgb(255, 0x17, 0x1C, 0x27); $dark = New-Object System.Drawing.SolidBrush $slate
+    $amT = [System.Drawing.Color]::FromArgb(255, 0xF6, 0xC7, 0x6A); $amB = [System.Drawing.Color]::FromArgb(255, 0xE8, 0xA3, 0x3D)
+    $teT = [System.Drawing.Color]::FromArgb(255, 0x48, 0xF0, 0xD4); $teB = [System.Drawing.Color]::FromArgb(255, 0x1A, 0xAE, 0xB8)
+    $g.FillRectangle($dark, 0, 0, 100, 100)
+    $cx = 50.0; $cy = 69.0; $r = 30.0
+    $disc = New-Object System.Drawing.Drawing2D.LinearGradientBrush ((New-Object System.Drawing.PointF(0, ($cy - $r))), (New-Object System.Drawing.PointF(0, ($cy + $r))), $amT, $amB)
+    $g.FillEllipse($disc, [single]($cx - $r), [single]($cy - $r), [single](2 * $r), [single](2 * $r))
+    $g.FillEllipse($dark, [single]($cx - 7), [single]($cy - 7), 14.0, 14.0)
+    $g.FillEllipse((New-Object System.Drawing.SolidBrush $amT), [single]($cx - 4.8), [single]($cy - 4.8), 9.6, 9.6)
+    $g.FillEllipse($dark, [single]($cx - 2.4), [single]($cy - 2.4), 4.8, 4.8)
+    # the head, seen from the front: local points (u across, v down) scaled by 1.35 and set at the top of the disc
+    $s = 1.35; $top = 10.0
+    $mk = { param($flat) $o = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'; for ($i = 0; $i -lt $flat.Count; $i += 2) { $o.Add((New-Object System.Drawing.PointF([single]($cx + $flat[$i] * $s), [single]($top + $flat[$i + 1] * $s)))) }; , $o.ToArray() }
+    $g.FillPolygon($dark, (& $mk @(-22, 8, -12, -4, 12, -4, 22, 8, 16, 27, 7, 37, -7, 37, -16, 27)))
+    $head = New-Object System.Drawing.Drawing2D.LinearGradientBrush ((New-Object System.Drawing.PointF(0, $top)), (New-Object System.Drawing.PointF(0, ($top + 33 * $s))), $teT, $teB)
+    $g.FillPolygon($head, (& $mk @(-18, 8, -10, 0, 10, 0, 18, 8, 13, 24, 5, 33, -5, 33, -13, 24)))
+    $eye = New-Object System.Drawing.SolidBrush $amT
+    foreach ($sg in -1, 1) {
+        $g.FillEllipse($dark, [single]($cx + ($sg * 8.5 - 3.2) * $s), [single]($top + 8 * $s), [single](6.4 * $s), [single](8.5 * $s))
+        $g.FillEllipse($eye, [single]($cx + ($sg * 8.5 - 1.4) * $s), [single]($top + 10.5 * $s), [single](2.8 * $s), [single](4.4 * $s))
     }
-    $pts = @(@(33, 24), @(50, 24), @(50, 50), @(66, 54), @(72, 60), @(72, 70), @(29, 70), @(29, 57), @(33, 44))
-    $pf = New-Object 'System.Drawing.PointF[]' $pts.Count
-    for ($i = 0; $i -lt $pts.Count; $i++) { $pf[$i] = New-Object System.Drawing.PointF(([float]($pts[$i][0] * $k)), ([float]($pts[$i][1] * $k))) }
-    $fill = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateRise)
-    $bp = New-Object System.Drawing.Pen($IanitorTheme.Amber, $pw); $bp.LineJoin = 'Round'
-    $g.FillPolygon($fill, $pf); $g.DrawPolygon($bp, $pf)
-    $g.DrawLine($bp, [float](29 * $k), [float](65 * $k), [float](72 * $k), [float](65 * $k))
-    $db = New-Object System.Drawing.SolidBrush($IanitorTheme.Bad); $r = [float][Math]::Max(1.2, 3.2 * $k)
-    $g.FillEllipse($db, [float](62 * $k - $r), [float](60 * $k - $r), [float](2 * $r), [float](2 * $r))
-    $ring.Dispose(); $fill.Dispose(); $bp.Dispose(); $db.Dispose(); $g.Dispose()
+    $g.FillEllipse($dark, [single]($cx - 4.2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s)); $g.FillEllipse($dark, [single]($cx + 2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s))
+    $g.Dispose()
+    $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g2 = [System.Drawing.Graphics]::FromImage($bmp)
+    $g2.InterpolationMode = 'HighQualityBicubic'; $g2.PixelOffsetMode = 'HighQuality'
+    $g2.DrawImage($b, 0, 0, $Size, $Size); $g2.Dispose(); $b.Dispose()
     return $bmp
 }
 
