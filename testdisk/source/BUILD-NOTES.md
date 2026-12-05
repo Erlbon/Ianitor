@@ -1,8 +1,8 @@
 # TestDisk build notes
 
 Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-04 on Windows 11 with MSYS2 at `C:\msys64`, from
-upstream's source with seven patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
-file) and five to TestDisk (1451, 1452, 1454, 1456, 1457). The script `scripts/build-testdisk.sh` does every step
+upstream's source with nine patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
+file) and seven to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B). The script `scripts/build-testdisk.sh` does every step
 below; these notes say why.
 
 ## Which TestDisk (1460A, 4 Dec 2026)
@@ -52,9 +52,9 @@ The full sums are in the script.
 ## Our patches
 
 The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
-and configure: the two PhotoRec patches, then testdisk-01 to testdisk-05. The two PhotoRec patches touch different
-parts of `src/phrecn.c` and apply in either order; the five TestDisk patches touch none of PhotoRec's files. All
-seven apply to 02941e1 with no offset or fuzz.
+and configure: the two PhotoRec patches, then testdisk-01 to testdisk-07. The two PhotoRec patches touch different
+parts of `src/phrecn.c` and apply in either order; the seven TestDisk patches touch none of PhotoRec's files. All
+nine apply to 02941e1 with no offset or fuzz.
 
 ### photorec-image-min.patch: skip small pictures (upstream PR 214)
 
@@ -104,7 +104,7 @@ The patch is made against commit 02941e1.
 Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
 leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
 
-### The five TestDisk patches (4 Dec 2026, Ianitor's own)
+### The seven TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, Ianitor's own)
 
 Written by the TestDisk study thread on Erlend's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
 them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
@@ -136,8 +136,18 @@ outside this repo). Each patch's header says what it changes and why. GPL 2 or l
   and writes nothing; `noconfirm,repairmft` makes it; no message waits for a key; when the copies cannot be told
   apart, `/cmd` never writes. `src/ntfs_fix.c`, `src/ntfs_fix.h`, `src/tntfs.c`.
 
-TestDisk-I does not use 03, 04 or 05 yet; without their commands or variable they change nothing. 01 and 02 change
-every search on GPT.
+- `testdisk-06-gpt-boot-menu.patch` (1564A, 5 Dec 2026): on GPT a partition is only "Microsoft basic data", so
+  `advanced,<n>,boot` did nothing in `/cmd` when the NTFS boot sector was broken. Now `boot,rebuildbs,list` logs what
+  it rebuilt and the files and writes nothing, and `boot,rebuildbs,noconfirm,write` writes the rebuilt boot sector
+  and its backup, on GPT as on MBR. `src/adv.c`, `src/ntfs_adv.c`.
+- `testdisk-07-copy-chosen.patch` (1557B, 5 Dec 2026): `/cmd` `copychosen` after `list` copies the paths named in the
+  file `TESTDISK_COPY_LIST` (one per line) to the folder `TESTDISK_COPY_DEST`, folders with everything below them;
+  `undeletechosen` in the NTFS undelete menu does the same for deleted files (inode or name). The log says what became
+  of each path. Nothing is written to the disk read. `src/askloc.c`, `src/dir.c`, `src/dir.h`, `src/dirpart.c`,
+  `src/ntfs_udl.c`.
+
+TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sector) and 07 (copy the ticked files);
+03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT.
 
 ## Libraries, and why each
 

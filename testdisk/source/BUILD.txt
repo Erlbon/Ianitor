@@ -4,8 +4,8 @@ This folder is the complete corresponding source of the TestDisk build in
 X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
 TestDisk is upstream's development code at git commit 02941e1 of 15 Nov 2026
 (version 7.3-WIP), newer than the last release (7.2, Feb 2024).
-Ianitor built them from the upstream source below with SEVEN patches, applied in name
-order: two change PhotoRec, five change TestDisk; fidentify is not changed. Each patch
+Ianitor built them from the upstream source below with NINE patches, applied in name
+order: two change PhotoRec, seven change TestDisk; fidentify is not changed. Each patch
 file says what each change does, and why.
 
   ianitor\patches\photorec-image-min.patch (4 Dec 2026)
@@ -42,6 +42,14 @@ file says what each change does, and why.
   ianitor\patches\testdisk-05-repairmft-cmd.patch (4 Dec 2026), Ianitor's own
       In /cmd, "repairmft" only logs the MFT repair it would make; "noconfirm,repairmft"
       makes it; no message waits for a key. Interactive use is unchanged.
+  ianitor\patches\testdisk-06-gpt-boot-menu.patch (5 Dec 2026), Ianitor's own
+      On a GPT disk, "advanced,<n>,boot" reaches the NTFS boot sector menu in /cmd when
+      the boot sector is broken, so "rebuildbs,list" and "rebuildbs,noconfirm,write"
+      work as on an MBR disk. Interactive use is unchanged.
+  ianitor\patches\testdisk-07-copy-chosen.patch (5 Dec 2026), Ianitor's own
+      In /cmd, "copychosen" copies the files and folders named in the file
+      TESTDISK_COPY_LIST to the folder TESTDISK_COPY_DEST; "undeletechosen" does the
+      same for deleted files on NTFS. Nothing is written to the disk being read.
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.
