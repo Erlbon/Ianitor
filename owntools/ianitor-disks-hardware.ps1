@@ -75,6 +75,7 @@ $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $winH = [Math]::Min(960, $wa.Height - 56); if ($winH -lt 600) { $winH = 600 }
 $form = New-IanitorForm -Title 'Ianitor - Disk General' -Width 760 -Height $winH   # 1207J (4 Dec 2026), rule 318
 $form.MinimumSize = New-Object System.Drawing.Size(640, 480)
+Set-IanitorIcon $form 'ianitor-disks-hardware.ico'   # its own logo in the title bar and the taskbar (5 Dec 2026)
 
 # tab strip
 $strip = New-Object System.Windows.Forms.Panel

@@ -64,10 +64,14 @@ function Test-IanitorOffscreen {
     return $false
 }
 
-function Set-IanitorIcon($Form) {
+function Set-IanitorIcon($Form, [string]$Own = '') {
     # the doorway icon in the title bar and the dock, instead of the WinForms default (Erlend, 30 Nov). In the PE it is
     # X:\Windows\Web\Ianitor\ianitor.ico (copied by the build); on the laptop, beside these scripts if present.
-    foreach ($p in @((Join-Path $PSScriptRoot 'ianitor.ico'), 'X:\Windows\Web\Ianitor\ianitor.ico')) {
+    # -Own: a tool's own icon file name (ianitor-disks-hardware.ico, 5 Dec 2026), tried first, the doorway if it is missing.
+    $cands = New-Object System.Collections.Generic.List[string]
+    if ($Own) { $cands.Add((Join-Path $PSScriptRoot $Own)); $cands.Add('X:\Windows\Web\Ianitor\' + $Own) }
+    $cands.Add((Join-Path $PSScriptRoot 'ianitor.ico')); $cands.Add('X:\Windows\Web\Ianitor\ianitor.ico')
+    foreach ($p in $cands) {
         if (Test-Path -LiteralPath $p) {
             try { $Form.Icon = New-Object System.Drawing.Icon $p; return } catch { }
         }
