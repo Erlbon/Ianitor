@@ -27,7 +27,7 @@
                           ReadUnc, Wear, Image, Size}]
     -RenderPng <png> [-RenderState <state>] [-RenderPatient N] [-TestWidth W] [-TestHeight H]   draw one state, exit
     -RenderAll <folder>   every state to <folder>\testdisk-<state>.png in ONE process (needs -Images)
-    -AutoJob write|mend   (with -Images -RenderPng) runs the real TestDisk through the window and writes
+    -AutoJob write|mend|mendmft|rebuildbs   (with -Images -RenderPng) runs the real TestDisk through the window and writes
                           <png>.json with what happened
     -TestDisk <exe> -WorkDir <dir>
 
@@ -45,7 +45,7 @@ param(
     [int]$RenderPatient = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [ValidateSet('', 'write', 'mend', 'mendmft')]
+    [ValidateSet('', 'write', 'mend', 'mendmft', 'rebuildbs')]
     [string]$AutoJob = '',
     [string]$TestDisk,
     [string]$WorkDir,
@@ -729,6 +729,64 @@ function Start-TdMend($P) {
     Show-TdView
 }
 
+function Test-TdMaybeNtfs($Q) {
+    # a find or table entry whose boot sector is worth checking: NTFS, found by its backup boot sector, or a data partition
+    # whose file system TestDisk could not tell (both boot sectors gone: GPT shows only "MS Data")
+    if ($Q.Fs -eq 'NTFS' -or $Q.BackupBoot) { return $true }
+    return [bool](-not $Q.Fs -and [string]$Q.Type -match 'MS Data|NTFS|Basic data')
+}
+
+function Has-TdPart($Parts, $P) { return [bool](@(@($Parts) | Where-Object { $_.Start -eq $P.Start -and $_.Size -eq $P.Size }).Count) }
+function Get-TdBsKey($P) { return ('bs:' + [string]$P.Start + '/' + $P.Size) }
+function Get-TdBsPlanCached($P) { $k = Get-TdBsKey $P; if ($script:Td.Boot.ContainsKey($k)) { return $script:Td.Boot[$k] }; return $null }
+function Clear-TdBsPlan($P) { $k = Get-TdBsKey $P; if ($script:Td.Boot.ContainsKey($k)) { $script:Td.Boot.Remove($k) } }
+
+function Start-TdBsRebuild($P) {
+    # 1556A: TestDisk works out a new boot sector and lists the files with it; nothing is written (the plan is kept when
+    # the run ends). The search of the partition for the MFT shows its progress and can be stopped.
+    $no = Get-TdCurrentNo $P
+    if ($no -le 0 -or -not $script:Exe) { $script:Td.Note = 'Nothing was written: TestDisk can only rebuild the boot sector of a partition that is in the partition table.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    if (Get-TdBusy) { return }
+    $script:Td.Note = ''; $script:Td.NoteBad = $false
+    Clear-TdBsPlan $P
+    $script:Td.Pending = [pscustomobject]@{ Bs = $P }
+    Start-TdRun 'bsdry' $no
+    Show-TdView
+}
+
+function Start-TdBsWrite($P) {
+    # 1556A: write what the dry run showed: the table saved first, the old boot sectors saved, the disk offline, then read back
+    $cur = $script:Td.Cur
+    $plan = Get-TdBsPlanCached $P
+    if (-not $plan -or -not $plan.CanWrite) { return }
+    $ss = [int]$cur.Sector; if ($ss -le 0) { $ss = 512 }
+    $name = $(if ($P.Label) { '"' + $P.Label + '"' } else { 'at ' + (Format-IanitorDiskSize ([double]$P.Start * $ss)) })
+    $no = Get-TdCurrentNo $P
+    if ($no -le 0 -or -not $script:Exe) { $script:Td.Note = 'Nothing was written: the partition is not in the partition table.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    $busy = Get-TdWriteBusy $cur
+    if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
+    $dir = Get-TdBackupDir
+    if (-not $dir) { $script:Td.Note = 'Nothing was written: no folder was chosen for the saved sectors.'; $script:Td.NoteBad = $true; Show-TdView; return }
+    $save = Join-Path $dir 'bootsectors'
+    if (-not $script:Auto) {
+        $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nWrite this boot sector, and its backup copy, on the partition " + $name + '? The partition table is saved first, and the old boot sectors to ' + $save + '. The disk is taken offline while it is written, and checked after.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+        if ($a -ne 'OK') { return }
+    }
+    $b = Invoke-TdBackup 'TestDisk-I: before rebuilding a boot sector'
+    if (-not $b.Go) { $script:Td.Note = 'Nothing was written.'; $script:Td.NoteBad = $false; Show-TdView; return }
+    $busy = Get-TdWriteBusy $cur
+    if ($busy) { $script:Td.Note = ('Nothing was written. ' + $busy); $script:Td.NoteBad = $true; Show-TdView; return }
+    $script:Td.Backup = $b.Backup
+    try {
+        [void](Save-TdBootSectors -Target $cur.Source -Start $P.Start -Length $P.Size -Sector $ss -SaveDir $save)
+        $script:Td.WentOffline = $(if ($cur.Kind -eq 'disk') { Enter-TdWrite $cur.Number } else { $false })
+    } catch { $script:Td.Note = ('Nothing was written: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
+    $script:Td.Note = ''; $script:Td.NoteBad = $false
+    $script:Td.Pending = [pscustomobject]@{ Bs = $P; Save = $save; Plan = $plan }
+    Start-TdRun 'bsfix' $no
+    Show-TdView
+}
+
 function Get-TdMftCached($P) {
     # 1553A: cached read-only look at a sound NTFS partition's MFT and its mirror (cleared with the boot cache)
     $k = 'mft:' + [string]$P.Start + '/' + $P.Size
@@ -835,7 +893,7 @@ function Complete-TdRun {
     $script:Timer.Stop()
     Clear-TdRunNote $j
     $p = $script:Td.Cur
-    if ($script:Td.Step -in @('write', 'writedeep', 'mendmbr') -and $p.Kind -eq 'disk') { Exit-TdWrite $p.Number $script:Td.WentOffline; $script:Td.WentOffline = $false }
+    if ($script:Td.Step -in @('write', 'writedeep', 'mendmbr', 'bsfix') -and $p.Kind -eq 'disk') { Exit-TdWrite $p.Number $script:Td.WentOffline; $script:Td.WentOffline = $false }
     $r = Read-TdLog -Path $j.Log
     $secs = [int]((Get-Date) - $j.Started).TotalSeconds
     $step = $script:Td.Step
@@ -890,6 +948,27 @@ function Complete-TdRun {
             else { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('The boot sector is still not sound (' + $st.Why + '). ' + $why + ' The old one is saved in ' + $pend.Save + '. Use the full TestDisk.'); What = 'mend' } }
             Start-TdRun 'quick'
         }
+        'bsdry' {
+            # 1556A: what TestDisk worked out; nothing was written. The plan (with the files) is shown under the partition.
+            $pend = $script:Td.Pending; $script:Td.Pending = $null
+            if ($state -in @('stopped', 'timeout')) { $script:Td.Note = ($why + ' Nothing was written.'); $script:Td.NoteBad = $false; break }
+            $ss = [int]$p.Sector; if ($ss -le 0) { $ss = 512 }
+            $plan = Get-TdBsPlan -Path $j.Log -Sector $ss
+            $script:Td.Boot[(Get-TdBsKey $pend.Bs)] = $plan
+            if (-not $plan.CanWrite) { $script:Td.Note = ($plan.Text + ' Its log: ' + $j.Log); $script:Td.NoteBad = $true }
+        }
+        'bsfix' {
+            $pend = $script:Td.Pending; $script:Td.Pending = $null; $script:Td.Boot = @{}
+            $ss = [int]$p.Sector; if ($ss -le 0) { $ss = 512 }
+            $st = Get-TdNtfsBootState -Target $p.Source -Start $pend.Bs.Start -Length $pend.Bs.Size -Sector $ss
+            $lg = Read-TdBsLog -Path $j.Log
+            if ($st.Primary -eq 'ok' -and $st.Backup -eq 'ok' -and $lg.Written) {
+                $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = ('Boot sector rebuilt and read back: it and its backup copy are sound now (' + $pend.Plan.Text.TrimEnd('.') + '). The old ones are saved in ' + $pend.Save + '.'); What = 'rebuildbs' }
+            } else {
+                $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('The boot sector was not rebuilt: ' + $(if ($why) { $why } elseif ($st.Primary -ne 'ok') { 'it is still not sound (' + $st.Why + ').' } else { 'TestDisk did not say it wrote one.' }) + ' The old ones are saved in ' + $pend.Save + '. Use the full TestDisk.'); What = 'rebuildbs' }
+            }
+            Start-TdRun 'quick'
+        }
     }
     Show-TdView
 }
@@ -909,7 +988,16 @@ function Update-TdStatus {
 function Get-TdBusyText($Pr) {
     $s = [int]((Get-Date) - $script:Td.Job.Started).TotalSeconds
     $w = @{ quick = 'Quick search'; deeper = 'Deeper search (it reads the whole disk; this can take hours on a big disk)'; list = 'Reading the files of the first find'; listdeep = 'Searching deeper again, then reading the files of the first find'
-            partlist = 'Reading the files'; write = 'Writing the partition table'; writedeep = 'Searching deeper again (as before), then writing the table'; verify = 'Reading the disk again to check the table'; mendmbr = 'Mending the boot sector (TestDisk)' }[$script:Td.Step]
+            partlist = 'Reading the files'; write = 'Writing the partition table'; writedeep = 'Searching deeper again (as before), then writing the table'; verify = 'Reading the disk again to check the table'; mendmbr = 'Mending the boot sector (TestDisk)'
+            bsdry = 'Working out a new boot sector (TestDisk); nothing is written'; bsfix = 'Writing the rebuilt boot sector (TestDisk)' }[$script:Td.Step]
+    if ($Pr -and $Pr.Phase -eq 'rebuild-bs') {
+        # 1556A: the search of the partition for the MFT: "Looking for the MFT: sector X of Y - time taken, about T left"
+        $dot = ' ' + [char]0x00B7 + ' '
+        $inv = [System.Globalization.CultureInfo]::InvariantCulture
+        $t = $Pr.What + ': sector ' + $Pr.At.ToString('N0', $inv) + ' of ' + $Pr.Of.ToString('N0', $inv) + $dot + (Format-TdSpan $s)
+        if ($Pr.Eta -ge 0 -and $Pr.State -eq 'running') { $t += ', about ' + (Format-TdSpan $Pr.Eta) + ' left' }
+        return $t
+    }
     if ($Pr -and $Pr.Found -ge 0 -and $script:Td.Step -in @('quick', 'deeper')) {
         # 1555A: "Searching deeper: sector X of Y - N partitions found so far - time taken, about T left"
         $dot = ' ' + [char]0x00B7 + ' '
@@ -1149,11 +1237,11 @@ function Show-TdView {
         'mbr' { 'The disk shows an MBR table.' }
         default { 'No trace of a table is left. Most PCs since 2012 use GPT. An older PC that starts without UEFI, or a disk from one, may use MBR.' } })
     $c.Controls.Add((New-TdRow -Icon '' -Text $kt -Color $IanitorTheme.TextDim -Width $w))
-    if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr')) {
+    if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr', 'bsdry', 'bsfix')) {
         $pr = Get-TdProgress $script:Td.Job
         $script:ProgressRow = New-TdRow -Icon 'search' -Text (Get-TdBusyText $pr) -Width $w; $c.Controls.Add($script:ProgressRow)
         $script:ProgressBar = New-TdBar $(if ($pr) { $pr.Pct } else { 0 }) $w; $c.Controls.Add($script:ProgressBar)
-        if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist')) {
+        if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'bsdry')) {
             $br = New-TdButtonRow 26
             $search = ($script:Td.Step -in @('quick', 'deeper'))
             $b = New-TdButton $(if ($search) { 'Stop and show what was found' } else { 'Stop' }) 'stop' $IanitorTheme.Bad
@@ -1182,14 +1270,19 @@ function Show-TdView {
         $c.Controls.Add((New-TdRow -Icon '' -Text 'Press Search first.' -Color $IanitorTheme.TextDim -Width $w))
     } else {
         $miss = @(Get-TdMissing)
-        if (-not @($r.Proposed).Count) {
+        # 1556A: a partition that is in the table but whose boot sector and backup are both gone is not found by the search
+        # (TestDisk tells its file system by them), so it is not among the finds: show it here, with the rebuild
+        $unread = @(@($r.Current) | Where-Object { $cp = $_; $cp.Start -ge 0 -and -not (Has-TdPart $r.Proposed $cp) -and (Test-TdMaybeNtfs $cp) -and (Get-TdBootState $cp).Primary -eq 'bad' -and (Get-TdBootState $cp).Backup -eq 'bad' })
+        if ($unread.Count -and -not @($r.Proposed).Count) {
+            $c.Controls.Add((New-TdRow -Icon 'info' -Text 'TestDisk found no partition that is missing. One in the table cannot be read, because its boot sector is gone:' -Width $w))
+        } elseif (-not @($r.Proposed).Count) {
             $t = $(if ($script:Td.Kind -eq 'deeper') { 'TestDisk found no partitions, also with the deeper search. To dig out single files, use PhotoRec, or try the full TestDisk.' } else { 'TestDisk found no partitions. Try "Search deeper", or the other table kind above.' })
             $c.Controls.Add((New-TdRow -Icon 'info' -Text $t -Width $w))
         } elseif (-not $miss.Count) {
             $c.Controls.Add((New-TdRow -Icon 'ok' -Text 'Nothing is missing: every partition TestDisk found is already in the table.' -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width $w))
         }
         $first = $true
-        foreach ($q in @($r.Proposed)) {
+        foreach ($q in (@($r.Proposed) + $unread)) {
             $inTable = [bool](Get-TdCurrentNo $q)
             $tk = @(Get-TdTickItems | Where-Object { $_.Key -eq ([string]$q.Start + '/' + $q.Size) })[0]
             if ($inTable -or -not $tk) { $c.Controls.Add((New-TdRow -Icon 'part' -Text (Get-TdPartText $q $ss) -Bold -Color $IanitorTheme.WhiteWarm -Width $w)) }
@@ -1199,7 +1292,7 @@ function Show-TdView {
             elseif ($tk -and -not (Test-TdTicked $tk)) { $c.Controls.Add((New-TdRow -Icon 'warn' -Text $(if ($tk.Why) { $tk.Why } else { 'Left out: it will not be written. Tick it to write it.' }) -Color $IanitorTheme.Amber -Width $w -Indent 26)) }
             else { $c.Controls.Add((New-TdRow -Icon 'warn' -Text 'Missing from the partition table: step 4 writes it back.' -Color $IanitorTheme.Amber -Width $w -Indent 26)) }
             $boot = $null
-            if ($q.Fs -eq 'NTFS' -or $q.BackupBoot) { $boot = Get-TdBootState $q }
+            if (Test-TdMaybeNtfs $q) { $boot = Get-TdBootState $q }
             $br = New-TdButtonRow 26
             $canFiles = ($inTable -or $first)
             if ($boot -and $boot.Primary -eq 'bad' -and $boot.Backup -eq 'ok') {
@@ -1209,7 +1302,24 @@ function Show-TdView {
                 if (-not $canMend) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'On an MBR disk write the table first (step 4); then it can be mended here.' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
                 $canFiles = $false   # TestDisk cannot read its files until the boot sector is sound
             } elseif ($boot -and $boot.Primary -eq 'bad') {
-                $c.Controls.Add((New-TdRow -Icon 'bad' -Text ('Its boot sector is broken, and its backup copy too. Use the full TestDisk (Advanced, Boot).') -Color $IanitorTheme.Bad -Width $w -Indent 26))
+                # 1556A: TestDisk works out a new boot sector from the MFT; the files it makes readable are shown before it is written
+                $bsp = Get-TdBsPlanCached $q
+                $c.Controls.Add((New-TdRow -Icon 'bad' -Text 'Its boot sector is broken, and its backup copy too. TestDisk can work out a new one by looking for the MFT (the disk''s index of every file). You see the files it makes readable before anything is written.' -Color $IanitorTheme.Bad -Width $w -Indent 26))
+                if ($bsp) {
+                    $c.Controls.Add((New-TdRow -Icon $(if ($bsp.CanWrite) { 'ok' } else { 'bad' }) -Text $bsp.Text -Color $(if ($bsp.CanWrite) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -IconColor $(if ($bsp.CanWrite) { $IanitorTheme.Good } else { $IanitorTheme.Bad }) -Width $w -Indent 26))
+                    foreach ($fi in (@($bsp.Files) | Sort-Object @{ Expression = { -not $_.Dir } }, Name | Select-Object -First 8)) {
+                        $c.Controls.Add((New-TdRow -Icon $(if ($fi.Dir) { 'folder' } else { 'file' }) -Text ($fi.Name + $(if (-not $fi.Dir) { '   ' + (Format-IanitorDiskSize ([double]$fi.Size)) } else { '' })) -IconColor $(if ($fi.Dir) { $IanitorTheme.Amber } else { $IanitorTheme.TextDim }) -Width $w -Indent 52))
+                    }
+                    if (@($bsp.Files).Count -gt 8) { $c.Controls.Add((New-TdRow -Icon '' -Text ('and ' + (@($bsp.Files).Count - 8) + ' more at the top') -Color $IanitorTheme.TextDim -Width $w -Indent 52)) }
+                    if ($bsp.CanWrite) {
+                        $b = New-TdButton 'Write the rebuilt boot sector' 'write'; $b.Tag = $q; $b.Enabled = (-not $busy -and $inTable -and [bool]$script:Exe); $b.Add_Click({ param($s, $e) Start-TdBsWrite $s.Tag }); $br.Controls.Add($b)
+                        $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Nothing has been written yet. Writing puts the new boot sector and its backup copy on the partition; the partition table and the old boot sectors are saved first.' -Color $IanitorTheme.TextDim -Width $w -Indent 26))
+                    }
+                    $b = New-TdButton $(if ($bsp.CanWrite) { 'Leave it' } else { 'Close' }) 'stop'; $b.Tag = $q; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Clear-TdBsPlan $s.Tag; Show-TdView }); $br.Controls.Add($b)
+                } else {
+                    $b = New-TdButton 'Rebuild the boot sector...' 'mend'; $b.Tag = $q; $b.Enabled = (-not $busy -and $inTable -and [bool]$script:Exe); $b.Add_Click({ param($s, $e) Start-TdBsRebuild $s.Tag }); $br.Controls.Add($b)
+                    if (-not $inTable) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Write the table first (step 4); then the boot sector can be rebuilt here.' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                }
                 $canFiles = $false
             }
             if ($boot -and $boot.Primary -eq 'ok' -and $q.Fs -eq 'NTFS') {
@@ -1293,7 +1403,7 @@ $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub
 $again = New-TdButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(20, 74); $root.Controls.Add($again)
 $imgBtn = New-TdButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with five small patches: a GPT search fix and aids for this window (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
+$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with some additional code patches: a GPT search fix and aids for this window (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # 1391A: "Open the full TestDisk" in the foot, before the credit
 $script:FootCredit = $script:Page.Foot.Controls[0]
@@ -1466,6 +1576,19 @@ if ($RenderPng -or $RenderAll) {
                 # after the write "Show files" must list the partition's top folder (VM round 1: it showed nothing)
                 $fq = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' -or (Get-TdCurrentNo $_) -gt 0 })[0]
                 if ($fq) { Start-TdFiles $fq; Invoke-TdWait; $sum.FilesAfterWrite = @(@($script:Td.Files) | ForEach-Object { $_.Name }) -join ',' ; $sum.FilesShown = [bool]($script:Td.FilesFor -and $null -ne $script:Td.Files); $sum.FilesNote = $script:Td.Note }
+            } elseif ($AutoJob -eq 'rebuildbs') {
+                # 1556A: both boot sectors gone: dry run (files shown, nothing written), then the write, then read back
+                $q = @((@($script:Td.Result.Proposed) + @($script:Td.Result.Current)) | Where-Object { (Test-TdMaybeNtfs $_) -and (Get-TdBootState $_).Primary -eq 'bad' -and (Get-TdBootState $_).Backup -eq 'bad' })[0]
+                $sum.Shown = [bool]$q
+                if ($q) {
+                    Start-TdBsRebuild $q; $sum.BusyStep = $script:Td.Step; Invoke-TdWait
+                    $pl = Get-TdBsPlanCached $q
+                    $sum.PlanText = $(if ($pl) { $pl.Text } else { '' }); $sum.PlanFiles = $(if ($pl) { @(@($pl.Files) | ForEach-Object { $_.Name }) -join ',' } else { '' }); $sum.CanWrite = [bool]($pl -and $pl.CanWrite)
+                    $sum.BootAfterDry = (Get-TdNtfsBootState -Target $script:Td.Cur.Source -Start $q.Start -Length $q.Size).Primary
+                    if ($sum.CanWrite) { Start-TdBsWrite $q; Invoke-TdWait }
+                    $sum.Rebuilt = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.What -eq 'rebuildbs')
+                    $sum.BootNow = (Get-TdNtfsBootState -Target $script:Td.Cur.Source -Start $q.Start -Length $q.Size).Primary
+                }
             } elseif ($AutoJob -eq 'mendmft') {
                 $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' })[0]
                 $sum.Shown = [bool]($q -and (Get-TdMftCached $q).Differ)

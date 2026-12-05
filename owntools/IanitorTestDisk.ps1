@@ -33,6 +33,8 @@
   Get-TdMftState -Target -Start -Length [-Sector]  1553A: do the MFT and its mirror differ? (read only)
   Get-TdMftPlan -Exe -Device -WorkRoot -Table -Part   the dry run (patch 05): which copy is trusted, what is copied
   Repair-TdMft -Exe -Device -WorkRoot -Table -Part -Target -Start -Length -Plan -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
+  Read-TdBsLog / Get-TdBsPlan -Path [-Sector]      1556A (patch 06): what a rebuildbs dry run worked out and which files it could read
+  Save-TdBootSectors -Target -Start -Length -SaveDir   the boot sector and its backup, saved before the rebuilt one is written
   Enter-TdWrite / Exit-TdWrite -DiskNumber n      offline before a write, online + reread after
   Set-TdGptDiskGuid -Target [-Sector] [-SaveDir] [-DiskNumber n]   1434A: a fresh disk GUID where TestDisk left zero
   Get-TdConsoleColors                              1395B: the console colour table for the full TestDisk
@@ -53,9 +55,11 @@ $script:TdCommands = @{
     mendmbr   = '{0}advanced,{1},boot,noconfirm,backupntfs'   # MBR: NTFS backup boot sector over the boot sector
     mftdry    = '{0}advanced,{1},boot,repairmft'              # 1553A (patch 05): logs what it found; writes nothing
     mftfix    = '{0}advanced,{1},boot,noconfirm,repairmft'    # 1553A (patch 05): makes the repair it logged
+    bsdry     = '{0}advanced,{1},boot,rebuildbs,list'         # 1556A (patch 06): works out a new boot sector, lists the files with it; writes nothing
+    bsfix     = '{0}advanced,{1},boot,rebuildbs,noconfirm,write'   # 1556A (patch 06): the same search, then writes the boot sector and its backup
 }
 # seconds; 0 = no limit (the deeper search can take hours; the user can stop it)
-$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300; mftdry = 300; mftfix = 300 }
+$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300; mftdry = 300; mftfix = 300; bsdry = 0; bsfix = 0 }   # bsdry/bsfix search the whole partition for the MFT: no limit, the user can stop the dry run
 
 function Get-TdExe([string]$Exe = '') {
     if ($Exe -and (Test-Path -LiteralPath $Exe)) { return $Exe }
@@ -164,12 +168,12 @@ function Get-TdProgress($J) {
     # not known yet), Phase, What. Else the last "a/b: n%" TestDisk drew on its screen (older builds), or $null.
     if (-not $J) { return $null }
     $st = $(if ($J.PSObject.Properties['Status']) { Read-TdStatus $J.Status } else { $null })
-    if ($st -and $st.Total -gt 0 -and $st.Phase -in @('quick', 'deeper')) {
+    if ($st -and $st.Total -gt 0 -and $st.Phase -in @('quick', 'deeper', 'rebuild-bs')) {
         $pct = [int][Math]::Min(100, [Math]::Floor($st.Sector * 100 / $st.Total))
         $eta = -1
         if ($st.Sector -gt 0 -and $st.Elapsed -ge 5 -and $st.State -eq 'running') { $eta = [int](($st.Total - $st.Sector) * $st.Elapsed / $st.Sector) }
         return [pscustomobject]@{ Pct = $pct; At = $st.Sector; Of = $st.Total; Found = $st.Found; Elapsed = $st.Elapsed; Eta = $eta; Phase = $st.Phase; State = $st.State
-                                  What = $(if ($st.Phase -eq 'deeper') { 'Searching deeper' } else { 'Searching' }) }
+                                  What = $(if ($st.Phase -eq 'deeper') { 'Searching deeper' } elseif ($st.Phase -eq 'rebuild-bs') { 'Looking for the MFT' } else { 'Searching' }) }
     }
     if (-not (Test-Path -LiteralPath $J.Screen)) { return $null }
     $txt = ''
@@ -657,6 +661,84 @@ function Repair-TdMft {
     $st = Get-TdMftState -Target $Target -Start $Start -Length $Length -Sector $Sector
     if ($st.Ok -and -not $st.Differ) { return @{ Ok = $true; Message = ('MFT mended and read back OK: the MFT and its mirror copy are the same now. The old ones are saved in ' + $SaveDir + '.') } }
     return @{ Ok = $false; Message = ('TestDisk said it mended the MFT, but the two copies still differ when read again. The old ones are saved in ' + $SaveDir + '.') }
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Rebuild the boot sector (1556A): TestDisk's own rebuild (patch 06 makes it reachable on GPT), looked at before it is written
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Read-TdBsLog {
+    # what one rebuildbs run said in its log: New (what it worked out: Size in sectors, Spc, MftLcn, MirrLcn, MftRec),
+    # Failed + Text, Written, Stopped, DirSeen (it could read the root folder with the new boot sector), Files, Exited.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $x = Read-TdLog -Path $Path
+    $r = [pscustomobject]@{ Size = [int64]0; Spc = 0; MftLcn = [int64]0; MirrLcn = [int64]0; MftRec = 0; Failed = $false; Text = ''; Written = $false; Stopped = $false
+                            DirSeen = $false; Files = @($x.Files); Exited = [bool]$x.Exited; SyntaxError = [string]$x.SyntaxError }
+    $lines = $null
+    for ($try = 0; $try -lt 15 -and $null -eq $lines; $try++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+            try { $sr = New-Object System.IO.StreamReader($fs); $lines = $sr.ReadToEnd() -split "`r?`n" } finally { $fs.Close() }
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if ($null -eq $lines) { $r.Failed = $true; $r.Text = 'The log of TestDisk could not be read.'; return $r }
+    $inNew = $false; $got = @{}
+    foreach ($l in $lines) {
+        if ($l -match 'New / Current boot sector') { $inNew = $true; $got = @{}; continue }
+        if ($inNew) {
+            $m = [regex]::Match($l, '^(filesystem size|sectors_per_cluster|mft_lcn|mftmirr_lcn|clusters_per_mft_record)\s+(-?\d+)\s')
+            if ($m.Success -and -not $got.ContainsKey($m.Groups[1].Value)) {
+                $got[$m.Groups[1].Value] = $m.Groups[2].Value
+                switch ($m.Groups[1].Value) {
+                    'filesystem size' { $r.Size = [int64]$m.Groups[2].Value }
+                    'sectors_per_cluster' { $r.Spc = [int]$m.Groups[2].Value }
+                    'mft_lcn' { $r.MftLcn = [int64]$m.Groups[2].Value }
+                    'mftmirr_lcn' { $r.MirrLcn = [int64]$m.Groups[2].Value }
+                    'clusters_per_mft_record' { $r.MftRec = [int]$m.Groups[2].Value }
+                }
+                continue
+            }
+        }
+        if ($l -match '^Directory /') { $r.DirSeen = $true; continue }
+        if ($l -match '^Write new boot!') { $r.Written = $true; continue }
+        if ($l -match 'Search mft stopped') { $r.Stopped = $true; continue }
+        if ($l -match 'Failed to rebuild NTFS boot sector|NTFS Bad extrapolation|NTFS: Can.t read mft_sector|Write error: Can.t write new NTFS') { $r.Failed = $true; $r.Text = $l.Trim(); continue }
+    }
+    return $r
+}
+
+function Get-TdBsPlan {
+    # the dry run's log in plain words: CanWrite, Text (what was rebuilt), Files (the top of the partition, read with it),
+    # Size/MftLcn. Nothing is written by the dry run.
+    param([Parameter(Mandatory = $true)][string]$Path, [int]$Sector = 512)
+    $r = Read-TdBsLog -Path $Path
+    $can = $false
+    if ($r.Stopped) { $t = 'The search was stopped before TestDisk had worked out a boot sector. Nothing was written.' }
+    elseif ($r.SyntaxError -or -not $r.Exited) { $t = 'TestDisk did not finish as expected. Nothing was written.' }
+    elseif ($r.Failed -or $r.Size -le 0 -or $r.Spc -le 0 -or $r.MftLcn -le 0) {
+        $t = 'TestDisk found no MFT (the disk''s index of every file) in this partition, so it cannot work out a boot sector. The partition may be empty, or not NTFS, or its MFT is gone. Nothing was written.'
+    } else {
+        $can = $true
+        $sz = [double]$r.Size * $Sector
+        $szText = $(if (Get-Command Format-IanitorDiskSize -ErrorAction SilentlyContinue) { Format-IanitorDiskSize $sz } else { ([Math]::Round($sz / 1GB, 1).ToString($script:TdInv) + ' GB') })
+        $t = 'Rebuilt: NTFS, ' + $szText + ', MFT at cluster ' + $r.MftLcn + ', '
+        if ($r.DirSeen) { $t += 'files readable (Show files).' } else { $t += 'but no files could be read with it. Nothing has been written yet.' }
+    }
+    return [pscustomobject]@{ CanWrite = $can; Text = $t; Files = @($r.Files); FilesReadable = [bool]$r.DirSeen; Size = $r.Size; MftLcn = $r.MftLcn; Spc = $r.Spc }
+}
+
+function Save-TdBootSectors {
+    # the partition's boot sector and its backup (last sector), saved to $SaveDir before anything is written. -> the folder
+    param([Parameter(Mandatory = $true)][string]$Target, [int64]$Start, [int64]$Length, [int]$Sector = 512, [Parameter(Mandatory = $true)][string]$SaveDir)
+    New-Item -ItemType Directory -Force -Path $SaveDir | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $s = Open-PbStream -Target $Target
+    try {
+        $old = Read-TdSector $s $Start $Sector; $bak = Read-TdSector $s ($Start + $Length - 1) $Sector
+    } finally { $s.Close() }
+    [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('bootsector-' + $Start + '-before-rebuild-' + $stamp + '.bin')), $old)
+    [System.IO.File]::WriteAllBytes((Join-Path $SaveDir ('bootsector-' + $Start + '-backup-before-rebuild-' + $stamp + '.bin')), $bak)
+    return $SaveDir
 }
 
 function Set-TdGptDiskGuid {
