@@ -24,7 +24,8 @@ param(
     [Parameter(Mandatory = $true)][string]$Work,
     [Parameter(Mandatory = $true)][string]$Source,
     [Parameter(Mandatory = $true)][string]$TestDisk,
-    [switch]$NoWindow
+    [switch]$NoWindow,
+    [string]$FilesSource = ''   # 1557B: a disk like -Source whose NTFS partition holds a folder "New stuff" with files (B-quick-write.vhd); else the copy tests are skipped
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -377,6 +378,58 @@ $pg = Get-TdProgress ([pscustomobject]@{ Status = $fs2; Screen = (Join-Path $Wor
 Check ($pg -and $pg.Pct -eq 25 -and $pg.What -eq 'Looking for the MFT' -and $pg.Phase -eq 'rebuild-bs' -and $pg.Eta -eq 90) 'progress from the rebuild-bs status line: percent, time left' ($pg | ConvertTo-Json -Compress)
 Remove-Item -LiteralPath $fk, $fs2 -Force
 
+Write-Host 'Copy the ticked, show deleted (1557B)'
+$fk = Join-Path $Work 'fake-del.log'
+[System.IO.File]::WriteAllLines($fk, @('Disk x.img - 536 MB / 512 MiB - CHS 66 255 63, sector size=512', 'Directory /',
+    '       5 dr-xr-xr-x     0      0         0  3-Dec-2026 09:56 .', '      40 -rw-r--r--     0      0      1234  3-Dec-2026 09:56 kept.txt',
+    'X     41 -rw-r--r--     0      0      5678  3-Dec-2026 09:56 gone one.txt', 'X     42 drwxr-xr-x     0      0         0  3-Dec-2026 09:56 gone dir', '      43 -rw-r--r--     0      0        10  3-Dec-2026 09:56 after.txt', 'TestDisk exited normally.'))
+$rk = Read-TdLog -Path $fk
+Check (@($rk.Files).Count -eq 2 -and @($rk.DeletedFiles).Count -eq 2 -and $rk.DeletedFiles[0].Name -eq 'gone one.txt' -and $rk.DeletedFiles[0].Ino -eq 41 -and $rk.Files[1].Name -eq 'after.txt') 'the log reader keeps X lines apart (deleted) and does not stop at them' ((@($rk.Files) | ForEach-Object { $_.Name }) -join ', ')
+[System.IO.File]::WriteAllLines($fk, @('copy_chosen: /a: ok', 'copy_chosen: /b: failed', 'copy_chosen: /c: not found', 'Copy chosen done! 3 ok, 1 failed, 1 not found', 'TestDisk exited normally.'))
+$ck = Read-TdCopyLog -Path $fk
+Check ($ck.Done -and $ck.Ok -eq 3 -and $ck.Failed -eq 1 -and $ck.NotFound -eq 1 -and ($ck.Bad -join ',') -eq '/b,/c') 'Read-TdCopyLog reads the counts and the paths that failed'
+[System.IO.File]::WriteAllLines($fk, @('NTFS undelete chosen done (2/3)'))
+$ck = Read-TdCopyLog -Path $fk
+Check ($ck.Done -and $ck.Ok -eq 2 -and $ck.Failed -eq 1) 'and the undelete count'
+Remove-Item -LiteralPath $fk -Force
+Check ((Get-TdCommand -Job copypart -Table gpt -Part 2) -eq 'partition_gpt,advanced,2,list,fullpathname,copychosen') 'the copy command'
+if ($FilesSource) {
+    $cpImg = Join-Path $img 'copy-src.img'
+    $s2 = [System.IO.File]::OpenRead($FilesSource)
+    try { $d2 = [System.IO.File]::Create($cpImg); try { $bf = New-Object byte[] 1048576; $lf = $s2.Length - 512; while ($lf -gt 0) { $n = $s2.Read($bf, 0, [int][Math]::Min([int64]$bf.Length, $lf)); if ($n -le 0) { break }; $d2.Write($bf, 0, $n); $lf -= $n } } finally { $d2.Close() } } finally { $s2.Close() }
+    $before = (Get-FileHash -LiteralPath $cpImg -Algorithm SHA256).Hash
+    $rl = Run $cpImg 'partlist' 'gpt' 2
+    $ns = @($rl.Files | Where-Object { $_.Name -eq 'New stuff' -and $_.Dir })
+    Check ($ns.Count -eq 1 -and $ns[0].Ino -gt 0) 'Show files lists the folder with its inode number' ((@($rl.Files) | ForEach-Object { $_.Name }) -join ', ')
+    $dst = Join-Path $Work 'copy dest'; if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force }; New-Item -ItemType Directory -Force -Path $dst | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $cpImg) -Job copypart -WorkRoot $runs -Table gpt -Part 2 -CopyDest $dst -CopyPaths @('/New stuff', '/nothere.bin')
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    Check ($cl.Done -and $cl.Ok -eq 4 -and $cl.NotFound -eq 1 -and $cl.Failed -eq 0) 'a ticked folder is copied with its files; a missing path is reported' ('ok ' + $cl.Ok + ' failed ' + $cl.Failed + ' notfound ' + $cl.NotFound)
+    $cf = @(Get-ChildItem -LiteralPath (Join-Path $dst 'New stuff') -File -ErrorAction SilentlyContinue)
+    Check ($cf.Count -eq 4 -and (@($cf | Where-Object { $_.Length -eq 10485760 }).Count -eq 4)) 'the four files are in the destination, whole' ([string]$cf.Count)
+    Check ((Get-FileHash -LiteralPath $cpImg -Algorithm SHA256).Hash -eq $before) 'the disk read was not changed by the copy'
+    $dst2 = Join-Path $Work 'copy dest 2'; if (Test-Path -LiteralPath $dst2) { Remove-Item -LiteralPath $dst2 -Recurse -Force }; New-Item -ItemType Directory -Force -Path $dst2 | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $cpImg) -Job copypart -WorkRoot $runs -Table gpt -Part 2 -CopyDest $dst2 -CopyPaths @('/New stuff/new-2.bin')
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    Check ($cl.Done -and $cl.Ok -eq 1 -and (Test-Path -LiteralPath (Join-Path $dst2 'New stuff\new-2.bin'))) 'a single file inside a folder is copied, keeping its folder' ('ok ' + $cl.Ok)
+    # the first find, before any table is written
+    $lostB = Join-Path $img 'copy-lost.img'; Copy-Item -LiteralPath $cpImg -Destination $lostB -Force
+    Write-At $lostB 0 $zero34; Write-At $lostB (((Get-Item -LiteralPath $lostB).Length / 512 - 33) * 512) $zero33
+    $dst3 = Join-Path $Work 'copy dest 3'; if (Test-Path -LiteralPath $dst3) { Remove-Item -LiteralPath $dst3 -Recurse -Force }; New-Item -ItemType Directory -Force -Path $dst3 | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $lostB) -Job copyfirst -WorkRoot $runs -Table gpt -CopyDest $dst3 -CopyPaths @('/New stuff')
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    $tbl = Read-TdLog -Path $jc.Log
+    Check ($cl.Done -and $cl.Ok -eq 4 -and -not $tbl.Wrote) 'from the first find, no table written: the copy works' ('ok ' + $cl.Ok + ' ' + (Get-Content -LiteralPath $jc.Log -ErrorAction SilentlyContinue | Select-String 'copy|Syntax' | Select-Object -First 3))
+    # deleted files: this image has none; the listing must still run to the end
+    $rd = Run $cpImg 'deleted' 'gpt' 2
+    Check ($rd.Exited -and -not $rd.SyntaxError) 'the NTFS deleted-file listing runs to the end (this image has no deleted files)' (($rd.Errors) -join '; ')
+    $rd = Run $cpImg 'deletedls' 'gpt' 2
+    Check ($rd.Exited -and -not $rd.SyntaxError -and @($rd.DeletedFiles).Count -eq 0) 'the other listing shows no deleted files either'
+} else { Write-Host '  (skipped: no -FilesSource)' }
+
 Write-Host 'Log reader on made-up lines'
 $fake = Join-Path $Work 'fake.log'
 [System.IO.File]::WriteAllLines($fake, @('Disk x.img - 536 MB / 512 MiB - CHS 66 255 63, sector size=512', 'Partition table type: Intel', 'Syntax error in command line: dump'))
@@ -450,6 +503,24 @@ if (-not $NoWindow) {
     Check ($sum -and $sum.BootAfterDry -eq 'bad') 'and nothing was written by the dry run' $sj
     Check ($sum -and $sum.Rebuilt -and $sum.BootNow -eq 'ok') 'writing it rebuilds the boot sector, read back' $sj
     Check ($sum -and $sum.Done -match 'rebuilt and read back') 'and the window says so' $sj
+
+    # 1557B: Show files, tick a folder, copy it, Show deleted files
+    if ($FilesSource) {
+        $cw = Join-Path $img 'win-copy.img'; Copy-Item -LiteralPath $cpImg -Destination $cw -Force
+        $cp = @([ordered]@{ Number = 1; Model = 'Copy test disk'; Bus = 'NVMe'; Media = 'SSD'; Serial = 'copyfiles'; Health = 'Healthy'; ReadUnc = 0; Wear = 1; Image = $cw })
+        $json7 = Join-Path $Work 'patients-copy.json'
+        [System.IO.File]::WriteAllText($json7, ($cp | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
+        $cdest = Join-Path $Work 'win-copy-dest'; if (Test-Path -LiteralPath $cdest) { Remove-Item -LiteralPath $cdest -Recurse -Force }; New-Item -ItemType Directory -Force -Path $cdest | Out-Null
+        $auto7 = Join-Path $png 'auto-copyfiles.png'
+        $env:IANITOR_TEST_COPYDEST = $cdest
+        try { $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json7 -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderPng $auto7 -RenderPatient 1 -AutoJob copyfiles 2>&1 | Out-String }
+        finally { Remove-Item Env:\IANITOR_TEST_COPYDEST -ErrorAction SilentlyContinue }
+        $sum = $null; try { $sum = Get-Content -LiteralPath ($auto7 + '.json') -Raw | ConvertFrom-Json } catch { }
+        $sj = $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+        Check ($sum -and $sum.Files -match 'New stuff' -and $sum.ViewText -match '\[tick on\] New stuff' -and $sum.ViewText -match '\[tick\] System Volume Information' -and $sum.ViewText -match '\[button\] Copy the ticked to\.\.\. \(1\)' -and $sum.ViewText -match '\[button\] Show deleted files') 'through the window: Show files has a tick per entry, "Copy the ticked to..." counts them, Show deleted files is offered' $sj
+        Check ($sum -and $sum.CopyStep -eq 'copypart' -and $sum.CopyNote -match '^Copied 4 files to ' -and -not $sum.CopyBad -and $sum.Dest -match 'new-1.bin') 'the copy runs, and the window says what was copied' $sj
+        Check ($sum -and $sum.DelStep -eq 'deleted' -and $sum.DeletedCount -eq 0 -and $sum.ViewText2 -match 'No deleted files were found') 'Show deleted files runs; with none the window says so' $sj
+    }
 
     # an error inside the window (here: a timer tick) goes to the log and the note line, never to .NET's own box;
     # with the box the window would hang until killed, so a run that does not end in 60 s fails

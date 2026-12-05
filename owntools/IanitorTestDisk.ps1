@@ -35,6 +35,9 @@
   Repair-TdMft -Exe -Device -WorkRoot -Table -Part -Target -Start -Length -Plan -SaveDir [-DiskNumber n]   -> @{ Ok; Message }
   Read-TdBsLog / Get-TdBsPlan -Path [-Sector]      1556A (patch 06): what a rebuildbs dry run worked out and which files it could read
   Save-TdBootSectors -Target -Start -Length -SaveDir   the boot sector and its backup, saved before the rebuilt one is written
+  Start-TdJob ... -CopyDest <folder> -CopyPaths <paths>   1557B (patch 07): copy the chosen paths (copyfirst/copydeep/copypart), or undelete
+                                                   the chosen inode numbers (copydel) into the folder; Read-TdCopyLog says what became of each
+  Get-TdDiskOfFolder -Folder                       the disk number a folder lives on, or $null
   Enter-TdWrite / Exit-TdWrite -DiskNumber n      offline before a write, online + reread after
   Set-TdGptDiskGuid -Target [-Sector] [-SaveDir] [-DiskNumber n]   1434A: a fresh disk GUID where TestDisk left zero
   Get-TdConsoleColors                              1395B: the console colour table for the full TestDisk
@@ -57,9 +60,17 @@ $script:TdCommands = @{
     mftfix    = '{0}advanced,{1},boot,noconfirm,repairmft'    # 1553A (patch 05): makes the repair it logged
     bsdry     = '{0}advanced,{1},boot,rebuildbs,list'         # 1556A (patch 06): works out a new boot sector, lists the files with it; writes nothing
     bsfix     = '{0}advanced,{1},boot,rebuildbs,noconfirm,write'   # 1556A (patch 06): the same search, then writes the boot sector and its backup
+    # 1557B (patch 07): the paths in TESTDISK_COPY_LIST are copied to TESTDISK_COPY_DEST; the disk read is not written
+    copyfirst = '{0}analyze,list,fullpathname,copychosen'          # from the first find (before the table is written)
+    copydeep  = '{0}analyze,search,list,fullpathname,copychosen'
+    copypart  = '{0}advanced,{1},list,fullpathname,copychosen'     # from partition n of the current table (also deleted FAT files, by name)
+    deleted   = '{0}advanced,{1},undelete'                         # NTFS: the list of deleted files (inode numbers)
+    deletedls = '{0}advanced,{1},list'                             # FAT and others: the list shows deleted files marked X
+    copydel   = '{0}advanced,{1},undelete,undeletechosen'          # NTFS: undelete the inode numbers in the list into the destination
 }
 # seconds; 0 = no limit (the deeper search can take hours; the user can stop it)
-$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300; mftdry = 300; mftfix = 300; bsdry = 0; bsfix = 0 }   # bsdry/bsfix search the whole partition for the MFT: no limit, the user can stop the dry run
+$script:TdTimeouts = @{ quick = 1800; deeper = 0; list = 900; listdeep = 0; write = 1800; writedeep = 0; partlist = 900; mendmbr = 300; mftdry = 300; mftfix = 300; bsdry = 0; bsfix = 0
+                      copyfirst = 0; copydeep = 0; copypart = 0; deleted = 3600; deletedls = 900; copydel = 0 }   # bsdry/bsfix search the whole partition for the MFT: no limit, the user can stop the dry run
 
 function Get-TdExe([string]$Exe = '') {
     if ($Exe -and (Test-Path -LiteralPath $Exe)) { return $Exe }
@@ -92,10 +103,16 @@ function Start-TdJob {
     # one TestDisk run in a new folder under $WorkRoot. Returns the job: Proc, Dir, Log, Screen, Job, Command, Started.
     param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device,
           [Parameter(Mandatory = $true)][string]$Job, [Parameter(Mandatory = $true)][string]$WorkRoot,
-          [string]$Table = '', [int]$Part = 1, [int[]]$Drop = @())
+          [string]$Table = '', [int]$Part = 1, [int[]]$Drop = @(), [string]$CopyDest = '', [string[]]$CopyPaths = @())
     $cmd = Get-TdCommand -Job $Job -Table $Table -Part $Part -Drop $Drop
     $dir = Join-Path $WorkRoot ('run-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + $Job + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    # 1557B (patch 07): where the chosen files go, and which they are (one path per line, UTF-8 without BOM: TestDisk reads bytes)
+    $copyList = ''
+    if ($CopyDest) {
+        $copyList = Join-Path $dir 'copylist.txt'
+        [System.IO.File]::WriteAllText($copyList, ((@($CopyPaths) -join "`n") + "`n"), (New-Object System.Text.UTF8Encoding($false)))
+    }
     $screen = Join-Path $dir 'screen.txt'
     $dev = $Device; if ($dev -match '\s') { $dev = '"' + $dev + '"' }
     # testdisk_win.exe asks for elevation in its manifest. In the PE everything already runs as administrator; on the
@@ -104,9 +121,15 @@ function Start-TdJob {
     $status = Join-Path $dir 'status.txt'
     $old = $env:__COMPAT_LAYER; $env:__COMPAT_LAYER = 'RunAsInvoker'
     $oldSt = $env:TESTDISK_STATUS_FILE; $env:TESTDISK_STATUS_FILE = $status
+    $oldD = $env:TESTDISK_COPY_DEST; $oldL = $env:TESTDISK_COPY_LIST
+    if ($CopyDest) { $env:TESTDISK_COPY_DEST = $CopyDest; $env:TESTDISK_COPY_LIST = $copyList } else { Remove-Item Env:\TESTDISK_COPY_DEST, Env:\TESTDISK_COPY_LIST -ErrorAction SilentlyContinue }
     try {
         $p = Start-Process -FilePath $Exe -ArgumentList @('/log', '/cmd', $dev, $cmd) -WorkingDirectory $dir -WindowStyle Hidden -RedirectStandardOutput $screen -PassThru
-    } finally { $env:__COMPAT_LAYER = $old; $env:TESTDISK_STATUS_FILE = $oldSt }
+    } finally {
+        $env:__COMPAT_LAYER = $old; $env:TESTDISK_STATUS_FILE = $oldSt
+        if ($null -ne $oldD) { $env:TESTDISK_COPY_DEST = $oldD } else { Remove-Item Env:\TESTDISK_COPY_DEST -ErrorAction SilentlyContinue }
+        if ($null -ne $oldL) { $env:TESTDISK_COPY_LIST = $oldL } else { Remove-Item Env:\TESTDISK_COPY_LIST -ErrorAction SilentlyContinue }
+    }
     $to = 0; if ($script:TdTimeouts.ContainsKey($Job)) { $to = [int]$script:TdTimeouts[$Job] }
     return [pscustomobject]@{ Proc = $p; Dir = $dir; Log = (Join-Path $dir 'testdisk.log'); Screen = $screen; Job = $Job; Status = $status; StopAsked = $null
                               Command = $cmd; Device = $Device; Table = $Table; Part = $Part; Started = (Get-Date); Timeout = $to; Killed = '' }
@@ -231,7 +254,7 @@ function Read-TdLog {
     # SyntaxError, Exited, NoneFound, Errors. Partitions as ConvertFrom-TdPartLine gives them.
     param([Parameter(Mandatory = $true)][string]$Path)
     $r = [pscustomobject]@{ Table = ''; Geo = $null; Sector = 512; Current = @(); Found = @(); Proposed = @(); Files = @()
-                            Wrote = $false; SyntaxError = ''; Exited = $false; NoneFound = $false; Errors = @(); Lines = 0; Structure = @() }
+                            Wrote = $false; SyntaxError = ''; Exited = $false; NoneFound = $false; Errors = @(); Lines = 0; Structure = @(); DeletedFiles = @() }
     if (-not (Test-Path -LiteralPath $Path)) { $r.Errors = @('TestDisk wrote no log.'); return $r }
     # TestDisk can still hold its log for a moment after it has exited: read it shared, and try again for 3 s
     $lines = $null
@@ -247,6 +270,7 @@ function Read-TdLog {
     $found = New-Object System.Collections.Generic.List[object]
     $prop = New-Object System.Collections.Generic.List[object]
     $files = New-Object System.Collections.Generic.List[object]
+    $gone = New-Object System.Collections.Generic.List[object]
     $norec = New-Object System.Collections.Generic.List[string]
     $sec = 'head'; $last = $null
     $struct =New-Object System.Collections.Generic.List[object]
@@ -278,10 +302,14 @@ function Read-TdLog {
         if ($l -match '^Directory /') { $sec = 'dir'; continue }
         if ($l -eq 'This partition ends after the disk limits.') { if ($last) { $last.PastEnd = $true }; continue }
         if ($sec -eq 'dir') {
-            $d = [regex]::Match($l, '^\s*\d+\s+([d-])[rwx-]{9}\s+\d+\s+\d+\s+(\d+)\s+(\d{1,2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2})\s(.+)$')
+            # 1557B: a line starts with X for a deleted file (TestDisk's log marks it), else a space; Ino is its inode number
+            $d = [regex]::Match($l, '^([X ])\s*(\d+)\s+([d-])[rwx-]{9}\s+\d+\s+\d+\s+(\d+)\s+(\d{1,2}-[A-Za-z]{3}-\d{4} \d{2}:\d{2})\s(.+)$')
             if ($d.Success) {
-                $nm = $d.Groups[4].Value
-                if ($nm -ne '.' -and $nm -ne '..') { $files.Add([pscustomobject]@{ Name = $nm; Dir = ($d.Groups[1].Value -eq 'd'); Size = [int64]$d.Groups[2].Value; Date = $d.Groups[3].Value }) }
+                $nm = $d.Groups[6].Value
+                if ($nm -ne '.' -and $nm -ne '..') {
+                    $fe = [pscustomobject]@{ Name = $nm; Dir = ($d.Groups[3].Value -eq 'd'); Size = [int64]$d.Groups[4].Value; Date = $d.Groups[5].Value; Ino = [int64]$d.Groups[2].Value; Deleted = ($d.Groups[1].Value -eq 'X') }
+                    if ($fe.Deleted) { $gone.Add($fe) } else { $files.Add($fe) }
+                }
                 continue
             }
             if ($l.Trim()) { $sec = 'after' }
@@ -326,7 +354,7 @@ function Read-TdLog {
         if ($f.Count) { if (-not $p.Fs) { $p.Fs = $f[0].Fs; $p.Info = $f[0].Info }; if (-not $p.Label) { $p.Label = $f[0].Label }; $p.BackupBoot = $f[0].BackupBoot }
     }
     $r.Structure = $struct.ToArray()
-    $r.Current = $cur.ToArray(); $r.Found = $uniq.ToArray(); $r.Proposed = $prop.ToArray(); $r.Files = $files.ToArray()
+    $r.Current = $cur.ToArray(); $r.Found = $uniq.ToArray(); $r.Proposed = $prop.ToArray(); $r.Files = $files.ToArray(); $r.DeletedFiles = $gone.ToArray()
     if ($r.SyntaxError) { $r.Errors += ('TestDisk did not understand the command at "' + $r.SyntaxError + '".') }
     if (-not $r.Exited) { $r.Errors += 'TestDisk did not finish normally.' }
     return $r
@@ -725,6 +753,44 @@ function Get-TdBsPlan {
         if ($r.DirSeen) { $t += 'files readable (Show files).' } else { $t += 'but no files could be read with it. Nothing has been written yet.' }
     }
     return [pscustomobject]@{ CanWrite = $can; Text = $t; Files = @($r.Files); FilesReadable = [bool]$r.DirSeen; Size = $r.Size; MftLcn = $r.MftLcn; Spc = $r.Spc }
+}
+
+function Read-TdCopyLog {
+    # 1557B (patch 07): what a copychosen / undeletechosen run said. Done, Ok, Failed, NotFound (counts of files), Bad (the
+    # paths that failed or were not found)
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $r = [pscustomobject]@{ Done = $false; Ok = 0; Failed = 0; NotFound = 0; Bad = @(); Exited = $false; NoList = $false }
+    $lines = $null
+    for ($try = 0; $try -lt 15 -and $null -eq $lines; $try++) {
+        try {
+            $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+            try { $sr = New-Object System.IO.StreamReader($fs); $lines = $sr.ReadToEnd() -split "`r?`n" } finally { $fs.Close() }
+        } catch { Start-Sleep -Milliseconds 200 }
+    }
+    if ($null -eq $lines) { return $r }
+    foreach ($l in $lines) {
+        $m = [regex]::Match($l, '^Copy chosen done! (\d+) ok, (\d+) failed, (\d+) not found')
+        if ($m.Success) { $r.Done = $true; $r.Ok = [int]$m.Groups[1].Value; $r.Failed = [int]$m.Groups[2].Value; $r.NotFound = [int]$m.Groups[3].Value; continue }
+        $m = [regex]::Match($l, '^NTFS undelete chosen done \((\d+)/(\d+)\)')
+        if ($m.Success) { $r.Done = $true; $r.Ok = [int]$m.Groups[1].Value; $r.Failed = [int]$m.Groups[2].Value - [int]$m.Groups[1].Value; continue }
+        $m = [regex]::Match($l, '^(?:copy_chosen|undelete_chosen): (.+?): (failed|not found.*)$')
+        if ($m.Success) { $r.Bad += $m.Groups[1].Value; continue }
+        if ($l -match 'no list of files') { $r.NoList = $true; continue }
+        if ($l -match '^TestDisk exited normally') { $r.Exited = $true }
+    }
+    return $r
+}
+
+function Get-TdDiskOfFolder {
+    # 1557B: the disk number a folder lives on ($null when unknown: a network path, an image's folder). A copy never goes to
+    # the disk being read.
+    param([string]$Folder)
+    try {
+        $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Folder))
+        if ($root -notmatch '^([A-Za-z]):\\$') { return $null }
+        $p = Get-Partition -DriveLetter $Matches[1] -ErrorAction Stop
+        return [int]@($p)[0].DiskNumber
+    } catch { return $null }
 }
 
 function Save-TdBootSectors {

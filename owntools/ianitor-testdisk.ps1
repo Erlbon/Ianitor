@@ -27,7 +27,7 @@
                           ReadUnc, Wear, Image, Size}]
     -RenderPng <png> [-RenderState <state>] [-RenderPatient N] [-TestWidth W] [-TestHeight H]   draw one state, exit
     -RenderAll <folder>   every state to <folder>\testdisk-<state>.png in ONE process (needs -Images)
-    -AutoJob write|mend|mendmft|rebuildbs   (with -Images -RenderPng) runs the real TestDisk through the window and writes
+    -AutoJob write|mend|mendmft|rebuildbs|copyfiles   (with -Images -RenderPng) runs the real TestDisk through the window and writes
                           <png>.json with what happened
     -TestDisk <exe> -WorkDir <dir>
 
@@ -45,7 +45,7 @@ param(
     [int]$RenderPatient = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [ValidateSet('', 'write', 'mend', 'mendmft', 'rebuildbs')]
+    [ValidateSet('', 'write', 'mend', 'mendmft', 'rebuildbs', 'copyfiles')]
     [string]$AutoJob = '',
     [string]$TestDisk,
     [string]$WorkDir,
@@ -338,6 +338,26 @@ function New-TdTickRow($Item, [string]$Text, [int]$Width, [bool]$Enabled = $true
     return $row
 }
 
+function Get-TdFileKey($Fi, [string]$Store) { if ($Store -eq 'DelTicks') { return ([string]$Fi.Ino + '|' + [string]$Fi.Name) }; return [string]$Fi.Name }
+
+function New-TdFileTick($Fi, [string]$Store, [int]$Width, [bool]$Enabled = $true) {
+    # 1557B: a file or folder of a listing with a tick box ("copy this one"); the ticks live in $script:Td.<Store>
+    $row = New-Object System.Windows.Forms.Panel; $row.BackColor = $IanitorTheme.SlateRise
+    $row.Margin = New-Object System.Windows.Forms.Padding(26, 1, 0, 1)
+    $cb = New-Object System.Windows.Forms.CheckBox
+    $txt = $Fi.Name + $(if ($Fi.Dir) { '   (folder)' } else { '   ' + (Format-IanitorDiskSize ([double]$Fi.Size)) })
+    $cb.Text = $txt; $cb.AutoSize = $false; $cb.Size = New-Object System.Drawing.Size($Width, 22); $cb.Location = New-Object System.Drawing.Point(0, 0)
+    $cb.FlatStyle = 'Flat'; $cb.BackColor = $IanitorTheme.SlateRise; $cb.ForeColor = $(if ($Fi.Dir) { $IanitorTheme.Amber } else { $IanitorTheme.WhiteWarm })
+    $k = Get-TdFileKey $Fi $Store
+    if ($null -eq $script:Td[$Store]) { $script:Td[$Store] = @{} }
+    $cb.Checked = [bool]$script:Td[$Store][$k]; $cb.Enabled = $Enabled; $cb.Tag = ($Store + '|' + $k)
+    $cb.Add_CheckedChanged({ param($s, $e)
+        $i = ([string]$s.Tag).IndexOf('|'); $st = ([string]$s.Tag).Substring(0, $i); $kk = ([string]$s.Tag).Substring($i + 1)
+        if ([bool]$script:Td[$st][$kk] -ne $s.Checked) { $script:Td[$st][$kk] = $s.Checked; Show-TdView } })
+    $row.Size = New-Object System.Drawing.Size(($Width + 26), 24); $row.Controls.Add($cb)
+    return $row
+}
+
 function New-TdButton {
     param([string]$Text, [string]$Icon, $IconColor = $null, [int]$Height = 32)
     $w = [System.Windows.Forms.TextRenderer]::MeasureText($Text, $IanitorTheme.UiFont).Width + 52
@@ -465,6 +485,7 @@ function Reset-TdPatient {
     $script:Td.Step = 'idle'; $script:Td.Job = $null; $script:Td.SmartOk = $false; $script:Td.Result = $null; $script:Td.Kind = ''
     $script:Td.Files = $null; $script:Td.FilesFor = ''; $script:Td.Backup = $null; $script:Td.Done = $null; $script:Td.Note = ''
     $script:Td.NoteBad = $false; $script:Td.Pending = $null; $script:Td.Boot = @{}
+    $script:Td.Deleted = $null; $script:Td.DeletedFor = ''; $script:Td.FileTicks = @{}; $script:Td.DelTicks = @{}
     $p = $script:Td.Cur
     $script:Td.TableGuess = ''; $script:Td.Table = 'gpt'
     if ($p -and -not @($p.Refuse).Count) {
@@ -578,9 +599,9 @@ function Get-TdBootState($P) {
 # Jobs
 # ---------------------------------------------------------------------------
 
-function Start-TdRun([string]$Job, [int]$Part = 1, [int[]]$Drop = @()) {
+function Start-TdRun([string]$Job, [int]$Part = 1, [int[]]$Drop = @(), [string]$CopyDest = '', [string[]]$CopyPaths = @()) {
     $p = $script:Td.Cur
-    $script:Td.Job = Start-TdJob -Exe $script:Exe -Device (Get-TdDev $p) -Job $Job -WorkRoot $script:Work -Table $script:Td.Table -Part $Part -Drop $Drop
+    $script:Td.Job = Start-TdJob -Exe $script:Exe -Device (Get-TdDev $p) -Job $Job -WorkRoot $script:Work -Table $script:Td.Table -Part $Part -Drop $Drop -CopyDest $CopyDest -CopyPaths $CopyPaths
     $script:Td.Step = $Job
     Set-TdRunNote $Job   # 1503: the note goes with the TestDisk process that reads (or writes) the disk
     $script:Timer.Start()
@@ -590,6 +611,7 @@ function Start-TdSearch([switch]$Deeper) {
     $why = Get-TdSearchGate
     if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = $true; Show-TdView; return }
     $script:Td.Note = ''; $script:Td.Files = $null; $script:Td.FilesFor = ''; $script:Td.Done = $null; $script:Td.Boot = @{}
+    $script:Td.Deleted = $null; $script:Td.DeletedFor = ''; $script:Td.FileTicks = @{}; $script:Td.DelTicks = @{}
     Start-TdRun $(if ($Deeper) { 'deeper' } else { 'quick' })
     Show-TdView
 }
@@ -599,7 +621,55 @@ function Start-TdFiles($P) {
     # current table by its number
     $no = Get-TdCurrentNo $P
     $script:Td.FilesFor = [string]$P.Start + '/' + $P.Size; $script:Td.Files = $null
+    $script:Td.FileTicks = @{}; $script:Td.Deleted = $null; $script:Td.DeletedFor = ''; $script:Td.DelTicks = @{}
     if ($no -gt 0) { Start-TdRun 'partlist' $no } else { Start-TdRun $(if ($script:Td.Kind -eq 'deeper') { 'listdeep' } else { 'list' }) }
+    Show-TdView
+}
+
+function Start-TdDeleted($P) {
+    # 1557B: the deleted files of a partition of the current table (NTFS: TestDisk's undelete list; FAT and others: the
+    # listing marks them). Nothing is written.
+    $no = Get-TdCurrentNo $P
+    if ($no -le 0 -or -not $script:Exe -or (Get-TdBusy)) { return }
+    $script:Td.Note = ''; $script:Td.NoteBad = $false
+    $script:Td.Deleted = $null; $script:Td.DeletedFor = [string]$P.Start + '/' + $P.Size; $script:Td.DelTicks = @{}
+    $script:Td.Pending = [pscustomobject]@{ Part = $P }
+    Start-TdRun $(if ($P.Fs -eq 'NTFS') { 'deleted' } else { 'deletedls' }) $no
+    Show-TdView
+}
+
+function Get-TdCopyDest {
+    # 1557B: the folder the copy goes to: the user picks it (tests: IANITOR_TEST_COPYDEST). Never on the disk being read.
+    $cur = $script:Td.Cur
+    if ($script:Test -or $script:Auto) { $d = [string]$env:IANITOR_TEST_COPYDEST }
+    else { $d = [string](Select-IanitorFolder -Owner $form -Title 'Where should the files be copied?' -Note 'Pick a folder on another disk or on the stick, not on the disk being read. New folder makes one.' -NoX) }
+    if (-not $d) { return '' }
+    if ($cur.Kind -eq 'disk') {
+        $dn = Get-TdDiskOfFolder -Folder $d
+        if ($null -ne $dn -and $dn -eq [int]$cur.Number) { $script:Td.Note = 'Nothing was copied: that folder is on the disk being read. Pick a folder on another disk or on the stick.'; $script:Td.NoteBad = $true; return '' }
+    }
+    return $d
+}
+
+function Start-TdCopy($P, [switch]$Deleted) {
+    # 1557B: copy the ticked files (or ticked deleted files) to a folder; the disk read is not written
+    if (Get-TdBusy) { return }
+    $no = Get-TdCurrentNo $P
+    $ntfsDel = ($Deleted -and $P.Fs -eq 'NTFS')
+    if ($Deleted) {
+        $sel = @(@($script:Td.Deleted) | Where-Object { $script:Td.DelTicks[(Get-TdFileKey $_ 'DelTicks')] })
+        $paths = @($sel | ForEach-Object { if ($ntfsDel) { [string]$_.Ino } else { '/' + $_.Name } })
+    } else {
+        $sel = @(@($script:Td.Files) | Where-Object { $script:Td.FileTicks[(Get-TdFileKey $_ 'FileTicks')] })
+        $paths = @($sel | ForEach-Object { '/' + $_.Name })
+    }
+    if (-not $sel.Count) { return }
+    $dest = Get-TdCopyDest
+    if (-not $dest) { Show-TdView; return }
+    $script:Td.Note = ''; $script:Td.NoteBad = $false
+    $job = $(if ($ntfsDel) { 'copydel' } elseif ($no -gt 0) { 'copypart' } elseif ($script:Td.Kind -eq 'deeper') { 'copydeep' } else { 'copyfirst' })
+    $script:Td.Pending = [pscustomobject]@{ Dest = $dest; Count = $sel.Count; Deleted = [bool]$Deleted }
+    Start-TdRun $job $no @() $dest $paths
     Show-TdView
 }
 
@@ -919,6 +989,24 @@ function Complete-TdRun {
                 $script:Td.NoteBad = [bool]$prob
             }
         }
+        { $_ -in @('deleted', 'deletedls') } {
+            # 1557B: NTFS's undelete list is all candidates; for the others the listing's X lines are the deleted ones
+            $pend = $script:Td.Pending; $script:Td.Pending = $null
+            if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); $script:Td.DeletedFor = ''; break }
+            $dd = @(); if ($step -eq 'deleted') { $dd = @(@($r.Files) + @($r.DeletedFiles) | Where-Object { $_ -and -not $_.Dir }) } else { $dd = @($r.DeletedFiles | Where-Object { $_ }) }
+            $script:Td.Deleted = @($dd)   # an empty list stays a list (not $null): "none found" is an answer
+        }
+        { $_ -in @('copyfirst', 'copydeep', 'copypart', 'copydel') } {
+            $pend = $script:Td.Pending; $script:Td.Pending = $null
+            $cl = Read-TdCopyLog -Path $j.Log
+            if ($state -in @('stopped', 'timeout')) { $script:Td.Note = ($why + ' Some files may have been copied to ' + $pend.Dest + '.'); $script:Td.NoteBad = $false; break }
+            if ($cl.NoList -or -not $cl.Done) { $script:Td.Note = ('Nothing was copied: TestDisk did not do the copy. ' + $why + ' Its log: ' + $j.Log); $script:Td.NoteBad = $true; break }
+            $bad = $cl.Failed + $cl.NotFound
+            $t = 'Copied ' + $cl.Ok + ' file' + $(if ($cl.Ok -ne 1) { 's' } else { '' }) + ' to ' + $pend.Dest + '.'
+            if ($bad) { $t += ' ' + $bad + ' could not be copied' + $(if ($cl.Bad.Count) { ' (' + (($cl.Bad | Select-Object -First 5) -join ', ') + ')' } else { '' }) + '. Its log: ' + $j.Log }
+            if ($pend.Deleted) { $t += ' A deleted file whose space was used again comes back damaged: open the copies to check them.' }
+            $script:Td.Note = $t; $script:Td.NoteBad = [bool]$bad
+        }
         { $_ -in @('write', 'writedeep') } {
             $ok = ($r.Wrote -and -not $why)
             $t = $(if ($ok) { 'TestDisk wrote the table. Reading the disk again to check it.' } else { 'The table was not written. ' + $why })
@@ -989,7 +1077,9 @@ function Get-TdBusyText($Pr) {
     $s = [int]((Get-Date) - $script:Td.Job.Started).TotalSeconds
     $w = @{ quick = 'Quick search'; deeper = 'Deeper search (it reads the whole disk; this can take hours on a big disk)'; list = 'Reading the files of the first find'; listdeep = 'Searching deeper again, then reading the files of the first find'
             partlist = 'Reading the files'; write = 'Writing the partition table'; writedeep = 'Searching deeper again (as before), then writing the table'; verify = 'Reading the disk again to check the table'; mendmbr = 'Mending the boot sector (TestDisk)'
-            bsdry = 'Working out a new boot sector (TestDisk); nothing is written'; bsfix = 'Writing the rebuilt boot sector (TestDisk)' }[$script:Td.Step]
+            bsdry = 'Working out a new boot sector (TestDisk); nothing is written'; bsfix = 'Writing the rebuilt boot sector (TestDisk)'
+            deleted = 'Listing the deleted files (this reads the whole file index; nothing is written)'; deletedls = 'Listing the files, deleted ones included'
+            copyfirst = 'Copying the ticked files (nothing is written to this disk)'; copydeep = 'Searching deeper again, then copying the ticked files'; copypart = 'Copying the ticked files (nothing is written to this disk)'; copydel = 'Copying the ticked deleted files (nothing is written to this disk)' }[$script:Td.Step]
     if ($Pr -and $Pr.Phase -eq 'rebuild-bs') {
         # 1556A: the search of the partition for the MFT: "Looking for the MFT: sector X of Y - time taken, about T left"
         $dot = ' ' + [char]0x00B7 + ' '
@@ -1237,11 +1327,11 @@ function Show-TdView {
         'mbr' { 'The disk shows an MBR table.' }
         default { 'No trace of a table is left. Most PCs since 2012 use GPT. An older PC that starts without UEFI, or a disk from one, may use MBR.' } })
     $c.Controls.Add((New-TdRow -Icon '' -Text $kt -Color $IanitorTheme.TextDim -Width $w))
-    if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr', 'bsdry', 'bsfix')) {
+    if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr', 'bsdry', 'bsfix', 'deleted', 'deletedls', 'copyfirst', 'copydeep', 'copypart', 'copydel')) {
         $pr = Get-TdProgress $script:Td.Job
         $script:ProgressRow = New-TdRow -Icon 'search' -Text (Get-TdBusyText $pr) -Width $w; $c.Controls.Add($script:ProgressRow)
         $script:ProgressBar = New-TdBar $(if ($pr) { $pr.Pct } else { 0 }) $w; $c.Controls.Add($script:ProgressBar)
-        if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'bsdry')) {
+        if ($script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'bsdry', 'deleted', 'deletedls', 'copyfirst', 'copydeep', 'copypart', 'copydel')) {
             $br = New-TdButtonRow 26
             $search = ($script:Td.Step -in @('quick', 'deeper'))
             $b = New-TdButton $(if ($search) { 'Stop and show what was found' } else { 'Stop' }) 'stop' $IanitorTheme.Bad
@@ -1333,17 +1423,41 @@ function Show-TdView {
             }
             if ($canFiles) {
                 $b = New-TdButton 'Show files' 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Start-TdFiles $s.Tag }); $br.Controls.Add($b)
+                # 1557B: deleted files are listed from a partition of the current table (TestDisk reads it by its number)
+                if ($inTable -and $script:Exe) { $b = New-TdButton 'Show deleted files' 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy); $b.Add_Click({ param($s, $e) Start-TdDeleted $s.Tag }); $br.Controls.Add($b) }
             }
             if ($br.Controls.Count) { $c.Controls.Add($br) }
             $key = [string]$q.Start + '/' + $q.Size
             if ($script:Td.FilesFor -eq $key -and $null -ne $script:Td.Files) {
                 $fl = @($script:Td.Files)
                 if (-not $fl.Count) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'No files at the top of it (empty, or TestDisk could not read it).' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
-                foreach ($fi in ($fl | Sort-Object @{ Expression = { -not $_.Dir } }, Name | Select-Object -First 14)) {
-                    $c.Controls.Add((New-TdRow -Icon $(if ($fi.Dir) { 'folder' } else { 'file' }) -Text ($fi.Name + $(if (-not $fi.Dir) { '   ' + (Format-IanitorDiskSize ([double]$fi.Size)) } else { '' })) -IconColor $(if ($fi.Dir) { $IanitorTheme.Amber } else { $IanitorTheme.TextDim }) -Width $w -Indent 26))
+                # 1557B: a tick per file and folder; the ticked are copied to a folder of the user's choice (nothing is written to this disk)
+                foreach ($fi in ($fl | Sort-Object @{ Expression = { -not $_.Dir } }, Name | Select-Object -First 40)) {
+                    $c.Controls.Add((New-TdFileTick $fi 'FileTicks' ($w - 26) (-not $busy)))
                 }
-                if ($fl.Count -gt 14) { $c.Controls.Add((New-TdRow -Icon '' -Text ('and ' + ($fl.Count - 14) + ' more at the top') -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
-            } elseif (-not $canFiles -and -not $inTable -and -not $first -and -not ($boot -and $boot.Primary -eq 'bad')) {
+                if ($fl.Count -gt 40) { $c.Controls.Add((New-TdRow -Icon '' -Text ('and ' + ($fl.Count - 40) + ' more at the top (not shown here; the full TestDisk lists them)') -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                if ($fl.Count) {
+                    $nt = @($fl | Where-Object { $script:Td.FileTicks[(Get-TdFileKey $_ 'FileTicks')] }).Count
+                    $br2 = New-TdButtonRow 26
+                    $b = New-TdButton $(if ($nt) { 'Copy the ticked to... (' + $nt + ')' } else { 'Copy the ticked to...' }) 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy -and $nt -gt 0); $b.Add_Click({ param($s, $e) Start-TdCopy $s.Tag }); $br2.Controls.Add($b)
+                    $c.Controls.Add($br2)
+                    $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Nothing is written to this disk: the copy goes to a folder on another disk or on the stick.' -Color $IanitorTheme.TextDim -Width $w -Indent 26))
+                }
+            }
+            if ($script:Td.DeletedFor -eq $key -and $null -ne $script:Td.Deleted) {
+                $dl = @($script:Td.Deleted)
+                if (-not $dl.Count) { $c.Controls.Add((New-TdRow -Icon 'info' -Text 'No deleted files were found on it (or TestDisk could not list them).' -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                else {
+                    $c.Controls.Add((New-TdRow -Icon 'info' -Text ('Deleted files (' + $dl.Count + '). A file whose space was used again comes back damaged; TestDisk cannot tell beforehand.') -Color $IanitorTheme.Amber -IconColor $IanitorTheme.Amber -Width $w -Indent 26))
+                    foreach ($fi in ($dl | Sort-Object Name | Select-Object -First 40)) { $c.Controls.Add((New-TdFileTick $fi 'DelTicks' ($w - 26) (-not $busy))) }
+                    if ($dl.Count -gt 40) { $c.Controls.Add((New-TdRow -Icon '' -Text ('and ' + ($dl.Count - 40) + ' more (not shown here)') -Color $IanitorTheme.TextDim -Width $w -Indent 26)) }
+                    $nd = @($dl | Where-Object { $script:Td.DelTicks[(Get-TdFileKey $_ 'DelTicks')] }).Count
+                    $br3 = New-TdButtonRow 26
+                    $b = New-TdButton $(if ($nd) { 'Copy the ticked deleted files to... (' + $nd + ')' } else { 'Copy the ticked deleted files to...' }) 'folder'; $b.Tag = $q; $b.Enabled = (-not $busy -and $nd -gt 0); $b.Add_Click({ param($s, $e) Start-TdCopy $s.Tag -Deleted }); $br3.Controls.Add($b)
+                    $c.Controls.Add($br3)
+                }
+            }
+            if (-not ($script:Td.FilesFor -eq $key -and $null -ne $script:Td.Files) -and -not $canFiles -and -not $inTable -and -not $first -and -not ($boot -and $boot.Primary -eq 'bad')) {
                 $c.Controls.Add((New-TdRow -Icon 'info' -Text 'Its files can be shown after the table is written (TestDisk lists only the first find before that).' -Color $IanitorTheme.TextDim -Width $w -Indent 26))
             }
             $first = $false
@@ -1487,6 +1601,7 @@ function Get-TdAllText($Ctl) {
     foreach ($c in @($Ctl.Controls)) {
         if ($c -is [System.Windows.Forms.Label] -and $c.Text) { $out += ($c.Text -replace "`r`n", ' / ') }
         if ($c -is [System.Windows.Forms.Button] -and $c.Text) { $out += ('[button] ' + $c.Text) }
+        if ($c -is [System.Windows.Forms.CheckBox] -and $c.Text) { $out += ('[tick' + $(if ($c.Checked) { ' on' } else { '' }) + '] ' + $c.Text) }
         if ($c.Controls.Count) { $out += @(Get-TdAllText $c) }
     }
     return $out
@@ -1588,6 +1703,23 @@ if ($RenderPng -or $RenderAll) {
                     if ($sum.CanWrite) { Start-TdBsWrite $q; Invoke-TdWait }
                     $sum.Rebuilt = [bool]($script:Td.Done -and $script:Td.Done.Ok -and $script:Td.Done.What -eq 'rebuildbs')
                     $sum.BootNow = (Get-TdNtfsBootState -Target $script:Td.Cur.Source -Start $q.Start -Length $q.Size).Primary
+                }
+            } elseif ($AutoJob -eq 'copyfiles') {
+                # 1557B: Show files, tick a folder, copy it (IANITOR_TEST_COPYDEST is the destination), then Show deleted files
+                $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' -or (Get-TdCurrentNo $_) -gt 0 })[0]
+                $sum.Shown = [bool]$q
+                if ($q) {
+                    Start-TdFiles $q; Invoke-TdWait
+                    $sum.Files = @(@($script:Td.Files) | ForEach-Object { $_.Name }) -join ','
+                    $first = @($script:Td.Files | Where-Object { $_.Dir -and $_.Name -ne 'System Volume Information' })[0]
+                    if ($first) { $script:Td.FileTicks[(Get-TdFileKey $first 'FileTicks')] = $true }
+                    Show-TdView; $sum.ViewText = (@($script:List.Controls | ForEach-Object { if ($_ -is [System.Windows.Forms.Panel]) { @(Get-TdAllText $_) } }) -join "`n")
+                    Start-TdCopy $q; $sum.CopyStep = $script:Td.Step; Invoke-TdWait
+                    $sum.CopyNote = $script:Td.Note; $sum.CopyBad = [bool]$script:Td.NoteBad
+                    $sum.Dest = @(Get-ChildItem -LiteralPath $env:IANITOR_TEST_COPYDEST -Recurse -File -ErrorAction SilentlyContinue | ForEach-Object { $_.Name }) -join ','
+                    Start-TdDeleted $q; $sum.DelStep = $script:Td.Step; Invoke-TdWait
+                    $sum.DeletedCount = @($script:Td.Deleted | Where-Object { $_ }).Count; $sum.DeletedFor = $script:Td.DeletedFor
+                    Show-TdView; $sum.ViewText2 = (@($script:List.Controls | ForEach-Object { if ($_ -is [System.Windows.Forms.Panel]) { @(Get-TdAllText $_) } }) -join "`n")
                 }
             } elseif ($AutoJob -eq 'mendmft') {
                 $q = @(@($script:Td.Result.Proposed) | Where-Object { $_.Fs -eq 'NTFS' })[0]
