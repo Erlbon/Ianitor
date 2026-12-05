@@ -1,6 +1,38 @@
-# Ianitor builder
+# Ianitor
 
-Make your own IanitorPE rescue stick on your own Windows PC.
+Ianitor is a project of rescue and repair tools for Windows PCs. Its biggest part is **IanitorPE**: a Windows rescue
+stick that boots a PC from USB, runs in memory, and helps you test, repair and rescue it when its own Windows will not
+start. You make IanitorPE yourself, on your own Windows PC, with the builder in this repository.
+
+Webpage: [erlbon.github.io/ianitor](https://erlbon.github.io/ianitor/)
+
+![The IanitorPE desktop with the IanitorPE menu open](art/screenshots/desktop-menu.png)
+
+## The parts of Ianitor
+
+- **IanitorPE**: the rescue stick (Windows PE with a desktop, a menu sorted by problem, and the tools below).
+- **The builder**: the window and engine in this repository that make IanitorPE from your own ADK and Windows image.
+- **Our own tools**, each with its own name: Disk Generalmajor (disks at a glance, with Litmus, the fake drive check),
+  Viper (disk wiper), Salvage (recover a formatted disk), Effigi (copy a failing disk to a new one),
+  TestDisk-I and PhotoRec-I (our patched builds of TestDisk and PhotoRec, with their own windows),
+  PEroxide dejunker (built on BleachBit), Boot repair, Windows repair, Startup doctor, Account unlock, Hardware,
+  Minidump reader and Licence mover.
+- **RodaPE**: the desktop. It is the IanitorPE build of [Roda](https://github.com/Erlbon/Roda), our fork of the Cairo
+  desktop.
+
+Where we change other people's open-source tools, we send the fixes back to their makers.
+
+## What is on the stick
+
+The IanitorPE menu has three tabs, sorted by the problem you have:
+
+- **Disks**: check or change a disk (Disk Generalmajor, CrystalDiskInfo, Partition Expert, TestDisk-I, Viper) and get the
+  files off it (Unlock BitLocker, Dossier, Find files, Effigi, Salvage, PhotoRec-I).
+- **Windows**: make it start and clean it (Boot repair, Windows repair, Startup doctor, Virus scan, PEroxide dejunker,
+  Account unlock, Registry Editor, Minidump reader, Logs) and put it on again (Licence mover, Install Windows).
+- **Hardware**: Hardware (sensors and parts) and Memory test.
+
+Every tool is open source, or at least free. A closed freeware tool is off until you tick it in the builder.
 
 ## Why there is no ready-made ISO
 
@@ -72,20 +104,9 @@ Beside the PE, the stick (and the ISO) carries a folder `\ianitorpe`:
 `Update-IanitorStick.ps1` at the stick's root fetches fresh virus signatures on any Windows PC with internet:
 right-click it, **Run with PowerShell**.
 
-## Developer builds (how Ianitor itself is tested)
+## Developer builds
 
-Ianitor's own test builds go through this same builder and engine, never a separate script, so every test
-round also tests what users get. The **Developer** section of the window holds:
-- the build switches: no Wi-Fi, the stock Aero look, RodaPE as the PE shell (an experiment), and the boot
-  overlay that lets `\ianitorpe\override` on the stick replace PE scripts (the developer test loop; never in a
-  user's build);
-- local builds to use instead of downloads, for any tool (for example your own RodaPE publish folder);
-- **Load settings...** and **Save settings as...**, so a test setup is one file. The engine reads that file
-  without the window:
-
-```powershell
-powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
-```
+How Ianitor itself is tested, and the builder's **Developer** section: see [`dev\README.md`](dev/README.md).
 
 ## Files
 
@@ -121,6 +142,36 @@ Windows image, the tools' own download links (`tools-manifest.json`) or local fo
 - PEroxide is built on BleachBit (GPL-3.0-or-later); Virus scan runs ClamAV (GPL-2.0); the sensors use
   LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Salvage (recover formatted disk) is built on RecuperaBit
   (Andrea Lazzarotto, GPL-3.0-or-later).
+- TestDisk-I and PhotoRec-I are our builds of TestDisk and PhotoRec (Christophe Grenier, GPL-2.0) with our
+  patches. Effigi uses GNU ddrescue (GPL-3.0), GPT fdisk's sgdisk (Rod Smith, GPL-2.0) and ntfs-3g's ntfsclone and
+  ntfsresize (GPL-2.0), and qemu-img (GPL-2.0) to convert images. Their sources ship on every stick that has them.
+- The desktop, RodaPE, is built from [Roda](https://github.com/Erlbon/Roda), a fork of the
+  [Cairo Desktop Environment](https://github.com/cairoshell/cairoshell) (Apache-2.0).
 - Each tool's maker and licence is listed in `tools-manifest.json` and shown in the window.
 
+## Licence
+
 Ianitor's own code is under the MIT licence (`LICENSE`), except the `peroxide\` folder, which is GPL-3.0-or-later.
+Our patches in `testdisk\source` and `effigi\source` carry the licence of the program they change, and
+`recuperabit\engine` is RecuperaBit's own source (GPL-3.0-or-later).
+
+## Contact
+
+<!-- erlbon-contact:start block -->
+**Questions, ideas and bug reports**
+
+Write to [erlbon@proton.me](mailto:erlbon@proton.me). Say which version you have (Help > About) and what you did; a debug log helps, where the app has one.
+
+**Security problems**
+
+Please do not post them in public. Write to [erlbon@proton.me](mailto:erlbon@proton.me).
+
+**Who answers**
+
+Erlbon software is made by one person in spare time. Expect an answer in days, not hours.
+<!-- erlbon-contact:end -->
+
+---
+
+<a href="https://erlbon.github.io"><picture><source media="(prefers-color-scheme: dark)" srcset="art/erlbon/erlbon-solid-white.svg"><img src="art/erlbon/erlbon-solid-black.svg" alt="erlbon" width="32" height="32"></picture></a>
+[Made by erlbon](https://erlbon.github.io)
