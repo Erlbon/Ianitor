@@ -51,17 +51,22 @@ their makers when you build, and checks each file with its known hash (a fingerp
   winget: it downloads pinget first and checks its signature. You can also install them yourself from
   [Microsoft's ADK page](https://learn.microsoft.com/windows-hardware/get-started/adk-install).
   Ianitor is tested with version 10.1.26100.9457.
-- A Windows image. Ianitor takes the Wi-Fi parts and a few files that Windows PE lacks from it. You can choose
-  your own Windows 11 ISO, install.esd or install.wim. Or let the builder download Windows' own ESD from
+- A Windows. Ianitor takes the Wi-Fi parts, Windows' own Wi-Fi drivers for the stick and a few files that Windows PE
+  lacks from it. On Windows 11 24H2 or 25H2 (x64) the builder uses this PC's own Windows: nothing to download. Elsewhere,
+  choose your own Windows 11 ISO, install.esd or install.wim, or let the builder download Windows' own ESD from
   Microsoft (about 4.4 GB, through the Media Creation Tool's catalog, checked against Microsoft's own SHA-1).
+  Every file the build adds is checked against the PE; one that cannot load in it is left out and named at the end.
 
 ## How to build
 
 1. Double-click `Start-Builder.cmd`. Windows asks once for administrator rights.
 2. Work down the page. Each line shows a mark when it is ready:
-   - Folders, first: the work folder, where every download, the build and the logs go (about 20 GB), and the output
-     folder for the ISO. Nothing is downloaded or written until you press **Use this folder** or choose another
-     one. The builder remembers your choice in `builder-work-folder.txt` beside it.
+   - Folders, first: the work folder, where every download, the build, its temporary files and the logs go (about
+     20 GB), and the output folder for the ISO. The builder suggests `IanitorBuild` on the internal drive with the
+     most free space that is not the Windows drive, and uses the Windows drive only on a PC that has no other. Nothing
+     is downloaded or written until you press **Use this folder** or choose another one. The builder remembers your
+     choice in `builder-work-folder.txt` beside it. When it installs the ADK, the kit goes onto the work folder's
+     drive too; only Microsoft's package cache (about 1.9 GB) stays on the Windows drive.
    - This PC: the Windows ADK and its Windows PE add-on. **Install the ADK** downloads their installers into the
      work folder (`cache\adk`).
    - Windows source

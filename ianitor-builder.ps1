@@ -74,6 +74,8 @@ if (-not $ThemeDir) { throw 'The builder''s own files are missing (IanitorTheme.
 . (Join-Path $ThemeDir 'IanitorCommon.ps1')
 $script:IbLib = Join-Path $PSScriptRoot 'IanitorBuild.ps1'
 . $script:IbLib
+# job 4 (6 Dec 2026): the size of this PC's own Wi-Fi drivers for the Windows source line (Get-IbWifiDriverSize)
+. (Join-Path $PSScriptRoot 'IanitorPe.ps1')
 if (-not $Engine) { $Engine = Join-Path $RepoRoot 'Build-Ianitor.ps1' }
 # Folders first (6 Dec 2026): the work folder the user chose is remembered in a small text file beside the builder,
 # shown on the page. A settings file given with -SettingsPath (dev, tests) counts as chosen. With neither a pointer nor
@@ -87,7 +89,12 @@ if (-not $SettingsPath) {
     if ($pw -and (Test-Path -LiteralPath (Join-Path $pw 'ianitor-build-settings.json'))) {
         $SettingsPath = Join-Path $pw 'ianitor-build-settings.json'; $script:FoldersChosen = $true
     } else {
-        $SettingsPath = Join-Path (Join-Path $env:SystemDrive 'IanitorBuild') 'ianitor-build-settings.json'
+        # "Do not fill up the os drive" (6 Dec 2026): a first run suggests the internal drive with the most free space that
+        # is not the Windows drive (Get-IbDefaultWork). A work folder from before that rule (<Windows drive>\IanitorBuild)
+        # is still found when it holds a settings file; the Folders section then says where the work folder should go.
+        $SettingsPath = Join-Path (Get-IbDefaultWork).Dir 'ianitor-build-settings.json'
+        $oldSettings = Join-Path (Join-Path $env:SystemDrive 'IanitorBuild') 'ianitor-build-settings.json'
+        if (-not (Test-Path -LiteralPath $SettingsPath) -and (Test-Path -LiteralPath $oldSettings)) { $SettingsPath = $oldSettings }
         $script:FoldersChosen = Test-Path -LiteralPath $SettingsPath
     }
 }
@@ -167,6 +174,7 @@ function Get-IbFacts {
         Free  = Get-IbFreeBytes $script:S.WorkDir
         Usb   = @(Get-IbUsbDisks)
         CatalogXml = $(if ($script:S.WorkDir) { $p = Join-Path $script:S.WorkDir 'cache\catalog\x\products.xml'; if (Test-Path -LiteralPath $p) { $p } })
+        ThisPc = Get-IbThisPcFacts   # job 4: can this PC's own Windows be the source (read from its files, about a second)
     }
 }
 
@@ -385,8 +393,14 @@ $btnLook = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 # --- Windows source
 Add-IbSection 'windows' 'Windows source'
 $why = New-IbLabel ('Ianitor takes the Wi-Fi parts and a few files Windows PE lacks (for the desktop icons, Dossier and ' +
-    'PEroxide) from a Windows image. Without one those parts would be missing, so the builder needs one of these two.') 'dim'
+    'PEroxide) from a Windows: this PC' + [char]39 + 's own, a download, or your own file. Without one those parts would be missing.') 'dim'
 [void](Add-IbLine (New-IbLine 'info' $why @()))
+# job 4 (1844A, 6 Dec 2026): this PC's own Windows first, and the choice whenever it fits; greyed out with the reason
+# when it does not (1845A)
+$rbPc = New-Object System.Windows.Forms.RadioButton; $rbPc.Text = 'Use this PC' + [char]39 + 's Windows'; $rbPc.AutoSize = $true
+$rbPc.ForeColor = $IanitorTheme.Text; $rbPc.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbPc.UseMnemonic = $false
+$lnPc = Add-IbLine (New-IbLine 'pc' $rbPc @())
+$lnPcNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
 $rbDl = New-Object System.Windows.Forms.RadioButton; $rbDl.Text = 'Download Windows from Microsoft'; $rbDl.AutoSize = $true
 $rbDl.ForeColor = $IanitorTheme.Text; $rbDl.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbDl.UseMnemonic = $false
 $cbLang = New-Object System.Windows.Forms.ComboBox; $cbLang.DropDownStyle = 'DropDownList'; $cbLang.Width = 230
@@ -401,6 +415,7 @@ $btnOwn = New-IbButton 'Choose file...' 'folder' { Select-IbOwnSource }
 $btnOwn.MinimumSize = New-Object System.Drawing.Size(140, 30)   # a longer label than "Choose...": keep the whole text visible
 $lnOwn = Add-IbLine (New-IbLine 'disc' $rbOwn @($btnOwn))
 $lnOwnNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
+$rbPc.Add_CheckedChanged({ if ($rbPc.Checked -and -not $script:Filling) { $script:S.Source.Kind = 'thispc'; Update-IbState } })
 $rbDl.Add_CheckedChanged({ if ($rbDl.Checked) { $script:S.Source.Kind = 'download'; Update-IbState } })
 $rbOwn.Add_CheckedChanged({ if ($rbOwn.Checked) { $script:S.Source.Kind = 'file'; Update-IbState } })
 $cbLang.Add_SelectedIndexChanged({ if ($cbLang.SelectedIndex -ge 0 -and -not $script:Filling) { $script:S.Source.Language = $script:LangCodes[$cbLang.SelectedIndex]; Update-IbState } })
@@ -701,11 +716,18 @@ function Update-IbStateNow {
     if ($f.Pkg.Kind -eq 'pinget') { $pk += 'Pinget ' + $IbPinget.Version + ' is in the work folder already; the button uses it to install ADK ' + $IbAdkTested + '.' }
     else { $pk += 'The button downloads pinget ' + $IbPinget.Version + ' (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked) into ' + (Get-IbPingetDir $s.WorkDir) + ', then installs ADK ' + $IbAdkTested + '.' }
     $pk += ' Pinget keeps its package index in ' + $pe.PINGET_APPROOT + ' and downloads the two installers (' + (Format-IbSize $adkInst) + ') into ' + $pe.TEMP + '.'
+    # "Do not fill up the os drive" (6 Dec 2026): the kit goes onto the work folder's drive when that is not the Windows
+    # drive (/installpath, Select-IbAdkInstallPath); only Microsoft's package cache must stay on the Windows drive
+    $kitTo = Get-IbAdkInstallPath $s.WorkDir; $kitsNow = Get-IbKitsRoot
+    $kitDir = $(if ($kitTo) { $kitTo } elseif ($kitsNow) { $kitsNow.TrimEnd('\') } else { Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10' })
+    $kitWhy = $(if ($kitTo) { ', on the work folder''s drive' } elseif ($kitsNow) { ', the Windows Kits folder this PC has already' } else { '' })
     $pk += ' Those fetch only what the build uses, the Deployment Tools (' + (Format-IbSize $IbAdkPayload['Microsoft.WindowsADK']) + ') and Windows PE (' +
         (Format-IbSize $IbAdkPayload['Microsoft.WindowsADK.WinPEAddon']) + '), into ' + (Join-Path $env:ProgramData 'Package Cache') +
-        ', where Windows keeps them to repair or remove the kit, and install them into ' + (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10') +
-        ' (' + (Format-IbSize $IbAdkInstalled) + '). On drive ' + $env:SystemDrive + ' that is about ' + (Format-IbSize ($adkPay + $IbAdkInstalled)) + ' in all.' +
-        ' Microsoft''s telemetry is off; the installers'' own logs go into ' + (Join-Path $s.WorkDir 'logs') + '.'
+        ', where Windows keeps them to repair or remove the kit, and install them into ' + $kitDir + $kitWhy + ' (' + (Format-IbSize $IbAdkInstalled) + ').'
+    $sysL = $env:SystemDrive.TrimEnd('\'); $kitL = ([IO.Path]::GetPathRoot($kitDir)).TrimEnd('\')
+    if ($kitL -ieq $sysL) { $pk += ' On drive ' + $sysL + ' that is about ' + (Format-IbSize ($adkPay + $IbAdkInstalled)) + ' in all.' }
+    else { $pk += ' On drive ' + $sysL + ' only the package cache, about ' + (Format-IbSize $adkPay) + '; Microsoft''s installers keep it there.' }
+    $pk += ' Microsoft''s telemetry is off; the installers'' own logs go into ' + (Join-Path $s.WorkDir 'logs') + '.'
     if (-not $script:FoldersChosen) { $pk += ' Choose the work folder first (Folders, at the top).' }
     Set-IbLine $lnPkg 'package' $pk 'dim'
     if ($null -eq $f.Free) { Set-IbLine $lnFree 'space' 'Free space: could not be read for the work folder.' 'warn' }
@@ -714,17 +736,34 @@ function Update-IbStateNow {
         $ok = $f.Free -ge $IbMinFree
         Set-IbLine $lnFree 'space' ((Format-IbSize $f.Free) + ' free on ' + $drive + ' (a build needs about ' + (Format-IbSize $IbMinFree) + ', the Windows download included).') $(if ($ok) { 'good' } else { 'bad' })
     }
-    # source
-    $rbDl.Checked = ($s.Source.Kind -eq 'download'); $rbOwn.Checked = ($s.Source.Kind -eq 'file')
+    # source. Job 4: this PC's own Windows (1844A: the choice whenever it fits; 1845A: greyed out with the reason when not,
+    # and the download is then the choice; 1847A, 1848A, 1850A: what it lacks and the Wi-Fi drivers' size, before the build)
+    $tp = $(if ($f.Contains('ThisPc') -and $f.ThisPc) { Test-IbThisPc $f.ThisPc } else { @{ Fits = $false; Why = 'Not checked on this PC.'; Name = '' } })
+    if (-not $tp.Fits -and $s.Source.Kind -eq 'thispc') { $s.Source.Kind = 'download' }
+    $rbPc.Enabled = $tp.Fits
+    $rbPc.Text = 'Use this PC' + [char]39 + 's Windows' + $(if ($tp.Fits) { '' } else { ' (does not fit)' })
+    if ($tp.Fits) {
+        $pcText = $tp.Name + '. Nothing to download: the build copies the files Windows PE lacks and the Wi-Fi parts from ' + $f.ThisPc.WinDir + '.'
+        if (-not $s.Options.NoWifi -and [int]$f.ThisPc.WifiPackages -gt 0) { $pcText += ' Windows' + [char]39 + ' own Wi-Fi drivers go onto the stick: ' + $f.ThisPc.WifiPackages + ' packages, ' + (Format-IbSize ([int64]$f.ThisPc.WifiBytes)) + '.' }
+        $gaps = @()
+        if (@($f.ThisPc.NoMedia).Count) { $gaps += ('this PC has no Media Foundation (' + (@($f.ThisPc.NoMedia) -join ', ') + '), so IanitorPE is built without it') }
+        if (@($f.ThisPc.NoMui).Count -and -not $s.Options.NoWifi) { $gaps += ('this Windows has no English (US) Wi-Fi message files (' + (@($f.ThisPc.NoMui) -join ', ') + '), so Wi-Fi goes in without them') }
+        if ($gaps.Count) { $pcText += ' Note: ' + ($gaps -join '; ') + '.' }
+        Set-IbLine $lnPcNote $null $pcText $(if ($gaps.Count) { 'warn' } else { 'dim' })
+    } else { Set-IbLine $lnPcNote $null $tp.Why 'warn' }
+    $rbPc.Checked = ($s.Source.Kind -eq 'thispc'); $rbDl.Checked = ($s.Source.Kind -eq 'download'); $rbOwn.Checked = ($s.Source.Kind -eq 'file')
     $cbLang.Enabled = $rbDl.Checked; $btnLangs.Enabled = $rbDl.Checked; $btnOwn.Enabled = $rbOwn.Checked
     $e = $null; if ($script:Catalog) { $e = Select-IbEsd $script:Catalog $s.Source.Language }
     if ($e) { $dlText = ('Windows 11 ' + $e.Build + ', ' + $e.LanguageName + ', Home/Pro: ' + (Format-IbSize $e.Size) + ', checked against the SHA-1 in Microsoft' + [char]39 + 's list. Kept in the work folder for the next build.') }
     else { $dlText = ('About 4.4 GB, checked against the hash in Microsoft' + [char]39 + 's own list. Kept in the work folder for the next build. Other languages and the exact size: press "Get Microsoft' + [char]39 + 's list" (a 29 KB file).') }
+    # 1850A: from an image the Wi-Fi drivers' size is only known once the build has read it (the log names it)
+    $wifiImg = $(if ($s.Options.NoWifi) { '' } else { ' Windows' + [char]39 + ' own Wi-Fi drivers from it go onto the stick too; their size is known once the build has read it.' })
+    if ($rbDl.Checked) { $dlText += $wifiImg }
     Set-IbLine $lnDlNote $null $dlText 'dim'
     if ($s.Source.Path) {
         $fs = Find-IbSourceImage $s.Source.Path
         $okSrc = [bool]($fs.Image -or $fs.Iso)
-        Set-IbLine $lnOwnNote $null ($s.Source.Path + $(if ($fs.Note) { ' (' + $fs.Note + ')' } else { '' })) $(if ($okSrc) { 'dim' } else { 'bad' })
+        Set-IbLine $lnOwnNote $null ($s.Source.Path + $(if ($fs.Note) { ' (' + $fs.Note + ')' } else { '' }) + $(if ($rbOwn.Checked -and $okSrc) { '.' + $wifiImg } else { '' })) $(if ($okSrc) { 'dim' } else { 'bad' })
     } else { Set-IbLine $lnOwnNote $null 'None chosen. Any Windows 11 x64 ISO from Microsoft works.' 'dim' }
     # folders and outputs
     if ($script:FoldersChosen) {
@@ -732,10 +771,16 @@ function Update-IbStateNow {
         $wn = 'The builder downloads into ' + (Join-Path $s.WorkDir 'cache') + ' (pinget, the ADK installers, Windows, the tools) and logs into ' + (Join-Path $s.WorkDir 'logs') +
             '; only the ADK''s own packages go where Windows keeps them, ' + (Join-Path $env:ProgramData 'Package Cache') + ' (This PC says how much). Reused next time'
         if (-not $script:SettingsGiven) { $wn += ' (remembered in ' + $script:IbPointer + ')' }
-        Set-IbLine $lnWorkNote $null ($wn + '.') 'dim'
+        # "Do not fill up the os drive" (6 Dec 2026): a work folder on the Windows drive while this PC has another one
+        $wd = Get-IbDefaultWork; $wl = ([IO.Path]::GetPathRoot([string]$s.WorkDir)).TrimEnd('\')
+        if ($wl -ieq $env:SystemDrive.TrimEnd('\') -and $wd.Letter -ine $env:SystemDrive.Substring(0, 1)) {
+            Set-IbLine $lnWorkNote $null ($wn + '. This folder is on drive ' + $wl + ', which holds Windows. ' + $wd.Why + ' Press Choose folder... to use ' + $wd.Dir +
+                ' instead; a new work folder starts empty and downloads again what it needs.') 'warn'
+        } else { Set-IbLine $lnWorkNote $null ($wn + '.') 'dim' }
     } else {
         Set-IbLine $lnWork 'folder' ('Work folder: not chosen yet. Suggested: ' + $s.WorkDir) 'warn'
-        Set-IbLine $lnWorkNote $null ('Choose where the builder may keep its downloads (about 20 GB: pinget, the ADK installers, Windows, the tools), the build and its logs. ' +
+        $why = $(if ($s.WorkDir -eq (Get-IbDefaultWork).Dir) { ' ' + (Get-IbDefaultWork).Why } else { '' })
+        Set-IbLine $lnWorkNote $null ('Choose where the builder may keep its downloads (about 20 GB: pinget, the ADK installers, Windows, the tools), the build and its logs.' + $why + ' ' +
             'Nothing is downloaded or written anywhere until you press Use this folder or choose another one.') 'warn'
     }
     $btnWorkOk.Visible = -not $script:FoldersChosen

@@ -4,32 +4,40 @@ Notes for people who build or test Ianitor. They are not for users of the stick.
 Windows' own WLAN service and drivers that the build puts into the PE; **the Wi-Fi tool** is the window in the PE
 (`owntools\ianitor-wifi.ps1`, menu name "Wi-Fi") that scans and connects.
 
-Anything made from Microsoft's files (`wlan-dll-closure\`, `wifi-cat\`, `wlan-stack-files\`) is made from your own
-Windows image at build time and is not kept in git.
+Anything made from Microsoft's files is made from the chosen Windows source at build time and is not kept in git.
+Since job 4 (6 Dec 2026) the build engine makes all of it itself, for every source (this PC's own Windows, a download
+or your own file), in its work folder (`cache\wifi`): the DLL closure, the Native WiFi files, Windows' own Wi-Fi
+drivers for the stick (`<stick>\ianitorpe\drivers\wifi`), the catalogs that sign them (`Save-IbWifiParts`,
+`Find-IbCatalogs` in `IanitorPe.ps1`) and the service keys, read from this PC's registry each build
+(`New-IbWlanServiceReg`, without any PC's own adapter state). Nothing is made by hand and nothing needs Python.
 
 ## What is in this folder
 
 | File | What it does |
 |---|---|
-| `Inject-WlanStack.ps1` | puts the Wi-Fi stack into a mounted PE image (the build runs it in its Wi-Fi step) |
-| `wlan-services.reg` | the WLAN service keys for an offline SYSTEM hive (`HKLM\IANITOR_SYS\ControlSet001`) |
+| `Inject-WlanStack.ps1` | puts the Wi-Fi stack into a mounted PE image (the build runs it in its Wi-Fi step and names every part) |
 | `ianitor-wifi-up.ps1` | the boot step: installs the Wi-Fi driver, then starts the WLAN service |
 | `notae-wifi-snippet.ps1` | `Get-WifiFacts` and `Format-WifiNotaeLine` for the facts panel at the top of the PE |
-| `Stage-WifiInbox.ps1` | run once before a build: fills `wifi-cat\` (the catalogs, required) and `wlan-stack-files\` (a cache), and the stick's driver folder |
+| `Stage-WifiInbox.ps1` | only for a hand run of the injector outside the build: fills `wlan-stack-files\`, `wifi-cat\` and the stick's driver folder here, the way the build does in its work folder |
 
 ## What the injector does
 
-`Inject-WlanStack.ps1` takes a matching Windows 11 26100 `install.esd` and an already mounted PE image, and adds:
+`Inject-WlanStack.ps1` takes a matching Windows 11 26100 source (an `install.esd` / `install.wim`, or a folder that
+holds `Windows\`: this PC's own system drive) and an already mounted PE image, and adds:
 
 - **The DLLs.** Seed list: wlansvc, wlanapi, wlanmsm, wlansec, onex, wlancfg, wlanhlp, wlandlg, wcmsvc. With their
-  dependencies that is 32 DLLs the PE lacks. The checks for missing functions and API sets pass. One forwarder
-  (a Miracast function to `dxcore.dll`) resolves, because the PE already carries `DXCore.dll`.
+  dependencies that is about 33 DLLs the PE lacks. The build checks every one against the PE's own DLLs (`Test-IbPeLoadable`)
+  and leaves out, by name, any that asks for a function the PE does not have. On erbo2 (26100.9974, 6 Dec 2026) none
+  failed, and none imports or forwards to `dxcore.dll` (which the build now leaves out: its 26100.9818 copy needs eight
+  `win32u.dll` functions the 26100.1 PE lacks). The older note here, of a Miracast forwarder to `dxcore.dll`, was not
+  found on erbo2's files.
 - **The service dependency Wcmsvc.** WlanSvc depends on NativeWifiP, RpcSs, Ndisuio and Wcmsvc, so the Windows
   Connection Manager (`wcmsvc.dll`) is included. EapHost is loaded only for 802.1X.
 - **The drivers, by file and registry, not by DISM.** They are Microsoft inbox drivers (`nwifi.sys`, `ndisuio.sys`,
   `vwififlt.sys`; `vwifibus.sys` and `vwifimp.sys` for SoftAP, dropped with `-SkipSoftAp`). The script copies the
   `.sys`, `.mui` and INF to their image paths and imports the service keys.
-- **The registry.** `wlan-services.reg` goes into the offline SYSTEM hive. The script also appends svchost group
+- **The registry.** The service keys (`-ServiceReg`, made by the build from this PC's registry) go into the offline
+  SYSTEM hive, key by key. The script also appends svchost group
   membership in SOFTWARE (`LocalSystemNetworkRestricted` gets wlansvc, `LocalServiceNetworkRestricted` gets wcmsvc,
   `netsvcs` gets EapHost).
 

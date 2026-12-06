@@ -22,5 +22,25 @@
                     "Letter":  "E"
                 }
             ],
-    "CatalogXml":  null
+    "CatalogXml":  null,
+    "ThisPc":  {
+                   "WinDir":  "C:\\Windows",
+                   "Is64Process":  true,
+                   "Machine":  "x64",
+                   "InstallationType":  "Client",
+                   "CurrentBuild":  "26200",
+                   "Ubr":  "9974",
+                   "DisplayVersion":  "25H2",
+                   "EditionId":  "Professional",
+                   "FileBuild":  26100,
+                   "FileVersion":  "10.0.26100.9974",
+                   "NoMedia":  [
+
+                               ],
+                   "NoMui":  [
+
+                             ],
+                   "WifiPackages":  31,
+                   "WifiBytes":  228589568
+               }
 }
