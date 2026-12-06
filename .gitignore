@@ -64,6 +64,8 @@ vmlogs/
 dump-*.txt
 traces-*.txt
 round-settings.json
+# the builder's memory of the work folder the user chose (beside the builder; shown on its page)
+builder-work-folder.txt
 # the ONE dev settings file (216A) names the developer's own folders: kept beside the example, never committed
 dev/ianitor-dev-settings.json
 __pycache__/

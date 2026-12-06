@@ -36,7 +36,9 @@ builder touches is shown on the page before or while it happens: what, from wher
 
 ## Jobs for erbo2, in order
 
-1. **Folders first.** The work and output folders must be one of the very first things on the page, before
+1. **Folders first.** (Done on 2026-12-06: Folders is the first section, nothing is written before the user picks or
+   accepts the work folder, pinget downloads into `<work>\cache\adk`, the error file goes to the work folder's logs.)
+   The work and output folders must be one of the very first things on the page, before
    "Install the ADK". Today the page shows Folders below the ADK and the tool list, and the first click already writes
    to `C:\IanitorBuild` (settings, pinget), which the user never chose. pinget then downloads the ADK installer into
    the elevated admin's own Temp folder (`<admin's Temp>\pinget-install\`), which the page never
@@ -60,11 +62,12 @@ builder touches is shown on the page before or while it happens: what, from wher
      LibreHardwareMonitor (+ source).
    - **Off by default:** SumatraPDF and Macrorit, see job 5.
 
-   Since RodaPE is required, **no stranger can build at all.** It's worse than that: the Build button is enabled
-   (`Get-IbMissing` does not check required tools), and the build downloads Windows first (about 4.4 GB). Only then
-   does "Download the tools" fail, with "Could not download: RodaPE desktop. **Check the internet connection** and press
-   Build again". That message is wrong: the internet is fine, and the tool has no download. Fix: pin every tool that
-   should be present. Until then, list a required tool without a download as missing before Build, in plain words.
+   Since RodaPE is required, **no stranger can build at all.** The Build button stays off and says "Still needed: a
+   local build of RodaPE desktop (Developer, Local builds: Choose folder...)", which no stranger has. (Corrected: an
+   earlier version of this list said Build stays on and fails only after the Windows download. `Get-IbMissing`
+   already checks required tools.) There's one wrong message left in the engine: if a required tool is missing when
+   "Download the tools" runs (only from the command line), it says "**Check the internet connection**", and the
+   internet is not the problem. Fix: pin every tool that should be present.
 4. **Offer this PC's own Windows as the source.** The builder never looks at the running Windows, and never looks for
    an ISO already on the disk. Its only options are downloading Windows from Microsoft (about 4.4 GB) or picking an
    ISO, install.esd or install.wim by hand. It only takes the Wi-Fi stack and a few DLLs that Windows PE lacks, and

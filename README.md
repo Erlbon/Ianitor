@@ -59,10 +59,13 @@ their makers when you build, and checks each file with its known hash (a fingerp
 
 1. Double-click `Start-Builder.cmd`. Windows asks once for administrator rights.
 2. Work down the page. Each line shows a mark when it is ready:
-   - This PC
+   - Folders, first: the work folder, where every download, the build and the logs go (about 20 GB), and the output
+     folder for the ISO. Nothing is downloaded or written until you press **Use this folder** or choose another
+     one. The builder remembers your choice in `builder-work-folder.txt` beside it.
+   - This PC: the Windows ADK and its Windows PE add-on. **Install the ADK** downloads their installers into the
+     work folder (`cache\adk`).
    - Windows source
    - Tools: closed freeware is off until you tick it, because its licence is yours to accept
-   - Folders
    - What to make: the ISO is always made, and you can also make a USB stick. Here you also choose:
      - the keyboard on the stick and the time zone (both start as this PC's own);
      - Secure Boot signing: 2011 (older PCs, the default) or 2023 (PCs with Microsoft's 2023 Secure Boot
