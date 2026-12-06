@@ -35,6 +35,7 @@ $Icons = [ordered]@{
     'ianitor-logs'           = 'list'
     'ianitor-memtest'        = 'ram'
     'ianitor-wifi'           = 'wifi'
+    'ianitor-apptransfer'    = 'transfer'
 }
 
 function New-Pen([System.Drawing.Color]$C, [single]$W) {
@@ -128,6 +129,15 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $G.FillPath($amber, (New-RoundRect 30 78 40 8 4))
             $G.DrawLines((New-Pen $PaleC 4.5), [System.Drawing.PointF[]]@((Pt 58 22), (Pt 48 36), (Pt 60 44), (Pt 46 62)))
             $G.DrawLine((New-Pen $PaleC 3.5), (Pt 48 36), (Pt 34 42))
+        }
+        'transfer' {
+            # App Transfer: the old PC's list of programs, an arrow, the new PC
+            $G.FillPath($amber, (New-RoundRect 8 24 34 46 5))
+            foreach ($y in @(34, 46, 58)) { $G.DrawLine((New-Pen $SlateC 5), (Pt 15 $y), (Pt 35 $y)) }
+            $G.DrawLine((New-Pen $LightC 8), (Pt 46 47), (Pt 62 47))
+            $G.FillPolygon($light, [System.Drawing.PointF[]]@((Pt 58 36), (Pt 70 47), (Pt 58 58)))
+            $G.DrawPath((New-Pen $AmberC 7), (New-RoundRect 70 26 24 42 4))
+            $G.FillRectangle($amber, 76, 72, 12, 6)
         }
         'list' {
             foreach ($y in @(22, 45, 68)) {

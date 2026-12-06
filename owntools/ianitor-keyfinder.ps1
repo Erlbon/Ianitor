@@ -17,13 +17,6 @@
     ianitor-keyfinder.ps1 -Save <path>    # no UI: write the rescue record to a file
         [-IncludeBitLocker]               #   with the BitLocker recovery keys (left out unless asked, 313)
     ianitor-keyfinder.ps1 -RenderPng <f>  # draw the window to a PNG and exit (review)
-    ianitor-keyfinder.ps1 -Programs <f>   # no UI: write programs.json (the app mover, 24C) and print the matches
-        [-Pinget <pinget.exe>]            #   also ask pinget (live Windows only; it downloads the winget index if it has none)
-        [-Catalog <w11ppi Deploy\Packs>]  #   take the w11ppi ids from that catalog
-        [-Overrides <json>]               #   one PC's own choices: programs left out or installed by hand
-
-  The app mover (24C): every installed program is matched to a pinget id and a w11ppi catalog id
-  (IanitorAppMover.ps1 + ianitor-apps.json, offline), and programs.json is saved beside the record.
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
 #>
@@ -33,20 +26,13 @@ param(
     [switch]$Probe,
     [string]$RenderPng,
     [string]$Save,
-    [switch]$IncludeBitLocker,
-    [string]$Programs,
-    [string]$Pinget,
-    [string]$Catalog,
-    [string]$Overrides
+    [switch]$IncludeBitLocker
 )
 
 $ErrorActionPreference = 'Stop'
 # the shared helpers (Mount-IanitorHive / Dismount-IanitorHive, Find-IanitorStick) are needed in every mode
 . "$PSScriptRoot\IanitorTheme.ps1"
 . "$PSScriptRoot\IanitorCommon.ps1"
-# the app mover (24C): an older stick without it keeps the record as it was
-$KfAppMover = Test-Path -LiteralPath "$PSScriptRoot\IanitorAppMover.ps1"
-if ($KfAppMover) { . "$PSScriptRoot\IanitorAppMover.ps1" }
 $ErrorActionPreference = 'Stop'
 $KfUnloadText = 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.'
 
@@ -116,14 +102,11 @@ function Get-InstalledPrograms {
             if (-not $v.DisplayName) { return }
             if ($v.SystemComponent -eq 1) { return }
             if ($v.ParentKeyName) { return }          # skip updates nested under a parent app
-            # Key (the Uninstall key's name, often the product code) lets pinget's own match be used (app mover)
             $list += [pscustomobject]@{
                 Name        = $v.DisplayName
                 Version     = $v.DisplayVersion
                 Publisher   = $v.Publisher
                 InstallDate = $v.InstallDate
-                Key         = $_.PSChildName
-                Kind        = 'arp'
             }
         }
     }
@@ -267,41 +250,13 @@ function Read-OfflineHive {
         try { $prod = (Get-ItemProperty $base -Name ProductName -ErrorAction SilentlyContinue).ProductName } catch {}
         $progs = Get-InstalledPrograms -Root "HKLM:\$mount"
         $office = Get-OfficeKeys -Root "HKLM:\$mount"
-        $appx = @(); $winName = $null
-        if ($KfAppMover) {
-            try { $appx = Get-IamAppxPrograms -Root "HKLM:\$mount" } catch { $appx = @() }
-            $winName = Get-IamWindowsName -Root "HKLM:\$mount"
-        }
-        $res = @{ Key = $key; Product = $prod; Programs = $progs; Office = $office; Appx = $appx; WindowsName = $winName; UnloadFailed = $false }
+        $res = @{ Key = $key; Product = $prod; Programs = $progs; Office = $office; UnloadFailed = $false }
     } catch {
         $res = @{ Error = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'; UnloadFailed = $false }
     }
     $ok = $false
     try { $ok = Dismount-IanitorHive $mount } catch { $ok = $false }
     if (-not $ok) { $res.UnloadFailed = $true }
-    return $res
-}
-
-function Read-OfflineUserPrograms {
-    # app mover: programs installed for one user only (Dossier, LM Studio on erbo2) sit in that user's own registry
-    # file, <drive>\Users\<name>\NTUSER.DAT. Each is opened, read and closed in turn; a file that will not open is
-    # skipped (named in Skipped). UnloadFailed as in Read-OfflineHive.
-    param([string]$SoftwareHive)
-    $res = @{ Programs = @(); Skipped = @(); UnloadFailed = $false }
-    try { $root = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $SoftwareHive))) } catch { return $res }
-    $users = Join-Path $root 'Users'
-    if (-not (Test-Path -LiteralPath $users)) { return $res }
-    foreach ($u in @(Get-ChildItem -LiteralPath $users -Directory -ErrorAction SilentlyContinue)) {
-        if (@('Default', 'Default User', 'Public', 'All Users') -contains $u.Name) { continue }
-        $nt = Join-Path $u.FullName 'NTUSER.DAT'
-        if (-not (Test-Path -LiteralPath $nt)) { continue }
-        $mount = 'IANITOR_KFU'
-        try { Mount-IanitorHive -Name $mount -File $nt } catch { $res.Skipped += $u.Name; continue }
-        try { $res.Programs += @(Get-InstalledPrograms -Root "HKLM:\$mount\Software") } catch { $res.Skipped += $u.Name }
-        $ok = $false
-        try { $ok = Dismount-IanitorHive $mount } catch { $ok = $false }
-        if (-not $ok) { $res.UnloadFailed = $true; break }
-    }
     return $res
 }
 
@@ -342,8 +297,6 @@ function Get-RescueData {
     }
     $programs = @()
     $hiveWarn = $null
-    # app mover (24C): app packages, per-user programs, the Windows' name and where the list came from
-    $appx = @(); $userProgs = @(); $winName = $null; $readFrom = $null; $userNote = $null
     if ($hivePath) {
         $off = Read-OfflineHive -HivePath $hivePath
         if ($off.UnloadFailed) { $hiveWarn = $KfUnloadText }
@@ -354,61 +307,15 @@ function Get-RescueData {
             $keys += [pscustomobject]@{ Source = $offName; Key = $off.Key; Note = ([string]$off.Product + $more) }
             foreach ($o in @($off.Office)) { if ($o) { $keys += $o } }
             $programs = $off.Programs
-            $appx = @($off.Appx); $winName = $off.WindowsName
-            $readFrom = $(if ($Hive) { 'hive ' + $Hive } else { $offName.ToLowerInvariant() })
-            if ($KfAppMover -and -not $off.UnloadFailed) {
-                $u = Read-OfflineUserPrograms -SoftwareHive $hivePath
-                $userProgs = @($u.Programs)
-                if ($u.UnloadFailed) { $hiveWarn = $KfUnloadText }
-                if (@($u.Skipped).Count) { $userNote = 'Programs installed for one user only could not be read for: ' + (@($u.Skipped) -join ', ') + '.' }
-            }
         }
     } elseif (-not $inPe) {
         foreach ($o in (Get-OfficeKeys -Root 'HKLM:\SOFTWARE')) { $keys += $o }
         foreach ($o in (Get-OfficeOspp)) { $keys += $o }
         $programs = Get-InstalledPrograms -Root 'HKLM:\SOFTWARE'
-        if ($KfAppMover) {
-            # this user's own programs (the other users' are in their own registry files, not open while they are out)
-            $userProgs = @(Get-InstalledPrograms -Root 'HKCU:\SOFTWARE')
-            try { $appx = Get-IamAppxPrograms -Root 'HKLM:\SOFTWARE' -Live } catch { $appx = @() }
-            $winName = Get-IamWindowsName -Root 'HKLM:\SOFTWARE'
-            $readFrom = 'live'
-            $userNote = 'Programs installed for one user only: read for ' + $env:USERNAME + ' only.'
-        }
     }
-    if (@($userProgs).Count) { $programs = @(@($programs) + @($userProgs) | Sort-Object Name) }
     $bitlocker = Get-BitLockerKeys
     $wifi = Get-WifiProfiles
-    return [pscustomobject]@{ Pc = $pc; Keys = $keys; Programs = $programs; BitLocker = $bitlocker; Wifi = $wifi; HiveWarning = $hiveWarn
-                              Appx = $appx; WindowsName = $winName; ReadFrom = $readFrom; UserNote = $userNote; Moves = $null }
-}
-
-function Get-KfComputerName($Pc) {
-    # the PC's name for programs.json: in the PE the computer name is the PE's own (MININT-...), so the serial then
-    $n = [string]$Pc.Name
-    if ((-not $n -or $n -like 'MININT-*') -and $Pc.Serial -and ([string]$Pc.Serial).Trim()) { $n = 'PC-' + ([string]$Pc.Serial).Trim() }
-    if (-not $n) { $n = 'PC' }
-    return $n
-}
-
-function Add-KfMoves {
-    # app mover (24C): match the programs and keep the result on $Data.Moves. -PingetExe: also ask pinget (live only).
-    param($Data, [string]$PingetExe, [string]$PingetAppRoot)
-    if (-not $KfAppMover) { return }
-    $table = Get-IamTable
-    $ov = Get-IamOverrides -Path $Overrides
-    $cat = @(Get-IamCatalog -PacksDir $Catalog)
-    $map = @{}
-    if ($PingetExe -and $Data.ReadFrom -eq 'live') { $map = Invoke-IamPingetList -Exe $PingetExe -AppRoot $PingetAppRoot }
-    $all = @(@($Data.Programs) + @($Data.Appx))
-    $r = Resolve-IamPrograms -Programs $all -Table $table -Overrides $ov -Catalog $cat -PingetMap $map
-    $r | Add-Member -NotePropertyName TableMissing -NotePropertyValue (-not $table) -Force
-    $r | Add-Member -NotePropertyName PingetAsked -NotePropertyValue ([bool]$map.Count) -Force
-    $Data.Moves = $r
-}
-
-function Get-KfProgramsJson($Data) {
-    return (ConvertTo-IamJson -Computer (Get-KfComputerName $Data.Pc) -Windows $Data.WindowsName -ReadFrom $Data.ReadFrom -Rows $Data.Moves.Rows)
+    return [pscustomobject]@{ Pc = $pc; Keys = $keys; Programs = $programs; BitLocker = $bitlocker; Wifi = $wifi; HiveWarning = $hiveWarn }
 }
 
 function Get-RescueFileName {
@@ -465,23 +372,6 @@ function Format-RescueRecord {
         if ($p.Publisher) { $line += '  (' + $p.Publisher + ')' }
         [void]$sb.AppendLine($line)
     }
-    if ($Data.Moves) {
-        # app mover (24C): what the new Windows installs (programs.json, saved beside this file) and what was left out
-        $mv = $Data.Moves
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine('== Programs for the new Windows (' + @($mv.Rows).Count + ', also in the programs file beside this one) ==')
-        foreach ($r in @($mv.Rows)) {
-            $pk = $(if ($r.pinget) { 'pinget ' + $r.pinget } elseif ($r.w11ppi) { 'w11ppi ' + $r.w11ppi } else { 'no package' })
-            [void]$sb.AppendLine(('{0}  [{1}]  {2}' -f $r.name, $pk, (Get-IamOnNewPc $r)))
-            if ($r.note) { [void]$sb.AppendLine('   ' + $r.note) }
-        }
-        [void]$sb.AppendLine('')
-        [void]$sb.AppendLine('== Left out of the programs file (' + @($mv.LeftOut).Count + ') ==')
-        foreach ($l in @($mv.LeftOut)) { [void]$sb.AppendLine($l.Name + '  (' + $l.Why + ')') }
-        if ($mv.Unlisted) { [void]$sb.AppendLine($mv.Unlisted.ToString() + ' app packages (Store / MSIX) not in Ianitor''s table: parts of Windows or drivers mostly, not listed.') }
-        if ($Data.UserNote) { [void]$sb.AppendLine($Data.UserNote) }
-        if ($mv.TableMissing) { [void]$sb.AppendLine('Ianitor''s program table (ianitor-apps.json) is missing: nothing could be matched.') }
-    }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('Read by Ianitor Licence mover. Keys: the Windows product key stored in the firmware and in the registry. No activation bypass. This file is plain text: keep it safe.')
     return $sb.ToString()
@@ -500,61 +390,11 @@ function Save-RescueRecord {
     } catch { return $false }
 }
 
-function Save-KfProgramsBeside {
-    # app mover (24C): programs.json beside the record (ERBO2-rescue-<date>.txt -> ERBO2-programs-<date>.json).
-    # The path written, or $null (no app mover, or it could not be written).
-    param([string]$RecordPath, $Data)
-    if (-not $Data.Moves) { return $null }
-    $p = Join-Path (Split-Path -Parent $RecordPath) (Get-IamProgramsFileName (Split-Path -Leaf $RecordPath))
-    if (Save-IamJson -Path $p -Text (Get-KfProgramsJson $Data)) { return $p }
-    return $null
-}
-
-function Get-KfBesideText([string]$RecordPath, $Data) {
-    # the status line's second half after a save: where programs.json went, or that it failed
-    if (-not $Data.Moves) { return '' }
-    $pj = Save-KfProgramsBeside -RecordPath $RecordPath -Data $Data
-    if ($pj) { return (' and the programs file to ' + $pj) }
-    return ' (the programs file could not be written there)'
-}
-
-function Find-KfPinget {
-    # pinget for "Ask pinget too": on the PATH, or where w11ppi puts it for all users (20A)
-    $c = Get-Command pinget.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-    if ($c) { return $c.Source }
-    if ($env:ProgramFiles) { $p = Join-Path $env:ProgramFiles 'pinget\pinget.exe'; if (Test-Path -LiteralPath $p) { return $p } }
-    return $null
-}
-
 # --- Save mode (no UI) ---
 if ($Save) {
     $d = Get-RescueData
-    Add-KfMoves -Data $d
     $ok = Save-RescueRecord -Path $Save -Data $d -IncludeBitLocker:$IncludeBitLocker
     if ($ok) { "wrote $Save" } else { "FAILED to write $Save" }
-    if ($ok -and $d.Moves) { $pj = Save-KfProgramsBeside -RecordPath $Save -Data $d; if ($pj) { "wrote $pj" } else { 'FAILED to write the programs file beside it' } }
-    if ($d.HiveWarning) { $d.HiveWarning }
-    return
-}
-
-# --- Programs mode (no UI): the app mover's programs.json, and the matches printed ---
-if ($Programs) {
-    if (-not $KfAppMover) { 'The app mover (IanitorAppMover.ps1) is not beside this script.'; exit 1 }
-    $d = Get-RescueData
-    if ($Pinget) {
-        if ($d.ReadFrom -ne 'live') { 'pinget is asked only about the running Windows; not asked for ' + $d.ReadFrom }
-        else { 'Asking pinget (' + $Pinget + '). It downloads the winget package index into its own folder if it has none.' }
-    }
-    Add-KfMoves -Data $d -PingetExe $Pinget
-    foreach ($r in @($d.Moves.Rows)) {
-        $pk = $(if ($r.pinget) { $r.pinget } else { '-' })
-        $w = $(if ($r.w11ppi) { $r.w11ppi } else { '-' })
-        '{0,-34} {1,-36} {2,-26} {3,-6} {4}' -f $r.name, $pk, $w, $r.match, (Get-IamOnNewPc $r)
-    }
-    'Left out: ' + (@($d.Moves.LeftOut | ForEach-Object { $_.Name + ' (' + $_.Why + ')' }) -join '; ')
-    if ($d.Moves.Unlisted) { 'App packages not in the table (not listed): ' + $d.Moves.Unlisted }
-    if ($d.UserNote) { $d.UserNote }
-    if (Save-IamJson -Path $Programs -Text (Get-KfProgramsJson $d)) { "wrote $Programs" } else { "FAILED to write $Programs"; exit 1 }
     if ($d.HiveWarning) { $d.HiveWarning }
     return
 }
@@ -576,7 +416,6 @@ if ($Probe) {
 
 # --- UI ---
 $data = Get-RescueData
-Add-KfMoves -Data $data
 $keys = $data.Keys
 $progCount = @($data.Programs).Count
 $blCount = @($data.BitLocker).Count
@@ -644,66 +483,6 @@ $recordLine.Location = New-Object System.Drawing.Point(22, $y)
 $form.Controls.Add($recordLine)
 $y = $recordLine.Bottom + 10
 
-# --- app mover (24C): what the new Windows installs, as in the page's mockup (program found, package, on the new PC)
-if ($data.Moves) {
-    $pgHead = New-IanitorLabel -Text 'Programs for the new Windows' -Heading
-    $pgHead.Location = New-Object System.Drawing.Point(22, $y)
-    $form.Controls.Add($pgHead)
-    $y = $pgHead.Bottom + 4
-    $lv = New-Object System.Windows.Forms.ListView
-    $lv.View = 'Details'; $lv.FullRowSelect = $true; $lv.HideSelection = $false; $lv.MultiSelect = $false
-    $lv.BackColor = $IanitorTheme.SlateDark; $lv.ForeColor = $IanitorTheme.Text; $lv.BorderStyle = 'FixedSingle'
-    $lv.Font = $IanitorTheme.UiFont; $lv.HeaderStyle = 'Nonclickable'
-    [void]$lv.Columns.Add('Program found', 210); [void]$lv.Columns.Add('Package', 270); [void]$lv.Columns.Add('On the new PC', 116)
-    $lv.Size = New-Object System.Drawing.Size(620, 210)
-    $lv.Location = New-Object System.Drawing.Point(20, $y)
-    $form.Controls.Add($lv)
-    $y = $lv.Bottom + 6
-    $pgSum = New-IanitorLabel -Text '' -Dim
-    $pgSum.MaximumSize = New-Object System.Drawing.Size(620, 0)
-    $pgSum.Location = New-Object System.Drawing.Point(22, $y)
-    $form.Controls.Add($pgSum)
-    $fillPrograms = {
-        $lv.BeginUpdate(); $lv.Items.Clear()
-        foreach ($r in @($data.Moves.Rows)) {
-            $pk = $(if ($r.pinget) { 'pinget ' + $r.pinget } elseif ($r.w11ppi) { 'w11ppi ' + $r.w11ppi } else { 'none found' })
-            $it = New-Object System.Windows.Forms.ListViewItem([string]$r.name)
-            [void]$it.SubItems.Add($pk); [void]$it.SubItems.Add((Get-IamOnNewPc $r))
-            $it.UseItemStyleForSubItems = $false
-            $it.SubItems[2].ForeColor = $(if ($r.match -eq 'exact') { $IanitorTheme.Good } elseif ($r.match -eq 'guess') { $IanitorTheme.Warn } else { $IanitorTheme.Gold })
-            if ($r.note) { $it.ToolTipText = $r.note }
-            [void]$lv.Items.Add($it)
-        }
-        $lv.EndUpdate(); $lv.ShowItemToolTips = $true
-        $rows = @($data.Moves.Rows)
-        $nIn = @($rows | Where-Object { $_.pinget -or $_.w11ppi }).Count
-        $t = ('{0} will install, {1} by hand. Left out: {2} (drivers, runtimes, parts of other programs; the record names them).' -f $nIn, ($rows.Count - $nIn), @($data.Moves.LeftOut).Count)
-        if ($data.Moves.PingetAsked) { $t += ' pinget was asked about the rest: its matches say "check".' }
-        if ($data.Moves.TableMissing) { $t = 'Ianitor''s program table (ianitor-apps.json) is missing, so nothing could be matched.' }
-        $pgSum.Text = $t + ' Saving also writes the programs file (programs.json) beside the record.'
-    }.GetNewClosure()
-    & $fillPrograms
-    $y = $pgSum.Bottom + 8
-    # "Ask pinget too": only on the running Windows, and only when pinget is on this PC; it says what it downloads
-    $pgExe = $(if ($data.ReadFrom -eq 'live') { Find-KfPinget } else { $null })
-    if ($pgExe) {
-        $askPg = New-IanitorButton -Text 'Ask pinget too' -Width 140 -Height 28
-        $askPg.Location = New-Object System.Drawing.Point(20, $y)
-        $askNote = New-IanitorLabel -Text ('Matches the programs not found above with pinget (' + $pgExe + '). pinget downloads the winget package index into its own folder if it has none.') -Dim
-        $askNote.MaximumSize = New-Object System.Drawing.Size(460, 0)
-        $askNote.Location = New-Object System.Drawing.Point(170, ($y + 2))
-        $askPg.Add_Click({
-            $this.Enabled = $false; $this.Text = 'Asking pinget...'
-            [System.Windows.Forms.Application]::DoEvents()
-            Add-KfMoves -Data $data -PingetExe $pgExe
-            & $fillPrograms
-            $this.Text = 'pinget asked'
-        }.GetNewClosure())
-        $form.Controls.Add($askPg); $form.Controls.Add($askNote)
-        $y = [Math]::Max($askPg.Bottom, $askNote.Bottom) + 10
-    }
-}
-
 # 268: the offline hive could not be closed: say so (the keys read are still shown)
 if ($data.HiveWarning) {
     $hw = New-IanitorLabel -Text ('! ' + $data.HiveWarning)
@@ -735,7 +514,7 @@ if ($stick) {
     $saveStick.Location = New-Object System.Drawing.Point(20, $y)
     $saveStick.Add_Click({
         $path = Join-Path $stick ('ianitorpe\keys\' + (Get-RescueFileName $pc))
-        if (Save-RescueRecord -Path $path -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path + (Get-KfBesideText $path $data) }
+        if (Save-RescueRecord -Path $path -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
         else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save to the stick (' + $stick + '). Is it full or write-protected? Try Save as... and pick another place.' }
     }.GetNewClosure())
     $form.Controls.Add($saveStick)
@@ -752,7 +531,7 @@ $saveAs.Add_Click({
         $dlg.FileName = Get-RescueFileName $pc
         if ($stick) { $dlg.InitialDirectory = $stick + '\' }
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            if (Save-RescueRecord -Path $dlg.FileName -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName + (Get-KfBesideText $dlg.FileName $data) }
+            if (Save-RescueRecord -Path $dlg.FileName -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $dlg.FileName }
             else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save there. Pick another folder.' }
         }
     } catch {
