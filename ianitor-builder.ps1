@@ -529,7 +529,9 @@ foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero
                  # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build
                  @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'),
                  # 1706A: a user build never shows a tile that starts nothing
-                 @('ShowPlanned', 'Show the planned tools in the IanitorPE menu (dimmed, marked "planned")'))) {
+                 @('ShowPlanned', 'Show the planned tools in the IanitorPE menu (dimmed, marked "planned")'),
+                 # 1838A/1840A: the test agent for VM test rounds; a release build refuses it
+                 @('DevAgent', 'Test agent on COM1 for test rounds in a virtual machine (never on a real stick)'))) {
     $cb = New-Object System.Windows.Forms.CheckBox; $cb.AutoSize = $true; $cb.UseMnemonic = $false; $cb.Text = $o[1]; $cb.Tag = $o[0]
     $cb.ForeColor = $IanitorTheme.Text; $cb.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2)
     $cb.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
@@ -840,6 +842,7 @@ function Update-IbStateNow {
     # 302: what the stick will have
     $ct = Format-IbToolPlan $plan
     if ($s.Options.NoWifi) { $ct += ' Wi-Fi is left out (Developer).' }
+    if ($s.Options.DevAgent) { $ct += ' Test agent on COM1 (Developer; only for a virtual machine).' }
     if (-not $sig.Count -and $clam -and $clam.In) { $ct += ' No virus signatures yet.' }
     Set-IbLine $lnContents 'info' $ct ''
     $bd = Get-IbBuildDownload $script:Manifest $s $e

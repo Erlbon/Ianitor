@@ -20,5 +20,6 @@ $IdStage = Join-Path ([string]$IdSettings.OutputDir) 'stick' # the engine's stag
 $IdClamDbCache = Join-Path $IdWork 'cache\clamav-db'         # host copy of the signatures between rounds (diffs only)
 $IdVmName = [string]$IdDev.VmName
 $IdVmRoot = [string]$IdDev.VmRoot
+$IdCom1Pipe = $IdVmName + '-com1'                           # 1837B: the VM's COM1 on \\.\pipe\<this> (Invoke-IanitorAgent.ps1)
 $IdStickVhd = Join-Path $IdVmRoot 'stick.vhdx'
 $IdLogRoot = [string]$IdDev.LogRoot

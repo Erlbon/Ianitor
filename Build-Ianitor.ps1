@@ -233,6 +233,7 @@ function Use-IbHive([string]$Name, [string]$File, [scriptblock]$Body) {
 $noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $cairoShell = [bool]$S.Options.CairoShell
 $devOverride = [bool]$S.Options.DevOverride   # 256: the boot overlay from \ianitorpe\override only in developer builds
 $showPlanned = [bool]$S.Options.ShowPlanned   # 1706A: planned tiles in the IanitorPE menu only in developer builds
+$devAgent = [bool]$S.Options.DevAgent         # 1838A/1840A: the test agent on COM1 only in developer builds, never in a release
 $bootSign = $(if ([string]$S.Output.BootSigning -eq '2023') { '2023' } else { '2011' })   # 314
 $giveAway = Test-IbGiveAway $S   # 1358B: the GPL source goes onto the stick only for a stick that is given away
 $ocNames = @('WinPE-WMI', 'WinPE-NetFX', 'WinPE-Scripting', 'WinPE-PowerShell', 'WinPE-StorageWMI',
@@ -245,7 +246,11 @@ try {
     $env:TEMP = $tmpDir; $env:TMP = $tmpDir
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
     Write-Log ('Temporary files (DISM scratch, unpacking): ' + $tmpDir)
-    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
+    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' DevAgent=' + $devAgent + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
+    # 1840A: a release build never carries a developer-only switch (the test agent would answer on any PC's serial port)
+    $relLabel = Get-IbVersionLabel $S.RepoRoot
+    $relOn = @(Test-IbReleaseSwitches $S $relLabel)
+    if ($relOn.Count) { throw ('This is a release (' + $relLabel + '); it is never built with ' + ($relOn -join ', ') + ' on. Untick it under Developer, or build from a development checkout.') }
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
         $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter))
@@ -1066,6 +1071,17 @@ try {
     $wifiStep = $(if ($noWifi) { '' } else { $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-wifi-up.ps1 >nul 2>&1 & ' })
     $ovStep = $(if ($devOverride) { $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-override.ps1 >nul 2>&1 & ' } else { '' })
     Write-Log ('   boot overlay (\ianitorpe\override): ' + $(if ($devOverride) { 'ON (developer build)' } else { 'off' }))
+    # 1838A/1840A: the test agent (ianitor-agent.ps1) names COM1 and answers a test round on the host over the VM's serial
+    # cable. Only with Options.DevAgent (the builder's Developer section); a release build refuses it (above). It hands
+    # itself to a hidden copy and returns at once. NEW, so NON-FATAL: without the script the line stays as before.
+    $agStep = ''
+    if ($devAgent) {
+        try {
+            Write-CrlfFile (Join-Path $sys32 'ianitor-agent.ps1') (Test-IbScript (Join-Path $src.Panel 'ianitor-agent.ps1'))
+            $agStep = $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-agent.ps1 >nul 2>&1 & '
+            Write-Log '   test agent (COM1): ON (developer build)'
+        } catch { Add-IbNote ('Left out: the test agent on COM1 (' + $_.Exception.Message + ').') }
+    } else { Write-Log '   test agent (COM1): off' }
     # network log (2 Dec, Erlend A): after the Wi-Fi start; it hands its 90 s wait to a hidden copy and returns at once.
     # NEW, so NON-FATAL: without the script the line stays as before.
     $netStep = ''
@@ -1074,7 +1090,7 @@ try {
         $netStep = $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-netlog.ps1 >nul 2>&1 & '
         Write-Log '   network log: ianitor-netlog.ps1 after the Wi-Fi start (stick \ianitorpe\logs\network-*.txt)'
     } catch { Write-Log ('   network log NOT in this build: ' + $_.Exception.Message) }
-    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title IanitorPE & ' + $ovStep + $wifiStep + $netStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
+    $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title IanitorPE & ' + $ovStep + $agStep + $wifiStep + $netStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
     $menuLine = $ps + ', -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { & X:\Windows\System32\ianitor-menu.ps1 -Boot } catch { } ; while ($true) { Start-Process -Wait X:\Windows\System32\cmd.exe ''/c X:\Windows\System32\ianitor-menu.cmd nobg'' }"'
     # Firewall OFF (Erlend, 1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
     # mpssvc Start = 4 in the SYSTEM hive (wpeinit starts it BEFORE it reads the answer file, so the answer file alone did
