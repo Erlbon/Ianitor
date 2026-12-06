@@ -626,7 +626,7 @@ function Invoke-IbFetchTools($S) {
     # 7zr (a helper) only when a 7-Zip installer will actually be downloaded and opened
     $need7zr = @($man | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $S)) }).Count -gt 0
     $want = @($man | Where-Object { ($(if ($_.helper) { $need7zr } else { $_.required -or (Test-IbToolWanted $_ $S) })) })
-    $i = 0; $skipped = @(); $failed = @()
+    $i = 0; $skipped = @(); $failed = @(); $noDl = @()
     foreach ($t in $want) {
         $i++
         Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Fetching ' + $t.Name + ' from its maker' })
@@ -636,13 +636,15 @@ function Invoke-IbFetchTools($S) {
             Write-IbOut ($t.Name + ': the local build folder was not found: ' + $local); $failed += $t.Name; continue
         }
         if (-not $t.Url -or -not $t.Sha256) {
-            if ($t.required) { Write-IbOut ($t.Name + ': no download yet and no local build chosen'); $failed += $t.Name; continue }
+            if ($t.required) { Write-IbOut ($t.Name + ': no download yet and no local build chosen'); $noDl += $t.Name; continue }
             Write-IbOut ($t.Name + ': no download yet, left out'); $skipped += $t.Name; continue
         }
         $file = [IO.Path]::GetFileName(([Uri]$t.Url).AbsolutePath)
         try { Save-IbDownload $t.Url (Join-Path $S.WorkDir ('cache\tools\' + $t.Id + '\' + $file)) $t.Sha256 ([int64]$t.Size) }
         catch { Write-IbOut ($t.Name + ': ' + $_.Exception.Message); $failed += $t.Name }
     }
+    # erbo2 first run (6 Dec 2026): a required tool with no download is not an internet problem; say what it is
+    if ($noDl.Count) { Write-IbResult fail ('No download yet for: ' + ($noDl -join ', ') + '. The build needs it: choose your own build of it under Developer, Local builds.' + $(if ($failed.Count) { ' Could not download: ' + ($failed -join ', ') + '.' } else { '' })); exit 1 }
     if ($failed.Count) { Write-IbResult fail ('Could not download: ' + ($failed -join ', ') + '. Check the internet connection and press Build again. Open the log for the reason.'); exit 1 }
     if ($skipped.Count) { Write-IbResult warn ('Tools downloaded. These were left out because they have no download yet: ' + ($skipped -join ', ') + '.'); return }
     Write-IbResult ok 'All tools fetched and checked.'

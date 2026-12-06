@@ -93,6 +93,14 @@ Check 'every tool has one place (pe, stick or web)' ($placed.Count -eq @($man | 
 Check 'stick parts are relative ianitorpe\ folders' (@($man | Where-Object { $_.stick -and -not ([string]$_.stick -match '^ianitorpe\\[A-Za-z0-9\\.\-]+$') }).Count -eq 0) 'bad stick folder'
 Check 'the four 212A parts are in the manifest' (@('peroxide-engine', 'peroxide-source', 'clamav', 'clamav-source', 'lhm' | Where-Object { $i = $_; -not @($man | Where-Object { $_.id -eq $i }).Count }).Count -eq 0) 'missing'
 Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -not ($_.sha256 -match '^[0-9a-f]{64}$') }).Count -eq 0) 'bad hash'
+# 1708A / erbo2 job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
+# required one) has a pinned https download. A tool left out here must be named in this list, with why, and is printed
+# on every run, so the gap is never silent.
+$noUrlKnown = @{}   # 6 Dec 2026: empty; testdisk-source got its zip on tools-2026-12-05
+$noUrl = @($man | Where-Object { -not $_.helper -and ($_.required -or $_.default) -and -not ($_.url -and ([string]$_.url).StartsWith('https://') -and $_.sha256 -and [int64]$_.size -gt 0) } | ForEach-Object { $_.id })
+$noUrlOpen = @($noUrl | Where-Object { -not $noUrlKnown.ContainsKey($_) })
+Check 'every default or required tool has a pinned https download (url, sha256, size)' ($noUrlOpen.Count -eq 0) ($noUrlOpen -join ', ')
+foreach ($k in @($noUrl | Where-Object { $noUrlKnown.ContainsKey($_) })) { Write-Host ('KNOWN no download: ' + $k + ' (' + $noUrlKnown[$k] + ')') }
 
 # ---- 1317A (4 Dec 2026): every GPL or LGPL tool that ships has its source with it (or says how it is covered)
 $badPin = @(foreach ($t in @($man | Where-Object { $_.pin })) { foreach ($n in @($t.pin.Keys)) { if (-not ([string]$t.pin[$n] -match '^[0-9a-f]{64}$')) { $t.id + ':' + $n } } })

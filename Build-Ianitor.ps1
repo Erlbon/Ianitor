@@ -656,12 +656,15 @@ try {
             if (-not $Plan) {
                 New-Item -ItemType Directory -Force -Path $etTo | Out-Null
                 foreach ($n in @($pins.Keys)) { Copy-Item -LiteralPath (Join-Path $etFrom $n) -Destination $etTo -Force }
+                # a local ianitor-tools build keeps its own licences beside bin; they go in first when they are there
                 $lic = Join-Path (Split-Path -Parent $etFrom) 'licenses'
                 if (Test-Path -LiteralPath $lic) { Copy-IbTree $lic (Join-Path $etTo 'licenses') @() }
-                else { Add-IbNote ('Missing: the licence files for Copy to a new disk, not found in ' + $lic + '. Add them before you give this stick to someone.') }
             }
-            # 1316A: SOURCE.txt (where the source is) and the notices of what sgdisk64 has built in, from the repo
-            Copy-IbTree (Join-Path $S.RepoRoot 'effigi\licenses') (Join-Path $etTo 'licenses') @()
+            # 1316A + 6 Dec 2026: the repo's effigi\licenses holds the whole set (every licence text of the shipped files,
+            # SOURCE.txt, the notices of what sgdisk64 has built in), so a build from the download has them too
+            $repoLic = Join-Path $S.RepoRoot 'effigi\licenses'
+            if (-not (Test-Path -LiteralPath (Join-Path $repoLic 'ddrescue-GPL.txt'))) { Add-IbNote ('Missing: the licence files for Copy to a new disk (' + $repoLic + '). Add them before you give this stick to someone.') }
+            Copy-IbTree $repoLic (Join-Path $etTo 'licenses') @('/XD', 'qemu')
             $effigiTools = $true
             Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
@@ -678,9 +681,13 @@ try {
             if (-not $Plan) {
                 New-Item -ItemType Directory -Force -Path $eqTo | Out-Null
                 foreach ($n in @($eq.pin.Keys)) { Copy-Item -LiteralPath (Join-Path $eqFrom $n) -Destination $eqTo -Force }
+                # a local build's licences beside bin first; then the repo's effigi\licenses\qemu (6 Dec 2026: every
+                # licence text of qemu-img and its 31 DLLs, so a build from the download has them too)
                 $lic = Join-Path (Split-Path -Parent $eqFrom) 'licenses'
                 if (Test-Path -LiteralPath $lic) { Copy-IbTree $lic (Join-Path $eqTo 'licenses') @() }
-                else { Add-IbNote ('Missing: the licence files for the image converter (qemu-img), not found in ' + $lic + '. Add them before you give this stick to someone.') }
+                $repoLic = Join-Path $S.RepoRoot 'effigi\licenses\qemu'
+                if (Test-Path -LiteralPath $repoLic) { Copy-IbTree $repoLic (Join-Path $eqTo 'licenses') @() }
+                elseif (-not (Test-Path -LiteralPath $lic)) { Add-IbNote ('Missing: the licence files for the image converter (qemu-img), not found in ' + $repoLic + '. Add them before you give this stick to someone.') }
             }
             Write-Log ('   Effigi image converter: ' + @($eq.pin.Keys).Count + ' pinned files from ' + $eqFrom + ' to X:\Windows\Web\Ianitor\effigi\qemu, every SHA-256 checked')
         } else { Write-Log '   Effigi image converter (qemu-img): not in this build' }
