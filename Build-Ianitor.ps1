@@ -645,14 +645,11 @@ try {
     # Calibri: not in Windows PE; taken from the Windows image at build time (never shipped by us)
     if (-not $Plan) {
         foreach ($f in @('calibri.ttf', 'calibrib.ttf')) {
-            $inner = $(if ($index) { $index + $bs } else { '' }) + 'Windows' + $bs + 'Fonts' + $bs + $f
-            $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-            & $seven e -y ('-o' + $web) $image $inner 2>$null | Out-Null
-            $ErrorActionPreference = $eap
-            if (-not (Test-Path -LiteralPath (Join-Path $web $f))) { throw ($f + ' is not in the Windows image') }
+            # Copy-IbImageFile reads a folder source (this PC's Windows) in place and an image through 7-Zip
+            if (-not (Copy-IbImageFile $seven $image $index ('Windows' + $bs + 'Fonts' + $bs + $f) $web)) { throw ($f + ' is not in the Windows ' + $(if ($thisPc) { 'of this PC' } else { 'image' })) }
         }
     }
-    Write-Log '   background, icon, Calibri (from the Windows image)'
+    Write-Log ('   background, icon, Calibri (from ' + $(if ($thisPc) { 'this PC' + [char]39 + 's Windows' } else { 'the Windows image' }) + ')')
     # Calibri as a SYSTEM font too (Build-TestPe 3g, 1 Dec 2026): the shell theme's font is Calibri, and WinPE has neither
     # Calibri nor Arial (WPF's last resort), so the keyboard list's search box made WPF FailFast (dump cairo-crash-1768).
     # The theme names fallbacks (Segoe UI, Tahoma); this makes Calibri itself available. NEW, so NON-FATAL.
