@@ -7,12 +7,15 @@
   their own ADK, and the builder fetches the other tools from their makers at build time.
 
   One scrolling page (decisions 160-169, 1 Dec 2026):
+    Folders        FIRST (Erlend, 6 Dec 2026, first run on erbo2): the work folder (every download, the build, the
+                   logs) and the output folder, and the free space. On a first run nothing is downloaded or written
+                   until the user has chosen or accepted the work folder ("never do invisible things").
     This PC        administrator, Windows ADK + Windows PE add-on (installed with pinget, which the builder
-                   fetches signature-checked when needed; Microsoft's page as the fallback), free space.
+                   fetches signature-checked when needed; Microsoft's page as the fallback). pinget's downloads go
+                   to <work>\cache\adk, shown on the page.
     Windows source Windows' own ESD from Microsoft (Media Creation Tool catalog, SHA-1 checked), or the user's ISO /
                    install.esd / install.wim. Ianitor takes the Wi-Fi stack and a few DLLs the PE lacks from it.
     Tools          other people's tools from their makers (tools-manifest.json); closed freeware off by default.
-    Folders        work folder and output folder.
     What to make   the ISO (always) and, if ticked, a USB stick (USB disks only, typed letter before erasing).
     Build          one run: plain-words stage, %, time, bar, verdict, Open the log, Stop where it is safe.
   The build itself is done by the engine (Build-Ianitor.ps1) from the settings file this window writes.
@@ -37,7 +40,10 @@ $script:IbShown = $false
 trap {
     $what = $(if ($script:IbShown) { 'The Ianitor builder stopped with an error.' } else { 'The Ianitor builder could not start.' })
     $msg = $what + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message
-    $errFile = Join-Path ([IO.Path]::GetTempPath()) 'ianitor-builder-error.txt'
+    # the work folder's logs once the work folder is chosen; before that the user's Temp (the message names the file)
+    $errDir = [IO.Path]::GetTempPath()
+    try { if ($script:FoldersChosen -and $script:S -and $script:S.WorkDir) { $errDir = Join-Path $script:S.WorkDir 'logs'; [void](New-Item -ItemType Directory -Force -Path $errDir) } } catch { $errDir = [IO.Path]::GetTempPath() }
+    $errFile = Join-Path $errDir 'ianitor-builder-error.txt'
     try { [IO.File]::WriteAllText($errFile, $msg); $msg += [Environment]::NewLine + [Environment]::NewLine + 'A copy of this message is in ' + $errFile + '. If it happens again, send that file when you report the problem.' } catch { }
     if (-not ($RenderPng -or $TestFacts -or $TestTool -or $AutoBuild)) {
         try {
@@ -69,7 +75,22 @@ if (-not $ThemeDir) { throw 'The builder''s own files are missing (IanitorTheme.
 $script:IbLib = Join-Path $PSScriptRoot 'IanitorBuild.ps1'
 . $script:IbLib
 if (-not $Engine) { $Engine = Join-Path $RepoRoot 'Build-Ianitor.ps1' }
-if (-not $SettingsPath) { $SettingsPath = Join-Path (Join-Path $env:SystemDrive 'IanitorBuild') 'ianitor-build-settings.json' }
+# Folders first (6 Dec 2026): the work folder the user chose is remembered in a small text file beside the builder,
+# shown on the page. A settings file given with -SettingsPath (dev, tests) counts as chosen. With neither a pointer nor
+# a settings file in the default place, this is a first run: nothing is written until the user picks the work folder.
+$script:IbPointer = Join-Path $PSScriptRoot 'builder-work-folder.txt'
+$script:SettingsGiven = [bool]$SettingsPath
+$script:FoldersChosen = $script:SettingsGiven
+if (-not $SettingsPath) {
+    $pw = $null
+    if (Test-Path -LiteralPath $script:IbPointer) { try { $pw = ([IO.File]::ReadAllText($script:IbPointer)).Trim() } catch { $pw = $null } }
+    if ($pw -and (Test-Path -LiteralPath (Join-Path $pw 'ianitor-build-settings.json'))) {
+        $SettingsPath = Join-Path $pw 'ianitor-build-settings.json'; $script:FoldersChosen = $true
+    } else {
+        $SettingsPath = Join-Path (Join-Path $env:SystemDrive 'IanitorBuild') 'ianitor-build-settings.json'
+        $script:FoldersChosen = Test-Path -LiteralPath $SettingsPath
+    }
+}
 
 $script:S = Read-IbSettings $SettingsPath $RepoRoot
 $script:SettingsFile = $SettingsPath
@@ -329,6 +350,18 @@ $intro = New-IbLabel ('Makes your own IanitorPE rescue stick on this PC. Microso
     'from the top; each one shows a mark when it is ready. Then press Build Ianitor.') 'dim'
 [void](Add-IbLine (New-IbLine 'info' $intro @() 0))
 
+# --- Folders: first on the page (Erlend, 6 Dec 2026). Every download, the build and the logs go into the work folder;
+# on a first run nothing is written anywhere until the user has chosen it or pressed "Use this folder".
+Add-IbSection 'folder' 'Folders'
+$btnWorkOk = New-IbButton 'Use this folder' 'ok' { Set-IbWorkChosen } -Primary
+$btnWork = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'WorkDir' }
+$btnWorkOpen = New-IbButton 'Open' 'folder' { Open-IbFolder $script:S.WorkDir }
+$lnWork = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnWorkOk, $btnWork, $btnWorkOpen))
+$lnWorkNote = Add-IbLine (New-IbLine $null (New-IbLabel '' 'dim') @() 26)
+$lnFree = Add-IbLine (New-IbLine 'space' (New-IbLabel '' '') @() 26)
+$btnOut = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'OutputDir' }
+$lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
+
 # --- This PC
 Add-IbSection 'pc' 'This PC'
 $lnAdmin = Add-IbLine (New-IbLine 'shield' (New-IbLabel '' '') @())
@@ -337,7 +370,6 @@ $btnAdkPage = New-IbButton ("Microsoft's ADK page") 'web' { Open-IbUrl $IbAdkPag
 $lnAdk = Add-IbLine (New-IbLine 'kit' (New-IbLabel '' '') @($btnAdk, $btnAdkPage))
 $lnPe = Add-IbLine (New-IbLine 'pe' (New-IbLabel '' '') @())
 $lnPkg = Add-IbLine (New-IbLine 'package' (New-IbLabel '' 'dim') @())
-$lnFree = Add-IbLine (New-IbLine 'space' (New-IbLabel '' '') @())
 $btnLook = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 [void](Add-IbLine (New-IbLine $null $null @($btnLook)))
 
@@ -392,13 +424,6 @@ foreach ($row in @(Get-IbToolRows)) {
     $line = Add-IbLine (New-IbLine $(if ($t.closed) { 'warn' } else { 'package' }) $cb (@($nl) + $more) $(if ($row.Sub) { 26 } else { 0 }) $(if ($t.closed) { $IanitorTheme.Warn } else { $null }))
     $script:ToolBoxes[$t.Id] = @{ Box = $cb; Note = $nl; Tool = $t; BaseNote = $note }
 }
-
-# --- Folders
-Add-IbSection 'folder' 'Folders'
-$btnWork = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'WorkDir' }
-$lnWork = Add-IbLine (New-IbLine 'folder' (New-IbLabel '' '') @($btnWork))
-$btnOut = New-IbButton 'Choose folder...' 'folder' { Select-IbFolder 'OutputDir' }
-$lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
 
 # --- What to make
 Add-IbSection 'package' 'What to make'
@@ -608,6 +633,7 @@ function Update-IbFactsNow {
 function Get-IbMissing {
     # what still stands between the user and a build, in plain words (empty = ready)
     $m = @()
+    if (-not $script:FoldersChosen) { $m += 'a work folder (Folders, at the top: Use this folder or Choose folder...)' }
     if (-not $script:F.Admin) { $m += 'administrator rights' }
     if (-not $script:F.Adk.Found) { $m += 'the Windows ADK' }
     if (-not $script:F.Adk.PeFound) { $m += 'the Windows PE add-on' }
@@ -648,9 +674,13 @@ function Update-IbStateNow {
         else { Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + '.') 'good' }
     } else { Set-IbLine $lnPe 'pe' 'Windows PE add-on: not found.' 'bad' }
     $btnAdk.Visible = -not ($a.Found -and $a.PeFound); $btnAdkPage.Visible = $btnAdk.Visible
-    # 913B: the builder always uses pinget, never winget
-    if ($f.Pkg.Kind -eq 'pinget') { Set-IbLine $lnPkg 'package' ('Pinget is in the work folder. The button will use it to install ADK ' + $IbAdkTested + '.') 'dim' }
-    else { Set-IbLine $lnPkg 'package' ('The button will download pinget (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked), then install ADK ' + $IbAdkTested + '.') 'dim' }
+    # 913B: the builder always uses pinget, never winget. Every download is named with where it goes (6 Dec 2026).
+    $adkDir = Join-Path $s.WorkDir 'cache\adk'
+    if ($f.Pkg.Kind -eq 'pinget') { $pk = 'Pinget is in the work folder. The button will use it to install ADK ' + $IbAdkTested + '.' }
+    else { $pk = 'The button will download pinget (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked) into ' + (Join-Path $s.WorkDir 'cache\pinget') + ', then install ADK ' + $IbAdkTested + '.' }
+    $pk += ' The ADK and PE add-on installers are downloaded into ' + $adkDir + '.'
+    if (-not $script:FoldersChosen) { $pk += ' Choose the work folder first (Folders, at the top).' }
+    Set-IbLine $lnPkg 'package' $pk 'dim'
     if ($null -eq $f.Free) { Set-IbLine $lnFree 'space' 'Free space: could not be read for the work folder.' 'warn' }
     else {
         $drive = [IO.Path]::GetPathRoot($s.WorkDir)
@@ -670,8 +700,19 @@ function Update-IbStateNow {
         Set-IbLine $lnOwnNote $null ($s.Source.Path + $(if ($fs.Note) { ' (' + $fs.Note + ')' } else { '' })) $(if ($okSrc) { 'dim' } else { 'bad' })
     } else { Set-IbLine $lnOwnNote $null 'None chosen. Any Windows 11 x64 ISO from Microsoft works.' 'dim' }
     # folders and outputs
-    Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir + ' (downloads and the build; reused next time)') ''
-    Set-IbLine $lnOut 'disc' ('Output folder: ' + $s.OutputDir) ''
+    if ($script:FoldersChosen) {
+        Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir) 'good'
+        $wn = 'Everything the builder downloads goes into ' + (Join-Path $s.WorkDir 'cache') + ' (pinget, the ADK installers, Windows, the tools), its logs into ' + (Join-Path $s.WorkDir 'logs') + '. Reused next time'
+        if (-not $script:SettingsGiven) { $wn += ' (remembered in ' + $script:IbPointer + ')' }
+        Set-IbLine $lnWorkNote $null ($wn + '.') 'dim'
+    } else {
+        Set-IbLine $lnWork 'folder' ('Work folder: not chosen yet. Suggested: ' + $s.WorkDir) 'warn'
+        Set-IbLine $lnWorkNote $null ('Choose where the builder may keep its downloads (about 20 GB: pinget, the ADK installers, Windows, the tools), the build and its logs. ' +
+            'Nothing is downloaded or written anywhere until you press Use this folder or choose another one.') 'warn'
+    }
+    $btnWorkOk.Visible = -not $script:FoldersChosen
+    $btnWorkOpen.Visible = [bool]($script:FoldersChosen -and (Test-Path -LiteralPath $s.WorkDir))
+    Set-IbLine $lnOut 'disc' ('Output folder: ' + $s.OutputDir + ' (the ISO and boot.wim)') ''
     Set-IbLine $lnIso 'disc' ('ISO file: ' + (Join-Path $s.OutputDir $s.Output.IsoName) + ' (always made; boot.wim is kept beside it)') ''
     $cbUsb.Enabled = $cbStick.Checked; $btnUsb.Enabled = $cbStick.Checked
     if (-not $cbUsb.Items.Count) { $cbStick.Text = 'Also make a USB stick (none found: plug one in, then press Look again)' } else { $cbStick.Text = 'Also make a USB stick' }
@@ -730,8 +771,10 @@ function Update-IbStateNow {
     $miss = @(Get-IbMissing)
     $running = [bool]$script:Running
     $btnBuild.Enabled = (-not $miss.Count) -and -not $running
-    foreach ($b in @($btnAdk, $btnLook, $btnLangs, $btnOwn, $btnWork, $btnOut, $btnUsb, $btnSig, $btnDrv, $btnDrvNone)) { if ($running) { $b.Enabled = $false } }
-    if (-not $running) { $btnLook.Enabled = $true; $btnWork.Enabled = $true; $btnOut.Enabled = $true; $btnAdk.Enabled = $true; $btnDrv.Enabled = $true; $btnDrvNone.Enabled = $true }
+    foreach ($b in @($btnAdk, $btnLook, $btnLangs, $btnOwn, $btnWork, $btnWorkOk, $btnOut, $btnUsb, $btnSig, $btnDrv, $btnDrvNone)) { if ($running) { $b.Enabled = $false } }
+    if (-not $running) { $btnLook.Enabled = $true; $btnWork.Enabled = $true; $btnWorkOk.Enabled = $true; $btnOut.Enabled = $true; $btnAdk.Enabled = $true; $btnDrv.Enabled = $true; $btnDrvNone.Enabled = $true }
+    # folders first: the buttons that download or write wait for the work folder
+    if (-not $script:FoldersChosen) { foreach ($b in @($btnAdk, $btnLangs, $btnSig)) { $b.Enabled = $false } }
     foreach ($c in @($cbKbd, $cbTz, $cbSign)) { $c.Enabled = -not $running }
     if ($running) { $lnReady.Text = 'Building...'; $lnReady.ForeColor = $IanitorTheme.TextDim }
     elseif ($miss.Count) { $lnReady.Text = ('Still needed: ' + ($miss -join ', ') + '.'); $lnReady.ForeColor = $IanitorTheme.Warn }
@@ -769,7 +812,7 @@ function Open-IbSettingsFile {
     $d = New-Object System.Windows.Forms.OpenFileDialog
     $d.Title = 'Load a builder settings file'; $d.Filter = 'Builder settings (*.json)|*.json|All files (*.*)|*.*'
     if ($d.ShowDialog($form) -eq 'OK') {
-        try { $script:S = Read-IbSettings $d.FileName $RepoRoot; $script:SettingsFile = $d.FileName; Set-IbPcDefaults; Update-IbFacts }
+        try { $script:S = Read-IbSettings $d.FileName $RepoRoot; $script:SettingsFile = $d.FileName; $script:FoldersChosen = $true; Set-IbPcDefaults; Update-IbFacts }
         catch { Set-IbVerdict ('Could not read ' + $d.FileName + ': ' + $_.Exception.Message) 'bad' }
     }
     $d.Dispose()
@@ -789,11 +832,43 @@ function Select-IbFolder([string]$Which) {
     $d = New-Object System.Windows.Forms.FolderBrowserDialog
     $d.Description = $(if ($Which -eq 'WorkDir') { 'Work folder: downloads and the build (needs about 20 GB)' } else { 'Output folder: the ISO and boot.wim' })
     $d.SelectedPath = $script:S[$Which]
-    if ($d.ShowDialog($form) -eq 'OK') {
-        $script:S[$Which] = $d.SelectedPath
-        if ($Which -eq 'WorkDir') { $script:F.Free = Get-IbFreeBytes $d.SelectedPath }
+    $ok = ($d.ShowDialog($form) -eq 'OK'); $picked = $d.SelectedPath; $d.Dispose()
+    if (-not $ok) { Update-IbState; return }
+    if ($Which -eq 'WorkDir') {
+        # an output folder that was the default under the old work folder moves with it
+        $old = [string]$script:S.WorkDir
+        if ($old -and ([string]$script:S.OutputDir) -eq (Join-Path $old 'output')) { $script:S.OutputDir = Join-Path $picked 'output' }
+        $script:S.WorkDir = $picked
+        $script:F.Free = Get-IbFreeBytes $picked
+        Set-IbWorkChosen
+        return
     }
-    $d.Dispose(); Update-IbState
+    $script:S[$Which] = $picked
+    if ($script:FoldersChosen) { try { [void](Save-IbRunSettings) } catch { Set-IbVerdict ('Could not save the settings: ' + $_.Exception.Message) 'bad' } }
+    Update-IbState
+}
+
+function Set-IbWorkChosen {
+    # folders first (6 Dec 2026): the user chose or accepted the work folder. Only now is anything written: the folder,
+    # its settings file, and the pointer beside the builder. All three are named in the verdict and on the page.
+    $w = [string]$script:S.WorkDir
+    try {
+        if (-not (Test-Path -LiteralPath $w)) { New-Item -ItemType Directory -Force -Path $w | Out-Null }
+        $script:FoldersChosen = $true
+        $p = Save-IbRunSettings
+        if (-not $script:SettingsGiven) {
+            [IO.File]::WriteAllText($script:IbPointer, $w)
+            $script:SettingsFile = $p
+        }
+        if ($script:IcErr) { $script:IcErr.LogDir = Join-Path $w 'logs' }
+        $msg = 'Work folder set: ' + $w + '. The settings are saved in ' + $p
+        if (-not $script:SettingsGiven) { $msg += '; the builder remembers the folder in ' + $script:IbPointer }
+        Set-IbVerdict ($msg + '.') 'good'
+    } catch {
+        $script:FoldersChosen = $false
+        Set-IbVerdict ('Could not use ' + $w + ' as the work folder: ' + $_.Exception.Message + ' Choose another folder.') 'bad'
+    }
+    Update-IbFacts
 }
 
 function Select-IbDriverFolder {
@@ -907,8 +982,9 @@ function Write-IbLog([string]$Text) {
     try { [IO.File]::AppendAllText($script:RunLog, $Text + "`r`n") } catch { }
 }
 
-function New-IbJob([string]$Name, [string]$Title, [string]$Exe, [string[]]$Arguments, [bool]$Safe, [bool]$Protocol) {
-    return @{ Name = $Name; Title = $Title; Exe = $Exe; Args = $Arguments; Safe = $Safe; Protocol = $Protocol; Row = $null }
+function New-IbJob([string]$Name, [string]$Title, [string]$Exe, [string[]]$Arguments, [bool]$Safe, [bool]$Protocol, [hashtable]$Env = $null) {
+    # -Env: variables set for this job only, each one written into the log and the build's own output (never hidden)
+    return @{ Name = $Name; Title = $Title; Exe = $Exe; Args = $Arguments; Safe = $Safe; Protocol = $Protocol; Env = $Env; Row = $null }
 }
 
 function Get-IbPsJob([string]$Name, [string]$Title, [string]$Script, [string[]]$More, [bool]$Safe) {
@@ -952,7 +1028,14 @@ function Start-IbNext {
     } else { $psi.FileName = $j.Exe; $psi.Arguments = ($j.Args -join ' ') }
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-    Write-IbLog ''; Write-IbLog ('== ' + $j.Title); Write-IbLog ('> ' + $psi.FileName + ' ' + $psi.Arguments)
+    Write-IbLog ''; Write-IbLog ('== ' + $j.Title)
+    if ($j.Env) {
+        foreach ($k in @($j.Env.Keys | Sort-Object)) {
+            $psi.EnvironmentVariables[$k] = [string]$j.Env[$k]
+            Write-IbLog ('  set ' + $k + '=' + $j.Env[$k]); $script:Raw.AppendText('  set ' + $k + '=' + $j.Env[$k] + "`r`n")
+        }
+    }
+    Write-IbLog ('> ' + $psi.FileName + ' ' + $psi.Arguments)
     $script:Raw.AppendText('> ' + $psi.FileName + ' ' + $psi.Arguments + "`r`n")
     try { $script:Proc = [System.Diagnostics.Process]::Start($psi) }
     catch {
@@ -1112,6 +1195,8 @@ function Open-IbLog {
 # ---------------------------------------------------------------- the runs -------------------------------------------
 
 function Save-IbRunSettings {
+    # folders first: nothing is written before the user has chosen the work folder (the buttons wait too; this is the net)
+    if (-not $script:FoldersChosen) { throw 'Choose the work folder first (Folders, at the top of the page). Nothing was downloaded or written.' }
     $p = Join-Path $script:S.WorkDir 'ianitor-build-settings.json'
     Save-IbSettings $script:S $p
     $script:RunSettings = $p
@@ -1119,9 +1204,11 @@ function Save-IbRunSettings {
 }
 
 function Start-IbCatalog {
-    $p = Save-IbRunSettings
-    $script:AfterRun = { Update-IbFacts }
-    Start-IbJobs @((Get-IbPsJob 'catalog' ("Microsoft's list of Windows downloads") $script:IbLib @('-Do', 'Catalog', '-Settings', ('"' + $p + '"')) $true)) ("Getting Microsoft's list")
+    try {
+        $p = Save-IbRunSettings
+        $script:AfterRun = { Update-IbFacts }
+        Start-IbJobs @((Get-IbPsJob 'catalog' ("Microsoft's list of Windows downloads") $script:IbLib @('-Do', 'Catalog', '-Settings', ('"' + $p + '"')) $true)) ("Getting Microsoft's list")
+    } catch { Set-IbVerdict ('Could not start: ' + $_.Exception.Message) 'bad' }
 }
 
 function Start-IbSignatures {
@@ -1134,17 +1221,24 @@ function Start-IbSignatures {
 }
 
 function Start-IbInstallAdk {
-    $p = Save-IbRunSettings
-    $jobs = @()
-    $kind = $script:F.Pkg.Kind; $exe = $script:F.Pkg.Exe
-    if ($kind -eq 'none') {
-        $jobs += Get-IbPsJob 'pinget' ('Fetch pinget ' + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
-        $kind = 'pinget'; $exe = Join-Path $script:S.WorkDir 'cache\pinget\pinget.exe'
-    }
-    $names = @{ 'Microsoft.WindowsADK' = 'Install the Windows ADK'; 'Microsoft.WindowsADK.WinPEAddon' = 'Install the Windows PE add-on' }
-    foreach ($id in $IbAdkIds) { $jobs += New-IbJob ('install-' + $id) ($names[$id] + ' ' + $IbAdkTested + ' (' + $kind + ')') $exe (Get-IbAdkInstallArgs $kind $id) $false $false }
-    $script:AfterRun = { Update-IbFacts }
-    Start-IbJobs $jobs 'Installing the ADK'
+    try {
+        $p = Save-IbRunSettings
+        $jobs = @()
+        $kind = $script:F.Pkg.Kind; $exe = $script:F.Pkg.Exe
+        if ($kind -eq 'none') {
+            $jobs += Get-IbPsJob 'pinget' ('Fetch pinget ' + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
+            $kind = 'pinget'; $exe = Join-Path $script:S.WorkDir 'cache\pinget\pinget.exe'
+        }
+        # pinget downloads the installers into its Temp folder: point that at the work folder, so nothing lands in the
+        # admin's own Temp unseen (first run on erbo2, 6 Dec 2026). The page and the log name the folder.
+        $adkDir = Join-Path $script:S.WorkDir 'cache\adk'
+        New-Item -ItemType Directory -Force -Path $adkDir | Out-Null
+        $env2 = @{ TEMP = $adkDir; TMP = $adkDir }
+        $names = @{ 'Microsoft.WindowsADK' = 'Install the Windows ADK'; 'Microsoft.WindowsADK.WinPEAddon' = 'Install the Windows PE add-on' }
+        foreach ($id in $IbAdkIds) { $jobs += New-IbJob ('install-' + $id) ($names[$id] + ' ' + $IbAdkTested + ' (' + $kind + '; downloads into ' + $adkDir + ')') $exe (Get-IbAdkInstallArgs $kind $id) $false $false $env2 }
+        $script:AfterRun = { Update-IbFacts }
+        Start-IbJobs $jobs 'Installing the ADK'
+    } catch { Set-IbVerdict ('Could not start: ' + $_.Exception.Message) 'bad' }
 }
 
 function Start-IbBuild {
@@ -1199,7 +1293,9 @@ $form.Add_Resize({ Update-IbLayout })
 
 # an error in the window is logged (the work folder's logs, never the stick being written) and shown in the verdict
 # line, never in .NET's own box (IanitorCommon.ps1)
-$ibErrDir = ''; try { $ibErrDir = Join-Path $script:S.WorkDir 'logs' } catch { }
+# folders first: the work folder's logs only once it is chosen (Set-IbWorkChosen sets it then); before that the
+# error catch keeps its own default
+$ibErrDir = ''; if ($script:FoldersChosen) { try { $ibErrDir = Join-Path $script:S.WorkDir 'logs' } catch { } }
 Register-IanitorErrorCatch -Tool 'builder' -Form $form -RenderPng $RenderPng -LogDir $ibErrDir -OnError { param($t) Set-IbVerdict $t 'bad' }
 
 $form.Add_Shown({
