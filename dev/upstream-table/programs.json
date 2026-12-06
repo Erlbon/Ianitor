@@ -499,11 +499,6 @@
    "notes": "Download source; see the Python row."
   },
   {
-   "program": "Macrorit Partition Expert",
-   "where": "macrorit.com, closed source, free for home use, off by default",
-   "notes": "No source; no checks."
-  },
-  {
    "program": "Windows ADK and WinPE add-on 10.1.26100.9457; Windows image parts (Wi-Fi etc.)",
    "where": "Microsoft",
    "notes": "Not open source; the builder installs the ADK with pinget."
@@ -520,11 +515,9 @@
   "7zr",
   "7zip",
   "7zip-source",
-  "sumatra",
   "testdisk",
   "testdisk-source",
   "crystaldiskinfo",
-  "macrorit",
   "peroxide-engine",
   "peroxide-source",
   "clamav",

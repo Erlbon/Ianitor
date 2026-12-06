@@ -15,7 +15,7 @@ switch -Wildcard ($Job) {
     'tools' {
         $t = @('RodaPE desktop', 'Dossier', '7-Zip', 'Notepad++')
         for ($i = 0; $i -lt $t.Count; $i++) { Say ('IANITOR-STAGE ' + ($i + 1) + ' ' + $t.Count + ' safe Fetching ' + $t[$i] + ' from its maker'); Steps 0 100 15 }
-        Say 'IANITOR-RESULT warn Fetched; left out (no download yet):SumatraPDF, TestDisk and PhotoRec, CrystalDiskInfo.'
+        Say 'IANITOR-RESULT warn Fetched; left out (no download yet):CrystalDiskInfo.'
     }
     'engine' {
         $st = @(@('safe', 'Copying Windows PE from the ADK (copype)'), @('unsafe', 'Adding PowerShell, WMI and storage parts (DISM)'),
@@ -31,7 +31,7 @@ switch -Wildcard ($Job) {
         Say 'IANITOR-RESULT ok Ianitor.iso is ready (612 MB).'
     }
     'catalog' { Say "IANITOR-STAGE 1 1 safe Reading Microsoft's list"; Say 'IANITOR-RESULT ok Catalog ready.' }
-    'pinget' { Say 'IANITOR-STAGE 1 1 safe Fetching pinget 0.14.1'; Steps 0 100 20; Say 'IANITOR-RESULT ok pinget is ready.' }
+    'pinget' { Say 'IANITOR-STAGE 1 1 safe Fetching pinget 0.15.0'; Steps 0 100 20; Say 'IANITOR-RESULT ok pinget is ready.' }
     'signatures' { Say 'IANITOR-STAGE 1 1 safe Fetching the virus signatures (fake)'; Steps 0 100 20; Say 'IANITOR-RESULT ok Virus signatures ready (fake).' }
     'install-*' { for ($p = 0; $p -le 100; $p += 20) { Say ('  Installing ... ' + $p + '%'); Start-Sleep -Milliseconds 40 }; Say 'Successfully installed (fake)' }
     default { Say ('fake-tool: unknown job ' + $Job); exit 2 }

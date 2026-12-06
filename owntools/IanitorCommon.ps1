@@ -149,14 +149,26 @@ function New-IanitorRoundPath([float]$X, [float]$Y, [float]$W, [float]$H, [float
     return , $p
 }
 
+function Get-IanitorGreyedRect($Button, [switch]$Text) {
+    # where Show-IanitorGreyedButton paints: the whole face, or (-Text) the text beside a left icon. The text may run to
+    # the button's right edge (less the 2 px border): an AutoSize button is exactly as wide as its text, and keeping the
+    # right padding here cut it to "Install the A..." (erbo2 first run, 6 Dec 2026; tests\builder\check.ps1 measures it)
+    $pad = $Button.Padding
+    $r = New-Object System.Drawing.Rectangle(($pad.Left + 3), ($pad.Top + 2), ($Button.Width - $pad.Left - 5), ($Button.Height - $pad.Vertical - 4))
+    if ($Text -and $Button.Image) {
+        $shift = $Button.Image.Width + 4
+        $r = New-Object System.Drawing.Rectangle(($r.Left + $shift), $r.Top, ($r.Width - $shift), $r.Height)
+    }
+    return $r
+}
+
 function Show-IanitorGreyedButton($Button, $G) {
     # WinForms paints a greyed flat button's text in a dark shade of its own (nearly invisible on slate, Erlend 2 Dec,
     # A). Paint it again on top: the face in its back colour, the icon grey and faint, the text in TextFaint, no edge.
     $face = $Button.BackColor
     if ($face.A -eq 0 -and $Button.Parent) { $face = $Button.Parent.BackColor }
     $br = New-Object System.Drawing.SolidBrush($face); $G.FillRectangle($br, $Button.ClientRectangle); $br.Dispose()
-    $pad = $Button.Padding
-    $r = New-Object System.Drawing.Rectangle(($pad.Left + 3), ($pad.Top + 2), ($Button.Width - $pad.Horizontal - 6), ($Button.Height - $pad.Vertical - 4))
+    $r = Get-IanitorGreyedRect $Button
     $img = $Button.Image
     if ($img) {
         $iy = $r.Top + [int](($r.Height - $img.Height) / 2)
@@ -170,10 +182,7 @@ function Show-IanitorGreyedButton($Button, $G) {
         $ia = New-Object System.Drawing.Imaging.ImageAttributes; $ia.SetColorMatrix($cm)
         $G.DrawImage($img, (New-Object System.Drawing.Rectangle($ix, $iy, $img.Width, $img.Height)), 0, 0, $img.Width, $img.Height, [System.Drawing.GraphicsUnit]::Pixel, $ia)
         $ia.Dispose()
-        if ($left) {
-            $shift = $img.Width + 4
-            $r = New-Object System.Drawing.Rectangle(($r.Left + $shift), $r.Top, ($r.Width - $shift), $r.Height)
-        }
+        if ($left) { $r = Get-IanitorGreyedRect $Button -Text }
     }
     if (-not $Button.Text) { return }
     $flags = [System.Windows.Forms.TextFormatFlags]'VerticalCenter, EndEllipsis'

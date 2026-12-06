@@ -6,7 +6,10 @@
     commit names a private path (a PC's C:\Temp / C:\Dev / C:\Users folder, the home server, a share address)
   - the manifest's stick/web parts are well formed
   - every GPL/LGPL tool has its source beside it (1317A); Effigi's source entry, SOURCE.txt and BUILD.txt
-  - engine protocol parsing, settings round trip, ADK install lines
+  - engine protocol parsing, settings round trip, ADK install lines, pinget's folders
+  - ONLINE once per pinget + ADK version (kept in -Work after that): the builder's FetchPinget, then both ADK
+    installers through pinget, name and hash checked (erbo2 job 2)
+  - a greyed builder button's text fits in it
   - the real Media Creation Tool cab: unpack, read, pick the en-us and nb-no ESDs
   - Save-IbDownload against a local http server: right hash = saved; wrong hash = refused, no file left
   Prints OK/FAIL per case; exit code = number of failures. ASCII only. Lives in <repo>\tests\builder.
@@ -70,20 +73,115 @@ $p = ConvertFrom-IbLine 'IANITOR-PCT 140'; Check 'protocol pct capped' ($p.Kind 
 $p = ConvertFrom-IbLine 'IANITOR-RESULT warn left out: x'; Check 'protocol result' ($p.Kind -eq 'result' -and $p.Result -eq 'warn' -and $p.Text -eq 'left out: x') ($p | Out-String)
 $p = ConvertFrom-IbLine 'Deployment Image Servicing 50%'; Check 'protocol raw' ($p.Kind -eq 'raw') $p.Kind
 
-$s = New-IbSettings 'R'; $s.WorkDir = $Work; $s.Tools['macrorit'] = $true
+$s = New-IbSettings 'R'; $s.WorkDir = $Work; $s.Tools['crystaldiskinfo'] = $true
 $sp = Join-Path $Work 'settings.json'; Save-IbSettings $s $sp
 $r = Read-IbSettings $sp 'R2'
-Check 'settings round trip' ($r.WorkDir -eq $Work -and $r.Tools['macrorit'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'download') ($r | ConvertTo-Json -Depth 4)
+Check 'settings round trip' ($r.WorkDir -eq $Work -and $r.Tools['crystaldiskinfo'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'download') ($r | ConvertTo-Json -Depth 4)
 # an older settings file (no Options, Source without Language) still gets every new default
 $old = Join-Path $Work 'old.json'
 [IO.File]::WriteAllText($old, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"file","Path":"P"}}', (New-Object System.Text.UTF8Encoding($false)))
 $r = Read-IbSettings $old 'R'
 Check 'old settings get new defaults' ($r.Source.Kind -eq 'file' -and $r.Source.Language -eq 'en-us' -and $r.Options.Contains('NoWifi') -and $r.ToolPaths -ne $null) ($r | ConvertTo-Json -Depth 4)
 
-$a = Get-IbAdkInstallArgs 'pinget' 'Microsoft.WindowsADK'
-Check 'pinget args (no source-agreements flag)' (($a -join ' ') -eq 'install --id Microsoft.WindowsADK --exact --version 10.1.26100.9457 --silent --accept-package-agreements') ($a -join ' ')
-$a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon'
+$sw = Join-Path $Work 'a work folder'   # a space in the path, as a user's folder may have
+$a = Get-IbAdkInstallArgs 'pinget' 'Microsoft.WindowsADK' $sw
+Check 'pinget args (never waits on a question, no source-agreements flag)' (($a[0..8] -join ' ') -eq 'install --id Microsoft.WindowsADK --exact --version 10.1.26100.9457 --silent --accept-package-agreements --disable-interactivity' -and $a[9] -eq '--override' -and $a.Count -eq 11) ($a -join ' ')
+$a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon' $sw
 Check 'winget args' (($a -join ' ') -match '--accept-source-agreements' -and ($a -join ' ') -match 'WinPEAddon') ($a -join ' ')
+# Erlend 2A (6 Dec 2026): Microsoft's installers get only the one feature each that the build uses, telemetry off, no
+# restart, their log in <work>\logs. The joined line is read the way Windows reads a command line
+# (CommandLineToArgvW), the --override value split the way pinget 0.15.0 splits it (split_installer_switches: spaces
+# outside quotes, quotes dropped); the installer must get exactly these arguments, the log path with its space whole.
+Add-Type -Namespace IbTest -Name Argv -MemberDefinition @'
+[DllImport("shell32.dll", SetLastError = true)] static extern System.IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string cmd, out int n);
+[DllImport("kernel32.dll")] static extern System.IntPtr LocalFree(System.IntPtr p);
+public static string[] Split(string cmd) {
+    int n; System.IntPtr p = CommandLineToArgvW(cmd, out n); string[] r = new string[n];
+    for (int i = 0; i < n; i++) { r[i] = Marshal.PtrToStringUni(Marshal.ReadIntPtr(p, i * System.IntPtr.Size)); }
+    LocalFree(p); return r;
+}
+'@
+function Split-PingetSwitches([string]$Value) {
+    $out = @(); $cur = ''; $q = $false
+    foreach ($ch in $Value.ToCharArray()) {
+        if ($ch -eq '"') { $q = -not $q } elseif ([char]::IsWhiteSpace($ch) -and -not $q) { if ($cur) { $out += $cur; $cur = '' } } else { $cur += $ch }
+    }
+    if ($cur) { $out += $cur }
+    return , $out
+}
+foreach ($id in $IbAdkIds) {
+    $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw) -join ' '))
+    $ov = $argv[[array]::IndexOf($argv, '--override') + 1]
+    $got = Split-PingetSwitches $ov
+    $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
+    Check ('the ' + $id + ' installer gets ' + ($want -join ' ')) ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
+}
+# erbo2 job 2 (6 Dec 2026): pinget, its index and the installers it downloads all stay in the work folder; an older
+# pinget left in cache\pinget (0.14.1 could not name the ADK's fwlink download) is never used
+$pe = Get-IbPingetEnv $Work
+Check 'pinget folders: cache\pinget\<version>, its index in cache\pinget\state, installers in cache\adk' ((Get-IbPingetDir $Work) -eq ($Work + '\cache\pinget\' + $IbPinget.Version) -and $pe.PINGET_APPROOT -eq ($Work + '\cache\pinget\state') -and $pe.TEMP -eq ($Work + '\cache\adk') -and $pe.TMP -eq $pe.TEMP) ($pe | ConvertTo-Json -Compress)
+$ow = Join-Path $Work 'old-pinget'; New-Item -ItemType Directory -Force -Path (Join-Path $ow 'cache\pinget') | Out-Null
+[IO.File]::WriteAllText((Join-Path $ow 'cache\pinget\pinget.exe'), 'an older pinget')
+Check 'an older pinget in cache\pinget is not used' ((Find-IbPackageManager $ow).Kind -eq 'none') ((Find-IbPackageManager $ow) | ConvertTo-Json -Compress)
+
+# ---- erbo2 job 2: the ADK installers through the pinned pinget, the way "Install the ADK" fetches them. ONLINE, once
+# per pinget + ADK version: the builder's own FetchPinget step, then "pinget download" of both packages with the
+# builder's folders (file name, hash, nothing left in the admin's AppData). A stamp keeps the result; later runs
+# re-hash the kept installers and need no network. Every download is named with where it goes.
+$dw = Join-Path $Work 'adk-dry'
+$denv = Get-IbPingetEnv $dw
+$stamp = Join-Path $dw ('passed-pinget-' + $IbPinget.Version + '-adk-' + $IbAdkTested + '.txt')
+$inst = @{}; foreach ($id in $IbAdkIds) { $inst[$id] = Join-Path $denv.TEMP ($id + '.' + $IbAdkTested + '.exe') }
+function Test-AdkInstaller([string]$Id) { (Test-Path -LiteralPath $inst[$Id]) -and ((Get-FileHash -LiteralPath $inst[$Id] -Algorithm SHA256).Hash -eq $IbAdkInstallers[$Id].Sha256) }
+$kept = (Test-Path -LiteralPath $stamp) -and @($IbAdkIds | Where-Object { -not (Test-AdkInstaller $_) }).Count -eq 0
+if ($kept) {
+    Check ('ADK installers through pinget ' + $IbPinget.Version + ': kept from an earlier online run, hashes still right') $true ''
+} else {
+    $mb = { param($n) ('{0:N1} MB' -f ($n / 1MB)) }
+    Write-Host ('     ONLINE, once for pinget ' + $IbPinget.Version + ' + ADK ' + $IbAdkTested + ': pinget (' + (& $mb $IbPinget.Size) + ', github.com/Devolutions) into ' + (Get-IbPingetDir $dw) +
+        '; winget''s index (about 4 MB, cdn.winget.microsoft.com) into ' + $denv.PINGET_APPROOT + '; the two ADK installers (' +
+        (& $mb ($IbAdkInstallers[$IbAdkIds[0]].Size + $IbAdkInstallers[$IbAdkIds[1]].Size)) + ', download.microsoft.com) into ' + $denv.TEMP)
+    $set = New-IbSettings $here; $set.WorkDir = $dw; $set.OutputDir = Join-Path $dw 'output'
+    $sp = Join-Path $dw 'settings.json'; Save-IbSettings $set $sp
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'IanitorBuild.ps1') -Do FetchPinget -Settings $sp 2>&1 | Out-String
+    $c = $LASTEXITCODE; $ErrorActionPreference = $eap
+    $pm = Find-IbPackageManager $dw
+    Check ('FetchPinget: pinget ' + $IbPinget.Version + ' fetched into its own folder, hash and signature checked') ($c -eq 0 -and $pm.Kind -eq 'pinget') ($o.Trim())
+    if ($pm.Kind -eq 'pinget') {
+        New-Item -ItemType Directory -Force -Path $denv.TEMP | Out-Null
+        $hidden = Join-Path $env:LOCALAPPDATA 'Devolutions\Pinget'
+        $start = Get-Date
+        $keepEnv = @{}; foreach ($k in $denv.Keys) { $keepEnv[$k] = [Environment]::GetEnvironmentVariable($k); [Environment]::SetEnvironmentVariable($k, $denv[$k]) }
+        try {
+            foreach ($id in $IbAdkIds) {
+                $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+                $o = & $pm.Exe download --id $id --exact --version $IbAdkTested --disable-interactivity -d $denv.TEMP 2>&1 | Out-String
+                $c = $LASTEXITCODE; $ErrorActionPreference = $eap
+                Check ('pinget downloads ' + $id + ' as ' + (Split-Path -Leaf $inst[$id]) + ', hash as winget pins it') ($c -eq 0 -and (Test-AdkInstaller $id)) ('exit ' + $c + ': ' + $o.Trim())
+            }
+        } finally { foreach ($k in $keepEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $keepEnv[$k]) } }
+        $leak = @(); if (Test-Path -LiteralPath $hidden) { $leak = @(Get-ChildItem -LiteralPath $hidden -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $start }) }
+        Check 'pinget kept its index in the work folder (PINGET_APPROOT), nothing new in AppData\Local\Devolutions\Pinget' ((@(Get-ChildItem -LiteralPath $denv.PINGET_APPROOT -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0) -and $leak.Count -eq 0) (($leak | ForEach-Object { $_.FullName }) -join ', ')
+        if (@($IbAdkIds | Where-Object { -not (Test-AdkInstaller $_) }).Count -eq 0) { [IO.File]::WriteAllText($stamp, ('passed ' + (Get-Date -Format 's'))) }
+    }
+}
+
+# ---- the greyed button's text fits (erbo2 first run, 6 Dec 2026: "Install the A..."): a builder-style AutoSize
+# button with an icon, measured where Show-IanitorGreyedButton paints its text
+. (Join-Path $here 'owntools\IanitorCommon.ps1')
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($bt in @('Install the ADK and PE add-on', 'Get virus signatures now', "Get Microsoft's list")) {
+    $b = New-IanitorButton -Text $bt -Width 10 -Height 30
+    $b.AutoSize = $true; $b.AutoSizeMode = 'GrowOnly'; $b.MinimumSize = New-Object System.Drawing.Size(90, 30)
+    $b.Padding = New-Object System.Windows.Forms.Padding(4, 0, 6, 0)
+    $b.Image = New-Object System.Drawing.Bitmap(16, 16); $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText'
+    $b.Size = $b.GetPreferredSize([System.Drawing.Size]::Empty)
+    $need = [System.Windows.Forms.TextRenderer]::MeasureText($bt, $b.Font).Width
+    $room = (Get-IanitorGreyedRect $b -Text).Width
+    Check ('greyed button text fits: ' + $bt) ($need -le $room) ('needs ' + $need + ' px, has ' + $room + ' px (button ' + $b.Width + ' px)')
+    $b.Dispose()
+}
 
 $man = Read-IbManifest (Join-Path $here 'tools-manifest.json')
 Check 'manifest read' ($man.Count -ge 5 -and @($man | Where-Object { $_.required }).Count -ge 1) ([string]$man.Count)
@@ -132,7 +230,38 @@ Check 'give-away off: a source is not wanted, whatever its tick' (-not (Test-IbT
 $gp = @(Get-IbToolPlan @($srcT) $gs)[0]
 Check 'give-away off: the plan keeps the source here, even from a local folder' ($gp -and -not $gp.In -and $gp.Why -eq 'source kept here') ($gp | ConvertTo-Json -Compress)
 $gt = Format-IbToolPlan @($gp)
-Check 'give-away off: the plan says so in one sentence, not as a left-out tool' ($gt -match 'GPL source stays here' -and $gt -notmatch 'Left out') $gt
+Check 'give-away off: the plan says so in one sentence, not as a left-out tool' ($gt -match 'GPL source is not downloaded and not on the stick' -and $gt -notmatch 'Left out') $gt
+
+# sizes and origins before anything is pressed (erbo2, 6 Dec 2026: "It is literally INSANE that we do not tell the users
+# the size of the downloads"; "keep the user informed")
+$man = @(Read-IbManifest (Join-Path $here 'tools-manifest.json'))
+$bs = New-IbSettings $here; $bs.WorkDir = Join-Path $Work 'size-check'; $bs.Source.Kind = 'download'
+$bdl = Get-IbBuildDownload $man $bs $null
+$wantTools = [int64](@($man | Where-Object { ($(if ($_.helper) { $true } else { $_.required -or (Test-IbToolWanted $_ $bs) })) -and $_.url -and $_.sha256 } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
+Check 'build download: the tools wanted, the source left out with give-away off' ($bdl.Tools -eq $wantTools -and $bdl.Tools -gt 0) ('' + $bdl.Tools + ' vs ' + $wantTools)
+Check 'build download: Windows counted as about 4.4 GB before the list is read' ($bdl.WindowsGuess -and $bdl.Windows -eq $IbEsdGuess -and $bdl.Bytes -eq ($bdl.Tools + $IbEsdGuess)) ($bdl | ConvertTo-Json -Compress)
+$bs.Options['GiveAway'] = $true
+$bdg = Get-IbBuildDownload $man $bs @{ Name = 'x.esd'; Size = [int64]123 }
+$srcB = [int64](@($man | Where-Object { $_.sourceOf -and $_.url } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
+Check 'build download: give-away adds the GPL source; a listed ESD counts its exact size' ($bdg.Tools -eq ($wantTools + $srcB) -and $bdg.Windows -eq 123 -and -not $bdg.WindowsGuess) ($bdg | ConvertTo-Json -Compress)
+$td = @($man | Where-Object { $_.id -eq 'testdisk' })[0]; $cdi = @($man | Where-Object { $_.id -eq 'crystaldiskinfo' })[0]; $dsr = @($man | Where-Object { $_.id -eq 'dossier' })[0]
+Check 'TestDisk and PhotoRec is flagged as an Ianitor build' ([string]$td.ianitorBuild -match 'not the standard program' -and (Get-IbToolOrigin $td) -eq 'Ianitor''s tools release (our own build)') ([string]$td.ianitorBuild)
+Check 'a tools-release copy never says "its maker"; a maker URL does' ((Get-IbToolOrigin $cdi) -eq 'Ianitor''s tools release' -and (Get-IbToolOrigin $dsr) -eq 'its maker') ((Get-IbToolOrigin $cdi) + ' / ' + (Get-IbToolOrigin $dsr))
+Check 'SumatraPDF is gone from the tools file (1402B)' (-not @($man | Where-Object { $_.id -eq 'sumatra' }).Count) ''
+# Get-IbAdkActivity: a fake package cache and installer logs under $Work, old files not counted
+$pc = Join-Path $Work 'adk-activity\Package Cache'; $lg = Join-Path $Work 'adk-activity\logs'
+Remove-Item -LiteralPath (Join-Path $Work 'adk-activity') -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in @((Join-Path $pc '{OLD}v1'), (Join-Path $pc '{NEW}v1'), (Join-Path $pc '.unverified'), $lg)) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
+$t0 = Get-Date
+[IO.File]::WriteAllBytes((Join-Path $pc '{OLD}v1\old.cab'), (New-Object byte[] 5000)); (Get-Item (Join-Path $pc '{OLD}v1\old.cab')).LastWriteTime = $t0.AddHours(-2); (Get-Item (Join-Path $pc '{OLD}v1')).LastWriteTime = $t0.AddHours(-2)
+[IO.File]::WriteAllBytes((Join-Path $pc '{NEW}v1\a.cab'), (New-Object byte[] 3000)); [IO.File]::WriteAllBytes((Join-Path $pc '.unverified\b'), (New-Object byte[] 1000))
+Set-Content -LiteralPath (Join-Path $lg 'adk-winpe-setup_000_package_WindowsPEScripts_x86_en_us.log') 'x'
+Set-Content -LiteralPath (Join-Path $lg 'adk-setup_003_package_OtherKit_x86_en_us.log') 'x'
+$aa = Get-IbAdkActivity $t0 $lg 'adk-winpe-setup' $pc
+Check 'ADK activity: counts only new files in the package cache, .unverified included' ($aa.Bytes -eq 4000 -and $aa.Files -eq 2) ($aa | ConvertTo-Json -Compress)
+Check 'ADK activity: names the package from its own installer log, not the other one' ($aa.Package -eq 'Windows PE Scripts') $aa.Package
+Check 'ADK activity line says how much and where' ((Format-IbAdkActivity $aa) -eq ('4 KB fetched into ' + $pc + '; installing: Windows PE Scripts')) (Format-IbAdkActivity $aa)
+Remove-Item -LiteralPath (Join-Path $Work 'adk-activity') -Recurse -Force -ErrorAction SilentlyContinue
 $gs.Options.GiveAway = $true
 Check 'give-away on: the source is wanted' (Test-IbToolWanted $srcT $gs) 'not wanted'
 $gp = @(Get-IbToolPlan @($srcT) $gs)[0]
@@ -190,11 +319,11 @@ Check 'nothing on another letter' (@(Get-IbStickProblems $s 'F').Count -eq 0) 'f
 Check 'a share path is never on a letter' (-not (Test-IbPathOnLetter '\\server\share\x' 'E')) 'true'
 $now = Test-IbStickNow ([ordered]@{ Number = 987; Serial = ''; Name = 'x'; Size = 1; Letter = 'E' })
 Check 'a stick that is gone is refused before writing' (-not $now.Ok -and $now.Why -match 'gone') $now.Why
-$s = New-IbSettings 'R'; $s.Tools['macrorit'] = $false; $s.ToolPaths['rodape'] = 'C:\fake'
+$s = New-IbSettings 'R'; $s.Tools['crystaldiskinfo'] = $false; $s.ToolPaths['rodape'] = 'C:\fake'
 $tp = @(Get-IbToolPlan $man $s)
-$rd = @($tp | Where-Object { $_.Id -eq 'rodape' })[0]; $dm = @($tp | Where-Object { $_.Id -eq 'macrorit' })[0]
+$rd = @($tp | Where-Object { $_.Id -eq 'rodape' })[0]; $dm = @($tp | Where-Object { $_.Id -eq 'crystaldiskinfo' })[0]
 Check 'tool plan: a local build is in, an unticked tool is out' ($rd.In -and $rd.Why -eq 'your local build' -and -not $dm.In -and $dm.Why -eq 'not ticked') ((Format-IbToolPlan $tp))
-Check 'tool plan line names what is left out' ((Format-IbToolPlan $tp) -match 'Left out: .*Macrorit Partition Expert.*not ticked') (Format-IbToolPlan $tp)
+Check 'tool plan line names what is left out' ((Format-IbToolPlan $tp) -match 'Left out: .*CrystalDiskInfo.*not ticked') (Format-IbToolPlan $tp)
 $kb = @(Get-IbKeyboards (Join-Path $here 'pe\panel\ianitor-menu.ps1'))
 Check 'the panel keyboard list is read (8 layouts, no first)' ($kb.Count -eq 8 -and $kb[0].Id -eq 'no' -and $kb[0].Code -eq '0414:00000414') ([string]$kb.Count)
 $err = ''; try { Save-IbDownload 'http://127.0.0.1:1/x' (Join-Path $Work 'dl\nohash.bin') 'not-a-hash' 0 } catch { $err = $_.Exception.Message }

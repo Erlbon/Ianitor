@@ -47,15 +47,38 @@ $IbMicrosoftHost = '(^|\.)microsoft\.com$'
 $IbAdkTested = '10.1.26100.9457'
 $IbAdkIds = @('Microsoft.WindowsADK', 'Microsoft.WindowsADK.WinPEAddon')
 $IbAdkPage = 'https://learn.microsoft.com/windows-hardware/get-started/adk-install'
-
-# Pinget (Devolutions, MIT): the portable winget-compatible client; the builder always uses it, never winget (913B).
-$IbPinget = @{
-    Version = '0.14.1'
-    Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.14.1/pinget-windows-x64.zip'
-    Sha256  = '81f0780cd64a42d0f03369169941ebc70d61c4abedd7a3fe95f2d42894311bab'
-    Size    = 6113174
+# the two installers pinget fetches for that version, as winget's manifests pin them (microsoft/winget-pkgs,
+# manifests/m/Microsoft/WindowsADK[/WinPEAddon]/10.1.26100.9457, read 6 Dec 2026); sizes from download.microsoft.com.
+# pinget checks the hash itself; tests\builder\check.ps1 fetches both through pinget and checks name and hash again.
+$IbAdkInstallers = @{
+    'Microsoft.WindowsADK'            = @{ Sha256 = 'ac6a930fdb5c2980ba5fefe606d47edaafcf5f647b4337411500d158ea77300f'; Size = 2233776 }
+    'Microsoft.WindowsADK.WinPEAddon' = @{ Sha256 = 'd4de67acc83de253ccc941dd0590808d83726bdd8ea768a374a7beaff7949d6a'; Size = 1951784 }
+}
+# the one feature of each that the build uses (Erlend 2A, 6 Dec 2026): Deployment Tools (DISM, oscdimg, DandISetEnv)
+# and Windows PE (copype, MakeWinPEMedia, WinPE_OCs); each installer's own log file in <work>\logs
+# what the two installers fetch for the features above (burn downloads only the chosen features' packages): the sums
+# of the payloads' FileSize in each bundle's burn manifest for the packages it installed, ADK 10.1.26100.9457, checked
+# against what landed in %ProgramData%\Package Cache on erbo2, 6 Dec 2026 (41.0 and 1,894.1 MB). Installed, the kit
+# takes 2,158,894,054 bytes under Windows Kits\10\Assessment and Deployment Kit; the package cache keeps its copy.
+$IbAdkPayload = @{ 'Microsoft.WindowsADK' = [int64]40741888; 'Microsoft.WindowsADK.WinPEAddon' = [int64]1984631646 }
+$IbAdkInstalled = [int64]2158894054
+$IbAdkFeatures = @{
+    'Microsoft.WindowsADK'            = @{ Feature = 'OptionId.DeploymentTools'; Name = 'Deployment Tools'; Log = 'adk-setup.log' }
+    'Microsoft.WindowsADK.WinPEAddon' = @{ Feature = 'OptionId.WindowsPreinstallationEnvironment'; Name = 'Windows PE'; Log = 'adk-winpe-setup.log' }
 }
 
+# Pinget (Devolutions, MIT): the portable winget-compatible client; the builder always uses it, never winget (913B).
+# 0.15.0 (erbo2 job 2, 6 Dec 2026): 0.14.1 took the installer's file name from the URL, and Microsoft's fwlink for the
+# ADK has none ("failed to replace ...\pinget-install\ with ...\.part"); 0.15.0 names it <id>.<version>.exe instead.
+# Each version has its own folder (cache\pinget\<version>), so a work folder that holds an older pinget never uses it.
+$IbPinget = @{
+    Version = '0.15.0'
+    Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.15.0/pinget-windows-x64.zip'
+    Sha256  = 'da186b642024a1213dd83fc749a90cb8f0e195919f728c919d28f99c1c1f278f'
+    Size    = 7689071
+}
+
+$IbEsdGuess = [int64](4.4GB)   # Windows 11 ESD before Microsoft's list is read (the page says "about"; the list has the exact size)
 $IbMinFree = 20GB   # work folder: copype + mount + ESD (4.4 GB) + tools + ISO; generous on purpose
 
 # ---------------------------------------------------------------- engine protocol ------------------------------------
@@ -226,21 +249,89 @@ function Find-IbAdk {
     return $r
 }
 
+function Get-IbPingetDir([string]$WorkDir) { return (Join-Path $WorkDir ('cache\pinget\' + $IbPinget.Version)) }
+
+function Get-IbPingetEnv([string]$WorkDir) {
+    # where pinget keeps things, all in the work folder and named on the page (6 Dec 2026): its index and settings
+    # (PINGET_APPROOT, else the admin's hidden AppData\Local\Devolutions\Pinget) and the installers it downloads (TEMP)
+    $adk = Join-Path $WorkDir 'cache\adk'
+    return @{ TEMP = $adk; TMP = $adk; PINGET_APPROOT = (Join-Path $WorkDir 'cache\pinget\state') }
+}
+
 function Find-IbPackageManager([string]$WorkDir) {
-    # 913B: always pinget, never winget. A pinget already fetched into the work folder; else none (pinget can be fetched)
+    # 913B: always pinget, never winget. The pinned pinget already fetched into the work folder; else none (it can be
+    # fetched). An older version in cache\pinget is never used.
     if ($WorkDir) {
-        $p = Join-Path $WorkDir 'cache\pinget\pinget.exe'
+        $p = Join-Path (Get-IbPingetDir $WorkDir) 'pinget.exe'
         if (Test-Path -LiteralPath $p) { return @{ Kind = 'pinget'; Exe = $p } }
     }
     return @{ Kind = 'none'; Exe = $null }
 }
 
-function Get-IbAdkInstallArgs([string]$Kind, [string]$Id) {
-    # the install line for one ADK package, pinned to the tested version. winget needs both agreement flags;
-    # pinget has no --accept-source-agreements (it errors on it, checked 1 Dec 2026).
-    $a = @('install', '--id', $Id, '--exact', '--version', $IbAdkTested, '--silent', '--accept-package-agreements')
-    if ($Kind -eq 'winget') { $a += '--accept-source-agreements'; $a += '--disable-interactivity' }
+function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir) {
+    # what Microsoft's installer itself is told (6 Dec 2026, Erlend 2A: only what the build uses). Its own help lists
+    # these switches; the feature ids come from the installers' built-in option lists (unpacked on erbo2). Without
+    # /features, /quiet adds six extras the build never uses (ICD, Configuration Designer, Performance Toolkit, UE-V,
+    # two App-V sequencers). /ceip off: no telemetry. /norestart: never restarts the PC. /log: the installer's own log
+    # goes into the work folder's logs, not the admin's Temp.
+    $f = $IbAdkFeatures[$Id]
+    $log = Join-Path (Join-Path $WorkDir 'logs') ($f.Log)
+    return ('/quiet /norestart /ceip off /features ' + $f.Feature + ' /log "' + $log + '"')
+}
+
+function Get-IbAdkInstallArgs([string]$Kind, [string]$Id, [string]$WorkDir) {
+    # the install line for one ADK package, pinned to the tested version. --disable-interactivity: the job runs
+    # hidden, so nothing may wait on a question. winget also needs --accept-source-agreements (pinget 0.15.0 accepts
+    # it and ignores it; 0.14.1 refused it, checked 1 Dec 2026). --override replaces the manifest's "/quiet" with
+    # Get-IbAdkSetupSwitches, as ONE argument: the line is joined with spaces, so it is quoted and its own quotes
+    # escaped (\"); pinget splits it at spaces outside quotes and drops the quotes (split_installer_switches).
+    $a = @('install', '--id', $Id, '--exact', '--version', $IbAdkTested, '--silent', '--accept-package-agreements', '--disable-interactivity')
+    $a += '--override'
+    $a += ('"' + (Get-IbAdkSetupSwitches $Id $WorkDir).Replace('"', '\"') + '"')
+    if ($Kind -eq 'winget') { $a += '--accept-source-agreements' }
     return $a
+}
+
+function Get-IbAdkActivity([datetime]$Since, [string]$LogDir, [string]$LogPrefix, [string]$CacheRoot = '') {
+    # what Microsoft's ADK installer is doing while pinget only says "Waiting for burn installer to finish": the
+    # installers are burn bundles, and burn downloads every package into Windows' own package cache
+    # (%ProgramData%\Package Cache, new files land in .unverified first, then move into a {GUID}v<version> folder),
+    # not into the work folder, and writes one log per package it installs into our log folder (<prefix>_NNN_package_
+    # <name>.log). Counted: files in the cache written since $Since, and the newest package log. First run on erbo2,
+    # 6 Dec 2026: the PE add-on fetched gigabytes there with nothing on the page ("Big NO NO in my book").
+    if (-not $CacheRoot) { $CacheRoot = Join-Path $env:ProgramData 'Package Cache' }
+    $r = @{ Cache = $CacheRoot; Bytes = [long]0; Files = 0; Newest = $null; Package = '' }
+    $edge = $Since.AddSeconds(-5)
+    try {
+        $root = New-Object System.IO.DirectoryInfo($CacheRoot)
+        if ($root.Exists) {
+            foreach ($d in $root.GetDirectories()) {
+                if ($d.LastWriteTime -lt $edge -and $d.Name -ne '.unverified') { continue }
+                foreach ($f in $d.GetFiles('*', [System.IO.SearchOption]::AllDirectories)) {
+                    if ($f.LastWriteTime -lt $edge) { continue }
+                    $r.Bytes += $f.Length; $r.Files++
+                    if ($null -eq $r.Newest -or $f.LastWriteTime -gt $r.Newest) { $r.Newest = $f.LastWriteTime }
+                }
+            }
+        }
+    } catch { }
+    try {
+        $log = Get-ChildItem -LiteralPath $LogDir -File -Filter ($LogPrefix + '_*_package_*') -ErrorAction Stop |
+            Where-Object { $_.LastWriteTime -ge $edge } | Sort-Object LastWriteTime | Select-Object -Last 1
+        if ($log -and $log.Name -match '_\d+_package_(.+?)(_(x86|amd64|arm64))?(_[a-z]{2}_[a-z]{2})?\.(log|txt)$') {
+            # WindowsPEwimsDesktopEditions -> Windows PE wims Desktop Editions; WindowsPEScripts -> Windows PE Scripts
+            $n = ($Matches[1] -replace '_', ' ') -replace 'WindowsPE', 'Windows PE '
+            $r.Package = (([regex]::Replace($n, '(?<=[a-z])(?=[A-Z])', ' ')) -replace '\s+', ' ').Trim()
+        }
+    } catch { }
+    return $r
+}
+
+function Format-IbAdkActivity($A) {
+    # one line for the run row: how much Microsoft's installer has fetched, where to, and what it installs now
+    $t = $(if ($A.Files) { (Format-IbSize $A.Bytes) + ' fetched into ' + $A.Cache } else { 'Microsoft''s installer is starting; it fetches into ' + $A.Cache })
+    if ($A.Package) { $t += '; installing: ' + $A.Package }
+    return $t
 }
 
 function Get-IbFreeBytes([string]$Path) {
@@ -571,6 +662,46 @@ function Get-IbToolPlan($Manifest, $Settings) {
     return $out
 }
 
+function Get-IbBuildDownload($Manifest, $Settings, $Esd) {
+    # what pressing Build will download, before it is pressed (erbo2, 6 Dec 2026, Erlend: "It is literally INSANE that
+    # we do not tell the users the size of the downloads"): every tool FetchTools takes (the same rules: a GPL source
+    # only with the give-away switch, 1358B), the 7zr helper when a 7-Zip installer is opened, and Windows when it is
+    # downloaded. A file already in the work folder at its pinned size is not counted.
+    # -> @{ Bytes; Have; Tools; Windows; Unknown = names without a known size }
+    $r = @{ Bytes = [int64]0; Have = [int64]0; Tools = [int64]0; Windows = [int64]0; WindowsGuess = $false; Unknown = @() }
+    $isLocal = { param($id) $Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($id) -and $Settings.ToolPaths[$id] }
+    $need7zr = @($Manifest | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $Settings)) }).Count -gt 0
+    foreach ($t in @($Manifest)) {
+        $want = $(if ($t.helper) { $need7zr } else { $t.required -or (Test-IbToolWanted $t $Settings) })
+        if (-not $want -or (& $isLocal $t.id) -or -not ($t.url -and $t.sha256)) { continue }
+        $size = [int64]$t.size
+        if ($size -le 0) { $r.Unknown += [string]$t.name; continue }
+        $f = Join-Path $Settings.WorkDir ('cache\tools\' + $t.id + '\' + [IO.Path]::GetFileName(([Uri]$t.url).AbsolutePath))
+        $fi = Get-Item -LiteralPath $f -ErrorAction SilentlyContinue
+        if ($fi -and $fi.Length -eq $size) { $r.Have += $size; continue }
+        $r.Tools += $size
+    }
+    if ($Settings.Source.Kind -eq 'download') {
+        if ($Esd -and [int64]$Esd.Size -gt 0) {
+            $fi = Get-Item -LiteralPath (Join-Path $Settings.WorkDir ('cache\windows\' + $Esd.Name)) -ErrorAction SilentlyContinue
+            if ($fi -and $fi.Length -eq [int64]$Esd.Size) { $r.Have += [int64]$Esd.Size } else { $r.Windows = [int64]$Esd.Size }
+        } else { $r.Windows = $IbEsdGuess; $r.WindowsGuess = $true }
+    }
+    $r.Bytes = $r.Tools + $r.Windows
+    return $r
+}
+
+function Get-IbToolOrigin($Tool) {
+    # where a tool's download really comes from, in plain words: a file on Ianitor's own tools release never says "from
+    # its maker" (6 Dec 2026). Some there are plain copies (CrystalDiskInfo), some our own assemblies (PEroxide's engine,
+    # Effigi's ntfs tools); only ianitorBuild claims "our own build".
+    if ([string]$Tool.url -like 'https://github.com/Erlbon/Ianitor/releases/*') {
+        if ($Tool.ianitorBuild) { return 'Ianitor''s tools release (our own build)' }
+        return 'Ianitor''s tools release'
+    }
+    return 'its maker'
+}
+
 function Format-IbToolPlan($Plan) {
     # -> one plain line: "The build will contain: A, B. Left out: C (no download available yet), D (not ticked: tick it above to add it)."
     # (1036A: it is true for an ISO-only build too, and the first reason says what to do)
@@ -583,7 +714,7 @@ function Format-IbToolPlan($Plan) {
     $t = $(if ($in.Count) { 'The build will contain: ' + ($in -join ', ') + '.' } else { 'The build will contain only the tools made by Ianitor.' })
     if ($out.Count) { $t += ' Left out: ' + ($out -join ', ') + '.' }
     # 1358B: one sentence for all the GPL source, not one "left out" per source
-    if ($kept) { $t += ' The GPL source stays here with the builder (for a stick you give away, tick "Include the GPL source").' }
+    if ($kept) { $t += ' The GPL source is not downloaded and not on the stick (for a stick you give away, tick "Include the GPL source").' }
     return $t
 }
 
@@ -629,7 +760,7 @@ function Invoke-IbFetchTools($S) {
     $i = 0; $skipped = @(); $failed = @(); $noDl = @()
     foreach ($t in $want) {
         $i++
-        Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Fetching ' + $t.Name + ' from its maker' })
+        Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Fetching ' + $t.Name + ' from ' + (Get-IbToolOrigin $t) + $(if ([int64]$t.Size -gt 0) { ' (' + (Format-IbSize ([int64]$t.Size)) + ')' } else { '' }) })
         $local = $null; if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($t.Id)) { $local = [string]$S.ToolPaths[$t.Id] }
         if ($local) {
             if (Test-Path -LiteralPath $local) { Write-IbOut ($t.Name + ': using the local build in ' + $local); continue }
@@ -677,7 +808,7 @@ function Invoke-IbFetchSignatures($S) {
 }
 
 function Invoke-IbFetchPinget($S) {
-    $dir = Join-Path $S.WorkDir 'cache\pinget'
+    $dir = Get-IbPingetDir $S.WorkDir
     Write-IbStage 1 1 $true ('Downloading the helper that installs the Windows ADK (pinget ' + $IbPinget.Version + ', from Devolutions, MIT licence)')
     $zip = Join-Path $dir 'pinget-windows-x64.zip'
     Save-IbDownload $IbPinget.Url $zip $IbPinget.Sha256 $IbPinget.Size
@@ -686,7 +817,7 @@ function Invoke-IbFetchPinget($S) {
     $sig = Get-AuthenticodeSignature -LiteralPath $exe
     if ($sig.Status -ne 'Valid') { Write-IbResult fail ('The helper pinget.exe has no valid digital signature (' + $sig.Status + '), so it was not used.'); exit 1 }
     Write-IbOut ('Signed by: ' + $sig.SignerCertificate.Subject)
-    Write-IbResult ok 'pinget is ready.'
+    Write-IbResult ok ('pinget is ready: ' + $exe)
 }
 
 if ($IbDo) {

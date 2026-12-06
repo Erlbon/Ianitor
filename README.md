@@ -26,7 +26,7 @@ Where we change other people's open-source tools, we send the fixes back to thei
 
 The IanitorPE menu has three tabs, sorted by the problem you have:
 
-- **Disks**: check or change a disk (Disk Generalmajor, CrystalDiskInfo, Partition Expert, TestDisk-I, Viper) and get the
+- **Disks**: check or change a disk (Disk Generalmajor, CrystalDiskInfo, TestDisk-I, Viper) and get the
   files off it (Unlock BitLocker, Dossier, Find files, Effigi, Salvage, PhotoRec-I).
 - **Windows**: make it start and clean it (Boot repair, Windows repair, Startup doctor, Virus scan, PEroxide dejunker,
   Account unlock, Registry Editor, Minidump reader, Logs) and put it on again (Licence mover, Install Windows).

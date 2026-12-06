@@ -48,5 +48,5 @@ truly themed experience, both on the rebuild side of the plan:
   reuse (it is an MFC/C++ app with a bespoke skinning system) for less payoff than folding
   its engine into our panel - noted in rebuild-plan.md as the lower-value option.
 
-Until one of those exists, CDI stays a pragmatic near-fit (like DMDE / Partition Expert,
+Until one of those exists, CDI stays a pragmatic near-fit (like DMDE,
 but open, so it is a *temporary* near-fit, not an accepted permanent exception).

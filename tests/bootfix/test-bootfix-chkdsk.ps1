@@ -103,7 +103,7 @@ try {
     Check ($a.Final -like 'Fixed 3 problems on C:  (took *' -and $a.Color -eq 'G') 'verdict: Fixed 3 problems on C:' $a.Final
 
     $a = Run-Case 'left' $leftLines 1
-    Check ($a.Final -like 'Errors left on C: *Partition Expert*' -and $a.Color -eq 'B' -and $a.Report) 'verdict: Errors left on C:, red, report button' $a.Final
+    Check ($a.Final -like 'Errors left on C: *Save your important files elsewhere now.*' -and $a.Color -eq 'B' -and $a.Report) 'verdict: Errors left on C:, red, report button' $a.Final
 
     $a = Run-Case 'use' $useLines 3
     Check ($a.Final -like 'D:*' -or $a.Final -like 'C: is in use*') 'volume in use: said in plain words' $a.Final

@@ -331,8 +331,8 @@ function Get-BfChkdskWords($V, [string]$Letter) {
             if ($n -eq 1) { return @{ Text = ('Fixed 1 problem on ' + $L); Kind = 'good' } }
             return @{ Text = ('Fixed the problems found on ' + $L); Kind = 'good' }
         }
-        'left'  { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad' } }
-        'found' { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad' } }
+        'left'  { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere now.'); Kind = 'bad' } }
+        'found' { return @{ Text = ('Errors left on ' + $L + ' Save your important files elsewhere now.'); Kind = 'bad' } }
         default { return @{ Text = [string]$V.Text; Kind = [string]$V.Kind } }
     }
 }

@@ -45,7 +45,19 @@ builder touches is shown on the page before or while it happens: what, from wher
    mentions. Fix: folders at the top (or asked on first start), with every download going into the chosen work folder
    and shown as it happens. Also `ianitor-builder-error.txt` goes to Temp
    (`ianitor-builder.ps1:40`); it belongs in the work folder's logs, or at least needs its path shown.
-2. **The ADK install fails on a clean PC.** pinget resolves the ADK to `https://go.microsoft.com/fwlink/?linkid=2289980`,
+2. **The ADK install fails on a clean PC.** (Done on 2026-12-06: pinget 0.15.0 names a fwlink download
+   `<id>.<version>.exe`, so the builder now pins 0.15.0, in a folder per version (`cache\pinget\<version>`), with its
+   package index in `cache\pinget\state` (PINGET_APPROOT). Only what the build uses is installed: the ADK's
+   Deployment Tools and Windows PE (`/features`), telemetry off, the installers' logs in `<work>\logs`. Tested on
+   erbo2 through the builder's button: ADK 10.1.26100.9457 in 52 s and the PE add-on in 5 min, both exit 0, no
+   restart. `check.ps1` downloads both installers through pinget once and checks their hashes and the command line.
+   Found while testing: Microsoft's installers put their packages in `C:\ProgramData\Package Cache`, not the work
+   folder: 39 MB for the Deployment Tools, 1.8 GB for Windows PE, and the kit takes 2.0 GB under Windows Kits\10.
+   The page now names those sizes and places before the button is pressed, and while it runs the row shows how much
+   has arrived there and which package installs now; before, it showed only "Waiting for burn installer to finish"
+   for minutes. Every download on the page now names its size: each tool, the GPL source on the give-away switch,
+   Windows, and a total by Build.)
+   pinget resolves the ADK to `https://go.microsoft.com/fwlink/?linkid=2289980`,
    then stops with
    `failed to replace ...\pinget-install\ with ...\pinget-install\.part: The system cannot find the path specified (os error 3)`.
    Both paths end in `pinget-install\` with no file name, so pinget seems to take the installer's name from the URL,
@@ -84,7 +96,11 @@ builder touches is shown on the page before or while it happens: what, from wher
    files from a running, serviced Windows work in this PE (versions, servicing level)? Is there an edition this must
    refuse? If they do, "Use this PC's Windows" saves the biggest download, and it's the same licence case as the user's
    own ISO.
-5. **SumatraPDF: remove it, or keep it on purpose.** It was never removed. On 4 December (1402B) it was only switched
+5. **SumatraPDF: remove it, or keep it on purpose.** (SumatraPDF done on 2026-12-06 under 1402B: gone from the
+   tools file, the menus, the PE menu's program list, the file types (PDFs open in Dossier), the skin folder and the
+   dev example settings. Macrorit Partition Expert went the same day, Erlend "a": out of the tools file, the menus and
+   the builder; Disk Generalmajor's blocked shrink now says how to do it in the installed Windows, and Check disk and
+   Boot repair no longer send users to it.) It was never removed. On 4 December (1402B) it was only switched
    off by default (its source is about 70 MB, and Dossier opens PDFs), so it still shows as an unticked box with no
    download. If it's retired, remove it from `tools-manifest.json`, the menu (`Build-Ianitor.ps1:840`, "More: Files"),
    the PDF file type (commit df3a1a5 sends PDFs to Sumatra; move them to Dossier), the colour settings
