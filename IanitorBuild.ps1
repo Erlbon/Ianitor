@@ -160,7 +160,8 @@ function New-IbSettings([string]$RepoRoot, [string]$WorkDir = '') {
     # is the one given, else the suggested one (Get-IbDefaultWork: not the Windows drive when the PC has another).
     $base = $(if ($WorkDir) { $WorkDir } else { (Get-IbDefaultWork).Dir })
     return [ordered]@{
-        SchemaVersion = 1
+        # 2 = job 4 (6 Dec 2026): this PC's own Windows is a source (Read-IbSettings moves an older file's "download" to it)
+        SchemaVersion = 2
         RepoRoot      = $RepoRoot
         WorkDir       = $base
         # not Join-Path: it throws for a drive that is not there (a settings file can name an unplugged drive)
@@ -263,6 +264,13 @@ function Read-IbSettings([string]$Path, [string]$RepoRoot, [switch]$MustExist) {
             foreach ($kk in @($j[$k].Keys)) { $d[$k][$kk] = $j[$k][$kk] }
         } else { $d[$k] = $j[$k] }
     }
+    # 1844A (6 Dec 2026): this PC's own Windows is the default whenever the PC fits. A file saved before job 4
+    # (SchemaVersion 1) says "download" only because that was the default then; it moves to this PC's Windows once, on
+    # a PC that fits. "file" (the user's own ISO or image) was always a choice and stays. Erlend on erbo2: "Why is this
+    # default?"
+    $jv = 1; if ($j -is [System.Collections.Specialized.OrderedDictionary] -and $j['SchemaVersion']) { $jv = [int]$j['SchemaVersion'] }
+    if ($jv -lt 2 -and [string]$d.Source.Kind -eq 'download' -and (Test-IbThisPc (Get-IbThisPcFacts)).Fits) { $d.Source.Kind = 'thispc' }
+    $d.SchemaVersion = 2
     if ($RepoRoot) { $d.RepoRoot = $RepoRoot }
     $bad = @(Test-IbSettingsValues $d)
     if ($bad.Count) { throw ('the settings file has values that are not allowed: ' + ($bad -join '; ')) }

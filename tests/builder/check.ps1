@@ -82,6 +82,15 @@ $old = Join-Path $Work 'old.json'
 [IO.File]::WriteAllText($old, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"file","Path":"P"}}', (New-Object System.Text.UTF8Encoding($false)))
 $r = Read-IbSettings $old 'R'
 Check 'old settings get new defaults' ($r.Source.Kind -eq 'file' -and $r.Source.Language -eq 'en-us' -and $r.Options.Contains('NoWifi') -and $r.ToolPaths -ne $null) ($r | ConvertTo-Json -Depth 4)
+# 1844A (Erlend on erbo2, 6 Dec 2026: "Why is this default?"): a file saved before job 4 says "download" only because
+# that was the default then; on a PC that fits it moves to this PC's Windows once. A newer file keeps "download".
+$fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits; $wantOld = $(if ($fitsHere) { 'thispc' } else { 'download' })
+$oldDl = Join-Path $Work 'old-download.json'
+[IO.File]::WriteAllText($oldDl, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"download","Path":""}}', (New-Object System.Text.UTF8Encoding($false)))
+$r = Read-IbSettings $oldDl 'R'
+Check ('a pre-job-4 "download" becomes ' + $wantOld + ' on this PC (fits: ' + $fitsHere + '), schema 2') ($r.Source.Kind -eq $wantOld -and $r.SchemaVersion -eq 2) ($r.Source.Kind + ' / ' + $r.SchemaVersion)
+$newDl = New-IbSettings 'R' 'W'; $newDl.Source.Kind = 'download'; $newDlFile = Join-Path $Work 'new-download.json'; Save-IbSettings $newDl $newDlFile
+Check 'a "download" chosen after job 4 stays download' ((Read-IbSettings $newDlFile 'R').Source.Kind -eq 'download') (Read-IbSettings $newDlFile 'R').Source.Kind
 
 # ---- job 4 (Erlend 1844A-1850A, 6 Dec 2026): this PC's own Windows as the source, the load check, the Wi-Fi parts
 . (Join-Path $here 'IanitorPe.ps1')
