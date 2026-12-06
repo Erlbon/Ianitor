@@ -485,8 +485,9 @@ $Tools = @{
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
     # 1184J (Erlend 4 Dec): Rescue record is "Licence mover"; it is for reinstalling THIS PC (OEM keys belong to the PC)
     'record'     = (New-OwnTool 'Licence mover' 'ianitor-keyfinder.ps1' 'Save this PC''s keys and program list for its reinstall')
-    # 1185A (Erlend 4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); planned
-    'apptransfer' = @{ Name = 'App Transfer'; Planned = $true; Desc = 'List this PC''s programs, for the new Windows to install' }
+    # 1185A (Erlend 4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); built
+    # 6 Dec 2026: it writes W11PPI's hand-off, format 1 (answers 1370-1387)
+    'apptransfer' = (New-OwnTool 'App Transfer' 'ianitor-apptransfer.ps1' 'List this PC''s programs, for the new Windows to install')
     # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Licence mover, Wi-Fi). Exception
     # 1206A: the Viper tile says "Viper"; its window keeps "Viper (disk wiper)" (1209)
     'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')

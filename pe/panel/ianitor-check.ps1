@@ -109,6 +109,8 @@ Test-OwnTool 'ianitor-keyfinder.ps1' @('-Probe') -Quiet
 Test-OwnTool 'ianitor-minidump.ps1' @('-Probe')
 Test-OwnTool 'ianitor-disks-hardware.ps1' @('-Probe')
 Test-OwnTool 'ianitor-bootfix.ps1' @('-Probe')
+# App Transfer (1185A): reads the installed Windows' programs and matches them; prints names and packages only
+Test-OwnTool 'ianitor-apptransfer.ps1' @('-Probe')
 # Logs (30 Nov, 62-69): every log found + its verdict; the event-log lines show whether this PE can read .evtx (63A)
 Test-OwnTool 'ianitor-logs.ps1' @('-Probe')
 
