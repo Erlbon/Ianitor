@@ -438,8 +438,11 @@
    "patches": [
     "None."
    ],
-   "sent": [],
-   "issues_read": "Yes, 6 Dec 2026: all 5 issues (#48, #49, #50, #75, #76; 2 open) read; none covers our points. Two drafts wait for Erlend's yes: dev/upstream-issues/pinget-2026-12-06.md (14A).",
+   "sent": [
+    "Issue #80 (6 Dec 2026): list pairs an installed package with the wrong package when several share a ProductCode (Chrome shown as Google.Chrome.Dev.EXE).",
+    "Issue #81 (6 Dec 2026): --override is re-tokenised instead of passed verbatim."
+   ],
+   "issues_read": "Yes, 6 Dec 2026: all 5 issues (#48, #49, #50, #75, #76; 2 open) read; none covered our points. Ours: #80, #81 (14A, dev/upstream-issues/pinget-2026-12-06.md).",
    "ahead_note": ""
   },
   {
