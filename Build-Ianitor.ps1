@@ -38,7 +38,10 @@ $pe = Join-Path $work 'adkpe'
 $mount = Join-Path $pe 'mount'
 $wim = Join-Path $pe 'media\sources\boot.wim'
 $logDir = Join-Path $work 'logs'
-$script:Log = Join-Path $logDir ('ianitor-build-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
+# "Do not fill up the os drive" (6 Dec 2026): what DISM, 7-Zip and the Wi-Fi injector write to TEMP, DISM's scratch
+# space above all, goes into the work folder too, not into the admin's Temp on the Windows drive
+$tmpDir = Join-Path $work 'temp'
+$script:Log =Join-Path $logDir ('ianitor-build-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
 
 function Get-IbSourceDir([string]$Name, [string]$Default) {
     # where Ianitor's own parts are: the settings' Sources (a dev checkout, the test folders) or the repo layout
@@ -120,6 +123,8 @@ function Step([bool]$Safe, [string]$Text) {
     try { [IO.File]::AppendAllText($script:Log, ((Get-Date -Format 'HH:mm:ss') + ' == ' + $script:StageN + '. ' + $Text + "`r`n")) } catch { }
 }
 function Invoke-Dism([string[]]$A) {
+    # image servicing gets its scratch folder in the work folder (DISM's own default is under TEMP)
+    if (@($A | Where-Object { $_ -match '^/(Image:|Mount-Image)' }).Count) { $A = @($A) + @('/ScratchDir:' + $tmpDir) }
     Write-Log ('dism ' + ($A -join ' '))
     if ($Plan) { return }
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
@@ -236,7 +241,10 @@ $mounted = $false; $isoMounted = $null
 try {
     if (-not $Plan -and -not (Test-IbAdmin)) { throw 'Run the builder as administrator: start it with Start-Builder.cmd.' }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    $env:TEMP = $tmpDir; $env:TMP = $tmpDir
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
+    Write-Log ('Temporary files (DISM scratch, unpacking): ' + $tmpDir)
     Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
@@ -281,7 +289,18 @@ try {
         if (-not $Plan) { throw ('7z.exe was not found in ' + $tools['7zip'] + '.') }
         if (Test-Path -LiteralPath $tools['7zip']) { Add-IbNote ('7-Zip is incomplete: 7z.exe was not found in ' + $tools['7zip'] + '. Check that you unpacked the whole download.') }
     }
-    if ($S.Source.Kind -eq 'download') {
+    $thisPc = $null
+    if ($S.Source.Kind -eq 'thispc') {
+        # job 4 (1844A, 6 Dec 2026): this PC's own Windows, read in place from its system drive (no download, no hive load,
+        # no shadow copy); only when its system files are the PE's build (1845A)
+        $thisPc = Test-IbThisPc (Get-IbThisPcFacts)
+        if (-not $thisPc.Fits) {
+            if ($Plan) { Add-IbNote ('This PC' + [char]39 + 's Windows cannot be the Windows source: ' + $thisPc.Why) }
+            else { throw ('This PC' + [char]39 + 's Windows cannot be the Windows source. ' + $thisPc.Why) }
+        }
+        $image = Split-Path -Parent $env:SystemRoot
+        Write-Log ('   Windows source: this PC' + [char]39 + 's own Windows (' + $env:SystemRoot + '), ' + $thisPc.Name)
+    } elseif ($S.Source.Kind -eq 'download') {
         $esd = $S.Source.Esd
         if (-not $esd) {
             # 270: the window saves no choice when Microsoft's list was not read yet; the download job then picked the ESD
@@ -307,10 +326,15 @@ try {
     }
     Write-Log ('   Windows image: ' + $image)
     $index = '1'
-    if (-not $Plan) {
+    if ($thisPc) {
+        $index = ''
+        # the caches below are kept per Windows build and update number (a Windows Update gives a fresh set)
+        $imgStamp = 'this PC|' + $thisPc.Stamp
+    } elseif (-not $Plan) {
         # listing an ESD takes most of a minute: remember the answer per image file
         $ii = Get-Item -LiteralPath $image
         $key = $ii.FullName + '|' + $ii.Length + '|' + $ii.LastWriteTimeUtc.Ticks
+        $imgStamp = $key
         $idxFile = Join-Path $work 'cache\image-index.txt'
         $hit = $null
         if (Test-Path -LiteralPath $idxFile) { $l = [IO.File]::ReadAllLines($idxFile); if ($l.Count -ge 2 -and $l[0] -eq $key) { $hit = $l[1] } }
@@ -399,10 +423,27 @@ try {
         $placed[$id] = $true
     }
 
-    Step $false 'Adding the files Windows PE lacks, from the Windows image'
+    $fromWord = $(if ($thisPc) { 'from this PC' + [char]39 + 's Windows' } else { 'from the Windows image' })
+    function Get-IbLeftOutLines([string]$Folder) {
+        # 1846A (job 4, 6 Dec 2026): every DLL the build adds is checked against the PE, for every source; one that cannot
+        # load in this PE is taken out of the folder and named (the lines go into the notes at the end of the build)
+        $lines = @()
+        $chk = Test-IbPeLoadable $Folder $sys32
+        foreach ($o in @($chk.Out)) {
+            $p = Join-Path $Folder $o.Dll
+            $v = ''; try { $v = [string](Get-Item -LiteralPath $p).VersionInfo.FileVersionRaw } catch { }
+            Remove-Item -LiteralPath $p -Force
+            $lines += ('Left out: ' + $o.Dll + ' ' + $fromWord + $(if ($v) { ' (' + $v + ')' } else { '' }) + ': ' + $o.Why + '.')
+            if (@($o.Functions).Count) { Write-Log ('   ' + $o.Dll + ' needs: ' + (@($o.Functions) -join ', ')) }
+        }
+        foreach ($d in @($chk.Delay)) { Write-Log ('   ' + $d) }
+        return $lines
+    }
+
+    Step $false ('Adding the files Windows PE lacks, ' + $fromWord)
     # the DLL closure (Direct3D for Dossier's Qt, pdh for psutil, oledlg (was for Partition Expert, removed 6 Dec 2026; kept, a common OLE dialog DLL), the COM proxy for the
     # desktop icons) out of the Windows image, never overwriting a PE file; dcomp.dll is left out (its newer copy needs
-    # a win32u export the PE lacks: no desktop, VM 28 Nov)
+    # a win32u export the PE lacks: no desktop, VM 28 Nov; since job 4 the check below finds it by itself)
     $peNames = $(if ($Plan) { @() } else { @(Get-ChildItem -LiteralPath $sys32 -File | ForEach-Object { $_.Name }) })
     $extra = Join-Path $work 'cache\pe-extra-dlls'
     $seed = @($(if ($S.Contains('ExtraDlls') -and $S.ExtraDlls) { $S.ExtraDlls } else {
@@ -410,18 +451,29 @@ try {
         'D3D12.dll', 'd3d9.dll', 'D3DSCache.dll', 'DXCore.dll', 'dxgi.dll', 'mfplat.dll', 'Microsoft.Internal.WarpPal.dll',
         'msi.dll', 'oledlg.dll', 'OneCoreUAPCommonProxyStub.dll', 'pdh.dll', 'RTWorkQ.dll', 'shfolder.dll', 'wuceffects.dll' }))
     if (-not $Plan) {
-        # reused while the Windows image, the seed list and the PE are the same (reading the ESD takes minutes)
-        $img = Get-Item -LiteralPath $image
-        $stamp = ($img.FullName + '|' + $img.Length + '|' + $img.LastWriteTimeUtc.Ticks + '|' + $index + '|' + ($seed -join ',') + '|' + $peNames.Count)
+        # reused while the Windows source, the seed list and the PE are the same (reading the ESD takes minutes); the notes
+        # of the run that made them are kept beside them and given again
+        $stamp = ($imgStamp + '|' + $index + '|' + ($seed -join ',') + '|' + $peNames.Count + '|checked')
         $stampFile = Join-Path $extra 'ianitor-stamp.txt'
-        if ((Test-Path -LiteralPath $stampFile) -and ([IO.File]::ReadAllText($stampFile) -eq $stamp)) {
-            Write-Log '   the DLLs from the last build still fit (same Windows image): reused'
+        $notesFile = Join-Path $extra 'ianitor-notes.txt'
+        if ((Test-Path -LiteralPath $stampFile) -and (Test-Path -LiteralPath $notesFile) -and ([IO.File]::ReadAllText($stampFile) -eq $stamp)) {
+            Write-Log '   the DLLs from the last build still fit (same Windows source): reused'
         } else {
             if (Test-Path -LiteralPath $extra) { Remove-Item -LiteralPath $extra -Recurse -Force }
             $c = Copy-IbDllClosure $seven $image $index $peNames $extra $seed
-            Write-Log ('   collected ' + $c.Collected.Count + ' DLLs from the image' + $(if ($c.Missing.Count) { '; not in the image: ' + ($c.Missing -join ', ') } else { '' }))
+            Write-Log ('   collected ' + $c.Collected.Count + ' DLLs ' + $fromWord + $(if ($c.Missing.Count) { '; not there: ' + ($c.Missing -join ', ') } else { '' }))
+            $lines = @()
+            # 1847A: a DLL of the starting list that this Windows lacks is named (an N edition has no Media Foundation)
+            $gone = @($seed | Where-Object { $c.Missing -contains $_ })
+            if ($gone.Count) {
+                $media = @($gone | Where-Object { $IbMediaDlls -contains $_ }).Count -gt 0
+                $lines += ('Not in this Windows, so not in IanitorPE: ' + ($gone -join ', ') + $(if ($media) { ' (Media Foundation: an N edition of Windows has it only with the Media Feature Pack)' } else { '' }) + '.')
+            }
+            $lines += @(Get-IbLeftOutLines $extra)
+            [IO.File]::WriteAllLines($notesFile, [string[]]$lines)
             [IO.File]::WriteAllText($stampFile, $stamp)
         }
+        foreach ($l in @([IO.File]::ReadAllLines($notesFile) | Where-Object { $_ })) { Add-IbNote $l }
         $added = 0
         foreach ($f in @(Get-ChildItem -LiteralPath $extra -Filter '*.dll' -File | Where-Object { $_.Name -ne 'dcomp.dll' })) {
             $to = Join-Path $sys32 $f.Name
@@ -443,31 +495,54 @@ try {
         if ($cairoShell) { [IO.File]::WriteAllText((Join-Path $mount 'Windows\ianitor-rodashell.flag'), "1`r`n", (New-Object System.Text.UTF8Encoding($false))) }
     }
 
-    Step $false $(if ($noWifi) { 'Wi-Fi left out (your setting)' } else { 'Adding the Wi-Fi stack from the Windows image' })
+    Step $false $(if ($noWifi) { 'Wi-Fi left out (your setting)' } else { 'Adding the Wi-Fi stack ' + $fromWord })
     # a Wi-Fi failure must NOT stop the build (Build-TestPe, 1 Dec 2026): the build goes on as NoWifi (no Programs
     # entry, no boot step) and says so loudly; leftover WLAN files are harmless without the keys and the boot step
+    # Job 4 (1849A, 6 Dec 2026): every Wi-Fi part is made here, for every source, into the work folder (until then the
+    # catalogs, the driver files and the service keys were made by hand into the repo's wifi folder, so a clean clone had
+    # no Wi-Fi): the DLL closure, the Native WiFi drivers, Windows' own Wi-Fi drivers for the stick (1850A) and the
+    # catalogs that sign them come from the chosen source (cache\wifi, kept per source like the DLLs above); the
+    # services' keys come from this PC's registry, fresh each build.
+    $wifiDrivers = $null
     if (-not $noWifi) { try {
-        $closure = Join-Path $src.Wifi 'wlan-dll-closure'
+        $wifiCache = Join-Path $work 'cache\wifi'
+        $closure = Join-Path $wifiCache 'dlls'
         $peList = Join-Path $work 'cache\pe-system32.txt'
         if (-not $Plan) {
             [IO.File]::WriteAllLines($peList, [string[]]$peNames)
-            # 274: the closure is kept only for the same Windows image and PE (a stamp like the DLL cache's); a new image
-            # gets its own Wi-Fi DLLs
-            $wimg = Get-Item -LiteralPath $image
-            $wStamp = ($wimg.FullName + '|' + $wimg.Length + '|' + $wimg.LastWriteTimeUtc.Ticks + '|' + $index + '|' + $peNames.Count)
-            $wStampFile = Join-Path $closure 'ianitor-stamp.txt'
-            $wFits = (Test-Path -LiteralPath (Join-Path $closure 'wlansvc.dll')) -and (Test-Path -LiteralPath $wStampFile) -and ([IO.File]::ReadAllText($wStampFile) -eq $wStamp)
+            $wStamp = ($imgStamp + '|' + $index + '|' + $peNames.Count + '|wifi-parts-2')
+            $wStampFile = Join-Path $wifiCache 'ianitor-stamp.txt'
+            $wNotes = Join-Path $wifiCache 'ianitor-notes.txt'
+            $wFits = (Test-Path -LiteralPath (Join-Path $closure 'wlansvc.dll')) -and (Test-Path -LiteralPath (Join-Path $wifiCache 'stack\nwifi.sys')) -and
+                     (Test-Path -LiteralPath $wNotes) -and (Test-Path -LiteralPath $wStampFile) -and ([IO.File]::ReadAllText($wStampFile) -eq $wStamp)
             if (-not $wFits) {
-                if (Test-Path -LiteralPath $closure) { Remove-Item -LiteralPath $closure -Recurse -Force }
+                if (Test-Path -LiteralPath $wifiCache) { Remove-Item -LiteralPath $wifiCache -Recurse -Force }
+                New-Item -ItemType Directory -Force -Path $wifiCache | Out-Null
                 # the Python-free DLL closure; Inject-WlanStack.ps1 then finds it filled and never calls Python
                 $c = Copy-IbDllClosure $seven $image $index $peNames $closure @('wlansvc.dll', 'wlanapi.dll', 'wlanmsm.dll', 'wlansec.dll', 'onex.dll', 'wlancfg.dll', 'wlanhlp.dll', 'wlandlg.dll', 'wcmsvc.dll')
+                Write-Log ('   WLAN DLL closure: ' + $c.Collected.Count + ' DLLs ' + $fromWord + $(if ($c.Missing.Count) { '; not there: ' + ($c.Missing -join ', ') } else { '' }))
+                $lines = @(Get-IbLeftOutLines $closure)
+                if (-not (Test-Path -LiteralPath (Join-Path $closure 'wlansvc.dll'))) { throw ('this Windows has no usable wlansvc.dll (the Wireless LAN service)') }
+                Write-Log ('   reading the Wi-Fi drivers and the catalogs that sign them ' + $fromWord + ' (about half a minute)')
+                $wp = Save-IbWifiParts $seven $image $index $wifiCache
+                foreach ($l in @($wp.Log)) { Write-Log ('   ' + $l) }
+                # 1848A: a Windows without English (US) has no en-US message files; Wi-Fi goes in without them
+                if (@($wp.NoMui).Count) { $lines += ('Wi-Fi went in without its English (US) message files (' + (@($wp.NoMui) -join ', ') + '): this Windows has none. Wi-Fi works; only the text of its event messages is missing.') }
+                [IO.File]::WriteAllLines($wNotes, [string[]]$lines)
                 [IO.File]::WriteAllText($wStampFile, $wStamp)
-                Write-Log ('   WLAN DLL closure: ' + $c.Collected.Count + ' DLLs (from this Windows image)')
-            } else { Write-Log '   WLAN DLL closure from the last build still fits (same Windows image): reused' }
+            } else { Write-Log '   the Wi-Fi parts from the last build still fit (same Windows source): reused' }
+            foreach ($l in @([IO.File]::ReadAllLines($wNotes) | Where-Object { $_ })) { Add-IbNote $l }
+            $sr = New-IbWlanServiceReg $wifiCache
+            Write-Log ('   Wi-Fi service keys from this PC' + [char]39 + 's registry: ' + (@($sr.Report) -join '; '))
             $inj = Join-Path $src.Wifi 'Inject-WlanStack.ps1'
             # -CollectTool must name an existing file; the closure is filled above, so it is never run
-            & $inj -Mount $mount -Esd $image -Seven $seven -Backend $src.Wifi -PeList $peList -Index ([int]$(if ($index) { $index } else { 1 })) -CollectTool $PSCommandPath 6>&1 | ForEach-Object { Write-Log ('   ' + $_) }
-        } else { Write-Log ('   Inject-WlanStack.ps1 from ' + $src.Wifi) }
+            & $inj -Mount $mount -Esd $image -Seven $seven -Backend $src.Wifi -PeList $peList -Index ([int]$(if ($index) { $index } else { 1 })) -CollectTool $PSCommandPath `
+                -Closure $closure -StackFiles (Join-Path $wifiCache 'stack') -Catalogs (Join-Path $wifiCache 'cat') -ServiceReg $sr.Reg -Scratch (Join-Path $wifiCache 'reg-split') 6>&1 | ForEach-Object { Write-Log ('   ' + $_) }
+            $wifiDrivers = Join-Path $wifiCache 'drivers'
+        } else {
+            Write-Log ('   Inject-WlanStack.ps1 from ' + $src.Wifi + '; the Wi-Fi parts are read ' + $fromWord + ' when the build runs, the service keys from this PC' + [char]39 + 's registry')
+            if ($thisPc) { $ws = Get-IbWifiDriverSize $image; Write-Log ('   Windows'' own Wi-Fi drivers for the stick: ' + $ws.Packages + ' packages, ' + (Format-IbSize $ws.Bytes)) }
+        }
         $webWifi = Join-Path $mount 'Windows\Web\Ianitor'
         if (-not $Plan) { New-Item -ItemType Directory -Force -Path $webWifi | Out-Null }
         Write-CrlfFile (Join-Path $webWifi 'ianitor-wifi.ps1') (Test-IbScript (Join-Path $src.OwnTools 'ianitor-wifi.ps1'))
@@ -1169,8 +1244,25 @@ try {
     # 308: empty driver folders for the tech's own drivers; the PE loads them at boot like the Wi-Fi ones
     try {
         Save-IbStageText 'ianitorpe\drivers\storage\readme.txt' ("Put storage drivers here (for example Intel RST / VMD, RAID, NVMe).`r`nUse one folder per driver. Each folder holds the driver's .inf, .sys and .cat files (64-bit). Ianitor loads them when it starts, so a disk that needs the driver then shows up. Add drivers before you boot.`r`n")
-        Save-IbStageText 'ianitorpe\drivers\net\readme.txt' ("Put network (cable) drivers here, one folder per driver (64-bit .inf, .sys and .cat files).`r`nIanitor loads them when it starts. Wi-Fi drivers go in the folder \ianitorpe\wifi.`r`n")
+        Save-IbStageText 'ianitorpe\drivers\net\readme.txt' ("Put network (cable) drivers here, one folder per driver (64-bit .inf, .sys and .cat files).`r`nIanitor loads them when it starts. Wi-Fi drivers go in the folder \ianitorpe\drivers\wifi.`r`n")
     } catch { Add-IbNote ('Not made: the driver folders on the stick (' + $_.Exception.Message + ').') }
+    # 1850A (job 4, 6 Dec 2026): Windows' own Wi-Fi drivers, read from the Windows source in the Wi-Fi step, go onto the
+    # stick (beside the PE, not in the RAM-loaded boot.wim); ianitor-wifi-up.ps1 installs the one that names the PC's card
+    if (-not $noWifi) {
+        try {
+            if ($Plan) { Write-Log ('   Windows'' own Wi-Fi drivers -> <stick>\ianitorpe\drivers\wifi (read ' + $fromWord + ' when the build runs)') }
+            elseif (-not ($wifiDrivers -and (Test-Path -LiteralPath $wifiDrivers))) { throw 'the Wi-Fi step made none' }
+            else {
+                Copy-IbTree $wifiDrivers (Join-Path $stageIan 'drivers\wifi') @()
+                $wn = @(Get-ChildItem -LiteralPath $wifiDrivers -Directory).Count
+                $wb = [int64](@(Get-ChildItem -LiteralPath $wifiDrivers -Recurse -File | ForEach-Object { $_.Length }) | Measure-Object -Sum).Sum
+                Write-Log ('   Windows'' own Wi-Fi drivers -> <stick>\ianitorpe\drivers\wifi: ' + $wn + ' packages, ' + (Format-IbSize $wb))
+            }
+            Save-IbStageText 'ianitorpe\drivers\wifi\README.txt' ("Windows' own Wi-Fi drivers, put here by the Ianitor builder " + $fromWord + ".`r`n" +
+                "IanitorPE installs only the package whose INF names the PC's Wi-Fi card (ianitor-wifi-up.ps1, pnputil).`r`n" +
+                "To add a driver that is not here: put its folder (64-bit .inf, .sys and .cat files) beside these.`r`n")
+        } catch { Add-IbNote ('Not on the stick: the Wi-Fi drivers (' + $_.Exception.Message + '). IanitorPE then has Wi-Fi but no driver for the Wi-Fi card; put one in \ianitorpe\drivers\wifi.') }
+    }
     # 302: what is on this stick and what is not, in plain words (the build log has it too; About can show the file)
     try {
         $have = New-Object System.Collections.Generic.List[string]; $not = New-Object System.Collections.Generic.List[string]
@@ -1188,7 +1280,7 @@ try {
         $kbText = $(if ($kbName) { $kbName + ' (code ' + $kbId + ')' } else { 'code ' + $kbId })
         $w = @(('IanitorPE, built ' + $built + ' by the Ianitor builder (Windows PE ' + $adk.PeVersion + ')'), '',
                'On this stick:', ('  Programs from other makers: ' + ($have -join ', ')), ("  Ianitor's own tools: " + ($inMenu -join ', ')),
-               ('  Wi-Fi: ' + $(if ($noWifi) { 'not included' } else { 'included' })),
+               ('  Wi-Fi: ' + $(if ($noWifi) { 'not included' } else { 'included, with Windows'' own Wi-Fi drivers in \ianitorpe\drivers\wifi' })),
                ('  Keyboard: ' + $kbText + '. Time zone: ' + $tz),
                ('  Virus signatures: ' + $(if ($sigDate) { 'from ' + $sigDate + ' (Virus scan can update them)' } elseif ($stickParts -contains 'clamav') { 'none yet: Virus scan needs a network to fetch them' } else { 'no Virus scan in this build' })),
                ('  Secure Boot: ' + $(if ($bootSign -eq '2023') { 'works on PCs that trust the 2023 Microsoft certificate' } else { 'works on older PCs' })),

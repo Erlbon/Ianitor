@@ -16,5 +16,25 @@
     "Usb":  [
 
             ],
-    "CatalogXml":  null
+    "CatalogXml":  null,
+    "ThisPc":  {
+                   "WinDir":  "C:\\Windows",
+                   "Is64Process":  true,
+                   "Machine":  "x64",
+                   "InstallationType":  "Client",
+                   "CurrentBuild":  "19045",
+                   "Ubr":  "5000",
+                   "DisplayVersion":  "22H2",
+                   "EditionId":  "Professional",
+                   "FileBuild":  19041,
+                   "FileVersion":  "10.0.19041.5000",
+                   "NoMedia":  [
+
+                               ],
+                   "NoMui":  [
+
+                             ],
+                   "WifiPackages":  0,
+                   "WifiBytes":  0
+               }
 }

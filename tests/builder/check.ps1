@@ -76,17 +76,108 @@ $p = ConvertFrom-IbLine 'Deployment Image Servicing 50%'; Check 'protocol raw' (
 $s = New-IbSettings 'R'; $s.WorkDir = $Work; $s.Tools['crystaldiskinfo'] = $true
 $sp = Join-Path $Work 'settings.json'; Save-IbSettings $s $sp
 $r = Read-IbSettings $sp 'R2'
-Check 'settings round trip' ($r.WorkDir -eq $Work -and $r.Tools['crystaldiskinfo'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'download') ($r | ConvertTo-Json -Depth 4)
+Check 'settings round trip; this PC''s Windows is the default source (1844A)' ($r.WorkDir -eq $Work -and $r.Tools['crystaldiskinfo'] -eq $true -and $r.RepoRoot -eq 'R2' -and $r.Source.Kind -eq 'thispc') ($r | ConvertTo-Json -Depth 4)
 # an older settings file (no Options, Source without Language) still gets every new default
 $old = Join-Path $Work 'old.json'
 [IO.File]::WriteAllText($old, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"file","Path":"P"}}', (New-Object System.Text.UTF8Encoding($false)))
 $r = Read-IbSettings $old 'R'
 Check 'old settings get new defaults' ($r.Source.Kind -eq 'file' -and $r.Source.Language -eq 'en-us' -and $r.Options.Contains('NoWifi') -and $r.ToolPaths -ne $null) ($r | ConvertTo-Json -Depth 4)
 
+# ---- job 4 (Erlend 1844A-1850A, 6 Dec 2026): this PC's own Windows as the source, the load check, the Wi-Fi parts
+. (Join-Path $here 'IanitorPe.ps1')
+$fit = ConvertTo-IbOrdered (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'facts-ready.json') -Raw | ConvertFrom-Json).ThisPc
+$t4 = Test-IbThisPc $fit
+Check 'this PC: Windows 11 25H2 with 26100 files fits; its name comes from the build, not ProductName' ($t4.Fits -and $t4.Name -eq 'Windows 11 25H2 (Professional), build 26200.9974' -and $t4.Stamp -eq '26200.9974') ($t4 | ConvertTo-Json -Compress)
+$w10 = ConvertTo-IbOrdered (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'facts-missing.json') -Raw | ConvertFrom-Json).ThisPc
+$t4 = Test-IbThisPc $w10
+Check 'this PC: Windows 10 does not fit, and says why and what to do (1845A)' (-not $t4.Fits -and $t4.Why -match 'Windows 10, build 19045' -and $t4.Why -match 'build 26100' -and $t4.Why -match 'download or your own ISO') $t4.Why
+$x = ConvertTo-IbOrdered (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'facts-ready.json') -Raw | ConvertFrom-Json).ThisPc
+$x.Machine = 'arm64'; $t4 = Test-IbThisPc $x
+Check 'this PC: an ARM PC does not fit' (-not $t4.Fits -and $t4.Why -match 'ARM64') $t4.Why
+$x.Machine = 'x64'; $x.InstallationType = 'Server'; $t4 = Test-IbThisPc $x
+Check 'this PC: Windows Server does not fit' (-not $t4.Fits -and $t4.Why -match 'Windows Server') $t4.Why
+$x.InstallationType = 'Client'; $x.Is64Process = $false; $t4 = Test-IbThisPc $x
+Check 'this PC: a 32-bit builder cannot read System32 and says so' (-not $t4.Fits -and $t4.Why -match '32-bit') $t4.Why
+$live = Get-IbThisPcFacts
+Check 'this PC: its facts are read from the files (kernel build, machine)' ([int]$live.FileBuild -gt 0 -and $live.Machine -and $live.CurrentBuild) ($live | ConvertTo-Json -Compress)
+# the load check (1846A): dxcore.dll asks win32u.dll for functions; a "PE" whose win32u.dll lacks them refuses it
+$lc = Join-Path $Work 'loadcheck'; Remove-Item -LiteralPath $lc -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($d in @('add', 'pe-old', 'pe-new')) { New-Item -ItemType Directory -Force -Path (Join-Path $lc $d) | Out-Null }
+$sys = Join-Path $env:SystemRoot 'System32'
+Copy-Item -LiteralPath (Join-Path $sys 'dxcore.dll') -Destination (Join-Path $lc 'add')
+Copy-Item -LiteralPath (Join-Path $sys 'shfolder.dll') -Destination (Join-Path $lc 'pe-old\win32u.dll')   # exports none of win32u's names
+Copy-Item -LiteralPath (Join-Path $sys 'win32u.dll') -Destination (Join-Path $lc 'pe-new\win32u.dll')
+$need = @(Get-IbPeNamedImports (Join-Path $lc 'add\dxcore.dll') | Where-Object { $_.Dll -eq 'win32u.dll' -and -not $_.Delay })
+$lo = Test-IbPeLoadable (Join-Path $lc 'add') (Join-Path $lc 'pe-old')
+Check 'load check: a DLL whose load-time imports the PE lacks is out, with the count' ($need.Count -gt 0 -and @($lo.Out).Count -eq 1 -and $lo.Out[0].Dll -eq 'dxcore.dll' -and $lo.Out[0].Count -eq $need.Count -and $lo.Out[0].Why -match 'in win32u.dll that this Windows PE does not have') ($lo.Out | ConvertTo-Json -Compress)
+$ln = Test-IbPeLoadable (Join-Path $lc 'add') (Join-Path $lc 'pe-new')
+Check 'load check: the same DLL against its own win32u.dll loads' (@($ln.Out).Count -eq 0) ($ln.Out | ConvertTo-Json -Compress)
+$ex = Get-IbPeExports (Join-Path $sys 'kernel32.dll')
+Check 'exports: kernel32.dll exports CreateFileW (forwarders count)' ($ex.Contains('CreateFileW') -and $ex.Contains('HeapAlloc')) ([string]$ex.Count)
+# the catalogs: one joined search, a hit across two catalogs does not count, the newest per file is kept
+$ct = Join-Path $Work 'catcheck'; Remove-Item -LiteralPath $ct -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force -Path (Join-Path $ct 'cat'), (Join-Path $ct 'files') | Out-Null
+$fa = Join-Path $ct 'files\a.bin'; $fb = Join-Path $ct 'files\b.bin'
+[IO.File]::WriteAllBytes($fa, [byte[]](1..200)); [IO.File]::WriteAllBytes($fb, [byte[]](50..250))
+$ha = (New-Object Security.Cryptography.SHA256Managed).ComputeHash([IO.File]::ReadAllBytes($fa))
+$hb = (New-Object Security.Cryptography.SHA256Managed).ComputeHash([IO.File]::ReadAllBytes($fb))
+[IO.File]::WriteAllBytes((Join-Path $ct 'cat\P~10.0.26100.1.cat'), [byte[]](@(7, 7) + $ha + @(7)))
+[IO.File]::WriteAllBytes((Join-Path $ct 'cat\P~10.0.26100.9974.cat'), [byte[]](@(9) + $ha + @(9)))
+[IO.File]::WriteAllBytes((Join-Path $ct 'cat\x1.cat'), [byte[]](@(1) + $hb[0..15]))   # b's digest split over two catalogs
+[IO.File]::WriteAllBytes((Join-Path $ct 'cat\x2.cat'), [byte[]]($hb[16..31] + @(1)))
+$fc = @(Find-IbCatalogs (Join-Path $ct 'cat') @($fa, $fb))
+Check 'catalogs: a file is found in each catalog that holds it' ((@($fc[0].Catalogs) -join ',') -eq 'P~10.0.26100.1.cat,P~10.0.26100.9974.cat') (@($fc[0].Catalogs) -join ',')
+Check 'catalogs: a digest split across two catalogs is no hit' (@($fc[1].Catalogs).Count -eq 0) (@($fc[1].Catalogs) -join ',')
+$nw = Select-IbNewestCatalogs $fc
+Check 'catalogs: only the newest that holds each file; the file in none is named' ((@($nw.Catalogs) -join ',') -eq 'P~10.0.26100.9974.cat' -and (@($nw.Missing) -join ',') -eq 'b.bin') ($nw | ConvertTo-Json -Compress)
+# Windows' own Wi-Fi packages (1850A): 802.11 INFs only, not SoftAP or Hyper-V, not a package with its own .cat, the newest
+$rp = Join-Path $Work 'repocheck'; Remove-Item -LiteralPath $rp -Recurse -Force -ErrorAction SilentlyContinue
+$pkgs = [ordered]@{ 'netwtw08.inf_amd64_1111111111111111' = '10.0.1.0'; 'netwtw08.inf_amd64_2222222222222222' = '23.1.0.0'; 'oemwifi.inf_amd64_3333333333333333' = '24.70.0.3'
+                    'netvwifimp.inf_amd64_4444444444444444' = '10.0.1.0'; 'netlan.inf_amd64_5555555555555555' = '1.0.0.0'; 'netvwifibus.inf_amd64_6666666666666666' = '10.0.26100.1'; 'netvwifibus.inf_amd64_7777777777777777' = '10.0.26100.2' }
+foreach ($k in $pkgs.Keys) {
+    $d = Join-Path $rp $k; New-Item -ItemType Directory -Force -Path $d | Out-Null
+    $inf = ($k -replace '_amd64_.*$', '')
+    $if = $(if ($k -match '^(netwtw08|oemwifi|netvwifimp)') { '*IfType = 71' } else { '*IfType = 6' })
+    [IO.File]::WriteAllText((Join-Path $d $inf), ("[Version]`r`nDriverVer = 01/01/2026," + $pkgs[$k] + "`r`n[Ndi]`r`nHKR, Ndi, x`r`n" + $if + "`r`n"))
+    if ($k -like 'oemwifi*') { [IO.File]::WriteAllText((Join-Path $d 'oemwifi.cat'), 'x') }
+}
+$wp = @(Get-IbWifiPackages $rp)
+Check 'Wi-Fi packages: Windows'' own 802.11 ones, the newest of each, no maker''s .cat, no SoftAP' ((@($wp | ForEach-Object { $_.Name }) -join ',') -eq 'netwtw08.inf_amd64_2222222222222222') (@($wp | ForEach-Object { $_.Name }) -join ',')
+Check 'Wi-Fi packages: vwifibus found by pattern, the newest' ((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
+# the services' keys without one PC's own state (rule fix, job 4 check: 31 blocks slipped through the old two drops)
+$rg = Join-Path $Work 'regcheck'; New-Item -ItemType Directory -Force -Path $rg | Out-Null
+$h = 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\'
+$exp = "Windows Registry Editor Version 5.00`r`n`r`n[" + $h + "NativeWifiP]`r`n`"Start`"=dword:00000003`r`n`r`n[" + $h + "NativeWifiP\Parameters\Adapters\{A}]`r`n`"x`"=dword:1`r`n`r`n[" + $h +
+       "NativeWifiP\State]`r`n`r`n[" + $h + "NativeWifiP\State\Parameters\Adapters\{A}\ExtSTA]`r`n`"y`"=dword:1`r`n`r`n[" + $h + "vwififlt\Parameters\NdisAdapters\{B}]`r`n`r`n[" + $h + "vwififlt\Parameters]`r`n`"z`"=dword:1`r`n"
+[IO.File]::WriteAllText((Join-Path $rg 'NativeWifiP.reg'), $exp, [Text.Encoding]::Unicode)
+$sr = New-IbServiceReg @((Join-Path $rg 'NativeWifiP.reg')) (Join-Path $rg 'out.reg') ($h.TrimEnd('\') -replace '\\Services$', '') 'HKEY_LOCAL_MACHINE\IANITOR_SYS\ControlSet001' $IbWlanDrop
+$ot = [IO.File]::ReadAllText((Join-Path $rg 'out.reg'), [Text.Encoding]::Unicode)
+Check 'service keys: every \State and adapter block dropped, the rest kept' (([regex]::Matches($ot, '(?m)^\[').Count -eq 2) -and $ot -match 'IANITOR_SYS\\ControlSet001\\Services\\vwififlt\\Parameters\]' -and $ot -notmatch 'State|Adapters') $ot
+
+# "Do not fill up the os drive" (Erlend, 6 Dec 2026): the work folder goes on the internal drive with the most free
+# space that is not the Windows drive; the Windows drive only when the PC has no other
+function New-TestDrive($L, $FreeGB, $Fs = 'NTFS', $Bus = 'NVMe') { [pscustomobject]@{ Letter = $L; Free = [int64]($FreeGB * 1GB); Size = [int64](($FreeGB + 100) * 1GB); FileSystem = $Fs; Bus = $Bus } }
+$wd1 = Select-IbWorkDrive @((New-TestDrive 'C' 300)) 'C:'
+Check 'work drive: one internal drive -> C:, and the page says why' ($wd1.Letter -eq 'C' -and $wd1.Why -match 'no other internal') ($wd1 | ConvertTo-Json -Compress)
+$wd2 = Select-IbWorkDrive @((New-TestDrive 'C' 326), (New-TestDrive 'D' 432 'NTFS' 'SATA'), (New-TestDrive 'E' 210)) 'C:'
+Check 'work drive: three drives -> the non-system one with the most free space (D:)' ($wd2.Letter -eq 'D' -and $wd2.Why -match '^D: .*most free space') ($wd2 | ConvertTo-Json -Compress)
+$wd3 = Select-IbWorkDrive @((New-TestDrive 'C' 50), (New-TestDrive 'D' 20)) 'C:'
+Check 'work drive: the other drive wins even when C: has more free space' ($wd3.Letter -eq 'D') ($wd3 | ConvertTo-Json -Compress)
+$wd4 = Select-IbWorkDrive @((New-TestDrive 'C' 300), (New-TestDrive 'F' 900 'NTFS' 'USB'), (New-TestDrive 'G' 800 'NTFS' 'File Backed Virtual'), (New-TestDrive 'H' 700 'exFAT' 'SATA'), (New-TestDrive 'I' 600 'NTFS' 'SD')) 'C:'
+Check 'work drive: USB, SD, mounted images and non-NTFS drives never count -> C:' ($wd4.Letter -eq 'C') ($wd4 | ConvertTo-Json -Compress)
+$wd5 = Select-IbWorkDrive @((New-TestDrive 'C' 300), (New-TestDrive 'F' 900 'NTFS' 'USB'), (New-TestDrive 'E' 10 'NTFS' '')) 'C:'
+Check 'work drive: a drive whose bus Windows cannot name still counts (E:)' ($wd5.Letter -eq 'E') ($wd5 | ConvertTo-Json -Compress)
+$dw = Get-IbDefaultWork
+Check 'work drive on this PC: a folder IanitorBuild at a drive root, with a reason' ($dw.Dir -match '^[A-Z]:\\IanitorBuild$' -and $dw.Why) ($dw | ConvertTo-Json -Compress)
+Check 'new settings use the suggested work folder; a given one wins' ((New-IbSettings 'R').WorkDir -eq $dw.Dir -and (New-IbSettings 'R' 'Q:\W').OutputDir -eq 'Q:\W\output') ((New-IbSettings 'R').WorkDir)
+# the ADK goes onto the work folder's drive (/installpath) unless that is the Windows drive or a Windows Kits folder exists
+Check 'ADK install path: D: work folder, no kit yet -> D:\Windows Kits\10' ((Select-IbAdkInstallPath 'D:\IanitorBuild' '' 'C:') -eq 'D:\Windows Kits\10') (Select-IbAdkInstallPath 'D:\IanitorBuild' '' 'C:')
+Check 'ADK install path: none on C:, none with a Windows Kits folder already, none for a share' (-not (Select-IbAdkInstallPath 'C:\IanitorBuild' '' 'C:') -and -not (Select-IbAdkInstallPath 'D:\IanitorBuild' 'C:\Program Files (x86)\Windows Kits\10\' 'C:') -and -not (Select-IbAdkInstallPath '\\srv\share\w' '' 'C:')) 'a path was given'
+
 $sw = Join-Path $Work 'a work folder'   # a space in the path, as a user's folder may have
-$a = Get-IbAdkInstallArgs 'pinget' 'Microsoft.WindowsADK' $sw
+$a = Get-IbAdkInstallArgs 'pinget' 'Microsoft.WindowsADK' $sw ''
 Check 'pinget args (never waits on a question, no source-agreements flag)' (($a[0..8] -join ' ') -eq 'install --id Microsoft.WindowsADK --exact --version 10.1.26100.9457 --silent --accept-package-agreements --disable-interactivity' -and $a[9] -eq '--override' -and $a.Count -eq 11) ($a -join ' ')
-$a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon' $sw
+$a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon' $sw ''
 Check 'winget args' (($a -join ' ') -match '--accept-source-agreements' -and ($a -join ' ') -match 'WinPEAddon') ($a -join ' ')
 # Erlend 2A (6 Dec 2026): Microsoft's installers get only the one feature each that the build uses, telemetry off, no
 # restart, their log in <work>\logs. The joined line is read the way Windows reads a command line
@@ -110,11 +201,16 @@ function Split-PingetSwitches([string]$Value) {
     return , $out
 }
 foreach ($id in $IbAdkIds) {
-    $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw) -join ' '))
+    $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw '') -join ' '))
     $ov = $argv[[array]::IndexOf($argv, '--override') + 1]
     $got = Split-PingetSwitches $ov
     $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
     Check ('the ' + $id + ' installer gets ' + ($want -join ' ')) ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
+    # with an install path (a space in it, as "Windows Kits" has), the path reaches the installer whole
+    $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw 'D:\Windows Kits\10') -join ' '))
+    $got = Split-PingetSwitches ($argv[[array]::IndexOf($argv, '--override') + 1])
+    $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/installpath', 'D:\Windows Kits\10', '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
+    Check ('the ' + $id + ' installer gets /installpath D:\Windows Kits\10 whole') ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
 }
 # erbo2 job 2 (6 Dec 2026): pinget, its index and the installers it downloads all stay in the work folder; an older
 # pinget left in cache\pinget (0.14.1 could not name the ADK's fwlink download) is never used
@@ -346,6 +442,7 @@ Check 'builder: -TestTool without -SettingsPath is refused' ($c2 -ne 0 -and $o2 
 # ---- 272 / 296: the engine refuses a missing settings file, and -Plan against a scratch settings file writes only there
 $eng = Join-Path $here 'Build-Ianitor.ps1'
 $sysBuild = Join-Path $env:SystemDrive 'IanitorBuild'; $hadSysBuild = Test-Path -LiteralPath $sysBuild
+$defBuild = (Get-IbDefaultWork).Dir; $hadDefBuild = Test-Path -LiteralPath $defBuild
 $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings (Join-Path $Work 'no-such-settings.json') -Plan 2>&1 | Out-String
 $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
@@ -369,11 +466,25 @@ if ((Find-IbAdk).PeFound) {
     $after = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
     $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
     Check 'engine -Plan with a scratch settings file: exit 0, not failed' ($c1 -eq 0 -and $res -match '^IANITOR-RESULT (ok|warn)') ([string]$res)
-    Check 'engine -Plan: nothing written in the repo, nothing in C:\IanitorBuild' ($before -eq $after -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild)) ('repo files ' + $before + ' -> ' + $after)
+    Check 'engine -Plan: nothing written in the repo, nothing in C:\IanitorBuild or the suggested work folder' ($before -eq $after -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild) -and ((Test-Path -LiteralPath $defBuild) -eq $hadDefBuild)) ('repo files ' + $before + ' -> ' + $after)
     $pl = Join-Path $ps.WorkDir 'plan'
+    $plog = @(Get-ChildItem -LiteralPath (Join-Path $ps.WorkDir 'logs') -Filter 'ianitor-build-*.log' | Sort-Object LastWriteTime)[-1]
+    $plt = $(if ($plog) { [IO.File]::ReadAllText($plog.FullName) } else { '' })
+    $tmpW = Join-Path $ps.WorkDir 'temp'
+    Check 'engine -Plan: temporary files and DISM scratch in <work>\temp, not the Windows drive' ((Test-Path -LiteralPath $tmpW) -and $plt.Contains('Temporary files (DISM scratch, unpacking): ' + $tmpW) -and $plt -match ('/Mount-Image .*/ScratchDir:' + [regex]::Escape($tmpW))) 'no temp folder or no /ScratchDir'
     Check 'engine -Plan: stick.id, keyboard.txt and the contents list are staged' ((Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\stick.id')) -and ([IO.File]::ReadAllText((Join-Path $pl 'stick\ianitorpe\keyboard.txt')) -match '(?m)^de\r?$') -and (Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\whats-on-this-stick.txt'))) 'missing'
     Check 'engine -Plan: no override in a user build, /bootex for 2023 signing, paths only as variables' ((-not ([IO.File]::ReadAllText((Join-Path $pl 'winpeshl.ini')) -match 'override')) -and ([IO.File]::ReadAllText((Join-Path $pl 'makemedia-run.cmd')) -match '/bootex "%IB_PE%" "%IB_ISO%"')) 'wrong'
     Check 'engine -Plan: menu entries start through the windowless launcher' (([IO.File]::ReadAllText((Join-Path $pl 'AppConfig.xml')) -match 'Programs') -and (Test-Path -LiteralPath (Join-Path $pl 'ianitor-run.vbs'))) 'no launcher'
+    Check 'engine -Plan: the Wi-Fi drivers folder on the stick has its README (1850A)' (Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\drivers\wifi\README.txt')) 'missing'
+    # job 4: the same plan with this PC's own Windows as the source (a PC that does not fit gets a note, not a failure)
+    $ps.Source.Kind = 'thispc'; $ps.Source.Path = ''; $ps.WorkDir = Join-Path $pc 'work-thispc'
+    $psFile2 = Join-Path $pc 'settings-thispc.json'; Save-IbSettings $ps $psFile2
+    $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile2 -Plan 2>&1 | Out-String
+    $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
+    $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
+    $fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits
+    Check ('engine -Plan with this PC''s Windows: exit 0, ' + $(if ($fitsHere) { 'named as the source, its Wi-Fi drivers counted' } else { 'a note says why it does not fit' })) ($c1 -eq 0 -and $res -match '^IANITOR-RESULT (ok|warn)' -and $(if ($fitsHere) { $o -match 'Windows source: this PC.s own Windows' -and $o -match 'Wi-Fi drivers for the stick: \d+ packages' } else { $o -match 'cannot be the Windows source' })) ([string]$res)
 } else { Write-Host 'SKIP engine -Plan case (no Windows ADK with the PE add-on on this PC)' }
 
 # ---- the hash test always runs (296): with no -ServeFile, a small file of this repo is served

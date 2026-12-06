@@ -10,7 +10,7 @@
       NDIS user-mode I/O protocol (MS_NDISUIO). They are NDIS lightweight filters/protocols: a service key alone does
       not make NDIS attach them.
    3. hardware driver: the PC's devices without a driver are matched by hardware ID against the inbox Wi-Fi packages on
-      the stick (<stick>\ianitorpe\drivers\wifi\, from Stage-WifiInbox.ps1); only a package whose INF names the device is
+      the stick (<stick>\ianitorpe\drivers\wifi\, put there by the builder since 6 Dec 2026); only a package whose INF names the device is
       installed (pnputil /add-driver /install). W11DI with an SDI pack still runs after it when it is on the stick.
    4. WLAN AutoConfig: net start wlansvc (SCM pulls in Wcmsvc, Ndisuio, NativeWifiP); no sc.exe in WinPE (278).
    5. a diagnostic report on the stick: <stick>\ianitorpe\logs\ianitor-wifi-diag-<time>.txt (+ setupapi.dev.log copy).
@@ -135,7 +135,7 @@ foreach ($d in $need) { WLog ("    code {0}  {1}  [{2}]" -f $d.ConfigManagerErro
 foreach ($d in @($devs | Where-Object { $_.PNPClass -eq 'Net' })) { WLog ("    net: {0}  code {1}  [{2}]" -f $d.Name, $d.ConfigManagerErrorCode, (@($d.HardwareID) | Select-Object -First 1)) }
 $pkRoot = if ($stick) { Join-Path $stick 'ianitorpe\drivers\wifi' } else { $null }
 $installed = 0
-if (-not $pkRoot -or -not (Test-Path $pkRoot)) { WLog "no inbox Wi-Fi packages at $pkRoot (copy stick-drivers\ianitor to the stick)" }
+if (-not $pkRoot -or -not (Test-Path $pkRoot)) { WLog "no inbox Wi-Fi packages at $pkRoot (the builder puts Windows' own Wi-Fi drivers there; a stick made before 6 Dec 2026 has none)" }
 elseif ($need.Count) {
     $infs = @(Get-ChildItem $pkRoot -Recurse -File -Filter *.inf -ErrorAction SilentlyContinue)   # -File: the package FOLDERS are named *.inf_amd64_* too
     $texts = @{}; foreach ($f in $infs) { try { $texts[$f.FullName] = [IO.File]::ReadAllText($f.FullName) } catch { } }

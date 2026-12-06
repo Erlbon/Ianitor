@@ -78,6 +78,14 @@ $IbPinget = @{
     Size    = 7689071
 }
 
+# Job 4 (Erlend 1844A-1850A, 6 Dec 2026): this PC's own Windows can be the Windows source when its system files are the
+# same build as the ADK's Windows PE (10.0.26100.1, whatever the ADK's own version says): Windows 11 24H2 and 25H2.
+$IbPeBuild = 26100
+# the files an N edition lacks (Media Foundation) and the Wi-Fi message files a Windows without English (US) lacks: the
+# build goes on without them and names them (1847A, 1848A)
+$IbMediaDlls = @('mfplat.dll', 'RTWorkQ.dll')
+$IbWifiMui = @('nwifi.sys.mui', 'ndisuio.sys.mui')
+
 $IbEsdGuess = [int64](4.4GB)   # Windows 11 ESD before Microsoft's list is read (the page says "about"; the list has the exact size)
 $IbMinFree = 20GB   # work folder: copype + mount + ESD (4.4 GB) + tools + ISO; generous on purpose
 
@@ -106,15 +114,60 @@ function ConvertFrom-IbLine([string]$Line) {
 
 # ---------------------------------------------------------------- settings -------------------------------------------
 
-function New-IbSettings([string]$RepoRoot) {
-    # the defaults for a first run; every place is under the work folder unless the user picks another
-    $base = Join-Path $env:SystemDrive 'IanitorBuild'
+# Erlend, 6 Dec 2026: "Do not fill up the os drive". The work folder (downloads, Windows, the tools, the build, the ISO)
+# goes on this PC's internal drive with the most free space that is not the Windows drive; the Windows drive only when
+# the PC has no other. USB, SD and FireWire drives, mounted disk images and drives that are not NTFS (DISM mounts the PE
+# image in the work folder) never count.
+$IbNotInternalBus = @('USB', 'SD', 'MMC', '1394', 'File Backed Virtual')
+
+function Get-IbLocalDrives {
+    # this PC's fixed drives with a letter -> objects Letter ('D'), Free, Size, FileSystem, Bus ('' when Windows cannot say)
+    $out = @()
+    foreach ($v in @(Get-CimInstance Win32_LogicalDisk -Filter 'DriveType=3' -ErrorAction SilentlyContinue)) {
+        $l = ([string]$v.DeviceID).Substring(0, 1).ToUpperInvariant()
+        $bus = ''
+        try { $p = @(Get-Partition -DriveLetter $l -ErrorAction Stop)[0]; $bus = [string](Get-Disk -Number $p.DiskNumber -ErrorAction Stop).BusType } catch { $bus = '' }
+        $out += [pscustomobject]@{ Letter = $l; Free = [int64]$v.FreeSpace; Size = [int64]$v.Size; FileSystem = [string]$v.FileSystem; Bus = $bus }
+    }
+    return $out
+}
+
+function Select-IbWorkDrive($Drives, [string]$SystemDrive) {
+    # -> @{ Letter; Why }. Pure, so the tests can give it made-up drives.
+    $sys = $SystemDrive.Substring(0, 1).ToUpperInvariant()
+    $other = @(@($Drives) | Where-Object { $_ -and ([string]$_.Letter).ToUpperInvariant() -ne $sys -and [string]$_.FileSystem -eq 'NTFS' -and $IbNotInternalBus -notcontains [string]$_.Bus } |
+        Sort-Object { [int64]$_.Free } -Descending)
+    if ($other.Count) {
+        $d = $other[0]; $l = ([string]$d.Letter).ToUpperInvariant()
+        return @{ Letter = $l; Why = ($l + ': is this PC' + [char]39 + 's internal drive with the most free space (' + (Format-IbSize ([int64]$d.Free)) + ' free). ' +
+            'Drive ' + $sys + ': holds Windows, so the builder keeps its downloads and builds off it.') }
+    }
+    return @{ Letter = $sys; Why = ('Drive ' + $sys + ': holds Windows, but this PC has no other internal NTFS drive (USB and SD drives and mounted disk images do not count).') }
+}
+
+$script:IbWorkDefault = $null
+function Get-IbDefaultWork {
+    # -> @{ Dir; Letter; Why }: the suggested work folder, asked of Windows once per run
+    if (-not $script:IbWorkDefault) {
+        $sel = Select-IbWorkDrive @(Get-IbLocalDrives) $env:SystemDrive
+        $script:IbWorkDefault = @{ Dir = ($sel.Letter + ':\IanitorBuild'); Letter = $sel.Letter; Why = $sel.Why }
+    }
+    return $script:IbWorkDefault
+}
+
+function New-IbSettings([string]$RepoRoot, [string]$WorkDir = '') {
+    # the defaults for a first run; every place is under the work folder unless the user picks another. The work folder
+    # is the one given, else the suggested one (Get-IbDefaultWork: not the Windows drive when the PC has another).
+    $base = $(if ($WorkDir) { $WorkDir } else { (Get-IbDefaultWork).Dir })
     return [ordered]@{
         SchemaVersion = 1
         RepoRoot      = $RepoRoot
         WorkDir       = $base
-        OutputDir     = (Join-Path $base 'output')
-        Source        = [ordered]@{ Kind = 'download'; Path = ''; Language = 'en-us'; Esd = $null }
+        # not Join-Path: it throws for a drive that is not there (a settings file can name an unplugged drive)
+        OutputDir     = ($base.TrimEnd([char]92) + [char]92 + 'output')
+        # Kind: thispc (this PC's own Windows; the default, 1844A: the builder falls back to download on a PC that does not
+        # fit), download (Microsoft's ESD) or file (the user's own ISO / install.esd / install.wim)
+        Source        = [ordered]@{ Kind = 'thispc'; Path = ''; Language = 'en-us'; Esd = $null }
         Tools         = [ordered]@{}
         ToolPaths     = [ordered]@{}   # tool id -> a local build folder used instead of the download (dogfood, dev builds)
         # the engine's build switches; DevOverride (256): bake ianitor-override.ps1 into the boot line (developer test loop)
@@ -193,15 +246,17 @@ function ConvertTo-IbOrdered($o) {
 }
 
 function Read-IbSettings([string]$Path, [string]$RepoRoot, [switch]$MustExist) {
-    # -MustExist (272): the engine and the command mode never fall back to the defaults (C:\IanitorBuild) for a missing
-    # or mistyped file; the window does (its first run has no file yet)
-    $d = New-IbSettings $RepoRoot
+    # -MustExist (272): the engine and the command mode never fall back to the defaults (the suggested work folder) for a
+    # missing or mistyped file; the window does (its first run has no file yet)
     if (-not $Path -or -not (Test-Path -LiteralPath $Path)) {
         if ($MustExist) { throw ('the settings file is not there: ' + $Path) }
-        return $d
+        return (New-IbSettings $RepoRoot)
     }
     $j = ConvertTo-IbOrdered (Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json)
-    if ($MustExist -and -not ($j -is [System.Collections.Specialized.OrderedDictionary] -and $j['WorkDir'])) { throw ('the settings file names no WorkDir: ' + $Path) }
+    $hasWork = ($j -is [System.Collections.Specialized.OrderedDictionary] -and $j['WorkDir'])
+    if ($MustExist -and -not $hasWork) { throw ('the settings file names no WorkDir: ' + $Path) }
+    # a file that names its work folder needs no suggested one (that asks Windows for the disks)
+    $d = New-IbSettings $RepoRoot $(if ($hasWork) { [string]$j['WorkDir'] } else { '' })
     foreach ($k in @($j.Keys)) {
         # nested sections merge key by key, so an older settings file still gets every new default
         if ($d[$k] -is [System.Collections.Specialized.OrderedDictionary] -and $j[$k] -is [System.Collections.Specialized.OrderedDictionary]) {
@@ -227,11 +282,30 @@ function Test-IbAdmin {
     return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-IbKitsRoot {
+    # the Windows Kits folder this PC has registered (the ADK's or the Windows SDK's), or $null
+    try { $k = [string](Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction Stop).KitsRoot10; if ($k) { return $k } } catch { }
+    return $null
+}
+
+function Select-IbAdkInstallPath([string]$WorkDir, [string]$KitsRoot, [string]$SystemDrive) {
+    # "Do not fill up the os drive" (6 Dec 2026). Both of Microsoft's ADK installers take /installpath <path> (their own
+    # help text, adksetup.exe and adkwinpesetup.exe 10.1.26100.9457, read on erbo2). The kit goes onto the work folder's
+    # drive, beside the work folder and not in it, so removing the work folder never breaks the kit. '' = no switch,
+    # the installer's own choice: the work folder is on the Windows drive (or a share), or this PC has a Windows Kits
+    # folder already (the Windows SDK or an older ADK), which the installers detect and install into.
+    if ($KitsRoot) { return '' }
+    try { $root = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($WorkDir)) } catch { return '' }
+    if (-not $root -or $root.Length -lt 2 -or $root[1] -ne ':') { return '' }
+    if ($root.Substring(0, 1) -ieq $SystemDrive.Substring(0, 1)) { return '' }
+    return ($root.Substring(0, 2) + '\Windows Kits\10')
+}
+function Get-IbAdkInstallPath([string]$WorkDir) { return (Select-IbAdkInstallPath $WorkDir (Get-IbKitsRoot) $env:SystemDrive) }
+
 function Find-IbAdk {
     # -> @{ Found; Root; Version; PeFound; PeVersion; Copype; Dism; MakeMedia; Tested }
     $r = @{ Found = $false; Root = $null; Version = $null; PeFound = $false; PeVersion = $null; Tested = $false }
-    $kits = $null
-    try { $kits = (Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction Stop).KitsRoot10 } catch { }
+    $kits = Get-IbKitsRoot
     if (-not $kits) { $kits = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10' }
     $adk = Join-Path $kits 'Assessment and Deployment Kit'
     $r.Root = $adk
@@ -268,7 +342,7 @@ function Find-IbPackageManager([string]$WorkDir) {
     return @{ Kind = 'none'; Exe = $null }
 }
 
-function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir) {
+function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir, [string]$InstallPath = '') {
     # what Microsoft's installer itself is told (6 Dec 2026, Erlend 2A: only what the build uses). Its own help lists
     # these switches; the feature ids come from the installers' built-in option lists (unpacked on erbo2). Without
     # /features, /quiet adds six extras the build never uses (ICD, Configuration Designer, Performance Toolkit, UE-V,
@@ -276,10 +350,13 @@ function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir) {
     # goes into the work folder's logs, not the admin's Temp.
     $f = $IbAdkFeatures[$Id]
     $log = Join-Path (Join-Path $WorkDir 'logs') ($f.Log)
-    return ('/quiet /norestart /ceip off /features ' + $f.Feature + ' /log "' + $log + '"')
+    # /installpath (Select-IbAdkInstallPath): the kit on the work folder's drive, not the Windows drive
+    $ip = $(if ($InstallPath) { ' /installpath "' + $InstallPath + '"' } else { '' })
+    return ('/quiet /norestart /ceip off /features ' + $f.Feature + $ip + ' /log "' + $log + '"')
 }
 
-function Get-IbAdkInstallArgs([string]$Kind, [string]$Id, [string]$WorkDir) {
+function Get-IbAdkInstallArgs([string]$Kind, [string]$Id, [string]$WorkDir, $InstallPath = $null) {
+    # $InstallPath: $null = Get-IbAdkInstallPath (this PC); '' = no /installpath (the tests give it either way)
     # the install line for one ADK package, pinned to the tested version. --disable-interactivity: the job runs
     # hidden, so nothing may wait on a question. winget also needs --accept-source-agreements (pinget 0.15.0 accepts
     # it and ignores it; 0.14.1 refused it, checked 1 Dec 2026). --override replaces the manifest's "/quiet" with
@@ -287,7 +364,8 @@ function Get-IbAdkInstallArgs([string]$Kind, [string]$Id, [string]$WorkDir) {
     # escaped (\"); pinget splits it at spaces outside quotes and drops the quotes (split_installer_switches).
     $a = @('install', '--id', $Id, '--exact', '--version', $IbAdkTested, '--silent', '--accept-package-agreements', '--disable-interactivity')
     $a += '--override'
-    $a += ('"' + (Get-IbAdkSetupSwitches $Id $WorkDir).Replace('"', '\"') + '"')
+    if ($null -eq $InstallPath) { $InstallPath = Get-IbAdkInstallPath $WorkDir }
+    $a += ('"' + (Get-IbAdkSetupSwitches $Id $WorkDir ([string]$InstallPath)).Replace('"', '\"') + '"')
     if ($Kind -eq 'winget') { $a += '--accept-source-agreements' }
     return $a
 }
@@ -503,6 +581,59 @@ function Expand-IbCab([string]$Cab, [string]$OutDir) {
     $head = [IO.File]::ReadAllText($xml).TrimStart().Substring(0, 5)
     if ($head -ne '<MCT>') { Write-IbOut ('products.xml from ' + $Cab + ' is not the catalog (starts with "' + $head + '")'); throw $fix }
     return $xml
+}
+
+function Get-IbThisPcFacts([string]$WinDir = $env:SystemRoot) {
+    # what this PC's own Windows is, read from its files (the registry's ProductName is wrong on erbo2: "Windows 10 IoT
+    # Enterprise LTSC 2024" on Windows 11 25H2). Plain facts only; Test-IbThisPc judges them. Reads, never writes.
+    $f = [ordered]@{ WinDir = $WinDir; Is64Process = [Environment]::Is64BitProcess; Machine = ''; InstallationType = ''; CurrentBuild = ''
+        Ubr = ''; DisplayVersion = ''; EditionId = ''; FileBuild = 0; FileVersion = ''; NoMedia = @(); NoMui = @(); WifiPackages = 0; WifiBytes = [int64]0 }
+    try {
+        $cv = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop
+        $f.InstallationType = [string]$cv.InstallationType; $f.CurrentBuild = [string]$cv.CurrentBuild; $f.Ubr = [string]$cv.UBR
+        $f.DisplayVersion = [string]$cv.DisplayVersion; $f.EditionId = [string]$cv.EditionID
+    } catch { }
+    $sys = Join-Path $WinDir 'System32'
+    $k = Join-Path $sys 'ntoskrnl.exe'
+    if ($f.Is64Process -and (Test-Path -LiteralPath $k)) {
+        try {
+            $vi = (Get-Item -LiteralPath $k).VersionInfo
+            $f.FileBuild = [int]$vi.FileBuildPart
+            $f.FileVersion = ('{0}.{1}.{2}.{3}' -f $vi.FileMajorPart, $vi.FileMinorPart, $vi.FileBuildPart, $vi.FilePrivatePart)
+            # the machine type in the kernel's own PE header: 8664 = x64, AA64 = ARM64 (an x64 program on ARM sees AMD64 in
+            # PROCESSOR_ARCHITECTURE, so the variable cannot tell)
+            $fs = [IO.File]::OpenRead($k)
+            try { $b = New-Object byte[] 4096; [void]$fs.Read($b, 0, 4096) } finally { $fs.Dispose() }
+            $m = [BitConverter]::ToUInt16($b, [int][BitConverter]::ToUInt32($b, 0x3C) + 4)
+            $f.Machine = $(switch ($m) { 0x8664 { 'x64' } 0xAA64 { 'arm64' } 0x14C { 'x86' } default { ('{0:X4}' -f $m) } })
+        } catch { }
+    }
+    $f.NoMedia = @($IbMediaDlls | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys $_)) })
+    $f.NoMui = @($IbWifiMui | Where-Object { -not (Test-Path -LiteralPath (Join-Path $sys ('drivers\en-US\' + $_))) })
+    # 1850A: the size of Windows' own Wi-Fi drivers on the stick, shown before the build (read in place, about a second)
+    if (Get-Command Get-IbWifiDriverSize -ErrorAction SilentlyContinue) {
+        try { $w = Get-IbWifiDriverSize (Split-Path -Parent $WinDir); $f.WifiPackages = $w.Packages; $f.WifiBytes = [int64]$w.Bytes } catch { }
+    }
+    return $f
+}
+
+function Test-IbThisPc($Facts) {
+    # 1845A: can this PC's Windows be the source? -> @{ Fits; Why (plain words, with what to do instead); Name; Stamp }
+    # Stamp (cache key of the build): build + update number, so a Windows Update gets a fresh set of files.
+    $winName = $(if ([int]('0' + $Facts.CurrentBuild) -ge 22000) { 'Windows 11' } elseif ($Facts.CurrentBuild) { 'Windows 10' } else { 'Windows' })
+    $name = $winName + $(if ($Facts.DisplayVersion) { ' ' + $Facts.DisplayVersion } else { '' }) + $(if ($Facts.EditionId) { ' (' + $Facts.EditionId + ')' } else { '' }) +
+        ', build ' + $Facts.CurrentBuild + $(if ($Facts.Ubr) { '.' + $Facts.Ubr } else { '' })
+    $r = @{ Fits = $false; Why = ''; Name = $name; Stamp = ([string]$Facts.CurrentBuild + '.' + [string]$Facts.Ubr) }
+    $instead = ' Use the download or your own ISO.'
+    if (-not $Facts.Is64Process) { $r.Why = 'The builder runs as a 32-bit program here, so it cannot read this PC' + [char]39 + 's own System32. Start it with Start-Builder.cmd.'; return $r }
+    if ($Facts.Machine -ne 'x64') { $r.Why = 'This PC runs ' + $winName + ' for ' + $(if ($Facts.Machine) { $Facts.Machine.ToUpperInvariant() } else { 'an unknown processor' }) + '. IanitorPE is x64 and needs the files of an x64 Windows.' + $instead; return $r }
+    if ($Facts.InstallationType -and $Facts.InstallationType -ne 'Client') { $r.Why = 'This PC runs Windows Server (' + $Facts.InstallationType + '). IanitorPE needs the files of Windows 11 for PCs.' + $instead; return $r }
+    if ([int]$Facts.FileBuild -ne $IbPeBuild) {
+        $r.Why = 'This PC runs ' + $winName + ', build ' + $Facts.CurrentBuild + ' (its system files are build ' + $Facts.FileBuild + '). IanitorPE needs the files of Windows 11 24H2 or 25H2 (build ' + $IbPeBuild + '), like its Windows PE.' + $instead
+        return $r
+    }
+    $r.Fits = $true
+    return $r
 }
 
 function Find-IbSourceImage([string]$Path) {
