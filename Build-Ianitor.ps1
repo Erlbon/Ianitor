@@ -681,11 +681,18 @@ try {
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Viper), all ASCII and parsing')
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
-    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
+    # + Licence mover's app mover (24C): its engine here, its table (ianitor-apps.json) just below
+    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1', 'IanitorAppMover.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
         $p = Join-Path $src.OwnTools $f
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }
         catch { Add-IbNote ($f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
+    }
+    # the app mover's table (24C): data, not a script; Licence mover matches nothing without it (and says so)
+    $amTable = Join-Path $src.OwnTools 'ianitor-apps.json'
+    if (Test-Path -LiteralPath $amTable) {
+        try { $null = Get-Content -LiteralPath $amTable -Raw | ConvertFrom-Json; if (-not $Plan) { Copy-Item -LiteralPath $amTable -Destination $web -Force }; Write-Log '   own helper: ianitor-apps.json (the app mover''s table)' }
+        catch { Add-IbNote ('ianitor-apps.json NOT IN THIS BUILD: ' + $_.Exception.Message) }
     }
     # the four new tools (212A, 1 Dec 2026): PEroxide dejunker, Virus scan (ClamAV), the detailed sensors (LibreHW)
     # and the Startup doctor. Never run against a real image yet, so NON-FATAL: a file that is missing or does not parse
