@@ -68,7 +68,7 @@ Add-DocCard 'Keyboard and time' ('In the IanitorPE menu, open Keyboard and pick 
     'for the US layout). Press Save as the stick''s default and the stick starts with this layout every time.')
 
 Add-DocCard 'Installing Windows' ('Before you install: save this PC''s keys and program list with Licence mover, set up ' +
-    'the partitions with Partition Expert, and wipe the disk with Viper if you want it empty. Then press Install Windows.')
+    'the partitions with Disk Generalmajor, and wipe the disk with Viper if you want it empty. Then press Install Windows.')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit 'How to make an Ianitor stick is explained in the README that comes with the builder, not here.'
 

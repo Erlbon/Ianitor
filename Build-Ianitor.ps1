@@ -48,7 +48,7 @@ function Get-IbSourceDir([string]$Name, [string]$Default) {
 $src = [ordered]@{
     Panel      = Get-IbSourceDir 'Panel' 'pe\panel'          # ianitor-menu.ps1 and the boot scripts
     OwnTools   = Get-IbSourceDir 'OwnTools' 'owntools'       # IanitorTheme, IanitorCommon and the own tools
-    Theming    = Get-IbSourceDir 'Theming' 'theming'         # app skins (SumatraPDF settings, the Qt stylesheet)
+    Theming    = Get-IbSourceDir 'Theming' 'theming'         # app skins (the Qt stylesheet, CrystalDiskInfo's theme)
     Art        = Get-IbSourceDir 'Art' 'art'                 # background pictures, ianitor.ico
     Footgun    = Get-IbSourceDir 'Footgun' 'footgun'
     Samreset   = Get-IbSourceDir 'Samreset' 'samreset'       # samreset.ps1, the Account unlock engine
@@ -272,7 +272,7 @@ try {
     # 1358B: without "Include the GPL source" that is every GPL tool, by choice: one plain note instead of one per tool
     $gaps = @(Get-IbGplGaps $manifest @($tools.Keys))
     if (-not $giveAway) {
-        if ($gaps.Count) { Add-IbNote ('The GPL source stays here with the builder, so this stick is for your own use. Before you give a stick to anyone, build it again with "Include the GPL source" ticked (What to make).') }
+        if ($gaps.Count) { Add-IbNote ('The GPL source is not on this stick, so it is for your own use. Before you give a stick to anyone, build it again with "Include the GPL source" ticked (What to make).') }
     } else {
         foreach ($g in $gaps) { Add-IbNote ('No GPL source in this build for: ' + $g.Name + '. Do not give this stick to anyone else until it has it.') }
     }
@@ -400,7 +400,7 @@ try {
     }
 
     Step $false 'Adding the files Windows PE lacks, from the Windows image'
-    # the DLL closure (Direct3D for Dossier's Qt, pdh for psutil, oledlg for Partition Expert, the COM proxy for the
+    # the DLL closure (Direct3D for Dossier's Qt, pdh for psutil, oledlg (was for Partition Expert, removed 6 Dec 2026; kept, a common OLE dialog DLL), the COM proxy for the
     # desktop icons) out of the Windows image, never overwriting a PE file; dcomp.dll is left out (its newer copy needs
     # a win32u export the PE lacks: no desktop, VM 28 Nov)
     $peNames = $(if ($Plan) { @() } else { @(Get-ChildItem -LiteralPath $sys32 -File | ForEach-Object { $_.Name }) })
@@ -525,19 +525,8 @@ try {
         }
         Write-Log ('   ' + $cols.Count + ' system colours in the DEFAULT hive')
     }
-    if ($Plan) {
-        # 273: the skin files a real build copies for these tools
-        if ($tools['sumatra'] -and -not (Test-Path -LiteralPath (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'))) { Add-IbNote ('The colour settings file for SumatraPDF was not found: ' + (Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt') + '. Check that the theming folder is complete.') }
-        # 1430B (4 Dec 2026): our TestDisk build has no QPhotoRec, so no Qt stylesheet goes with it
-    }
-    if ($placed['sumatra']) {
-        $sumSet = Join-Path $src.Theming 'sumatrapdf\SumatraPDF-settings.txt'
-        $sumLocal = Join-Path $sys32 'config\systemprofile\AppData\Local\SumatraPDF'
-        if (-not $Plan) {
-            Copy-Item -LiteralPath $sumSet -Destination (Join-Path $pf 'SumatraPDF') -Force
-            New-Item -ItemType Directory -Force -Path $sumLocal | Out-Null; Copy-Item -LiteralPath $sumSet -Destination $sumLocal -Force
-        }
-    }
+    # 1430B (4 Dec 2026): our TestDisk build has no QPhotoRec, so no Qt stylesheet goes with it.
+    # 1402B (4 Dec 2026): SumatraPDF is off the stick, so its skin is gone too (removed 6 Dec 2026; Dossier opens PDFs).
     # 40A: CrystalDiskInfo's own settings, captured in the VM 2 Dec 2026 (Theme Dark, Calibri; portable: beside the exe).
     # NON-FATAL: a build without the file or without CrystalDiskInfo goes on.
     if ($placed['crystaldiskinfo']) {
@@ -821,7 +810,7 @@ try {
         'Disks: Check or change the disk' = @((Own 'Disk Generalmajor' 'ianitor-disks-hardware.ps1'),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                # 1210A/1211A: no Fake drive check entry; Disk Generalmajor opens it from a USB/SD disk
-                               (Prog 'macrorit' 'Partition Expert' ''),
+                               # 6 Dec 2026, Erlend "a": Partition Expert is gone; Disk Generalmajor does its jobs
                                # 1398A: "TestDisk-I" in plain text (the menu cannot draw the raised "i")
                                $(if ($newTool.testdisk) { (Own 'TestDisk-I' 'ianitor-testdisk.ps1') } else { (Prog 'testdisk' 'TestDisk' '') }),
                                (Own 'Viper (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
@@ -842,9 +831,9 @@ try {
         'Windows: Put it on again' = @((Own 'Licence mover' 'ianitor-keyfinder.ps1'), @('IanitorPE menu', $menuLnk))
         'Hardware' = @(, $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }))
         # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
-        # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty) + Sumatra
+        # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
         'More: Internet' = @()
-        'More: Files' = @((Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'), (Prog 'sumatra' 'Sumatra PDF' ''))
+        'More: Files' = @(, (Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'))
         'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
@@ -924,16 +913,16 @@ try {
     # copies in, on this PC, as `dossier register <groups> --machine --default --exe <its X: path> --reg-file ... --root
     # HKEY_LOCAL_MACHINE\IANITOR_ASSOC` and imports that file into the image's SOFTWARE hive. Its groups: pictures
     # (`dossier view`), text incl. .inf and .ps1 (`dossier edit`), documents and spreadsheets (`dossier view`, the F3
-    # viewer alone), and PDF only when Sumatra is not in the build: PDFs open in Sumatra (Erlend, 3 Dec 2026, B). A Dossier
+    # viewer alone), and PDF (SumatraPDF is off the stick, 1402B; it had the PDFs until 6 Dec 2026). A Dossier
     # older than 2026-12-03#01 has no `register` (on it the word would start the window), so its build number is asked first;
     # an older one gets the pictures and text groups written here, as before. NEW, so NON-FATAL: without it the PE keeps its
     # own handlers.
-    if ($placed['dossier'] -or $placed['sumatra']) {
+    if ($placed['dossier']) {
         try {
             $q = [string][char]34
             $regEsc = { param($v) $v.Replace($bs, $bs + $bs).Replace($q, $bs + $q) }
             $peExe = { param($id) $t = Get-IbTool $id; 'X:\Program Files\' + $t.pe.folder + $bs + $t.pe.exe }
-            $assoc = @()                        # groups written by hand below: Sumatra's PDF, and an older Dossier's two
+            $assoc = @()                        # groups written by hand below: an older Dossier's two
             $checked = @()                      # ProgIDs whose open command must be there after the import
             $dossierReg = $null
             if ($placed['dossier']) {
@@ -946,8 +935,7 @@ try {
                     $ErrorActionPreference = $eap
                 }
                 if ($dVer -match 'build (\d{4}-\d\d-\d\d#\d\d)' -and [string]::CompareOrdinal($Matches[1], '2026-12-03#01') -ge 0) {
-                    $groups = @('picture', 'text', 'document', 'sheet')
-                    if (-not $placed['sumatra']) { $groups += 'pdf' }
+                    $groups = @('picture', 'text', 'document', 'sheet', 'pdf')
                     $dossierReg = Join-Path $work 'cache\dossier-register.reg'
                     New-Item -ItemType Directory -Force -Path (Split-Path $dossierReg) | Out-Null
                     Remove-Item -LiteralPath $dossierReg -Force -ErrorAction SilentlyContinue
@@ -966,7 +954,6 @@ try {
                                  Ext = @('.txt', '.md', '.log', '.ini', '.cfg', '.json', '.xml', '.yaml', '.yml', '.csv', '.inf', '.ps1') }
                 }
             }
-            if ($placed['sumatra']) { $assoc += @{ Id = 'Ianitor.Pdf'; Name = 'PDF (Sumatra PDF)'; Exe = (& $peExe 'sumatra'); Verb = ''; Ext = @('.pdf') } }
             $checked += @($assoc | ForEach-Object { $_.Id })
             $root = 'HKEY_LOCAL_MACHINE' + $bs + 'IANITOR_ASSOC' + $bs + 'Classes'
             $rl = @('Windows Registry Editor Version 5.00', '')

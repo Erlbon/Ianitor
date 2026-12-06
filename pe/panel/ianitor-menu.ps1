@@ -450,8 +450,6 @@ $Tools = @{
                       Desc = 'Search every disk for a file by its name' }
     'notepad'    = @{ Name = 'Notepad (Dossier)'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Args = @('edit', (Join-Path $env:SystemDrive 'untitled.txt'))
                       Desc = 'Write or edit a plain text file' }
-    'sumatra'    = @{ Name = 'Sumatra PDF'; Path = (Join-Path $Pf 'SumatraPDF\SumatraPDF.exe')
-                      Desc = 'Read PDF and e-book files' }
     'cmd'        = @{ Name = 'Command Prompt'; Path = (Join-Path $Sys 'cmd.exe'); Console = $true; Args = @('/k')
                       Desc = 'Type commands (for experts)' }
     'powershell' = @{ Name = 'PowerShell'; Path = $PsExe; Console = $true; Args = @('-NoLogo')
@@ -478,8 +476,6 @@ $Tools = @{
                     })
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
                       Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
-    'partexp'    = @{ Name = 'Partition Expert'; Path = (Join-Path $Pf 'Macrorit Partition Expert\dm.exe')
-                      Desc = 'Create, resize, format or delete partitions' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
     # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk Generalmajor" - "Disks" said nothing on a tab called Disks
     'diskshw'    = (New-OwnTool 'Disk Generalmajor' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health; opens every disk tool with the disk chosen')
@@ -540,7 +536,7 @@ $Tools = @{
                       Desc = 'Restart and test the RAM for faults' }
 }
 # Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
-# what" vs "get my data off this thing". Partition Expert is Install only. A group with an empty title draws no header;
+# what" vs "get my data off this thing". A group with an empty title draws no header;
 # a group with only a Sub draws that line alone (855A/856A, 3 Dec 2026: Rescue's three groups became tabs of their own,
 # named with the group titles in full; the subtitle stays as the line under the tabs).
 $KbdSubText = 'Pick a layout to use now. Use "Save as the stick''s default" to keep it for next time.'
@@ -553,7 +549,7 @@ $Tabs = @(
     @{ Name = 'Disks'; Groups = @(
         # 1182B: two headed groups; Viper last in the first (it destroys). 1210A: the fake check is inside Disk Generalmajor.
         @{ Title = 'Check or change the disk'; Sub = ''
-           Tools = @('diskshw', 'cdi', 'partexp', 'testdisk', 'footgun') },
+           Tools = @('diskshw', 'cdi', 'testdisk', 'footgun') },
         # 1182B, 1175, 1187A: the files group (Dossier and Find files here; no separate Files tab)
         @{ Title = 'Get the files off it'; Sub = ''
            Tools = @('bitlocker', 'dossier', 'findfiles', 'effigi', 'unformat', 'photorec', 'pluteus') }) },

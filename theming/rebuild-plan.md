@@ -22,7 +22,8 @@ sensors: LibreHardwareMonitorLib (MPL-2.0)" etc.). "Reuse openly and visibly, ne
 | **CrystalDiskInfo** chrome | MIT but bespoke MFC skin; Std Edition can't take arbitrary colours | **reuse its SMART engine** in our panel (preferred) / rebuild from source (lower value) | 33C |
 | **LibreHardwareMonitor** default UI | "not pleasing"; cluttered | **own front end** on LibreHardwareMonitorLib | 28A / 33C |
 | **diskpart** GUI wish | diskpart is CLOSED - can't take its code | **own disk GUI on the Windows Storage API** | 29 Nov follow-up |
-| DMDE, Macrorit Partition Expert | closed freeware, no source | **keep** (accepted exceptions, 29C) - not themed | 29C |
+| DMDE | closed freeware, no source | **keep** (accepted exception, 29C) - not themed | 29C |
+| Macrorit Partition Expert | closed freeware, no source | **removed** 6 Dec 2026 (Erlend "a"): no download, and Disk Generalmajor does its jobs | 29C, then 6 Dec |
 
 ---
 
@@ -81,7 +82,7 @@ The big-ticket own-tool, the clearest expression of the common theme. Build in t
 - **Stack:** PowerShell + WinForms over the Storage cmdlets. PE-native, no CLI-scraping.
 - **Theme:** WinForms on the palette; a disk/partition map bar (slate segments, amber for the
   selected partition), an action strip.
-- **Credit:** none (OS API); note it complements Partition Expert (the closed exception).
+- **Credit:** none (OS API); the only partition tool on the stick since Partition Expert went (6 Dec 2026).
 - **Effort:** medium-large. **Theming cost: trivial.** Would dovetail with panel #3 into one
   "disks & hardware" surface.
 
@@ -99,7 +100,7 @@ The big-ticket own-tool, the clearest expression of the common theme. Build in t
 
 ## Sequencing (fits findings.md 36A)
 
-1. **Now / cheap:** the skin pass in this folder (Notepad++, Sumatra, Qt qss) - config only.
+1. **Now / cheap:** the skin pass in this folder (Notepad++, Qt qss; Sumatra's skin went with SumatraPDF, 1402B) - config only.
 2. **Decided, build-own, small-first:** key-finder (#1), then minidump reader (#2) - both
    clear the NirSoft black boxes from the public build.
 3. **Driver-gated, bigger:** the health panel (#3), SMART side first, sensors if the driver

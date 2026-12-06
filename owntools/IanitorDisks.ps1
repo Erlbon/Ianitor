@@ -31,7 +31,7 @@
   window opens tall (1518, ianitor-disks-hardware.ps1).
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
-  Storage API: Microsoft (OS). Complements Partition Expert (the kept closed exception).
+  Storage API: Microsoft (OS). The only partition tool on the stick since 6 Dec 2026 (Partition Expert removed).
 #>
 # PURE LIBRARY - dot-source this (defines the functions, runs no UI). The standalone
 # window / -Probe / -Save / -RenderPng launcher is ianitor-diskman.ps1.
@@ -1692,11 +1692,9 @@ function Add-DmPartitionActions {
         if (-not [double]::TryParse(($v.Trim()), [ref]$gb) -or $gb -le 0) { Set-DmStatus 'Give the new size as a number of GB.' -Bad; return }
         $bytes = [uint64]($gb * 1GB)
         if ($min -and $bytes -lt $min) {
-            $pe = 'X:\Program Files\Macrorit Partition Expert\dm.exe'
-            $lines = @(('Smallest possible size here: ' + (Format-IanitorDiskSize $min) + '. Windows system files (pagefile.sys, hiberfil.sys, restore points) block anything smaller. Open Partition Expert to move them for you, or shrink the partition from inside the installed Windows.'))
-            if (Test-Path $pe) {
-                if (Show-DmConfirm -Title 'Shrink blocked by files' -Lines $lines -OkText 'Open Partition Expert') { Start-Process -FilePath $pe | Out-Null }
-            } else { [void](Show-DmConfirm -Title 'Shrink blocked by files' -Lines $lines -OkText 'OK') }
+            # 6 Dec 2026 (Erlend "a"): Partition Expert is off the stick, so no button to it; the way round is in Windows
+            $lines = @(('Smallest possible size here: ' + (Format-IanitorDiskSize $min) + '. Windows system files (pagefile.sys, hiberfil.sys, restore points) block anything smaller. To go smaller, start the installed Windows, turn off its page file, hibernation and System Restore for this drive, restart it, and shrink the partition there.'))
+            [void](Show-DmConfirm -Title 'Shrink blocked by files' -Lines $lines -OkText 'OK')
             Set-DmStatus ('Not resized: the smallest possible size is ' + (Format-IanitorDiskSize $min) + '.') -Bad
             return
         }
@@ -1900,7 +1898,7 @@ function New-DiskPanel {
     $script:DmStatus.Location = New-Object System.Drawing.Point(22, 114)
     $bottom.Controls.Add($script:DmStatus)
 
-    $credit = New-IanitorCredit -Text 'Disk Generalmajor uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm. For harder jobs, use Partition Expert (Macrorit), also on this stick.'
+    $credit = New-IanitorCredit -Text 'Disk Generalmajor uses the standard Windows disk functions. Actions that could lose data ask you to type the disk or drive to confirm.'
     $credit.Location = New-Object System.Drawing.Point(22, 138)
     $bottom.Controls.Add($credit); $script:DmCredit = $credit
     $root.Controls.Add($bottom)

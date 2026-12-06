@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "note": "Other people's tools, fetched at build time from the maker's own URL and checked against the hash below. A tool with no url/sha256 has no pinned link yet: the builder leaves it out and says so (a required one needs a local build folder). Hashes of GitHub assets are GitHub's own sha256 digests (read 1 Dec 2026). pe = where the build puts it: folder under X:\\Program Files (or system32 for 7-Zip), exe = the program the menus start. stick = a folder on the stick's data partition instead (the build stages it in <output>\\stick and Run-IanitorVm copies it to the VM stick); web = a folder under X:\\Windows\\Web\\Ianitor. sourceOf = this entry is the GPL source of that tool (the builder shows it right under it, named subName). unpack = zip | copy | 7z (a 7-Zip installer, opened with 7zr).",
+  "note": "Other people's tools, fetched at build time from the maker's own URL and checked against the hash below. A tool with no url/sha256 has no pinned link yet: the builder leaves it out and says so (a required one needs a local build folder). Hashes of GitHub assets are GitHub's own sha256 digests (read 1 Dec 2026). pe = where the build puts it: folder under X:\\Program Files (or system32 for 7-Zip), exe = the program the menus start. stick = a folder on the stick's data partition instead (the build stages it in <output>\\stick and Run-IanitorVm copies it to the VM stick); web = a folder under X:\\Windows\\Web\\Ianitor. sourceOf = this entry is the GPL source of that tool (the builder shows it right under it, named subName). unpack = zip | copy | 7z (a 7-Zip installer, opened with 7zr). ianitorBuild = our own build of someone else's program, not their standard one: the builder marks its row \"(Ianitor build)\" and shows these words (6 Dec 2026).",
   "tools": [
     {
       "id": "rodape", "name": "RodaPE desktop", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
@@ -41,13 +41,8 @@
       "note": "1317A (4 Dec 2026): the official source archive of the same release, on the stick's data partition; the build puts 7-Zip's License.txt beside it (ianitorpe\\7zip). Hash = GitHub's digest, checked 4 Dec 2026."
     },
     {
-      "id": "sumatra", "name": "SumatraPDF", "licence": "GPL-3.0", "closed": false, "default": false,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "SumatraPDF", "exe": "SumatraPDF.exe" }, "page": "https://www.sumatrapdfreader.org/", "gplGap": "1402B (4 Dec 2026): off the stick by default, its source is about 70 MB; Dossier opens PDFs. A build that ticks it on has no source for it",
-      "note": "1402B: not in a normal build any more; a smaller backup PDF reader is the secondary backup tools thread's task."
-    },
-    {
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
+      "ianitorBuild": "Ianitor's own build, not the standard program: newer source (git 02941e1) with our patches, run in Ianitor's own windows",
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/testdisk.zip",
       "sha256": "0d5b2b2bb0714cb7fda5c68f1d6713298fbc08c49b69b726977f8236cac74db1", "size": 3759459, "unpack": "zip",
       "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/",
@@ -75,11 +70,6 @@
       "sha256": "9e50bb216589105b4554d0c046925af40362c81f31f97fc716820d07a73af17b", "size": 8697429, "unpack": "zip",
       "pe": { "folder": "CrystalDiskInfo", "exe": "DiskInfo64.exe" }, "page": "https://crystalmark.info/",
       "note": "MIT: mirrored on Ianitor's tools release tools-2026-12-05 (1830B), with its licence inside."
-    },
-    {
-      "id": "macrorit", "name": "Macrorit Partition Expert", "licence": "Free for home use, closed source", "closed": true, "default": false,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
-      "pe": { "folder": "Macrorit Partition Expert", "exe": "dm.exe" }, "page": "https://macrorit.com/"
     },
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,

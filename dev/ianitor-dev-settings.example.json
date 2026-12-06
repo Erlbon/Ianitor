@@ -9,15 +9,12 @@
                    "Esd":  null
                },
     "Tools":  {
-                  "macrorit":  true
               },
     "ToolPaths":  {
                       "rodape":  "<your RodaPE publish folder (Roda: dotnet publish ... -o <folder>)>",
                       "dossier":  "<your Dossier dist folder>",
                       "7zip":  "<folder with 7z.exe + 7z.dll>",
                       "7zip-source":  "<folder with 7z2606-src.7z>",
-                      "macrorit":  "<Macrorit Partition Expert portable x64 folder>",
-                      "sumatra":  "<SumatraPDF folder>",
                       "testdisk":  "<TestDisk folder>",
                       "crystaldiskinfo":  "<CrystalDiskInfo folder>",
                       "peroxide-engine":  "<PEroxide engine folder made by peroxide\\tools\\assemble_proto.py>",

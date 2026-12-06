@@ -75,7 +75,7 @@ function Get-IanitorChkdskVerdict($C, [string]$Text, [int]$Code) {
     if ($Text -match '(?i)cannot lock|cannot open volume|cannot run because the volume is in use') {
         return @{ Text = ($L + ' is in use, so chkdsk cannot check it. Close the programs that use it, then try again.'); Kind = 'bad'; Result = 'inuse'; Fixed = 0 } }
     if ($Text -match '(?i)found problems|errors found|run chkdsk with the /f') {
-        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' remain. Save your important files elsewhere, then try Partition Expert.'); Kind = 'bad'; Result = 'left'; Fixed = (Get-IanitorChkdskFixedCount $Text) } }
+        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' remain. Save your important files elsewhere now.'); Kind = 'bad'; Result = 'left'; Fixed = (Get-IanitorChkdskFixedCount $Text) } }
         return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. Back up first if the disk may be failing.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
     }
     if ($Code -eq 0) { return @{ Text = ('chkdsk ' + $L + ' finished without errors.'); Kind = 'good'; Result = 'ok'; Fixed = 0 } }

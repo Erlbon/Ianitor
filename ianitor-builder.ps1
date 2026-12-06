@@ -268,7 +268,13 @@ function Get-IbToolRows {
     return $rows
 }
 
-function Get-IbToolLabel($T, [bool]$Sub) { if ($Sub -and $T.subName) { return [string]$T.subName } return [string]$T.Name }
+function Get-IbToolLabel($T, [bool]$Sub) {
+    if ($Sub -and $T.subName) { return [string]$T.subName }
+    # a tool we build ourselves says so on its row (Erlend, 6 Dec 2026: "Testdisk and PhotoRec needs to be flagged
+    # that they are ianitor builds, not the standard program"); the manifest's ianitorBuild says how
+    if ($T.ianitorBuild) { return ([string]$T.Name + ' (Ianitor build)') }
+    return [string]$T.Name
+}
 
 function Add-IbGroupHead($G) {
     $h = New-IbLabel $G.Title '' -Bold; $h.ForeColor = $IanitorTheme.Amber
@@ -365,18 +371,21 @@ $lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
 # --- This PC
 Add-IbSection 'pc' 'This PC'
 $lnAdmin = Add-IbLine (New-IbLine 'shield' (New-IbLabel '' '') @())
-$btnAdk = New-IbButton 'Install the ADK' 'download' { Start-IbInstallAdk }
-$btnAdkPage = New-IbButton ("Microsoft's ADK page") 'web' { Open-IbUrl $IbAdkPage }
-$lnAdk = Add-IbLine (New-IbLine 'kit' (New-IbLabel '' '') @($btnAdk, $btnAdkPage))
+# the two kit lines first, then the button that installs both with its explanation right under it (erbo2, 6 Dec
+# 2026, Erlend: the explanation under "Windows PE add-on: not found" looked as if it belonged to that line)
+$lnAdk = Add-IbLine (New-IbLine 'kit' (New-IbLabel '' '') @())
 $lnPe = Add-IbLine (New-IbLine 'pe' (New-IbLabel '' '') @())
-$lnPkg = Add-IbLine (New-IbLine 'package' (New-IbLabel '' 'dim') @())
+$btnAdk = New-IbButton 'Install the ADK and PE add-on' 'download' { Start-IbInstallAdk }
+$btnAdkPage = New-IbButton ("Microsoft's ADK page") 'web' { Open-IbUrl $IbAdkPage }
+$lnAdkDo = Add-IbLine (New-IbLine $null $null @($btnAdk, $btnAdkPage) 26)
+$lnPkg = Add-IbLine (New-IbLine 'package' (New-IbLabel '' 'dim') @() 26)
 $btnLook = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 [void](Add-IbLine (New-IbLine $null $null @($btnLook)))
 
 # --- Windows source
 Add-IbSection 'windows' 'Windows source'
-$why = New-IbLabel ('Ianitor takes the Wi-Fi parts and a few files Windows PE lacks (for the desktop icons, Dossier, PEroxide and ' +
-    'Partition Expert) from a Windows image. Without one those parts would be missing, so the builder needs one of these two.') 'dim'
+$why = New-IbLabel ('Ianitor takes the Wi-Fi parts and a few files Windows PE lacks (for the desktop icons, Dossier and ' +
+    'PEroxide) from a Windows image. Without one those parts would be missing, so the builder needs one of these two.') 'dim'
 [void](Add-IbLine (New-IbLine 'info' $why @()))
 $rbDl = New-Object System.Windows.Forms.RadioButton; $rbDl.Text = 'Download Windows from Microsoft'; $rbDl.AutoSize = $true
 $rbDl.ForeColor = $IanitorTheme.Text; $rbDl.Margin = New-Object System.Windows.Forms.Padding(2, 4, 8, 2); $rbDl.UseMnemonic = $false
@@ -398,7 +407,7 @@ $cbLang.Add_SelectedIndexChanged({ if ($cbLang.SelectedIndex -ge 0 -and -not $sc
 
 # --- Tools
 Add-IbSection 'tools' 'Tools'
-[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('Each tool is downloaded from its maker when you build, and its file is checked with a fingerprint (hash). Closed freeware is off until you ' +
+[void](Add-IbLine (New-IbLine 'info' (New-IbLabel ('Each tool is downloaded when you build, from its maker or from Ianitor' + [char]39 + 's own tools release on GitHub, and its file is checked with a fingerprint (hash). Closed freeware is off until you ' +
     'tick it: you must accept its licence yourself.') 'dim') @()))
 $script:ToolBoxes = @{}
 # 223A: the same groups and order as Developer, Local builds (build-time helpers such as 7zr are not listed)
@@ -414,8 +423,11 @@ foreach ($row in @(Get-IbToolRows)) {
     if ($t.required) { $cb.Checked = $true; $cb.AutoCheck = $false; $cb.Text = $cb.Text + ' (always included)' }
     $cb.Add_CheckedChanged({ param($s, $e) $script:S.Tools[$s.Tag] = $s.Checked; Update-IbState })
     $note = $t.licence
+    if ($t.ianitorBuild) { $note = [string]$t.ianitorBuild + '. ' + $note }
     $more = @()
     $pinned = [bool]($t.url -and $t.sha256)
+    # every download names its size (6 Dec 2026); the GPL source's total is on the give-away switch, which fetches it
+    if ($pinned -and [int64]$t.size -gt 0) { $note += ' - ' + (Format-IbSize ([int64]$t.size)) + ' download' }
     # Tools is a plain tick list (Erlend, 1 Dec 2026, "C"): every own-folder choice lives once, under Developer, Local builds
     if (-not $pinned -and $t.required) {
         $note += ' - no download yet: choose your own build folder under Developer, Local builds'
@@ -441,8 +453,9 @@ $cbGive = New-Object System.Windows.Forms.CheckBox; $cbGive.Text = 'Include the 
 $cbGive.UseMnemonic = $false; $cbGive.ForeColor = $IanitorTheme.Text; $cbGive.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2); $cbGive.Tag = 'GiveAway'
 $cbGive.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
 [void](Add-IbLine (New-IbLine 'package' $cbGive @()))
-[void](Add-IbLine (New-IbLine $null (New-IbLabel ('Off: the source of the GPL tools stays here with the builder, and the stick is for your own use. ' +
-    'On: the stick carries that source too, so you may give it to anyone.') 'dim') @() 26))
+$srcAll = [int64](@($script:Manifest | Where-Object { $_.sourceOf -and $_.url -and [int64]$_.size -gt 0 } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
+[void](Add-IbLine (New-IbLine $null (New-IbLabel ('Off: the source of the GPL tools is not downloaded, and the stick is for your own use. ' +
+    'On: the build downloads that source too (' + (Format-IbSize $srcAll) + ') and puts it on the stick, so you may give it to anyone.') 'dim') @() 26))
 
 function New-IbCombo([int]$Width) {
     $c = New-Object System.Windows.Forms.ComboBox; $c.DropDownStyle = 'DropDownList'; $c.Width = $Width
@@ -530,6 +543,8 @@ $lnSettings = Add-IbLine (New-IbLine 'save' (New-IbLabel '' 'dim') @($btnLoad, $
 Add-IbSection 'build' 'Build'
 # 302: what the stick will have and not have, and why, in one plain line above Build
 $lnContents = Add-IbLine (New-IbLine 'info' (New-IbLabel '' '') @())
+# what Build will download, in bytes, before it is pressed (6 Dec 2026)
+$lnDown = Add-IbLine (New-IbLine 'download' (New-IbLabel '' '') @())
 $btnBuild = New-IbButton 'Build Ianitor' 'build' { Start-IbBuild } -Primary
 $lnReady = New-IbLabel '' 'dim'
 [void](Add-IbLine (New-IbLine $null $null @($btnBuild, $lnReady)))
@@ -674,11 +689,23 @@ function Update-IbStateNow {
         else { Set-IbLine $lnPe 'pe' ('Windows PE add-on' + $pv + '.') 'good' }
     } else { Set-IbLine $lnPe 'pe' 'Windows PE add-on: not found.' 'bad' }
     $btnAdk.Visible = -not ($a.Found -and $a.PeFound); $btnAdkPage.Visible = $btnAdk.Visible
+    $lnAdkDo.Visible = $btnAdk.Visible; $lnPkg.Visible = $btnAdk.Visible   # both installed: nothing to explain
     # 913B: the builder always uses pinget, never winget. Every download is named with where it goes (6 Dec 2026).
-    $adkDir = Join-Path $s.WorkDir 'cache\adk'
-    if ($f.Pkg.Kind -eq 'pinget') { $pk = 'Pinget is in the work folder. The button will use it to install ADK ' + $IbAdkTested + '.' }
-    else { $pk = 'The button will download pinget (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked) into ' + (Join-Path $s.WorkDir 'cache\pinget') + ', then install ADK ' + $IbAdkTested + '.' }
-    $pk += ' The ADK and PE add-on installers are downloaded into ' + $adkDir + '.'
+    $pe = Get-IbPingetEnv $s.WorkDir
+    # the sizes first, before the button is pressed (erbo2, 6 Dec 2026: "It is literally INSANE that we do not tell the
+    # users the size of the downloads"); measured for ADK 10.1.26100.9457 ($IbAdkPayload, $IbAdkInstalled)
+    $adkInst = [int64]0; $adkPay = [int64]0
+    foreach ($id in $IbAdkIds) { $adkInst += [int64]$IbAdkInstallers[$id].Size; $adkPay += [int64]$IbAdkPayload[$id] }
+    $dlAll = $adkInst + $adkPay + $(if ($f.Pkg.Kind -eq 'pinget') { 0 } else { [int64]$IbPinget.Size })
+    $pk = 'Download: about ' + (Format-IbSize $dlAll) + '. '
+    if ($f.Pkg.Kind -eq 'pinget') { $pk += 'Pinget ' + $IbPinget.Version + ' is in the work folder already; the button uses it to install ADK ' + $IbAdkTested + '.' }
+    else { $pk += 'The button downloads pinget ' + $IbPinget.Version + ' (Devolutions, MIT licence, ' + (Format-IbSize $IbPinget.Size) + ', signature checked) into ' + (Get-IbPingetDir $s.WorkDir) + ', then installs ADK ' + $IbAdkTested + '.' }
+    $pk += ' Pinget keeps its package index in ' + $pe.PINGET_APPROOT + ' and downloads the two installers (' + (Format-IbSize $adkInst) + ') into ' + $pe.TEMP + '.'
+    $pk += ' Those fetch only what the build uses, the Deployment Tools (' + (Format-IbSize $IbAdkPayload['Microsoft.WindowsADK']) + ') and Windows PE (' +
+        (Format-IbSize $IbAdkPayload['Microsoft.WindowsADK.WinPEAddon']) + '), into ' + (Join-Path $env:ProgramData 'Package Cache') +
+        ', where Windows keeps them to repair or remove the kit, and install them into ' + (Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10') +
+        ' (' + (Format-IbSize $IbAdkInstalled) + '). On drive ' + $env:SystemDrive + ' that is about ' + (Format-IbSize ($adkPay + $IbAdkInstalled)) + ' in all.' +
+        ' Microsoft''s telemetry is off; the installers'' own logs go into ' + (Join-Path $s.WorkDir 'logs') + '.'
     if (-not $script:FoldersChosen) { $pk += ' Choose the work folder first (Folders, at the top).' }
     Set-IbLine $lnPkg 'package' $pk 'dim'
     if ($null -eq $f.Free) { Set-IbLine $lnFree 'space' 'Free space: could not be read for the work folder.' 'warn' }
@@ -692,7 +719,7 @@ function Update-IbStateNow {
     $cbLang.Enabled = $rbDl.Checked; $btnLangs.Enabled = $rbDl.Checked; $btnOwn.Enabled = $rbOwn.Checked
     $e = $null; if ($script:Catalog) { $e = Select-IbEsd $script:Catalog $s.Source.Language }
     if ($e) { $dlText = ('Windows 11 ' + $e.Build + ', ' + $e.LanguageName + ', Home/Pro: ' + (Format-IbSize $e.Size) + ', checked against the SHA-1 in Microsoft' + [char]39 + 's list. Kept in the work folder for the next build.') }
-    else { $dlText = ('About 4.4 GB, checked against the hash in Microsoft' + [char]39 + 's own list. Kept in the work folder for the next build. Other languages: press "Get Microsoft' + [char]39 + 's list".') }
+    else { $dlText = ('About 4.4 GB, checked against the hash in Microsoft' + [char]39 + 's own list. Kept in the work folder for the next build. Other languages and the exact size: press "Get Microsoft' + [char]39 + 's list" (a 29 KB file).') }
     Set-IbLine $lnDlNote $null $dlText 'dim'
     if ($s.Source.Path) {
         $fs = Find-IbSourceImage $s.Source.Path
@@ -702,7 +729,8 @@ function Update-IbStateNow {
     # folders and outputs
     if ($script:FoldersChosen) {
         Set-IbLine $lnWork 'folder' ('Work folder: ' + $s.WorkDir) 'good'
-        $wn = 'Everything the builder downloads goes into ' + (Join-Path $s.WorkDir 'cache') + ' (pinget, the ADK installers, Windows, the tools), its logs into ' + (Join-Path $s.WorkDir 'logs') + '. Reused next time'
+        $wn = 'The builder downloads into ' + (Join-Path $s.WorkDir 'cache') + ' (pinget, the ADK installers, Windows, the tools) and logs into ' + (Join-Path $s.WorkDir 'logs') +
+            '; only the ADK''s own packages go where Windows keeps them, ' + (Join-Path $env:ProgramData 'Package Cache') + ' (This PC says how much). Reused next time'
         if (-not $script:SettingsGiven) { $wn += ' (remembered in ' + $script:IbPointer + ')' }
         Set-IbLine $lnWorkNote $null ($wn + '.') 'dim'
     } else {
@@ -725,7 +753,7 @@ function Update-IbStateNow {
         $dl = [bool]($ll.Tool.url -and $ll.Tool.sha256)
         # the row's second line (221A): where this tool comes from
         if ($lp) { $ll.Path.Text = 'your local build: ' + $lp; $ll.Path.ForeColor = $IanitorTheme.Good }
-        elseif ($dl) { $ll.Path.Text = 'downloaded from its maker'; $ll.Path.ForeColor = $IanitorTheme.TextDim }
+        elseif ($dl) { $ll.Path.Text = 'downloaded from ' + (Get-IbToolOrigin $ll.Tool) + $(if ([int64]$ll.Tool.size -gt 0) { ', ' + (Format-IbSize ([int64]$ll.Tool.size)) } else { '' }); $ll.Path.ForeColor = $IanitorTheme.TextDim }
         elseif ($ll.Tool.required) { $ll.Path.Text = 'no download yet: choose a folder (the build needs it)'; $ll.Path.ForeColor = $IanitorTheme.Warn }
         else { $ll.Path.Text = 'no download yet: left out of the build until you choose a folder'; $ll.Path.ForeColor = $IanitorTheme.Warn }
         # "Use the download" only where a download exists: elsewhere it would quietly drop the tool from the build
@@ -759,7 +787,9 @@ function Update-IbStateNow {
     if (-not ($clam -and $clam.In)) { Set-IbLine $lnSig 'bug' 'Virus signatures: Virus scan (ClamAV) is not in this build.' 'dim'; $btnSig.Enabled = $false }
     else {
         if ($sig.Count) { Set-IbLine $lnSig 'bug' ('Virus signatures from ' + $sig.Date.ToString('d MMM yyyy') + ' (' + (Format-IbSize $sig.Bytes) + ') go onto the stick, so Virus scan works without a network.') 'good' }
-        else { Set-IbLine $lnSig 'bug' 'Virus signatures: none on this PC yet. Without them Virus scan needs a network in the PE.' 'warn' }
+        # ClamAV publishes no size and its server refuses to name one beforehand (HEAD: 403, 6 Dec 2026): say so, and the
+        # run row shows freshclam's own progress while it downloads
+        else { Set-IbLine $lnSig 'bug' ('Virus signatures: none on this PC yet. Without them Virus scan needs a network in the PE. The button runs ClamAV' + [char]39 + 's freshclam, which downloads its current databases into ' + (Join-Path $s.WorkDir 'cache\clamav-db') + '; ClamAV does not say their size in advance, so it is shown while they download and on this line afterwards.') 'warn' }
         $btnSig.Enabled = $true
     }
     # 302: what the stick will have
@@ -767,6 +797,15 @@ function Update-IbStateNow {
     if ($s.Options.NoWifi) { $ct += ' Wi-Fi is left out (Developer).' }
     if (-not $sig.Count -and $clam -and $clam.In) { $ct += ' No virus signatures yet.' }
     Set-IbLine $lnContents 'info' $ct ''
+    $bd = Get-IbBuildDownload $script:Manifest $s $e
+    $parts = @()
+    $ab = $(if ($bd.WindowsGuess) { 'about ' } else { '' })
+    if ($bd.Windows) { $parts += 'Windows ' + $ab + (Format-IbSize $bd.Windows) + $(if ($bd.WindowsGuess) { ' (the exact size: press "Get Microsoft' + [char]39 + 's list" under Windows source)' } else { '' }) }
+    if ($bd.Tools) { $parts += 'the tools ' + (Format-IbSize $bd.Tools) }
+    $dt = $(if ($bd.Bytes) { 'Build downloads ' + $ab + (Format-IbSize $bd.Bytes) + ': ' + ($parts -join ', ') + ', into ' + (Join-Path $s.WorkDir 'cache') + '.' } else { 'Build downloads nothing new.' })
+    if ($bd.Have) { $dt += ' Already in the work folder and reused: ' + (Format-IbSize $bd.Have) + '.' }
+    if ($bd.Unknown.Count) { $dt += ' Not counted: ' + ($bd.Unknown -join ', ') + '.' }
+    Set-IbLine $lnDown 'download' $dt ''
     # ready?
     $miss = @(Get-IbMissing)
     $running = [bool]$script:Running
@@ -1015,6 +1054,9 @@ function Start-IbJobsNow([object[]]$Jobs, [string]$What) {
     Set-IbVerdict 'Running. You can scroll and read. The Stop button works only when stopping is safe.' ''
     Update-IbState
     Start-IbNext
+    # the run's rows are at the bottom of the page: go there, so a button pressed near the top visibly starts something
+    # (erbo2, 6 Dec 2026: "it is greyed out, but can't see anything happening")
+    try { $root.PerformLayout(); $root.ScrollControlIntoView($script:RunCol); if ($lnRunBtns.Visible) { $root.ScrollControlIntoView($lnRunBtns) } } catch { }
 }
 
 function Start-IbNext {
@@ -1048,6 +1090,7 @@ function Start-IbNext {
         @{ S = $script:Proc.StandardError.BaseStream; Buf = (New-Object byte[] 8192); Task = $null; Done = $false; Dec = $enc.GetDecoder() })
     $script:Line = ''; $script:JobStart = Get-Date
     $script:Stage = $null; $script:Pct = $null; $script:Result = $null; $script:SafeNow = $j.Safe; $script:Tail = New-Object System.Collections.ArrayList
+    $script:WatchAt = $null; $script:WatchText = ''
     Set-IbRow $j.Row 'Starting...' 'run' -Bar
     $btnStop.Enabled = $script:SafeNow
     $script:Timer.Start()
@@ -1092,7 +1135,27 @@ function Format-IbSince($Start) {
 
 function Update-IbProgress {
     $j = $script:Jobs[$script:JobIdx]; $bar = $j.Row.Controls['bar']
-    $words = $(if ($script:Stage) { 'Step ' + $script:Stage.N + ' of ' + $script:Stage.Of + ': ' + $script:Stage.Text } else { 'Running' })
+    # a program that does not speak our protocol (pinget): its newest line, so the row says what it is doing now
+    # (erbo2, 6 Dec 2026: "Running - 40 s" alone looked as if nothing was happening)
+    $last = $(if (-not $script:Stage -and $script:Tail -and $script:Tail.Count) { [string]$script:Tail[$script:Tail.Count - 1] } else { '' })
+    if ($last.Length -gt 110) { $last = $last.Substring(0, 107) + '...' }
+    # an ADK installer: once pinget hands over to Microsoft's burn installer it only says "Waiting for burn installer
+    # to finish" for minutes, while burn fetches gigabytes into Windows' package cache. Say how much, where to, and
+    # which package it installs now, read every 2 s (erbo2, 6 Dec 2026: "it did that with no indicators. Big NO NO
+    # in my book" - "keep the user informed")
+    if ($j.Watch -and $last -match 'burn installer') {
+        if (-not $script:WatchAt -or ((Get-Date) - $script:WatchAt).TotalSeconds -ge 2) {
+            $script:WatchAt = Get-Date
+            try { $script:WatchText = Format-IbAdkActivity (Get-IbAdkActivity $script:JobStart (Join-Path $script:S.WorkDir 'logs') $j.Watch) } catch { }
+        }
+        if ($script:WatchText) { $last = $script:WatchText }
+    }
+    $words = $(if ($script:Stage) { 'Step ' + $script:Stage.N + ' of ' + $script:Stage.Of + ': ' + $script:Stage.Text } elseif ($last) { 'Running: ' + $last } else { 'Running' })
+    # a job that runs another program under one step (freshclam): that program's newest line too, which carries its sizes
+    if ($script:Stage -and $j.ShowTail -and $script:Tail -and $script:Tail.Count) {
+        $tl = [string]$script:Tail[$script:Tail.Count - 1]; if ($tl.Length -gt 110) { $tl = $tl.Substring(0, 107) + '...' }
+        $words += ' - ' + $tl
+    }
     $pct = ''
     if ($null -ne $script:Pct -and $script:Pct -le 100) { Set-IbBar $bar $script:Pct; $pct = ' - ' + [int]$script:Pct + '%' }
     else { Set-IbBar $bar $null }
@@ -1216,7 +1279,9 @@ function Start-IbSignatures {
     try {
         $p = Save-IbRunSettings
         $script:AfterRun = { Update-IbState }
-        Start-IbJobs @((Get-IbPsJob 'signatures' 'Virus signatures (ClamAV freshclam on this PC)' $script:IbLib @('-Do', 'FetchSignatures', '-Settings', ('"' + $p + '"')) $true)) 'Getting the virus signatures'
+        $jb = Get-IbPsJob 'signatures' ('Virus signatures (ClamAV freshclam on this PC, into ' + (Join-Path $script:S.WorkDir 'cache\clamav-db') + ')') $script:IbLib @('-Do', 'FetchSignatures', '-Settings', ('"' + $p + '"')) $true
+        $jb.ShowTail = $true
+        Start-IbJobs @($jb) 'Getting the virus signatures'
     } catch { Set-IbVerdict ('Could not start: ' + $_.Exception.Message) 'bad' }
 }
 
@@ -1227,15 +1292,20 @@ function Start-IbInstallAdk {
         $kind = $script:F.Pkg.Kind; $exe = $script:F.Pkg.Exe
         if ($kind -eq 'none') {
             $jobs += Get-IbPsJob 'pinget' ('Fetch pinget ' + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
-            $kind = 'pinget'; $exe = Join-Path $script:S.WorkDir 'cache\pinget\pinget.exe'
+            $kind = 'pinget'; $exe = Join-Path (Get-IbPingetDir $script:S.WorkDir) 'pinget.exe'
         }
-        # pinget downloads the installers into its Temp folder: point that at the work folder, so nothing lands in the
-        # admin's own Temp unseen (first run on erbo2, 6 Dec 2026). The page and the log name the folder.
-        $adkDir = Join-Path $script:S.WorkDir 'cache\adk'
-        New-Item -ItemType Directory -Force -Path $adkDir | Out-Null
-        $env2 = @{ TEMP = $adkDir; TMP = $adkDir }
+        # pinget downloads the installers into its Temp folder and keeps its index in its app folder: point both at the
+        # work folder, so nothing lands in the admin's own Temp or AppData unseen (first run on erbo2, 6 Dec 2026). The
+        # page and the log name the folders (the log prints every set K=V).
+        $env2 = Get-IbPingetEnv $script:S.WorkDir
+        $adkDir = $env2.TEMP
+        foreach ($d in @($env2.TEMP, $env2.PINGET_APPROOT, (Join-Path $script:S.WorkDir 'logs'))) { New-Item -ItemType Directory -Force -Path $d | Out-Null }
         $names = @{ 'Microsoft.WindowsADK' = 'Install the Windows ADK'; 'Microsoft.WindowsADK.WinPEAddon' = 'Install the Windows PE add-on' }
-        foreach ($id in $IbAdkIds) { $jobs += New-IbJob ('install-' + $id) ($names[$id] + ' ' + $IbAdkTested + ' (' + $kind + '; downloads into ' + $adkDir + ')') $exe (Get-IbAdkInstallArgs $kind $id) $false $false $env2 }
+        foreach ($id in $IbAdkIds) {
+            $jb = New-IbJob ('install-' + $id) ($names[$id] + ' ' + $IbAdkTested + ' (' + $kind + '; the installer goes into ' + $adkDir + ', its packages into ' + (Join-Path $env:ProgramData 'Package Cache') + ')') $exe (Get-IbAdkInstallArgs $kind $id $script:S.WorkDir) $false $false $env2
+            $jb.Watch = [System.IO.Path]::GetFileNameWithoutExtension($IbAdkFeatures[$id].Log)
+            $jobs += $jb
+        }
         $script:AfterRun = { Update-IbFacts }
         Start-IbJobs $jobs 'Installing the ADK'
     } catch { Set-IbVerdict ('Could not start: ' + $_.Exception.Message) 'bad' }
