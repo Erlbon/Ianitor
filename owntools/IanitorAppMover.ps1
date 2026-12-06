@@ -47,9 +47,12 @@ function Get-IamCatalog {
         try { $c = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8 | ConvertFrom-Json } catch { continue }
         foreach ($p in @($c.packages)) {
             if (-not $p.id) { continue }
+            # the pinget (winget) id: sources.pinget (w11ppi's "pinget first", 6 Dec 2026; then manager "pinget" and id
+            # is the pack key), else sources.winget, else the id itself for manager "winget"
             $wg = $null
-            if ($p.manager -eq 'winget') { $wg = $p.id }
+            if ($p.sources -and $p.sources.pinget) { $wg = $p.sources.pinget }
             elseif ($p.sources -and $p.sources.winget) { $wg = $p.sources.winget }
+            elseif ($p.manager -eq 'winget') { $wg = $p.id }
             $out += [pscustomobject]@{ Id = [string]$p.id; Winget = $wg; Name = [string]$p.name }
         }
     }

@@ -116,10 +116,13 @@ Check ($null -eq @($r4.Rows | Where-Object { $_.name -eq 'Windows Terminal' })[0
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-appmover-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
-    '{ "packages": [ { "manager": "choco", "id": "vlc", "sources": { "winget": "VideoLAN.VLC" } }, { "manager": "winget", "id": "riyasy.FlyPhotos" } ] }' | Set-Content -LiteralPath (Join-Path $tmp '30-media.json') -Encoding UTF8
+    '{ "packages": [ { "manager": "choco", "id": "vlc", "sources": { "winget": "VideoLAN.VLC" } }, { "manager": "winget", "id": "riyasy.FlyPhotos" }, { "manager": "pinget", "id": "claude", "sources": { "pinget": "Anthropic.Claude" } } ] }' | Set-Content -LiteralPath (Join-Path $tmp '30-media.json') -Encoding UTF8
     '{ "packages": [ { "manager": "choco", "id": "skipme" } ] }' | Set-Content -LiteralPath (Join-Path $tmp '_example.json') -Encoding UTF8
     $cl = @(Get-IamCatalog -PacksDir $tmp)
-    Check ($cl.Count -eq 2 -and ($cl | Where-Object { $_.Id -eq 'vlc' }).Winget -eq 'VideoLAN.VLC' -and ($cl | Where-Object { $_.Id -eq 'riyasy.FlyPhotos' }).Winget -eq 'riyasy.FlyPhotos') 'catalog files read, _ files skipped, winget ids from sources or manager' ($cl | Out-String)
+    Check ($cl.Count -eq 3 -and ($cl | Where-Object { $_.Id -eq 'vlc' }).Winget -eq 'VideoLAN.VLC' -and ($cl | Where-Object { $_.Id -eq 'riyasy.FlyPhotos' }).Winget -eq 'riyasy.FlyPhotos') 'catalog files read, _ files skipped, winget ids from sources or manager' ($cl | Out-String)
+    Check (($cl | Where-Object { $_.Id -eq 'claude' }).Winget -eq 'Anthropic.Claude') 'catalog: manager "pinget", the pinget id from sources.pinget (the key stays the pack id)'
+    $rc = Resolve-IamPrograms -Programs @((M 'Claude' 'Claude_pzs8sxrjxfjjc')) -Table $table -Catalog $cl
+    Check (@($rc.Rows)[0].w11ppi -eq 'claude') 'and a program matches that key by its pinget id'
 
     # ---- 4. programs.json
     $json = ConvertTo-IamJson -Computer 'ERBO2' -Windows 'Windows 11 Pro 26200' -ReadFrom 'live' -Rows $r.Rows -Date '2026-12-06'
