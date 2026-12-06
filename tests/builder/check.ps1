@@ -572,5 +572,125 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     foreach ($gv in $gitVars.Keys) { [Environment]::SetEnvironmentVariable($gv, $gitVars[$gv]) }
 } else { Write-Host 'SKIP version git cases (no git)' }
 
+# ---- the test agent on COM1 and the VM scripts (1838A, 1840A, 1841C, 1843C; 6 Dec 2026)
+# 1840A: off by default, refused in a release build, allowed in a development build
+$sa = New-IbSettings 'R' 'W'
+Check 'DevAgent: off in new settings' ($sa.Options.Contains('DevAgent') -and -not $sa.Options.DevAgent) ($sa.Options | ConvertTo-Json -Compress)
+$sa.Options.DevAgent = $true
+Check 'DevAgent: a release build refuses it' ((@(Test-IbReleaseSwitches $sa 'Ianitor 2026-12-05#01')) -contains 'DevAgent') (@(Test-IbReleaseSwitches $sa 'Ianitor 2026-12-05#01') -join ',')
+Check 'DevAgent: a development build takes it' (@(Test-IbReleaseSwitches $sa 'development build').Count -eq 0) (@(Test-IbReleaseSwitches $sa 'development build') -join ',')
+$sa.Options.DevAgent = $false
+Check 'DevAgent: a release build without it is fine' (@(Test-IbReleaseSwitches $sa 'Ianitor 2026-12-05#01').Count -eq 0) 'refused'
+$oldA = Join-Path $Work 'old-noagent.json'
+[IO.File]::WriteAllText($oldA, '{"SchemaVersion":2,"WorkDir":"W","Options":{"DevOverride":true}}', (New-Object System.Text.UTF8Encoding($false)))
+Check 'DevAgent: an older settings file gets it off' ((Read-IbSettings $oldA 'R').Options.DevAgent -eq $false) ((Read-IbSettings $oldA 'R').Options | ConvertTo-Json -Compress)
+# the engine itself, in plan mode, from a copy of the engine that looks like a release's source zip (VERSION, no .git)
+$rel = Join-Path $Work 'release-copy'
+if (Test-Path -LiteralPath $rel) { Remove-Item -LiteralPath $rel -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $rel | Out-Null
+foreach ($f in @('Build-Ianitor.ps1', 'IanitorBuild.ps1', 'IanitorPe.ps1', 'tools-manifest.json')) { Copy-Item -LiteralPath (Join-Path $here $f) -Destination $rel }
+[IO.File]::WriteAllText((Join-Path $rel 'VERSION'), "2026-12-05#01`n")
+function Invoke-CheckPlan([bool]$Agent) {
+    $sp = New-IbSettings $rel (Join-Path $Work 'release-work'); $sp.Options.DevAgent = $Agent
+    $spf = Join-Path $Work ('release-plan-' + $Agent + '.json'); Save-IbSettings $sp $spf
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $rel 'Build-Ianitor.ps1') + '" -Settings "' + $spf + '" -Plan'
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { } }
+    return @{ Code = $p.ExitCode; Text = ($o.Result + $e.Result) }
+}
+$pr = Invoke-CheckPlan $true
+Check 'DevAgent: the engine refuses it in a release (plan mode)' ($pr.Code -ne 0 -and $pr.Text -match 'never built with DevAgent') ($pr.Code.ToString() + ' ' + ($pr.Text -replace '\s+', ' ').Substring(0, [Math]::Min(300, $pr.Text.Length)))
+$pr = Invoke-CheckPlan $false
+Check 'DevAgent: the engine goes on in a release without it (plan mode)' ($pr.Text -notmatch 'never built with') ($pr.Text -replace '\s+', ' ').Substring(0, [Math]::Min(300, $pr.Text.Length))
+$eng = [IO.File]::ReadAllText((Join-Path $here 'Build-Ianitor.ps1'))
+# every code line that names the agent sits inside "if ($devAgent) { ... }", and the boot line takes it after the overlay
+$engL = $eng -split "`r?`n"
+$agFrom = [Array]::FindIndex($engL, [Predicate[string]]{ param($l) $l -match '^\s+if \(\$devAgent\) \{\s*$' })
+$agTo = [Array]::FindIndex($engL, [Predicate[string]]{ param($l) $l -match 'test agent \(COM1\): off' })
+$agOut = @(for ($i = 0; $i -lt $engL.Count; $i++) { if ($engL[$i] -match 'ianitor-agent\.ps1' -and $engL[$i] -notmatch '^\s*#' -and ($i -le $agFrom -or $i -ge $agTo)) { $i + 1 } })
+Check 'DevAgent: the engine bakes the agent in only under DevAgent' ($agFrom -gt 0 -and $agTo -gt $agFrom -and $agOut.Count -eq 0 -and $engL[$agFrom - 1] -match '\$agStep = ''''' -and $eng -match '\$ovStep \+ \$agStep \+ \$wifiStep') ('lines outside the DevAgent block: ' + ($agOut -join ', '))
+
+# 1838A: the agent itself, serving a local pipe (its test mode), driven by the host end dev\Invoke-IanitorAgent.ps1
+$agent = Join-Path $here 'pe\panel\ianitor-agent.ps1'
+$client = Join-Path $here 'dev\Invoke-IanitorAgent.ps1'
+$agentPipe = 'ianitor-check-agent-' + $PID
+$rodaPipe = 'ianitor-check-roda-' + $PID
+$agentLog = Join-Path $Work 'agent.log'
+Remove-Item -LiteralPath $agentLog -ErrorAction SilentlyContinue
+$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$agentP = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $agent, '-Child', '-PipeName', $agentPipe, '-RodaPipe', $rodaPipe, '-Log', $agentLog, '-TestDamage', '3')
+# a stand-in for Roda's control channel (1839D): answers one line, then stops
+$fakeRoda = Join-Path $Work 'fake-roda.ps1'
+[IO.File]::WriteAllText($fakeRoda, ('param([string]$Pipe)' + "`r`n" +
+    '$s = New-Object System.IO.Pipes.NamedPipeServerStream($Pipe, [System.IO.Pipes.PipeDirection]::InOut, 1, [System.IO.Pipes.PipeTransmissionMode]::Byte, [System.IO.Pipes.PipeOptions]::None, 65536, 65536)' + "`r`n" +
+    '$s.WaitForConnection(); $r = New-Object IO.StreamReader($s); $w = New-Object IO.StreamWriter($s); $w.AutoFlush = $true' + "`r`n" +
+    '$q = $r.ReadLine() | ConvertFrom-Json; $w.WriteLine((ConvertTo-Json -Compress @{ ok = $true; result = @{ heard = $q.cmd; name = $q.args.name } })); Start-Sleep -Milliseconds 300; $s.Dispose()' + "`r`n"), [Text.Encoding]::ASCII)
+try {
+    $ag = { param([hashtable]$A)
+        try { $o = & $client -Pipe $agentPipe -TimeoutSec 30 @A 6>$null; return @{ Code = $LASTEXITCODE; Out = ($o | Out-String) } }
+        catch { return @{ Code = 99; Out = ('the host end threw: ' + $_.Exception.Message) } } }
+    $r = & $ag @{ Op = 'wait' }
+    Check 'agent: answers ping (wait)' ($r.Code -eq 0 -and $r.Out -match '"agent":"ianitor-agent"') ($r.Code.ToString() + ' ' + $r.Out)
+    $r = & $ag @{ Op = 'run'; Command = 'echo agent-run-ok' }
+    Check 'agent: run (cmd)' ($r.Code -eq 0 -and ($r.Out | ConvertFrom-Json).stdout -match 'agent-run-ok' -and ($r.Out | ConvertFrom-Json).exitCode -eq 0) $r.Out
+    $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = 'Write-Output (6 * 7); exit 3' }
+    $j = $r.Out | ConvertFrom-Json
+    Check 'agent: run (PowerShell), exit code and no progress noise' ($r.Code -eq 0 -and $j.stdout.Trim() -eq '42' -and $j.exitCode -eq 3 -and -not $j.stderr) $r.Out
+    # a long answer: every third piece is damaged on the first send (-TestDamage 3), so the host end must ask again
+    $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = '1..400 | ForEach-Object { ''L'' + $_.ToString(''D5'') + ''abcdefghijklmnopqrstuvwxyz'' }' }
+    $lines = @((($r.Out | ConvertFrom-Json).stdout -split "`r`n") | Where-Object { $_ })
+    $okLines = @(for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -eq ('L' + ($i + 1).ToString('D5') + 'abcdefghijklmnopqrstuvwxyz')) { 1 } }).Count
+    Check 'agent: damaged pieces are asked for again and the answer is whole' ($r.Code -eq 0 -and $lines.Count -eq 400 -and $okLines -eq 400) ('lines ' + $lines.Count + ', right ' + $okLines)
+    $rt = Join-Path $Work 'agent-read.bin'
+    $bytes = New-Object byte[] 70000; (New-Object Random 7).NextBytes($bytes); [IO.File]::WriteAllBytes($rt, $bytes)
+    $got = Join-Path $Work 'agent-read-got.bin'; Remove-Item -LiteralPath $got -ErrorAction SilentlyContinue
+    $r = & $ag @{ Op = 'read'; Path = $rt; Out = $got }
+    Check 'agent: read gives the file byte for byte' ($r.Code -eq 0 -and (Test-Path -LiteralPath $got) -and ((Get-FileHash -LiteralPath $got).Hash -eq (Get-FileHash -LiteralPath $rt).Hash)) $r.Out
+    $r = & $ag @{ Op = 'read'; Path = (Join-Path $Work 'no-such-file.txt') }
+    Check 'agent: read of a missing file is an error, not a hang' ($r.Code -eq 1) ($r.Code.ToString() + ' ' + $r.Out)
+    $r = & $ag @{ Op = 'windows' }
+    Check 'agent: windows answers' ($r.Code -eq 0 -and $r.Out -match '"how"') $r.Out
+    $r = & $ag @{ Op = 'roda'; RodaCmd = 'status' }
+    Check 'agent: roda without a channel says so' ($r.Code -eq 0 -and ($r.Out | ConvertFrom-Json).channel -eq $false) $r.Out
+    $rodaP = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $fakeRoda, '-Pipe', $rodaPipe)
+    Start-Sleep -Seconds 2
+    $r = & $ag @{ Op = 'roda'; RodaCmd = 'panel'; RodaArgs = @{ name = 'tools' } }
+    Check 'agent: roda passes the question to the channel and brings the answer' ($r.Code -eq 0 -and $r.Out -match '"heard":\s*"panel"' -and $r.Out -match '"name":\s*"tools"') $r.Out
+    try { Stop-Process -Id $rodaP.Id -Force -ErrorAction SilentlyContinue } catch { }
+    # the same request id twice runs once (the kept answer is sent again); "again" sends kept pieces
+    $once = Join-Path $Work 'agent-once.txt'; Remove-Item -LiteralPath $once -ErrorAction SilentlyContinue
+    $c = New-Object System.IO.Pipes.NamedPipeClientStream('.', $agentPipe, [System.IO.Pipes.PipeDirection]::InOut)
+    $c.Connect(5000)
+    $cr = New-Object IO.StreamReader($c); $cw = New-Object IO.StreamWriter($c); $cw.AutoFlush = $true
+    [void]$cr.ReadLine()   # hello
+    $rq = ConvertTo-Json -Compress @{ id = 4242; op = 'run'; cmd = ('echo x>>"' + $once + '"') }
+    $cw.WriteLine($rq); $a1 = $cr.ReadLine()
+    $cw.WriteLine($rq); $a2 = $cr.ReadLine()
+    $cw.WriteLine('{"id":4242,"op":"again","parts":[1]}'); $a3 = $cr.ReadLine()
+    $c.Dispose()
+    $nOnce = @(Get-Content -LiteralPath $once -ErrorAction SilentlyContinue).Count
+    Check 'agent: the same id twice runs once; again sends the kept piece' ($nOnce -eq 1 -and $a1 -like '@4242 1 1 *' -and $a2 -eq $a1 -and $a3 -eq $a1) ('runs ' + $nOnce + '; ' + $a1 + ' | ' + $a2 + ' | ' + $a3)
+} finally {
+    try { Stop-Process -Id $agentP.Id -Force -ErrorAction SilentlyContinue } catch { }
+}
+$at = [IO.File]::ReadAllText($agent)
+Check 'agent: names COM1 the way the probe found works' ($at -match 'Enum\\'' \+ \$Device \+ ''\\Device Parameters' -and $at -match 'ACPI\\PNP0501\\1' -and $at -match "pnputil\.exe /restart-device" -and $at -match 'OpenTries') 'PortName / pnputil / retries not found'
+
+# 1843C: every outside adapter (dev\vm-outside\<program>.ps1) has the whole set of functions
+$voNeed = @('Get-VoInfo', 'Save-VoScreen', 'Send-VoText', 'Send-VoKey', 'Send-VoKeys', 'Move-VoMouse', 'Invoke-VoClick', 'Invoke-VoDrag', 'Invoke-VoScroll', 'Set-VoCom1Pipe')
+foreach ($ad in @(Get-ChildItem -LiteralPath (Join-Path $here 'dev\vm-outside') -Filter '*.ps1' -File)) {
+    $tk = $null; $pe2 = $null
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($ad.FullName, [ref]$tk, [ref]$pe2)
+    $have = @($ast.FindAll({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] }, $true) | ForEach-Object { $_.Name })
+    $miss = @($voNeed | Where-Object { $have -notcontains $_ })
+    Check ('outside adapter ' + $ad.Name + ' has every function') ($miss.Count -eq 0) ($miss -join ', ')
+}
+$rv = [IO.File]::ReadAllText((Join-Path $here 'dev\Run-IanitorVm.ps1'))
+Check 'Run-IanitorVm: COM1 on the pipe before each Start-VM' (([regex]::Matches($rv, 'Set-TestVmCom1\s+Start-VM')).Count -eq 2 -and ([regex]::Matches($rv, 'Start-VM -Name')).Count -eq 3) 'Set-TestVmCom1 is not right before Start-VM'
+
 Write-Host ('failures: ' + $fails)
 exit $fails

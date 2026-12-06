@@ -27,6 +27,8 @@ if ($Legacy) {
     $s.Options.NoWifi = [bool]$NoWifi; $s.Options.Aero = [bool]$Aero; $s.Options.CairoShell = [bool]$CairoShell
     # 256: a VM round is a developer build: the boot overlay is baked in, so Run-IanitorVm.ps1 -Override works
     $s.Options | Add-Member -NotePropertyName DevOverride -NotePropertyValue $true -Force
+    # 1838A/1840A: and the test agent on COM1, so Invoke-IanitorAgent.ps1 can talk to the PE (Run-IanitorVm.ps1 puts COM1 on a pipe)
+    $s.Options | Add-Member -NotePropertyName DevAgent -NotePropertyValue $true -Force
     $s.Output.Iso = [bool]$Iso
     $s.PSObject.Properties.Remove('Dev')   # the dev scripts' section is not the engine's
     $round = [string]$IdDev.RoundSettings

@@ -174,7 +174,9 @@ function New-IbSettings([string]$RepoRoot, [string]$WorkDir = '') {
         # the engine's build switches; DevOverride (256): bake ianitor-override.ps1 into the boot line (developer test loop)
         # GiveAway (1358B, 4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
         # ShowPlanned (1706A, 5 Dec 2026): the planned tiles show in the IanitorPE menu only in a developer build
-        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false; ShowPlanned = $false }
+        # DevAgent (1838A/1840A, 6 Dec 2026): the test agent on COM1 (ianitor-agent.ps1) for test rounds in a VM; the engine
+        # refuses it in a release build (Test-IbReleaseSwitches)
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false; ShowPlanned = $false; DevAgent = $false }
         # BootSigning (314): '2011' (older PCs) or '2023' (PCs with the 2023 Secure Boot certificate: MakeWinPEMedia /bootex)
         Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null; BootSigning = '2011' }
         Keyboard      = ''   # 303: the stick's keyboard (an id from the panel's list, e.g. no, us, de); '' = the panel's own default
@@ -529,6 +531,16 @@ function Get-IbVersionLabel([string]$RepoRoot) {
         if ($LASTEXITCODE -ne 0 -or $changed.Count) { return 'development build' }
         return ('Ianitor ' + $v)
     } catch { return 'development build' }
+}
+
+$IbReleaseRefuses = @('DevAgent')   # 1840A: Options that never go into a release build
+
+function Test-IbReleaseSwitches($S, [string]$Label) {
+    # 1840A (6 Dec 2026): a release build ($Label is 'Ianitor <version>', Get-IbVersionLabel) refuses the developer-only
+    # switches: the test agent answers anyone on the PC's serial port, so it must never be on a real rescue stick.
+    # Returns the names of those that are on; empty for a development build.
+    if (-not $Label -or $Label -eq 'development build') { return @() }
+    return @($IbReleaseRefuses | Where-Object { $S.Options -and $S.Options.Contains($_) -and [bool]$S.Options[$_] })
 }
 
 function Format-IbBuildLine([string]$Label, [datetime]$When, [string]$PeVersion) {

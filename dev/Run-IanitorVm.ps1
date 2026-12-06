@@ -7,7 +7,8 @@
   3. data partition: \iso\<the ISO>, \iso\autounattend.xml (W11PPI's, from win\<name>\), \iso\oem\ (W11PPI's $OEM$ content)
      plus \iso\oem\$1\Deploy\IANITOR-ISO-ROUTE-MARKER.txt. The win\<name>\ marker is NOT written, so the marker on C: can
      only come through Setup's /m option.
-  4. VM ianitor-test: generation 2, Secure Boot ON (Windows template), TPM, 6 GB, stick first, empty 80 GB disk; vmconnect opens
+  4. VM ianitor-test: generation 2, Secure Boot ON (Windows template), TPM, 6 GB, stick first, empty 80 GB disk; vmconnect opens.
+     COM1 goes on \\.\pipe\<VmName>-com1 (1837B), where a developer build's test agent answers (dev\Invoke-IanitorAgent.ps1)
   In the PE, menu choice 2 (ianitor-isotest.cmd) attaches the ISO and runs <ISO>\setup.exe /unattend:... /m:... ; log on the
   stick in \ianitor-test\log.txt. Run log: <Dev.VmRoot>\run.log.
   5. (212A, 1 Dec 2026) the engine's stick parts (<OutputDir>\stick\ianitor: PEroxide engine + source, ClamAV + source +
@@ -240,6 +241,15 @@ if ($Remove) {
     return
 }
 
+function Set-TestVmCom1 {
+    # 1837B/1841C: COM1 on the host pipe \\.\pipe\<VmName>-com1 before the VM starts (Hyper-V takes it only while the VM
+    # is off). A developer build's test agent answers there; dev\Invoke-IanitorAgent.ps1 is the host end. NON-FATAL.
+    try {
+        Set-VMComPort -VMName $name -Number 1 -Path ('\\.\pipe\' + $IdCom1Pipe)
+        Write-Host ('COM1 -> \\.\pipe\' + $IdCom1Pipe + ' (dev\Invoke-IanitorAgent.ps1 -Op wait)')
+    } catch { Write-Host ('COM1 NOT ON A PIPE: ' + $_.Exception.Message) -ForegroundColor Yellow }
+}
+
 function Start-TestVm($FirstBoot) {
     # the VM itself (as in step 4 below): generation 2, Secure Boot (Windows template), TPM, 4 GB, the kept os.vhdx
     $os = Join-Path $root 'os.vhdx'
@@ -253,6 +263,7 @@ function Start-TestVm($FirstBoot) {
     Set-VMKeyProtector -VMName $name -NewLocalKeyProtector
     Enable-VMTPM -VMName $name
     Set-VM -Name $name -CheckpointType Standard -AutomaticCheckpointsEnabled $false
+    Set-TestVmCom1
     Start-VM -Name $name
     Start-Process vmconnect.exe -ArgumentList 'localhost', $name | Out-Null
 }
@@ -381,6 +392,7 @@ try {
     Set-VMKeyProtector -VMName $name -NewLocalKeyProtector
     Enable-VMTPM -VMName $name
     Set-VM -Name $name -CheckpointType Standard -AutomaticCheckpointsEnabled $false
+    Set-TestVmCom1
     Start-VM -Name $name
     $vc = Start-Process vmconnect.exe -ArgumentList 'localhost', $name -PassThru
     # it opened behind the other windows in every run (28 Nov): a fresh elevated window lands behind, and focus-stealing
