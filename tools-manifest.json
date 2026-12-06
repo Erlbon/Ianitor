@@ -4,10 +4,11 @@
   "tools": [
     {
       "id": "rodape", "name": "RodaPE desktop", "licence": "Apache-2.0", "closed": false, "default": true, "required": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Roda/releases/download/rodape-0.4.532/rodape-0.4.532-x64.zip",
+      "sha256": "92295d3beb89a215133e1128c9684117b1eac2a8f14b540d4f1732f7175ef23a", "size": 65254944, "unpack": "zip",
       "pe": { "folder": "Roda", "exe": "Roda.exe" },
-      "page": "RodaPE's own repo (not published yet)",
-      "note": "162B: a zipped self-contained x64 build per RodaPE release. Pin it here when the first release exists."
+      "page": "https://github.com/Erlbon/Roda",
+      "note": "162B: a zipped self-contained x64 build. 6 Dec 2026: pinned to the first RodaPE release, the pre-release rodape-0.4.532 on Erlbon/Roda (commit eef85b1, 1707A); GitHub's sha256 of the asset matches."
     },
     {
       "id": "dossier", "name": "Dossier (file manager)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,
@@ -47,13 +48,15 @@
     },
     {
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/testdisk.zip",
+      "sha256": "0d5b2b2bb0714cb7fda5c68f1d6713298fbc08c49b69b726977f8236cac74db1", "size": 3759459, "unpack": "zip",
       "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/",
       "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 02941e1 (15 Nov 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch, upstream PR 214's minimum picture size (photorec-image-min.patch) and five TestDisk patches (testdisk-01..05: GPT phantom fix 1451, 1 MiB Quick Search on GPT 1456, /cmd status 1452, status file 1454, /cmd MFT repair 1457) (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source."
     },
     {
       "id": "testdisk-source", "name": "TestDisk and PhotoRec: source (GPL Corresponding Source)", "licence": "GPL-2.0-or-later (TestDisk), LGPL-2.0 (libext2fs, libntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/testdisk-source.zip",
+      "sha256": "0492827e339c4b126f2075f038120959d80bdad96622dc7235df67ee6fc379ee", "size": 24384128, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\testdisk\\source", "page": "https://github.com/cgsecurity/testdisk, https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/, https://github.com/libjpeg-turbo/libjpeg-turbo, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
       "sourceOf": "testdisk", "subName": "its source (GPL): TestDisk git 02941e1, e2fsprogs, libjpeg-turbo, ntfs-3g, MSYS2 runtime",
       "pin": {
@@ -64,13 +67,14 @@
         "msys2-runtime-3.6.12-1.src-trimmed.tar.xz": "86af9cadc8caa41afa70b1f0cc8fbbf7ec597d223c33b6a872842f27dd7685c2",
         "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0"
       },
-      "note": "1433A: about 24 MB on the stick's data partition, never boot.wim; its own folder, the two MSYS2 archives copied from Effigi's set so it is complete without Effigi. A local folder only (ToolPaths: testdisk-source), each file pinned by SHA-256; the repo's testdisk\\source (build scripts, notes, BUILD.txt) goes beside them in ianitorpe\\testdisk\\source\\ianitor. The TestDisk archive is unchanged (GitHub's archive of commit 02941e1, our own SHA-256: a commit has no published one); our patch is in ianitor\\patches and applied by the build script."
+      "note": "1433A: about 24 MB on the stick's data partition, never boot.wim; its own folder, the two MSYS2 archives copied from Effigi's set so it is complete without Effigi. 6 Dec 2026: a flat zip of the six pinned archives on the tools release tools-2026-12-05 (made on erbo2; the TestDisk, e2fsprogs and libjpeg-turbo archives downloaded again and matched their pins); a local folder (ToolPaths: testdisk-source) still wins. Each file pinned by SHA-256; the repo's testdisk\\source (build scripts, notes, BUILD.txt) goes beside them in ianitorpe\\testdisk\\source\\ianitor. The TestDisk archive is unchanged (GitHub's archive of commit 02941e1, our own SHA-256: a commit has no published one); our patch is in ianitor\\patches and applied by the build script."
     },
     {
       "id": "crystaldiskinfo", "name": "CrystalDiskInfo", "licence": "MIT", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/crystaldiskinfo.zip",
+      "sha256": "9e50bb216589105b4554d0c046925af40362c81f31f97fc716820d07a73af17b", "size": 8697429, "unpack": "zip",
       "pe": { "folder": "CrystalDiskInfo", "exe": "DiskInfo64.exe" }, "page": "https://crystalmark.info/",
-      "note": "MIT: mirrored on Ianitor's own release (29 Nov), with its licence beside it."
+      "note": "MIT: mirrored on Ianitor's tools release tools-2026-12-05 (1830B), with its licence inside."
     },
     {
       "id": "macrorit", "name": "Macrorit Partition Expert", "licence": "Free for home use, closed source", "closed": true, "default": false,
@@ -79,39 +83,45 @@
     },
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/peroxide-engine.zip",
+      "sha256": "edad92b5c8dbee259bd873b971ffd712bce91a456155a7fde0259285b5bf14a7", "size": 17008804, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\peroxide\\engine", "page": "https://www.bleachbit.org/",
       "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
     },
     {
       "id": "peroxide-source", "name": "BleachBit 6.0.6 source (GPL Corresponding Source for PEroxide)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/peroxide-source.zip",
+      "sha256": "61d8e17ad44a42c4a00b62373f7516f053090da4878496a5415272e57939195a", "size": 4699260, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\peroxide\\source\\bleachbit-6.0.6", "page": "https://github.com/bleachbit/bleachbit/tree/v6.0.6",
       "sourceOf": "peroxide-engine", "subName": "its source (GPL): BleachBit 6.0.6",
       "note": "Shipped beside the engine on every stick, with the repo's peroxide folder (our patch set) in ianitor\\peroxide\\source\\peroxide."
     },
     {
       "id": "clamav", "name": "Virus scan (ClamAV 1.4.7)", "licence": "GPL-2.0", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/clamav.zip",
+      "sha256": "ef5a7fa84530152644f01359e8c122d558271392d4de38c5a7431367a971934d", "size": 19845706, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\clamav\\bin", "page": "https://www.clamav.net/downloads",
       "note": "212A: the trimmed official zip (about 60 MB) goes to the stick, never boot.wim. Signatures are fetched by the stick's own freshclam (76C), never shipped."
     },
     {
       "id": "clamav-source", "name": "ClamAV 1.4.7 source files (GPL Corresponding Source)", "licence": "GPL-2.0", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/clamav-source.zip",
+      "sha256": "80fdc6cef2c640b516741c4065ea1616ea62482b8a02b808bf6076af469e4284", "size": 45723966, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\clamav\\src", "page": "https://www.clamav.net/downloads",
       "sourceOf": "clamav", "subName": "its source (GPL): ClamAV 1.4.7 source files",
       "note": "clamav-1.4.7.tar.gz, 46,034,197 bytes, PGP-checked 1 Dec 2026; ships with every stick."
     },
     {
       "id": "lhm", "name": "Hardware sensors (LibreHardwareMonitor and PawnIO)", "licence": "MPL-2.0 (LHM), GPL-2.0 (PawnIO), LGPL-2.1 (PawnIO modules inside LHM), MIT/Apache-2.0 (helpers)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/lhm.zip",
+      "sha256": "547cb84d3191122f4452bfb0c46d326f7ebabd80c31d619b5502a0e2bc9037c5", "size": 5358328, "unpack": "zip",
       "pe": null, "web": "lhm", "page": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor",
       "note": "197A: the 24 library DLLs (lib\\*.dll) and PawnIO_setup.exe flat into X:\\Windows\\Web\\Ianitor\\lhm, with lhm\\licenses from this repo. PawnIO installs at run time; the build adds no driver."
     },
     {
       "id": "lhm-source", "name": "PawnIO source (GPL Corresponding Source for the sensor driver and its modules)", "licence": "GPL-2.0 (PawnIO driver), LGPL-2.1 (PawnIO.Modules), MPL-2.0 (PawnPP)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/lhm-source.zip",
+      "sha256": "904c3dff31db488d91b5a0433512a7203f71dbd2c33af76dd045a9f2101acfe4", "size": 1113101, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\lhm\\source", "page": "https://github.com/namazso/PawnIO (tag 2.2.0), https://github.com/namazso/PawnIO.Modules (tag 0.2.2)",
       "sourceOf": "lhm", "subName": "its source (GPL): PawnIO 2.2.0 and its modules 0.2.2",
       "pin": {
@@ -119,11 +129,12 @@
         "PawnPP-e64e4c37b2d8ba0d8ee57205faf8183aee12c438.tar.gz": "a7a4c76ea1ca5a4291e805ef8490fc2cdd93ba69bc1e5f25ec50eb5a8f892962",
         "PawnIO.Modules-0.2.2.tar.gz": "27a6c0bb267f5dce3ebbb4b316501bfcbe7b1b1cf8bd3b21c7fa562520c73053"
       },
-      "note": "1317A (4 Dec 2026): GitHub's archives of PawnIO 2.2.0 (the driver in PawnIO_setup.exe 2.2.0), its PawnPP submodule at that tag's commit, and PawnIO.Modules 0.2.2 (built into LibreHardwareMonitorLib 0.9.6, LHM commit 'Update PawnIO modules to 2.2'). A local folder only (ToolPaths: lhm-source), each file pinned. lhm\\licenses\\PawnIO-SOURCE.txt says where it is."
+      "note": "1317A (4 Dec 2026): GitHub's archives of PawnIO 2.2.0 (the driver in PawnIO_setup.exe 2.2.0), its PawnPP submodule at that tag's commit, and PawnIO.Modules 0.2.2 (built into LibreHardwareMonitorLib 0.9.6, LHM commit 'Update PawnIO modules to 2.2'). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned. lhm\\licenses\\PawnIO-SOURCE.txt says where it is."
     },
     {
       "id": "effigi-tools", "name": "Copy to a new disk tools (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-tools.zip",
+      "sha256": "cd87fdef5e74e48815b047f775a8db0870965cb46dd1611862153859ff72fc64", "size": 16474447, "unpack": "zip",
       "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin); its GPL source is the entry effigi-source",
       "pin": {
         "ddrescue.exe": "c633b606fd0f5d58013525a6d6a8fde23ec99c01e743bdce35efbf339e754a98",
@@ -136,11 +147,12 @@
         "msys-iconv-2.dll": "26245bdadc04ef282ec7f64a434cb0390a1965da9c2e329cad546926c0510e36",
         "msys-intl-8.dll": "50f7de0c712d867ddca2c9eb8562ca6ee2d69e120e798ec6126ad29dd1ed5402"
       },
-      "note": "Card 504 (Effigi, Copy to a new disk). A local folder only (ToolPaths: the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
+      "note": "Card 504 (Effigi, Copy to a new disk). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins (the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
     },
     {
       "id": "effigi-source", "name": "Copy to a new disk tools: source (GPL Corresponding Source)", "licence": "GPL-3.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv, gettext)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip",
+      "sha256": "7403fb235c1d06334bd8347a59a972efaba520f2508afa1751cf9a35d2c63c51", "size": 35731210, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\effigi\\source", "page": "https://ftp.gnu.org/gnu/ddrescue/, https://git.code.sf.net/p/gptfdisk/code, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
       "sourceOf": "effigi-tools", "subName": "its source (GPL): ddrescue, GPT fdisk, ntfs-3g, MSYS2 runtime",
       "pin": {
@@ -151,11 +163,12 @@
         "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0",
         "gettext-0.22.5-1.src.tar.zst": "e07a0b3e6716aae86dc0edd2dcdc8864731d56051345592b53659a3840ccfbd8"
       },
-      "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. A local folder only (ToolPaths: effigi-source), each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
+      "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
     },
     {
       "id": "effigi-qemu", "name": "Image converter for Effigi (qemu-img)", "licence": "GPL-2.0 (qemu-img), LGPL (glib2, gnutls, nettle, gmp, libiconv, libidn2, gettext, libnfs, libssh, libtasn1, libunistring), MIT/BSD/Apache/zlib (the other DLLs)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu.zip",
+      "sha256": "96dcd8b64bfea0d8d65044cb332bf3db577863672e0fdf22365669de8a7c6bd4", "size": 11490550, "unpack": "zip",
       "pe": null, "web": "effigi\\qemu", "page": "https://www.qemu.org/ (MSYS2 package mingw-w64-x86_64-qemu-image-util 11.0.1-1)",
       "pin": {
         "libbrotlicommon.dll": "ca7bc06ead80259971badf2cd0bfc688db9154dad65f139f49a38b4be9976f97",
@@ -191,11 +204,12 @@
         "qemu-img.exe": "0a9b01805d3f3f7e7963dca3f5dac608254ba51b3aa3a685956a881850668111",
         "zlib1.dll": "93e9243a44c29200eeacaf9658efe2558581770e4b11ca4b500e18e424a6e3b5"
       },
-      "note": "1357A (4 Dec 2026): qemu-img 11.0.1 from MSYS2's mingw64 repository (no port needed) and the 31 DLLs it loads, for converting images (qcow2, vmdk, vdi, vhd, vhdx, raw). A local folder only (ToolPaths: effigi-qemu, the bin folder with a licenses folder beside it). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi\\qemu (a folder of its own: MinGW DLLs never beside Effigi's MSYS2 ones) and checks each SHA-256. Missing or changed: only the converter is left out, Effigi itself stays."
+      "note": "1357A (4 Dec 2026): qemu-img 11.0.1 from MSYS2's mingw64 repository (no port needed) and the 31 DLLs it loads, for converting images (qcow2, vmdk, vdi, vhd, vhdx, raw). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins. Its licences are in the repo, effigi\\licenses\\qemu. The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi\\qemu (a folder of its own: MinGW DLLs never beside Effigi's MSYS2 ones) and checks each SHA-256. Missing or changed: only the converter is left out, Effigi itself stays."
     },
     {
       "id": "effigi-qemu-source", "name": "Image converter for Effigi: source (GPL/LGPL Corresponding Source)", "licence": "GPL-2.0 (qemu), LGPL (glib2, gnutls, nettle, gmp, libiconv, libidn2, gettext, libnfs, libssh, libtasn1, libunistring)", "closed": false, "default": true,
-      "url": null, "sha256": null, "size": 0, "unpack": "copy",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu-source.zip",
+      "sha256": "a5f037dc2afbe1f4de0de30f835093a84bd2c6b23fb3d1858529778a05baa7ae", "size": 169986737, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\effigi\\qemu-source", "page": "https://repo.msys2.org/mingw/sources/",
       "sourceOf": "effigi-qemu", "subName": "its source (GPL/LGPL): qemu and the 11 LGPL libraries",
       "pin": {
@@ -212,7 +226,7 @@
         "mingw-w64-nettle-3.10.2-1.src.tar.zst": "ac55da91cbd839213c09fc6f5ddbce410569d084a9a929c3aef3afdb5db2f5a6",
         "mingw-w64-qemu-11.0.1-1.src.tar.zst": "ee6e653021bf5ada03874453c21b4129a78dffec5ece01c5444a7952afd20ec9"
       },
-      "note": "1357A (4 Dec 2026, Erlend: A, the copyleft ones only): MSYS2's source packages of the same name and version as the shipped qemu-img and its 11 LGPL DLLs, about 162 MB on the stick's data partition, never boot.wim. The other DLLs (MIT, BSD, Apache, zlib) need no source; their licence texts go beside them. A local folder only (ToolPaths: effigi-qemu-source), each file pinned by SHA-256."
+      "note": "1357A (4 Dec 2026, Erlend: A, the copyleft ones only): MSYS2's source packages of the same name and version as the shipped qemu-img and its 11 LGPL DLLs, about 162 MB on the stick's data partition, never boot.wim. The other DLLs (MIT, BSD, Apache, zlib) need no source; their licence texts go beside them. Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned by SHA-256."
     }
   ]
 }

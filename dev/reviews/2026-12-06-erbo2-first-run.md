@@ -30,7 +30,7 @@ builder touches is shown on the page before or while it happens: what, from wher
 | 1 | Choose the work and output folders | **Too late on the page.** Already used before the user sees them |
 | 2 | Install the ADK and the PE add-on | **Blocked.** pinget fails on Microsoft's link (job 2) |
 | 3 | Choose the Windows source | Works (Microsoft's catalog link answers), but **this PC's own Windows is never offered** (job 4) |
-| 4 | Download the tools | **Blocked.** 15 of 20 tools have no download, and RodaPE is required (job 3) |
+| 4 | Download the tools | **Blocked.** 15 of 20 tools have no download, and RodaPE is required (job 3; fixed on 2026-12-06) |
 | 5 | Build the PE and the ISO | Not reachable: needs step 4 |
 | 6 | Write the USB stick | Not reachable. The checks look sound: a typed letter, and a stick with no letter is never offered |
 
@@ -53,7 +53,16 @@ builder touches is shown on the page before or while it happens: what, from wher
    to fail the same way. It never showed on the laptop, because the ADK was already installed there. Check with pinget
    alone, then fix it or report it upstream to Devolutions. The builder needs a way round it until then: download the
    two installers itself into the work folder (hash-checked, shown), or link to Microsoft's ADK page.
-3. **Every tool that should be on the stick needs a download.** 15 of the 20 entries in `tools-manifest.json` have
+3. **Every tool that should be on the stick needs a download.** (Done on 2026-12-06: every default or required tool
+   is pinned, and `check.ps1` now fails if one has no https download with a sha256 and a size. RodaPE comes from its
+   first release, the pre-release `rodape-0.4.532` on Erlbon/Roda. The 13 laptop builds and upstream mirrors, plus a
+   new `testdisk-source.zip` of its six pinned archives, are on the tools release `tools-2026-12-05`. Tested on
+   erbo2: the builder's Tools step downloaded the new RodaPE zip and passed every hash, and both new zips unpack with
+   their pins intact. The missing licence texts are in the repo now: `effigi\licenses` (Effigi's tools) and
+   `effigi\licenses\qemu` (qemu-img and all 31 DLLs, with `INDEX.txt`). The engine now says "No download yet for: X"
+   instead of blaming the internet. Left for the Roda thread: the RodaPE zip has 5 entries with backslashes in
+   their names (`Themes\...`; Expand-Archive copes, but the zip format wants `/`), and 17 .pdb files (0.5 MB).)
+   15 of the 20 entries in `tools-manifest.json` have
    `url: null`:
    - **Our own builds**, which need a GitHub release each and a pin (url, sha256, size): RodaPE desktop
      (**required**), TestDisk-I and PhotoRec-I (+ source), PEroxide engine (+ source), Effigi tools, Effigi qemu
