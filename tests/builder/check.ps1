@@ -143,7 +143,17 @@ foreach ($k in $pkgs.Keys) {
 }
 $wp = @(Get-IbWifiPackages $rp)
 Check 'Wi-Fi packages: Windows'' own 802.11 ones, the newest of each, no maker''s .cat, no SoftAP' ((@($wp | ForEach-Object { $_.Name }) -join ',') -eq 'netwtw08.inf_amd64_2222222222222222') (@($wp | ForEach-Object { $_.Name }) -join ',')
-Check 'Wi-Fi packages: vwifibus found by pattern, the newest' ((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
+# one file from a folder source (Roda VM session, 6 Dec 2026: the first real build from this PC's Windows stopped at
+# Calibri, the engine still asked 7-Zip to open C:\), and no 7-Zip read of the source left in the engine outside the helpers
+$fsrc = Join-Path $Work 'folder-source'; $fdst = Join-Path $Work 'folder-source-out'
+foreach ($p in @($fsrc, $fdst)) { if (Test-Path -LiteralPath $p) { Remove-Item -LiteralPath $p -Recurse -Force } }
+New-Item -ItemType Directory -Force -Path (Join-Path $fsrc 'Windows\Fonts') | Out-Null
+[IO.File]::WriteAllText((Join-Path $fsrc 'Windows\Fonts\calibri.ttf'), 'font')
+Check 'folder source: a file is copied in place, a missing one says so' ((Copy-IbImageFile 'no-7zip-needed.exe' $fsrc '' 'Windows\Fonts\calibri.ttf' $fdst) -and ([IO.File]::ReadAllText((Join-Path $fdst 'calibri.ttf')) -eq 'font') -and -not (Copy-IbImageFile 'no-7zip-needed.exe' $fsrc '' 'Windows\Fonts\calibrib.ttf' $fdst)) 'wrong'
+$engTxt = [IO.File]::ReadAllText((Join-Path $here 'Build-Ianitor.ps1'))
+$rawReads = @([regex]::Matches($engTxt, '(?m)^.*&\s*\$seven\b.*\$image\b.*$') | ForEach-Object { $_.Value.Trim() })
+Check 'engine: no 7-Zip read of the Windows source outside the helpers that know a folder source' ($rawReads.Count -eq 0) ($rawReads -join ' | ')
+Check 'Wi-Fi packages: vwifibus found by pattern, the newest'((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
 # the services' keys without one PC's own state (rule fix, job 4 check: 31 blocks slipped through the old two drops)
 $rg = Join-Path $Work 'regcheck'; New-Item -ItemType Directory -Force -Path $rg | Out-Null
 $h = 'HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\'

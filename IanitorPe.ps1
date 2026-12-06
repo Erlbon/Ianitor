@@ -147,6 +147,25 @@ function Test-IbFolderImage([string]$Image) {
     return [bool]($Image -and (Test-Path -LiteralPath $Image -PathType Container))
 }
 
+function Copy-IbImageFile([string]$SevenZip, [string]$Image, [string]$Index, [string]$Rel, [string]$DestDir) {
+    # one file from the Windows source (Rel like Windows\Fonts\calibri.ttf) into DestDir -> $true when it is there.
+    # A folder source is read in place, an image through 7-Zip. Every single-file read of the source goes through here
+    # (Roda VM session, 6 Dec 2026: the first real build from this PC's Windows stopped at "calibri.ttf is not in the
+    # Windows image", because the engine still asked 7-Zip to open the folder C:\).
+    $leaf = Split-Path $Rel -Leaf
+    if (-not (Test-Path -LiteralPath $DestDir)) { New-Item -ItemType Directory -Force -Path $DestDir | Out-Null }
+    if (Test-IbFolderImage $Image) {
+        $p = Join-Path $Image $Rel
+        if (Test-Path -LiteralPath $p -PathType Leaf) { Copy-Item -LiteralPath $p -Destination (Join-Path $DestDir $leaf) -Force }
+    } else {
+        $inner = $(if ($Index) { $Index + [char]92 } else { '' }) + $Rel
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        & $SevenZip e -y ('-o' + $DestDir) $Image $inner 2>$null | Out-Null
+        $ErrorActionPreference = $eap
+    }
+    return (Test-Path -LiteralPath (Join-Path $DestDir $leaf))
+}
+
 function Copy-IbDllClosure([string]$SevenZip, [string]$Image, [string]$Index, [string[]]$PeNames, [string]$OutDir, [string[]]$Dlls) {
     # extracts each wanted DLL from <index>\Windows\System32 of the image (or copies it from <folder>\Windows\System32
     # when $Image is a folder, job 4), then whatever it imports (normal + delay) that the PE lacks, until nothing new is
