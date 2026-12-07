@@ -3,9 +3,12 @@
 # folder + rename, a path that is not there (made after Yes), X: refused with -NoX, Cancel. Everything happens in a new
 # folder under the system temp folder, removed at the end. Exit 0 = all passed.
 $ErrorActionPreference = 'Stop'
+# test mode: the pickers this test drives open off screen, fully transparent, out of the taskbar (CLAUDE.md: tests
+# never put a window on the screen; the "Pick test" windows were on the desktop on 7 Dec 2026 without it)
+$oldOff = $env:IANITOR_TEST_OFFSCREEN; $env:IANITOR_TEST_OFFSCREEN = '1'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 . (Join-Path $repo 'owntools\IanitorCommon.ps1')
-$script:ok = 0; $script:fail = 0
+$script:ok = 0; $script:fail = 0; $script:OnScreen = @()
 function Check([string]$Name, [bool]$Pass, [string]$Detail = '') {
     if ($Pass) { $script:ok++; '{0,-4} {1}' -f 'OK', $Name } else { $script:fail++; '{0,-4} {1}  {2}' -f 'FAIL', $Name, $Detail }
 }
@@ -24,6 +27,8 @@ function Invoke-Picker([scriptblock[]]$Steps, [hashtable]$Opts) {
         $f = $null; foreach ($o in [System.Windows.Forms.Application]::OpenForms) { if ($o.Text -like 'Pick test*') { $f = $o } }
         # a MessageBox (the "Make it?" question) is not a WinForms form: answer it with Enter = Yes
         if (-not $f) { return }
+        # every picker this test opens must be off screen and invisible, every tick it is open
+        if ($f.Opacity -ne 0 -or $f.Left -gt -10000 -or $f.ShowInTaskbar) { $script:OnScreen += ('{0} at {1},{2} opacity {3} taskbar {4}' -f $f.Text, $f.Left, $f.Top, $f.Opacity, $f.ShowInTaskbar) }
         if ($script:StepAt -ge $script:Steps.Count) { return }
         $s = $script:Steps[$script:StepAt]; $script:StepAt++
         try { & $s $f } catch { $script:Seen += ('step error: ' + $_.Exception.Message) }
@@ -81,12 +86,14 @@ try {
         { param($f) (Get-Ctl $f 'Button' 'Cancel').PerformClick() }
     ) @{ Title = 'Pick test 5' }
     Check 'drives listed with free space' (@($script:Drives | Where-Object { $_ -match '^[A-Z]:.*GB free' }).Count -ge 1) ($script:Drives -join ' | ')
+    Check 'no picker on screen: all off screen, opacity 0, not in the taskbar' ($script:OnScreen.Count -eq 0) (@($script:OnScreen | Select-Object -Unique) -join '; ')
 
     $t = [System.IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorCommon.ps1')); $e = $null
     [void][System.Management.Automation.Language.Parser]::ParseInput($t, [ref]$null, [ref]$e)
     Check 'IanitorCommon.ps1: parses, ASCII only' ($e.Count -eq 0 -and -not ($t.ToCharArray() | Where-Object { [int]$_ -gt 126 }))
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+    if ($null -eq $oldOff) { Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue } else { $env:IANITOR_TEST_OFFSCREEN = $oldOff }
 }
 ''
 ('{0} OK, {1} failures' -f $script:ok, $script:fail)

@@ -642,7 +642,10 @@ function Select-IanitorFolder {
     # offered. -RenderPng: tests only, draws the picker to a PNG and returns $null.
     param($Owner = $null, [string]$Title = 'Choose a folder', [string]$Note = '', [string]$Start = '', [switch]$NoX, [string]$RenderPng = '')
     $f = New-IanitorForm -Title $Title -Width 600 -Height 540
-    $f.StartPosition = $(if ($Owner) { 'CenterParent' } else { 'CenterScreen' }); $f.MinimizeBox = $false; $f.MaximizeBox = $false; $f.ShowInTaskbar = [bool]$RenderPng
+    $f.MinimizeBox = $false; $f.MaximizeBox = $false
+    # in test mode New-IanitorForm has put the picker off screen and out of the taskbar: leave that alone (a test once
+    # had "Pick test" windows on the desktop, 7 Dec 2026)
+    if (-not (Test-IanitorOffscreen)) { $f.StartPosition = $(if ($Owner) { 'CenterParent' } else { 'CenterScreen' }); $f.ShowInTaskbar = $false }
     $st = @{ Path = $null; New = $null }
     # a closure (GetNewClosure) runs in a module of its own and does not see this file's functions: take it along
     $kids = ${function:Add-IanitorPickKids}
