@@ -1,0 +1,8 @@
+# STYLE.md rule 2: at most 25 words in a sentence of user text.
+extends: occurrence
+message: "Make this sentence shorter: it has more than 25 words. Split it, or make a list (docs/STYLE.md, rule 2)."
+level: warning
+scope: sentence
+ignorecase: false
+max: 25
+token: \b(\w+)\b

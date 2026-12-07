@@ -1,0 +1,13 @@
+# STYLE.md rule 5 and "Terms": one name for one thing. Add a line here when a name changes.
+extends: substitution
+message: "Use '%s', not '%s' (docs/STYLE.md, Terms)."
+level: warning
+ignorecase: false
+swap:
+  Disk General: Disk Generalmajor
+  Footgun: Viper
+  Ianitor PE: IanitorPE
+  Ianitor-PE: IanitorPE
+  Bitlocker: BitLocker
+  USB-stick: USB stick
+  e-mail: email

@@ -1,0 +1,8 @@
+# STYLE.md rule 10: words that a translator or a technician with weak English can read wrongly.
+extends: existence
+message: "'%s' can be hard to translate. See docs/STYLE.md, rule 10."
+level: suggestion
+nonword: true
+tokens:
+  - '\ba Windows[.,;:]'
+  - '\bput it on again\b'

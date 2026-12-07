@@ -1,0 +1,8 @@
+# STYLE.md rule 2: developer notes may be longer, but not more than 35 words in a sentence.
+extends: occurrence
+message: "This sentence has more than 35 words. Can you split it (docs/STYLE.md, rule 2)?"
+level: suggestion
+scope: sentence
+ignorecase: false
+max: 35
+token: \b(\w+)\b
