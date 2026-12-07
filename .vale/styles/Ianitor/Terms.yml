@@ -1,4 +1,5 @@
-# STYLE.md rule 5 and "Terms": one name for one thing. Add a line here when a name changes.
+# Ianitor's names (docs/STYLE.md, Terms). Add a line here when a name changes.
+# The names shared by every Erlbon repository are in the Erlbon style (Erlbon/.github).
 extends: substitution
 message: "Use '%s', not '%s' (docs/STYLE.md, Terms)."
 level: warning
@@ -10,4 +11,3 @@ swap:
   Ianitor-PE: IanitorPE
   Bitlocker: BitLocker
   USB-stick: USB stick
-  e-mail: email

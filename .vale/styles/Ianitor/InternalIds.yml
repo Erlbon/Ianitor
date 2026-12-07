@@ -1,8 +1,0 @@
-# STYLE.md rule 9: job and task numbers (1185A, 1462A-1467A) go in commit messages and dev\, not in user text.
-extends: existence
-message: "'%s' looks like a job number. Users cannot use it: move it to the commit message (docs/STYLE.md, rule 9)."
-level: warning
-nonword: true
-tokens:
-  - '\b\d{3,4}[A-C]\b'
-  - '\(\d{3,4}(?:[-, ]+\d{3,4})+\)'
