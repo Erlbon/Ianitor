@@ -1151,7 +1151,8 @@ function Show-TdConfirm([switch]$Render, [string]$Png = '') {
     $ss = [int]$p.Sector; if ($ss -le 0) { $ss = 512 }
     $f = New-IanitorForm -Title ($script:Title + ' - Write the partition table') -Width 640 -Height 400
     $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
-    $f.StartPosition = $(if ($Render) { 'CenterScreen' } else { 'CenterParent' }); $f.ShowInTaskbar = [bool]$Render
+    # in test mode New-IanitorForm has put it off screen and out of the taskbar: leave that alone
+    if (-not (Test-IanitorOffscreen)) { $f.StartPosition = $(if ($Render) { 'CenterScreen' } else { 'CenterParent' }); $f.ShowInTaskbar = [bool]$Render }
     $y = 16
     $ic = New-Object System.Windows.Forms.PictureBox; $ic.Size = New-Object System.Drawing.Size(20, 20); $ic.Image = New-TdIcon 'warn' 20 $IanitorTheme.Amber
     $ic.Location = New-Object System.Drawing.Point(18, ($y + 2)); $f.Controls.Add($ic)
