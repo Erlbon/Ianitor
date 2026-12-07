@@ -20,7 +20,7 @@ $script:UwAttr = 7                                                # NON_VOLATILE
 
 function Initialize-UwNative {
     if ($script:UwNative) { return $script:UwNative }
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUefiWrite'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUefiWrite'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorUefiWrite').DefineType('IanitorUefiWriteNative', 'Public, Class, Sealed, Abstract')
     $dllImport = [Runtime.InteropServices.DllImportAttribute]
     $fields = [Reflection.FieldInfo[]]@($dllImport.GetField('SetLastError'), $dllImport.GetField('CharSet'), $dllImport.GetField('EntryPoint'))

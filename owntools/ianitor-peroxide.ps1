@@ -462,7 +462,7 @@ function New-PxIcon([string]$Kind) {
             }
             'broom' {     # a broom
                 $g.DrawLine($pen, 20, 3, 12, 15)
-                $pts = @((New-Object System.Drawing.Point(8, 13)), (New-Object System.Drawing.Point(16, 18)), (New-Object System.Drawing.Point(11, 25)), (New-Object System.Drawing.Point(3, 21)))
+                $pts = [System.Drawing.Point[]]@((New-Object System.Drawing.Point(8, 13)), (New-Object System.Drawing.Point(16, 18)), (New-Object System.Drawing.Point(11, 25)), (New-Object System.Drawing.Point(3, 21)))
                 $g.DrawPolygon($pen, $pts); $g.DrawLine($pen, 6, 23, 10, 17); $g.DrawLine($pen, 9, 24, 13, 18)
             }
             'old' {       # a folder with a back arrow
@@ -474,7 +474,7 @@ function New-PxIcon([string]$Kind) {
                 foreach ($x in @(9, 14, 19)) { $g.DrawLine($pen, $x, 2, $x, 6); $g.DrawLine($pen, $x, 22, $x, 26) }
             }
             'dump' {      # a warning triangle
-                $pts = @((New-Object System.Drawing.Point(14, 3)), (New-Object System.Drawing.Point(26, 24)), (New-Object System.Drawing.Point(2, 24)))
+                $pts = [System.Drawing.Point[]]@((New-Object System.Drawing.Point(14, 3)), (New-Object System.Drawing.Point(26, 24)), (New-Object System.Drawing.Point(2, 24)))
                 $g.DrawPolygon($pen, $pts); $g.DrawLine($pen, 14, 10, 14, 17); $g.FillEllipse($fill, 12, 19, 4, 4)
             }
         }
@@ -1139,7 +1139,7 @@ function Open-PxReader {
         Update-PxLayout; return
     }
     if (Test-Path -LiteralPath $p) {
-        Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
+        Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"'), '-DumpPath', ('"' + $dir + '"')) | Out-Null
         $script:PxReaderOpened = $true; Write-PxLog ('Opened the Minidump reader at ' + $dir)
     } else { Set-PxLabel $script:PxDumpNote 'The Minidump reader is missing from this stick. Open it from the IanitorPE menu, or make the stick again.' 'warn' }
 }
@@ -1169,7 +1169,7 @@ function Open-PxLog {
         $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
         try {
             if (Test-Path -LiteralPath $viewer) {
-                Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:PxLog + '"')) | Out-Null
+                Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:PxLog + '"')) | Out-Null
             # Dossier's notepad when the viewer is not beside this tool (3 Dec); Microsoft Notepad only off the PE
             } elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $script:PxLog + '"')) | Out-Null
             } else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $script:PxLog + '"')) | Out-Null }

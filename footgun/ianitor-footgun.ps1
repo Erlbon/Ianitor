@@ -780,7 +780,7 @@ function Start-FgWorker($St) {
     if ($d.Fake -and $d.PSObject.Properties['FakeRefuse']) { $job.FakeRefuse = [bool]$d.FakeRefuse }
     ($job | ConvertTo-Json) | Set-Content -LiteralPath $St.JobFile -Encoding ASCII
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell.exe'
+    $psi.FileName = Get-IanitorPsExe
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $script:FgHere 'IanitorWipeWorker.ps1') + '" -Job "' + $St.JobFile + '"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     try { $St.Proc = [System.Diagnostics.Process]::Start($psi) }
@@ -873,7 +873,7 @@ function Open-FgCert([int]$Num) {
     if (-not $p -or -not (Test-Path -LiteralPath $p)) { Set-FgStatus 'The certificate is not there.' -Bad; return }
     $viewer = Join-Path $script:FgHere 'ianitor-logs.ps1'
     try {
-        if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
+        if (Test-Path $viewer) { Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
         # Dossier's notepad when the viewer is not beside this tool (3 Dec); Microsoft Notepad only off the PE
         elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $p + '"')) | Out-Null }
         else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }

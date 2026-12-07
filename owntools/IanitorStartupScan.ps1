@@ -13,6 +13,7 @@
 # target hive (PE only, needs admin), after a one-time backup copy of that hive per session.
 # Dot-source after IanitorHive.ps1 and IanitorQuarantine.ps1. ASCII only.
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $SdUndoFolder = 'StartupDoctor'
 $SdNewDays = 14
 
@@ -381,7 +382,7 @@ function Get-SdResourceText([string]$File, [int]$Id) {
             $ex = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorSdNative' } | Select-Object -First 1
             if ($ex) { $script:SdNative = $ex.GetType('IanitorSdNative') }
             else {
-                $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorSdNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+                $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorSdNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
                 $tb = $ab.DefineDynamicModule('IanitorSdNative').DefineType('IanitorSdNative', 'Public, Class, Sealed')
                 $ctor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
                 $fCs = [System.Runtime.InteropServices.DllImportAttribute].GetField('CharSet')

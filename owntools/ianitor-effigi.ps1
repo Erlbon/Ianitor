@@ -113,7 +113,7 @@ function New-EfIcon {
     $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
     $br = New-Object System.Drawing.SolidBrush($Color)
     function P([double]$v) { return [float]($v * $k) }
-    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return [System.Drawing.PointF[]]$pts }
+    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return ,([System.Drawing.PointF[]]$pts) }
     switch ($Kind) {
         'disk' { $g.DrawRectangle($pen, (P 1.5), (P 4), (P 13), (P 8)); $g.FillEllipse($br, (P 11), (P 7), (P 2), (P 2)); $g.DrawLine($pen, (P 3.5), (P 8), (P 8), (P 8)) }
         'old' { $g.DrawRectangle($pen, (P 1.5), (P 4), (P 13), (P 8)); $g.DrawLine($pen, (P 4), (P 6.5), (P 7), (P 9.5)); $g.DrawLine($pen, (P 7), (P 6.5), (P 4), (P 9.5)) }
@@ -1267,7 +1267,7 @@ function Start-EfJob {
     $script:Ef.JobStart = Get-Date; $script:Ef.CloseAsked = $false; $script:Ef.Fresh = $false
     $script:Ef.Step = 'copying'
     $worker = Join-Path $PSScriptRoot 'IanitorEffigiWorker.ps1'
-    $ps = Join-Path $PSHOME 'powershell.exe'
+    $ps = Get-IanitorPsExe
     $script:Ef.Proc = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jp + '"'))
     $script:Timer.Start()
     Show-EfAll

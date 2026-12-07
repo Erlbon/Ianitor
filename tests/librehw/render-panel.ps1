@@ -9,6 +9,9 @@
 param([string]$State = 'Ready', [int]$Width = 760, [int]$Height = 900, [string]$Out = '', [int]$Scroll = 0, [int]$WaitMs = 0)
 $script:RpScroll = $Scroll
 $ErrorActionPreference = 'Stop'
+# test mode: New-IanitorForm opens the window far off screen as well as transparent (tests never show a window; the
+# Opacity 0 below alone left it transparent in the middle of the screen)
+$env:IANITOR_TEST_OFFSCREEN = '1'
 $tools = Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools'   # the repo's owntools
 . (Join-Path $tools 'IanitorTheme.ps1')
 . (Join-Path $tools 'IanitorCommon.ps1')

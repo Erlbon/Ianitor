@@ -21,7 +21,7 @@ $script:UvPrivilege = $null
 
 function Initialize-UvNative {
     if ($script:UvNative) { return $script:UvNative }
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUefiVars'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUefiVars'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorUefiVars').DefineType('IanitorUefiVarsNative', 'Public, Class, Sealed, Abstract')
     $dllImport = [Runtime.InteropServices.DllImportAttribute]
     $fields = [Reflection.FieldInfo[]]@($dllImport.GetField('SetLastError'), $dllImport.GetField('CharSet'), $dllImport.GetField('EntryPoint'))

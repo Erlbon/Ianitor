@@ -260,7 +260,7 @@ $json = Join-Path $tmp 'fake-disks.json'
 ($fake | ConvertTo-Json -Depth 6) | Out-File -FilePath $json -Encoding ASCII
 $dm = Join-Path $repo 'owntools\ianitor-diskman.ps1'
 $rep = Join-Path $tmp 'report.txt'
-$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -Save $rep
+$null = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -Save $rep
 $rt = ''; if (Test-Path -LiteralPath $rep) { $rt = [IO.File]::ReadAllText($rep) }
 Check 'report: ext4 named, with its label' ($rt -match 'Part 3 .* ext4 \(Linux\) "home"') ''
 Check 'report: what to boot' ($rt -match 'SystemRescue') ''
@@ -274,7 +274,7 @@ foreach ($r in @(@('disks-ext4.png', '0:3', 'confirm-delete-ext4.png', 'Delete..
     $png = Join-Path $pngDir $r[0]; $cpng = Join-Path $pngDir $r[2]
     foreach ($f in @($png, $cpng)) { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force } }
     $args2 = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $dm, '-FakeDisks', $json, '-RenderPng', $png, '-Select', $r[1], '-RenderConfirm', $cpng, '-Click', $r[3])
-    $null = & powershell.exe @args2
+    $null = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) @args2
     Check ('render ' + $r[0]) ((Test-Path -LiteralPath $png) -and (Get-Item -LiteralPath $png).Length -gt 5000) ''
     Check ('render ' + $r[2] + ' (the ' + $r[3] + ' confirm)') ((Test-Path -LiteralPath $cpng) -and (Get-Item -LiteralPath $cpng).Length -gt 3000) ''
 }
@@ -293,7 +293,7 @@ $fgJson = Join-Path $tmp 'fg-disks.json'
 $fgPs = Join-Path $repo 'footgun\ianitor-footgun.ps1'
 foreach ($st in @('list', 'confirm')) {
     $png = Join-Path $pngDir ('footgun-' + $st + '.png'); if (Test-Path -LiteralPath $png) { Remove-Item -LiteralPath $png -Force }
-    $null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $fgPs -FakeDisks $fgJson -RenderPng $png -RenderState $st -RenderDisk 3
+    $null = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $fgPs -FakeDisks $fgJson -RenderPng $png -RenderState $st -RenderDisk 3
     Check ('Viper render ' + $st) ((Test-Path -LiteralPath $png) -and (Get-Item -LiteralPath $png).Length -gt 5000) ''
 }
 . (Join-Path $repo 'owntools\IanitorTheme.ps1'); . (Join-Path $repo 'footgun\IanitorWipe.ps1')
@@ -305,7 +305,7 @@ Check 'Viper: two warning rows, partition-numbered' ($fl.Count -eq 2 -and $fl[0]
 
 # --- the VM round's disk (New-ProbeVhd.ps1): every partition found at its GPT offset ---
 $vhd = Join-Path $tmp 'probe-test.vhd'
-$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'New-ProbeVhd.ps1') -Out $vhd
+$null = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'New-ProbeVhd.ps1') -Out $vhd
 Check 'VHD made, 64 MiB + footer' ((Test-Path -LiteralPath $vhd) -and (Get-Item -LiteralPath $vhd).Length -eq (64 * $MB + 512)) ''
 if (Test-Path -LiteralPath $vhd) {
     $vb = [System.IO.File]::ReadAllBytes($vhd)

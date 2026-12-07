@@ -34,7 +34,7 @@ function Initialize-FcNative {
     if ($script:FcApi) { return $script:FcApi }
     $existing = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorFakeCheckNative' } | Select-Object -First 1
     if ($existing) { $script:FcApi = $existing.GetType('IanitorFakeCheckNative'); return $script:FcApi }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorFakeCheckNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorFakeCheckNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
     $tb = $ab.DefineDynamicModule('IanitorFakeCheckNative').DefineType('IanitorFakeCheckNative', 'Public, Class, Sealed')
     $dllCtor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
     $fSle = [System.Runtime.InteropServices.DllImportAttribute].GetField('SetLastError')

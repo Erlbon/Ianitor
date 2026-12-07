@@ -54,7 +54,7 @@ function New-Ntfs([string]$file, [long]$size, [long]$startLba, [string]$label, [
 function Start-Worker([hashtable]$job, [string]$name, [switch]$NoWait) {
     $jf = Join-Path $run ($name + '.json')
     [IO.File]::WriteAllText($jf, ($job | ConvertTo-Json -Depth 4), (New-Object Text.ASCIIEncoding))
-    $p = Start-Process -FilePath 'powershell.exe' -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jf + '"')) -WindowStyle Hidden -PassThru
+    $p = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jf + '"')) -WindowStyle Hidden -PassThru
     if (-not $NoWait) { $p.WaitForExit() }
     return $p
 }

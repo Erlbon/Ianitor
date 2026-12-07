@@ -39,6 +39,7 @@ param([Alias('Do')][string]$IbDo, [Alias('Settings')][string]$IbSettingsPath)
 
 # The Media Creation Tool's Windows 11 catalog (a cab around an LZ-compressed products.xml). Checked 1 Dec 2026: it
 # redirects to Products-Win11-24H2-6B.cab on download.microsoft.com.
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $IbCatalogUrl = 'https://go.microsoft.com/fwlink/?LinkId=2156292'
 # Microsoft's own download hosts (286): the catalog must come from one of these over https (the ESDs have their SHA-1)
 $IbMicrosoftHost = '(^|\.)microsoft\.com$'

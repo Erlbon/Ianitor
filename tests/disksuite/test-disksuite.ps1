@@ -32,7 +32,7 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $oldEnv = $env:IANITOR_INUSE_DIR
 $env:IANITOR_INUSE_DIR = Join-Path $Work 'inuse'
 Check '1a the folder follows IANITOR_INUSE_DIR' ((Get-IanitorInUseDir) -eq $env:IANITOR_INUSE_DIR)
-$env:IANITOR_INUSE_DIR = ''
+$env:IANITOR_INUSE_DIR = $null   # removes it on both shells (PowerShell 7 keeps an empty variable for '')
 Check '1b without it: under the temp folder' ((Get-IanitorInUseDir) -eq (Join-Path ([IO.Path]::GetTempPath()) 'ianitor-inuse'))
 $env:IANITOR_INUSE_DIR = Join-Path $Work 'inuse'
 $d3 = [pscustomobject]@{ Number = 3; UniqueId = 'UID-3'; Serial = 'WD-AAA111222' }
@@ -56,7 +56,7 @@ Check '1l Clear by another process leaves the note' (Test-Path -LiteralPath $f)
 Clear-IanitorDiskInUse -Tool 'effigi' -Number 3
 Check '1m Clear by its own process removes it' (-not (Test-Path -LiteralPath $f))
 # a note of a process that has ended is dropped (and its file deleted)
-$p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile', '-Command', 'exit 0') -WindowStyle Hidden -PassThru
+$p = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList @('-NoProfile', '-Command', 'exit 0') -WindowStyle Hidden -PassThru
 $p.WaitForExit()
 $fd = Set-IanitorDiskInUse -Tool 'footgun' -Doing 'wiping this disk' -Writes $true -Disk $d3 -ProcessId $p.Id
 Check '1n a dead process''s note is not returned' (@(Get-IanitorDiskInUse -Disk $d3).Count -eq 0)

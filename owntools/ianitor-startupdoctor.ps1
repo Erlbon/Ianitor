@@ -596,7 +596,7 @@ function Open-SdLog {
     $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
     try {
         if (Test-Path $viewer) {
-            Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:SdLog + '"')) | Out-Null
+            Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:SdLog + '"')) | Out-Null
         # Dossier's notepad when the viewer is not beside this tool (3 Dec); Microsoft Notepad only off the PE
         } elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $script:SdLog + '"')) | Out-Null
         } else { Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $script:SdLog + '"') | Out-Null }

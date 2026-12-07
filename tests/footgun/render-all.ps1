@@ -15,5 +15,5 @@ $cases = @(
 )
 foreach ($c in $cases) {
     $png = Join-Path $out $c[4]
-    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $tool -FakeDisks $fake -RenderPng $png -RenderState $c[0] -RenderDisk $c[1] -TestWidth $c[2] -TestHeight $c[3]
+    & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $tool -FakeDisks $fake -RenderPng $png -RenderState $c[0] -RenderDisk $c[1] -TestWidth $c[2] -TestHeight $c[3]
 }

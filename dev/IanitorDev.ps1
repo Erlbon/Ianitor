@@ -3,6 +3,7 @@
   the feature pushes). Every local place they use comes from ONE file, dev\ianitor-dev-settings.json (decision 216A,
   1 Dec 2026); the repo's own parts come from the repo this file sits in. ASCII only.
 #>
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $IdRepo = Split-Path -Parent $PSScriptRoot
 $IdSettingsPath = Join-Path $PSScriptRoot 'ianitor-dev-settings.json'
 if (-not (Test-Path -LiteralPath $IdSettingsPath)) {

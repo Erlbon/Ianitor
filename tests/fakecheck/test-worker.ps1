@@ -21,7 +21,7 @@ function Invoke-Job($Job) {
     $Job.StatusPath = Join-Path $tmp ('status-' + $n + '.json'); $Job.StopPath = Join-Path $tmp ('stop-' + $n + '.flag')
     $Job.ReportDir = Join-Path $tmp 'reports'
     $jp = Join-Path $tmp ('job-' + $n + '.json'); ($Job | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
+    & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
     return (Get-Content -LiteralPath $Job.StatusPath -Raw | ConvertFrom-Json)
 }
 
@@ -55,7 +55,7 @@ try {
     $n = 'stoptest'; $j.StatusPath = Join-Path $tmp 'status-stop.json'; $j.StopPath = Join-Path $tmp 'stop-stop.flag'; $j.ReportDir = Join-Path $tmp 'reports'
     Set-Content -LiteralPath $j.StopPath -Value 'stop'
     $jp = Join-Path $tmp 'job-stop.json'; ($j | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
-    & (Join-Path $PSHOME 'powershell.exe') -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
+    & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $worker -Job $jp | Out-Null
     $s = Get-Content -LiteralPath $j.StatusPath -Raw | ConvertFrom-Json
     Check 'worker fill: Stop gives "stopped"' ($s.State -eq 'stopped') $s.State
 
@@ -102,7 +102,7 @@ try {
     $j = @{ Mode = 'fill'; Drive = $d2; FakeMode = $true; Fake = @{ File = $f2; Real = 48MB; Module = 0; Cache = 0 }; FileBytes = 4MB; Probe = @{ Verdict = 'real' } }
     $j.StatusPath = Join-Path $tmp 'status-note.json'; $j.StopPath = Join-Path $tmp 'stop-note.flag'; $j.ReportDir = Join-Path $tmp 'reports'
     $jp = Join-Path $tmp 'job-note.json'; ($j | ConvertTo-Json -Depth 8) | Set-Content -LiteralPath $jp -Encoding ASCII
-    $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jp + '"')) -WindowStyle Hidden -PassThru
+    $p = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jp + '"')) -WindowStyle Hidden -PassThru
     $nf = Join-Path $env:IANITOR_INUSE_DIR 'disk5-fakecheck.json'; $seen = $false
     while (-not $p.HasExited) {
         if (-not $seen -and (Test-Path -LiteralPath $nf)) { try { $n = Get-Content -LiteralPath $nf -Raw | ConvertFrom-Json; $seen = ([bool]$n.Writes -and [int]$n.Pid -eq $p.Id -and $n.Doing -like 'filling*') } catch { } }

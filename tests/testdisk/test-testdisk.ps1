@@ -462,7 +462,7 @@ if (-not $NoWindow) {
     $json = Join-Path $Work 'patients.json'
     [System.IO.File]::WriteAllText($json, ($pats | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
     $png = Join-Path $Work 'renders'; New-Item -ItemType Directory -Force -Path $png | Out-Null
-    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -TestDisk $TestDisk -WorkDir (Join-Path $Work 'win-work') -RenderAll $png 2>&1 | Out-String
     $err = @(Get-ChildItem -LiteralPath $png -Filter '*.error.txt')
     Check ($err.Count -eq 0) 'every state drawn without an error' $(if ($err.Count) { [System.IO.File]::ReadAllText($err[0].FullName).Substring(0, 300) } else { '' })
