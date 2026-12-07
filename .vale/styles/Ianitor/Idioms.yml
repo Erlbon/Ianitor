@@ -1,6 +1,7 @@
-# STYLE.md rule 10: words that a translator or a technician with weak English can read wrongly.
+# Ianitor's own words that a translator or a technician with weak English can read wrongly (docs/STYLE.md,
+# "Words that are hard to translate"). The shared list is in the Erlbon style (Erlbon/.github).
 extends: existence
-message: "'%s' can be hard to translate. See docs/STYLE.md, rule 10."
+message: "'%s' can be hard to translate. See docs/STYLE.md, 'Words that are hard to translate'."
 level: suggestion
 nonword: true
 tokens:
