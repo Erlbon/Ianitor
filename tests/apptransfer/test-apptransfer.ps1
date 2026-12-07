@@ -256,7 +256,7 @@ $cmd = [IO.File]::ReadAllText((Join-Path $s.Handoff.Folder 'Install these progra
 'found=' + $f.Count + ';ok=' + $f[0].Ok + ';mode=' + $s.Mode + ';skipped=' + @($p.Skipped).Count + ';extra=' + @($p.Extra).Count + ';problems=' + @($p.Extra | Where-Object { $_.problem }).Count + ';nm=' + @($p.NotMatched).Count + ';cmd=' + ($cmd -ceq (Get-RunnerCmdText))
 '@
     [IO.File]::WriteAllText($rd, $code)
-    $res = Invoke-Hidden 'powershell.exe' ('-NoProfile -ExecutionPolicy Bypass -File "' + $rd + '" -Lib "' + $lib + '" -Root "' + $root + '"')
+    $res = Invoke-Hidden (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) ('-NoProfile -ExecutionPolicy Bypass -File "' + $rd + '" -Lib "' + $lib + '" -Root "' + $root + '"')
     $line = @($res.Out -split "`r?`n" | Where-Object { $_ -like 'found=*' })[0]
     $want = 'found=1;ok=True;mode=apply;skipped=0;extra=' + @($h1.packages).Count + ';problems=0;nm=' + @($h1.not_matched).Count + ';cmd=True'
     Check ($res.Code -eq 0 -and $line -eq $want) 'W11PPI''s reader (origin/main) accepts the hand-off: found, applied, nothing skipped, the installer found, the .cmd the same' ($line + ' / want ' + $want + ' ' + $res.Out)
@@ -265,7 +265,7 @@ $cmd = [IO.File]::ReadAllText((Join-Path $s.Handoff.Folder 'Install these progra
 # ---- 7. the windows draw, off screen (DrawToBitmap; New-IanitorForm keeps them off screen in test mode)
 $at = Join-Path $own 'ianitor-apptransfer.ps1'
 $png = Join-Path $tmp 'apptransfer.png'
-$res = Invoke-Hidden 'powershell.exe' ('-NoProfile -ExecutionPolicy Bypass -File "' + $at + '" -RenderPng "' + $png + '"') @{ IANITOR_TEST_OFFSCREEN = '1' }
+$res = Invoke-Hidden (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) ('-NoProfile -ExecutionPolicy Bypass -File "' + $at + '" -RenderPng "' + $png + '"') @{ IANITOR_TEST_OFFSCREEN = '1' }
 Check ($res.Code -eq 0 -and (Test-Path -LiteralPath $png)) 'App Transfer draws (-RenderPng)' $res.Out
 if (Test-Path -LiteralPath $png) {
     Add-Type -AssemblyName System.Drawing
@@ -277,7 +277,7 @@ $kf = Join-Path $own 'ianitor-keyfinder.ps1'
 $kft = [IO.File]::ReadAllText($kf)
 Check (-not ($kft -cmatch 'programs\.json|IanitorAppMover|IanitorAppTransfer|\[string\]\$Programs')) 'Licence mover is keys and the record again (no programs file, no app mover)'
 $png2 = Join-Path $tmp 'keyfinder.png'
-$res = Invoke-Hidden 'powershell.exe' ('-NoProfile -ExecutionPolicy Bypass -File "' + $kf + '" -RenderPng "' + $png2 + '"') @{ IANITOR_TEST_OFFSCREEN = '1' }
+$res = Invoke-Hidden (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) ('-NoProfile -ExecutionPolicy Bypass -File "' + $kf + '" -RenderPng "' + $png2 + '"') @{ IANITOR_TEST_OFFSCREEN = '1' }
 Check ($res.Code -eq 0 -and (Test-Path -LiteralPath $png2)) 'Licence mover still draws' $res.Out
 $menu = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
 Check ($menu -match "'apptransfer'\s*=\s*\(New-OwnTool 'App Transfer' 'ianitor-apptransfer\.ps1'" -and -not ($menu -match "'apptransfer'[^\r\n]*Planned")) 'the menu tile starts App Transfer (not planned any more)'

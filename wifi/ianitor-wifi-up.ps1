@@ -29,7 +29,7 @@ param(
 $ErrorActionPreference = 'Continue'
 if (-not $Worker -and -not $Foreground) {
     # the boot call: hand the work to a hidden copy and return, so the splash and the panel are not held up
-    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $ps = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })   # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1)
     try {
         Start-Process -FilePath $ps -WindowStyle Hidden -ArgumentList ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $PSCommandPath + '" -Worker')
     } catch { try { Add-Content -Path $Log -Value ('could not start the Wi-Fi worker: ' + $_.Exception.Message) -Encoding ascii } catch { } }
@@ -90,7 +90,7 @@ if (-not $cats.Count) { WLog "no catalogs in $catDir - the build did not run Inj
 else {
     try {
         # P/Invoke without Add-Type (no C# compiler needed): a dynamic type with wintrust's catalog-admin calls
-        $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorCat'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+        $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorCat'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
         $tb = $ab.DefineDynamicModule('IanitorCat').DefineType('IanitorCatApi', 'Public, Class, Sealed')
         $defs = @(
             @('CryptCATAdminAcquireContext', [bool], [Type[]]@([IntPtr].MakeByRefType(), [IntPtr], [int])),

@@ -41,7 +41,7 @@ try {
     try { Open-Hive $dirty } catch { $msg = $_.Exception.Message }
     Test-That 'dirty hive is refused' ($msg -like '*not shut down cleanly*')
     Test-That 'refusal says nothing was changed' ($msg -like '*Nothing was changed*')
-    $cli = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'samreset\samreset.ps1') -HivePath $dirty -Rid 1f4 -Enable -Yes 2>&1 | Out-String
+    $cli = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'samreset\samreset.ps1') -HivePath $dirty -Rid 1f4 -Enable -Yes 2>&1 | Out-String
     Test-That 'command line refuses the dirty hive (exit 1)' ($LASTEXITCODE -eq 1)
     Test-That 'command line shows the plain words' ($cli -like '*not shut down cleanly*')
     $after = [System.IO.File]::ReadAllBytes($dirty)

@@ -31,7 +31,7 @@ function Initialize-IpNative {
     if ($script:IpApi) { return $script:IpApi }
     $existing = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorProbeNative' } | Select-Object -First 1
     if ($existing) { $script:IpApi = $existing.GetType('IanitorProbeNative'); return $script:IpApi }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorProbeNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorProbeNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
     $tb = $ab.DefineDynamicModule('IanitorProbeNative').DefineType('IanitorProbeNative', 'Public, Class, Sealed')
     $dll = [System.Runtime.InteropServices.DllImportAttribute]
     $m = $tb.DefineMethod('CreateFileW', [System.Reflection.MethodAttributes]'Public, Static, PinvokeImpl', [Microsoft.Win32.SafeHandles.SafeFileHandle],

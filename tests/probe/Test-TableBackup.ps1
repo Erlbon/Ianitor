@@ -22,12 +22,15 @@ function Check([string]$Name, [bool]$Ok, [string]$Got = '') {
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-tblbak-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 if (-not $RenderDir) { $RenderDir = $tmp }
+# a -RenderDir that does not exist yet is made here: the renders failed with GDI+'s "generic error" on 5.1 (PowerShell
+# 7 names the cause: the folder was missing)
+New-Item -ItemType Directory -Force -Path $RenderDir | Out-Null
 
 Check 'the helper is loaded by IanitorDisks.ps1' ([bool](Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) ''
 
 # the disk: the VM round's GPT image without the 512-byte VHD footer
 $vhd = Join-Path $tmp 'disk.vhd'
-$null = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'New-ProbeVhd.ps1') -Out $vhd
+$null = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'New-ProbeVhd.ps1') -Out $vhd
 $img = Join-Path $tmp 'disk9.img'
 $fs = [System.IO.File]::OpenRead($vhd); $out = [System.IO.File]::Create($img)
 $buf = New-Object byte[] (64 * 1048576); $n = $fs.Read($buf, 0, $buf.Length); $out.Write($buf, 0, $n); $out.Close(); $fs.Close()
@@ -119,7 +122,7 @@ $json = Join-Path $tmp 'fake.json'; (ConvertTo-Json -InputObject $fake -Depth 6)
 $dm = Join-Path $own 'ianitor-diskman.ps1'
 foreach ($c in @(@('delete', '9:1', 'Delete...'), @('format', '9:1', 'Format...'), @('restore', '9:0', 'Restore partition table...'))) {
     $png = Join-Path $RenderDir ('backup-' + $c[0] + '-window.png'); $cpng = Join-Path $RenderDir ('backup-' + $c[0] + '-confirm.png')
-    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -RenderPng $png -Select $c[1] -RenderConfirm $cpng -Click $c[2] -BackupDir $bak 2>&1
+    $o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $dm -FakeDisks $json -RenderPng $png -Select $c[1] -RenderConfirm $cpng -Click $c[2] -BackupDir $bak 2>&1
     $lines = @(); if (Test-Path -LiteralPath ($cpng + '.txt')) { $lines = @(Get-Content -LiteralPath ($cpng + '.txt')); Remove-Item -LiteralPath ($cpng + '.txt') }
     Check ('render ' + $c[0] + ' confirm') (Test-Path -LiteralPath $cpng) ($o -join ' ')
     $has = @($lines | Where-Object { $_ -like 'The partition table is saved first, to *' -or $_ -like 'The table as it is now is saved first*' }).Count -gt 0

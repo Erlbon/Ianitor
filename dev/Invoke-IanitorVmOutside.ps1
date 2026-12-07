@@ -20,6 +20,7 @@
 param([Parameter(Mandatory)][ValidateSet('info', 'screen', 'type', 'key', 'keys', 'move', 'click', 'rightclick', 'doubleclick', 'drag', 'scroll')][string]$Do,
       [ValidateSet('hyperv')][string]$Program = 'hyperv', [string]$Vm, [string]$Text, [int]$Key, [int[]]$Keys,
       [int]$X = -1, [int]$Y = -1, [int]$ToX = -1, [int]$ToY = -1, [int]$Button = 1, [int]$Delta, [string]$Out)
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot ('vm-outside\' + $Program + '.ps1'))
 

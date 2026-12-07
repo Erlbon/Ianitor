@@ -15,6 +15,15 @@
 
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
+function Get-IanitorPsExe {
+    # The PowerShell that runs this script: Windows PowerShell 5.1 (powershell.exe) or PowerShell 7 (pwsh.exe).
+    # Every own tool starts its hidden workers and helper windows with this, so they run in the same shell as the
+    # tool (PowerShell 7 port, 7 Dec 2026). Scripts that load no shared file (the PE's boot-time panel scripts,
+    # Start-Builder) and the tests use the same rule inline.
+    Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
+}
+
 function New-IanitorColor([int]$r, [int]$g, [int]$b) {
     [System.Drawing.Color]::FromArgb(255, $r, $g, $b)
 }

@@ -30,6 +30,7 @@
 #>
 param([switch]$Child, [string]$Port = 'COM1', [string]$Device = 'ACPI\PNP0501\1', [int]$OpenTries = 30, [int]$OpenWaitSec = 5,
       [string]$PipeName = '', [string]$RodaPipe = '', [string]$Log = '', [int]$PaceMs = 0, [int]$TestDamage = 0)
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $ErrorActionPreference = 'Continue'
 $AgentVersion = '1'
 if (-not $Log) { $Log = $(if (Test-Path -LiteralPath 'X:\') { 'X:\ianitor-agent.log' } else { Join-Path $env:TEMP 'ianitor-agent.log' }) }
@@ -39,7 +40,8 @@ if (-not $Child) {
     try {
         $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Child', '-Port', $Port, '-Device', $Device,
                '-OpenTries', [string]$OpenTries, '-OpenWaitSec', [string]$OpenWaitSec, '-PaceMs', [string]$PaceMs)
-        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ErrorAction Stop -ArgumentList $a
+        # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1; this boot-time script loads no shared file)
+        Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -WindowStyle Hidden -ErrorAction Stop -ArgumentList $a
     } catch { }
     exit 0
 }
@@ -102,7 +104,7 @@ function Invoke-AgRun($Rq) {
     $max = $(if ($Rq.maxBytes) { [int]$Rq.maxBytes } else { 1000000 })
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ([string]$Rq.shell -eq 'powershell') {
-        $psi.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+        $psi.FileName = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })
         # no progress records: with stdout redirected they come out on stderr as CLIXML
         $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes('$ProgressPreference = ' + [char]39 + 'SilentlyContinue' + [char]39 + '; ' + $cmd))
         $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $enc

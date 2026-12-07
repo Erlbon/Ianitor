@@ -21,11 +21,12 @@ try { [Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($RegBase, $false)
 function New-Dir([string]$Rel) { $p = Join-Path $T $Rel; New-Item -ItemType Directory -Force -Path $p | Out-Null; return $p }
 function Copy-In([string]$From, [string]$Rel) { $d = Join-Path $T $Rel; New-Item -ItemType Directory -Force -Path (Split-Path -Parent $d) | Out-Null; Copy-Item -LiteralPath $From -Destination $d -Force }
 
-# an unsigned program of our own (a real PE file, does nothing)
+# an unsigned program of our own (a real PE file, does nothing). Built as a library: PowerShell 7 cannot write a
+# ConsoleApplication, and the Startup doctor only asks whether a file is signed, never whether it is an exe or a dll.
 $bin = Join-Path $Root 'bin'; New-Item -ItemType Directory -Force -Path $bin | Out-Null
 $unsigned = Join-Path $bin 'unsigned.exe'
 if (-not (Test-Path -LiteralPath $unsigned)) {
-    Add-Type -TypeDefinition 'public static class P { public static void Main() { } }' -OutputAssembly $unsigned -OutputType ConsoleApplication
+    Add-Type -TypeDefinition 'public static class P { public static void Main() { } }' -OutputAssembly $unsigned -OutputType Library
 }
 
 # --- files ---

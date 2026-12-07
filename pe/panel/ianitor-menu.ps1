@@ -434,7 +434,7 @@ $Ui = @{
 # plain one-line explanation (46: "not all users are savvy"). Each tool sits on one tab only (1205A). Reached from the
 # strip's "Tools" item for now (45A); the goal is that the panel opens on it (45B). Tiles whose program is not in the PE
 # are left out, so a tool that is dropped from the build just disappears here.
-$PsExe = Join-Path $Sys 'WindowsPowerShell\v1.0\powershell.exe'
+$PsExe = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })   # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1, which loads later)
 $Pf = Join-Path $env:SystemDrive 'Program Files'
 $WebI = Join-Path $env:SystemRoot 'Web\Ianitor'
 function New-OwnTool([string]$Name, [string]$Script, [string]$Desc) {
@@ -636,7 +636,7 @@ function Set-ProcessKeyboard([string]$Code) {
     try {
         $klid = ($Code -split ':')[-1]
         if (-not $Ui.LoadKl) {
-            $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorKl'), 'Run')
+            $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorKl'), 'Run')
             $tb = $asm.DefineDynamicModule('IanitorKl').DefineType('Kl', 'Public, Class')
             $m = $tb.DefinePInvokeMethod('LoadKeyboardLayoutW', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
                 [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@([string], [uint32]),
@@ -815,7 +815,7 @@ function Open-Install {
 
 function Invoke-Act([hashtable]$Entry) {
     $Ui.Message = ''
-    $ps = Join-Path $Sys 'WindowsPowerShell\v1.0\powershell.exe'
+    $ps = $PsExe
     $stickNow = Find-Stick
     $home_ = if ($stickNow) { $stickNow + '\' } else { $env:SystemDrive + '\' }
     switch ($Entry.Act) {
@@ -1756,7 +1756,7 @@ function Get-SpiMethod {
     # every tick. The RECT is passed as an IntPtr to unmanaged memory, so no struct type is needed. Same method serves
     # SPI_GETWORKAREA (0x30) and SPI_SETWORKAREA (0x2F).
     if ($Ui.SpiWa) { return $Ui.SpiWa }
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSpiWa'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSpiWa'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorSpiWa').DefineType('SpiWa', 'Public, Class')
     $m = $tb.DefinePInvokeMethod('SystemParametersInfoW', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
         [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([uint32], [uint32], [IntPtr], [uint32]),
@@ -1807,7 +1807,7 @@ function Set-LightFrameColors {
     }
     $ok = $false
     try {
-        $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSysCol'), 'Run')
+        $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSysCol'), 'Run')
         $tb = $asm.DefineDynamicModule('IanitorSysCol').DefineType('SysCol', 'Public, Class')
         $m = $tb.DefinePInvokeMethod('SetSysColors', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
             [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([int], [int[]], [int[]]),
@@ -1865,7 +1865,7 @@ function Get-WinMethods {
     # user32 GetWindowRect / IsWindowVisible / SetWindowPos, bound once with Reflection.Emit (no compiler in WinPE), cached
     # in $Ui like the work-area call. The RECT goes as an IntPtr to unmanaged memory, so no struct type is needed.
     if ($Ui.WinM) { return $Ui.WinM }
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorWinPos'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorWinPos'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorWinPos').DefineType('WinPos', 'Public, Class')
     $attr = [Reflection.MethodAttributes]'Public, Static, PinvokeImpl'
     $defs = @(

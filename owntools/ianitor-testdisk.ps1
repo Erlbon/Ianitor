@@ -271,7 +271,7 @@ function New-TdIcon {
     $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
     $br = New-Object System.Drawing.SolidBrush($Color)
     function P([double]$v) { return [float]($v * $k) }
-    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return [System.Drawing.PointF[]]$pts }
+    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return ,([System.Drawing.PointF[]]$pts) }
     switch ($Kind) {
         'disk' { $g.DrawRectangle($pen, (P 1.5), (P 3.5), (P 13), (P 9)); $g.DrawLine($pen, (P 1.5), (P 9.5), (P 14.5), (P 9.5)); $g.FillEllipse($br, (P 11), (P 10.4), (P 1.8), (P 1.8)) }
         'image' { $g.DrawPolygon($pen, (Poly @(3, 1.5, 10, 1.5, 13, 4.5, 13, 14.5, 3, 14.5))); $g.DrawEllipse($pen, (P 5.5), (P 7), (P 5), (P 5)) }

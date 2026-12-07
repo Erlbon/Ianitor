@@ -169,7 +169,7 @@ function New-FcIcon {
     $pen = New-Object System.Drawing.Pen($Color, [float][Math]::Max(1.2, 1.4 * $k)); $pen.LineJoin = 'Round'
     $br = New-Object System.Drawing.SolidBrush($Color)
     function P([double]$v) { return [float]($v * $k) }
-    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return [System.Drawing.PointF[]]$pts }
+    function Poly([double[]]$xy) { $pts = for ($i = 0; $i -lt $xy.Length; $i += 2) { New-Object System.Drawing.PointF((P $xy[$i]), (P $xy[$i + 1])) }; return ,([System.Drawing.PointF[]]$pts) }
     switch ($Kind) {
         'stick' {   # a USB stick: body and plug
             $g.DrawRectangle($pen, (P 2), (P 5), (P 9), (P 6)); $g.DrawRectangle($pen, (P 11), (P 6.5), (P 3.5), (P 3))
@@ -658,7 +658,7 @@ function Start-FcJob([string]$Mode) {
     $script:Fc.JobStart = Get-Date; $script:Fc.CloseAsked = $false
     $script:Fc.Step = @{ probe = 'probing'; fill = 'filling'; fix = 'fixing'; restore = 'restoring' }[$Mode]
     $worker = Join-Path $PSScriptRoot 'IanitorFakeCheckWorker.ps1'
-    $ps = Join-Path $PSHOME 'powershell.exe'
+    $ps = Get-IanitorPsExe
     # -PassThru: the window watches the process, so a worker that dies is noticed (finding 3)
     $script:Fc.Proc = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jp + '"'))
     $script:Timer.Start()

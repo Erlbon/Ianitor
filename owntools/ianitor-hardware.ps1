@@ -523,7 +523,7 @@ function Invoke-HwDriverAction {
             # a fresh process on the Sensors page (the lib reads the driver's registry key once, when it loads)
             try {
                 $args2 = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $PSScriptRoot 'ianitor-hardware.ps1') + '" -Page Sensors'
-                Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -ArgumentList $args2 | Out-Null   # no console flash
+                Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList $args2 | Out-Null   # no console flash
                 $script:HwForm.Close()
             } catch { Set-HwStatus 'Sensors' ('Could not restart: ' + $_.Exception.Message) $IanitorTheme.Bad }
         }

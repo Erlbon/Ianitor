@@ -151,6 +151,7 @@
 # Windows-only calls (1429A: nowhere else in this file)
 # ---------------------------------------------------------------------------
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 function Test-IanitorWinIsPe { return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT') }
 
 function Get-IanitorWinStickLetterHits {
@@ -211,7 +212,7 @@ function Get-IanitorWinMediaMap {
 
 function Start-IanitorWinScript([string]$Script, [string[]]$Arguments) {
     # a PowerShell script in its own hidden console (Start-Process -WindowStyle Hidden: no console flash); the Process
-    $ps = Join-Path $PSHOME 'powershell.exe'
+    $ps = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })   # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1)
     $all = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + @($Arguments)
     return (Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList $all)
 }

@@ -14,6 +14,7 @@
 # batch folders' top level; other tools' own files in IanitorQuarantine (e.g. StartupDoctor\*.sdundo) are left alone.
 # Dot-source:  . "$PSScriptRoot\IanitorQuarantine.ps1"      ASCII only.
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $IqFolderName = 'IanitorQuarantine'
 
 function Get-IqRoot([string]$TargetRoot) {

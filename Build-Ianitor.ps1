@@ -175,7 +175,14 @@ function Invoke-IbCmd([string]$Name, [string]$Body, [hashtable]$Vars) {
         foreach ($k in $Vars.Keys) { [Environment]::SetEnvironmentVariable($k, [string]$Vars[$k], 'Process') }
         & cmd.exe /c $f | ForEach-Object { Write-Log ('   ' + $_) }
         return $LASTEXITCODE
-    } finally { foreach ($k in $old.Keys) { [Environment]::SetEnvironmentVariable($k, $old[$k], 'Process') } }
+    } finally {
+        # a variable that was not there before is removed again: on PowerShell 7 (.NET 9 and later) setting it to
+        # $null or '' leaves an empty variable behind instead of removing it
+        foreach ($k in $old.Keys) {
+            if ($null -eq $old[$k]) { Remove-Item -LiteralPath ('Env:' + $k) -ErrorAction SilentlyContinue }
+            else { [Environment]::SetEnvironmentVariable($k, $old[$k], 'Process') }
+        }
+    }
 }
 function Copy-IbTree([string]$From, [string]$To, [string[]]$More) {
     if ($Plan) { Write-Log ('   copy ' + $From + ' -> ' + $To); return }

@@ -24,7 +24,7 @@ $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + (Join-Path $t
 if ($Kind -ne 'none') { $a += @('-AutoScan', $Kind) }
 if ($Height) { $a += @('-TestHeight', $Height) }
 if ($Quarantine) { $a += '-TestQuarantine' }
-$p = Start-Process -FilePath 'powershell.exe' -ArgumentList $a -PassThru -RedirectStandardOutput $out -RedirectStandardError ($out + '.err')
+$p = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList $a -PassThru -RedirectStandardOutput $out -RedirectStandardError ($out + '.err')
 if (-not $p.WaitForExit($TimeoutSec * 1000)) { Stop-Process -Id $p.Id -Force; 'TIMEOUT' }
 'exit ' + $p.ExitCode
 Get-Content $out, ($out + '.err') -ErrorAction SilentlyContinue
