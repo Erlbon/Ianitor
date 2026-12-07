@@ -471,6 +471,8 @@ if ((Find-IbAdk).PeFound) {
     if (Test-Path -LiteralPath $pc) { Remove-Item -LiteralPath $pc -Recurse -Force }
     foreach ($d in @('rodape', '7zip', 'clamav')) { New-Item -ItemType Directory -Force -Path (Join-Path $pc $d) | Out-Null }
     foreach ($f in @('rodape\Roda.exe', '7zip\7z.exe', 'clamav\freshclam.exe', 'install.wim')) { [IO.File]::WriteAllText((Join-Path $pc $f), '') }
+    # a RodaPE from 0.4.560 on (Roda 1883B): Roda's own themes, Dark among them, and no Ianitor.xaml
+    New-Item -ItemType Directory -Force -Path (Join-Path $pc 'rodape\Themes') | Out-Null; [IO.File]::WriteAllText((Join-Path $pc 'rodape\Themes\Dark.xaml'), '')
     $ps = New-IbSettings $here
     $ps.WorkDir = Join-Path $pc 'work'; $ps.OutputDir = Join-Path $pc 'out'
     $ps.Source.Kind = 'file'; $ps.Source.Path = Join-Path $pc 'install.wim'
@@ -490,6 +492,8 @@ if ((Find-IbAdk).PeFound) {
     $plog = @(Get-ChildItem -LiteralPath (Join-Path $ps.WorkDir 'logs') -Filter 'ianitor-build-*.log' | Sort-Object LastWriteTime)[-1]
     $plt = $(if ($plog) { [IO.File]::ReadAllText($plog.FullName) } else { '' })
     $tmpW = Join-Path $ps.WorkDir 'temp'
+    $pst = $(if (Test-Path -LiteralPath (Join-Path $pl 'settings.json')) { [IO.File]::ReadAllText((Join-Path $pl 'settings.json')) } else { '' })
+    Check 'engine -Plan: a RodaPE with its own Dark theme keeps Theme = Ianitor (the IanitorPE menu name), no missing-colours note' ($plt.Contains('RodaPE''s own Dark') -and $pst -match '"Theme":\s*"Ianitor"' -and $o -notmatch 'Ianitor colours for RodaPE were not found') ($pst)
     Check 'engine -Plan: temporary files and DISM scratch in <work>\temp, not the Windows drive' ((Test-Path -LiteralPath $tmpW) -and $plt.Contains('Temporary files (DISM scratch, unpacking): ' + $tmpW) -and $plt -match ('/Mount-Image .*/ScratchDir:' + [regex]::Escape($tmpW))) 'no temp folder or no /ScratchDir'
     Check 'engine -Plan: stick.id, keyboard.txt and the contents list are staged' ((Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\stick.id')) -and ([IO.File]::ReadAllText((Join-Path $pl 'stick\ianitorpe\keyboard.txt')) -match '(?m)^de\r?$') -and (Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\whats-on-this-stick.txt'))) 'missing'
     Check 'engine -Plan: no override in a user build, /bootex for 2023 signing, paths only as variables' ((-not ([IO.File]::ReadAllText((Join-Path $pl 'winpeshl.ini')) -match 'override')) -and ([IO.File]::ReadAllText((Join-Path $pl 'makemedia-run.cmd')) -match '/bootex "%IB_PE%" "%IB_ISO%"')) 'wrong'

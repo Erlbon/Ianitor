@@ -122,7 +122,7 @@
       "note": "1317A (4 Dec 2026): GitHub's archives of PawnIO 2.2.0 (the driver in PawnIO_setup.exe 2.2.0), its PawnPP submodule at that tag's commit, and PawnIO.Modules 0.2.2 (built into LibreHardwareMonitorLib 0.9.6, LHM commit 'Update PawnIO modules to 2.2'). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned. lhm\\licenses\\PawnIO-SOURCE.txt says where it is."
     },
     {
-      "id": "effigi-tools", "name": "Copy to a new disk tools (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
+      "id": "effigi-tools", "name": "Effigi disk copier (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-3.0 (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-tools.zip",
       "sha256": "cd87fdef5e74e48815b047f775a8db0870965cb46dd1611862153859ff72fc64", "size": 16474447, "unpack": "zip",
       "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin); its GPL source is the entry effigi-source",
@@ -140,7 +140,7 @@
       "note": "Card 504 (Effigi, Copy to a new disk). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins (the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
     },
     {
-      "id": "effigi-source", "name": "Copy to a new disk tools: source (GPL Corresponding Source)", "licence": "GPL-3.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv, gettext)", "closed": false, "default": true,
+      "id": "effigi-source", "name": "Effigi disk copier: source (GPL Corresponding Source)", "licence": "GPL-3.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv, gettext)", "closed": false, "default": true,
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip",
       "sha256": "7403fb235c1d06334bd8347a59a972efaba520f2508afa1751cf9a35d2c63c51", "size": 35731210, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\effigi\\source", "page": "https://ftp.gnu.org/gnu/ddrescue/, https://git.code.sf.net/p/gptfdisk/code, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",

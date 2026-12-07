@@ -390,7 +390,14 @@ try {
     # says Theme = Ianitor. Without the file the shell keeps Cairo's own look (and the keyboard list's white rows).
     $themeFile = $(if ($rodaThemeSrc) { $rodaThemeSrc } else { Join-Path $tools['rodape'] 'Themes\Ianitor.xaml' })
     $haveTheme = Test-Path -LiteralPath $themeFile
-    if ($haveTheme) {
+    # Roda 1883B (6 Dec 2026): from RodaPE 0.4.560 on, Ianitor's colours are Roda's own Dark (Themes\Dark.xaml) and there is
+    # no Ianitor.xaml. The saved name "Ianitor" still means Dark in the PE build, and with it RodaPE shows the doorway and
+    # "IanitorPE" on the menu bar (ThemeNames.BrandFor), so Theme = Ianitor stays and nothing is copied.
+    $rodaOwnDark = $(if (-not $haveTheme -and -not $rodaThemeSrc) { Test-Path -LiteralPath (Join-Path $tools['rodape'] 'Themes\Dark.xaml') } else { $false })
+    if ($rodaOwnDark) {
+        $haveTheme = $true
+        Write-Log '   shell theme: RodaPE''s own Dark (Ianitor''s colours since Roda 1883B; Theme = Ianitor)'
+    } elseif ($haveTheme) {
         if (-not $Plan) {
             New-Item -ItemType Directory -Force -Path (Join-Path $rodaDir 'Themes') | Out-Null
             Copy-Item -LiteralPath $themeFile -Destination (Join-Path $rodaDir 'Themes\Ianitor.xaml') -Force
