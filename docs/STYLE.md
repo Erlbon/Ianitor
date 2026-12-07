@@ -74,7 +74,7 @@ The shared **Docs style** check runs on each pull request that changes Markdown.
 and it never stops a merge. See "How the check works" in the shared STYLE.md.
 
 - `.vale.ini` says which files are user text and which are developer text. Its `Packages` line names the version of
-  the shared rules (the tag `style-v1`).
+  the shared rules (the tag `style-v2`).
 - Ianitor's own rules are in `.vale\styles\Ianitor\`: the terms above, and the words that are hard to translate.
 - To check on your own PC: get Vale from vale.sh. In the repository folder, run `vale sync` once, then
   `vale README.md`.
