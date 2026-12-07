@@ -115,7 +115,7 @@ if (-not $NoWindow) {
     $renders = Join-Path $Work 'renders'; New-Item -ItemType Directory -Force -Path $renders | Out-Null
     Get-ChildItem -LiteralPath $renders -File -ErrorAction SilentlyContinue | Remove-Item -Force
     $wd = Join-Path $Work 'window'; Remove-Item -LiteralPath $wd -Recurse -Force -ErrorAction SilentlyContinue
-    $ps = Join-Path $PSHOME 'powershell.exe'
+    $ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
     $common = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $window, '-Images', $json, '-Python', $Python, '-Worker', $worker, '-WorkDir', $wd)
     & $ps @common -RenderAll $renders -RenderTree (Join-Path $Work 'D-system.tree') -RenderPatient 1 | Out-Null
     $pngs = @(Get-ChildItem -LiteralPath $renders -Filter 'unformat-*.png')

@@ -8,7 +8,7 @@
 $ErrorActionPreference = 'Continue'
 $sys = Join-Path $env:SystemRoot 'System32'
 $web = Join-Path $env:SystemRoot 'Web\Ianitor'
-$ps = Join-Path $sys 'WindowsPowerShell\v1.0\powershell.exe'
+$ps = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })   # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1)
 $out = New-Object System.Collections.Generic.List[string]
 function Add-Line([string]$t) { $out.Add($t); Write-Host $t }
 function Add-Head([string]$t) { Add-Line ''; Add-Line ('== ' + $t) }
@@ -86,8 +86,8 @@ if (Test-Path $cfg) {
     } catch { Add-Line ('could not read: ' + $_.Exception.Message) }
 } else { Add-Line "not found: $cfg" }
 
-Add-Head 'running powershell.exe command lines'
-foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" -ErrorAction SilentlyContinue)) { Add-Line ('{0}: {1}' -f $p.ProcessId, $p.CommandLine) }
+Add-Head 'running PowerShell command lines (powershell.exe and pwsh.exe)'
+foreach ($p in @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe' OR Name='pwsh.exe'" -ErrorAction SilentlyContinue)) { Add-Line ('{0} {1}: {2}' -f $p.Name, $p.ProcessId, $p.CommandLine) }
 
 Add-Head 'own tools (run headless)'
 function Test-OwnTool([string]$File, [string[]]$ToolArgs, [switch]$Quiet) {

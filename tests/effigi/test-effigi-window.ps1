@@ -30,7 +30,7 @@ $vjson = Join-Path $w 'volumes.json'
 '[{"Letter":"E","Label":"Backup","FileSystem":"NTFS","Size":2000000000000,"Free":1200000000000,"DiskNumbers":[3],"Root":"vol-e"},{"Letter":"F","Label":"Old stick","FileSystem":"FAT32","Size":32000000000,"Free":30000000000,"DiskNumbers":[4],"Root":"vol-f"},{"Letter":"G","Label":"Data","FileSystem":"NTFS","Size":100000000000,"Free":90000000000,"DiskNumbers":[1],"Root":"vol-g"},{"Letter":"I","Label":"IANITOR","FileSystem":"NTFS","Size":64000000000,"Free":50000000000,"DiskNumbers":[5],"IsStick":true,"Root":"vol-i"}]' | Set-Content -LiteralPath $vjson -Encoding ASCII
 New-Item -ItemType Directory -Force -Path (Join-Path $w 'vol-e\Effigi images') | Out-Null
 Copy-Item -LiteralPath $Old -Destination (Join-Path $w 'vol-e\Effigi images\2026-12-03 Old Disk WD10 123456.img')
-$ps = Join-Path $PSHOME 'powershell.exe'
+$ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
 $qArgs = @()
 if ($Qemu) {
     $env:TEMP = $w; $env:TMP = $w   # Effigi's small reads through qemu-img stay in the work folder

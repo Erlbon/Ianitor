@@ -880,7 +880,7 @@ function Start-WrNext {
     $args1 = $step.Args; if ($args1 -is [scriptblock]) { $args1 = [string](& $args1) }
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($TestTool) {
-        $psi.FileName = 'powershell.exe'
+        $psi.FileName = Get-IanitorPsExe
         $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $TestTool + '" ' + [IO.Path]::GetFileName($step.Exe) + ' ' + $args1
     } else { $psi.FileName = $step.Exe; $psi.Arguments = $args1 }
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
@@ -1036,7 +1036,7 @@ function Stop-WrRun([string]$Why) {
 
 function Open-WrDisks {
     $p = Join-Path $PSScriptRoot 'ianitor-disks-hardware.ps1'
-    if (Test-Path $p) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
+    if (Test-Path $p) { Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $p + '"')) | Out-Null }
     else { Set-WrStatus 'Disks is missing from this stick. Open it from the IanitorPE menu, or make the stick again.' 'warn' }
 }
 
@@ -1047,7 +1047,7 @@ function Open-WrLog {
         $dossier = 'X:\Program Files\Dossier\dossier.exe'
         try {
             if (Test-Path $viewer) {
-                Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:WrRunLog + '"')) | Out-Null
+                Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $script:WrRunLog + '"')) | Out-Null
             } elseif (Test-Path $dossier) { Start-Process -FilePath $dossier -ArgumentList @('edit', ('"' + $script:WrRunLog + '"')) | Out-Null }
             else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $script:WrRunLog + '"')) | Out-Null }
         } catch { Set-WrStatus ('Could not open the log: ' + $_.Exception.Message) 'bad' }

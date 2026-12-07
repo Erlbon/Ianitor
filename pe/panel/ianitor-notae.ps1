@@ -49,7 +49,7 @@ try { Add-Type -AssemblyName System.Windows.Forms } catch { }     # only for the
 function Get-SpiMethod {
     # user32!SystemParametersInfoW(uint action, uint param, string pvParam, uint winIni) as a static method, built
     # at run time with Reflection.Emit (no compiler needed)
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSpi'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSpi'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorSpi').DefineType('Spi', 'Public, Class')
     $m = $tb.DefinePInvokeMethod('SystemParametersInfoW', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
         [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([uint32], [uint32], [string], [uint32]),

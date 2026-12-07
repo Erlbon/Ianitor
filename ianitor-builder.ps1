@@ -1076,7 +1076,7 @@ function New-IbJob([string]$Name, [string]$Title, [string]$Exe, [string[]]$Argum
 
 function Get-IbPsJob([string]$Name, [string]$Title, [string]$Script, [string[]]$More, [bool]$Safe) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + $More
-    return (New-IbJob $Name $Title 'powershell.exe' $a $Safe $true)
+    return (New-IbJob $Name $Title (Get-IanitorPsExe) $a $Safe $true)
 }
 
 function Start-IbJobs([object[]]$Jobs, [string]$What) {
@@ -1113,7 +1113,7 @@ function Start-IbNext {
     $j = $script:Jobs[$script:JobIdx]
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     if ($TestTool) {
-        $psi.FileName = 'powershell.exe'
+        $psi.FileName = Get-IanitorPsExe
         $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $TestTool + '" ' + $j.Name
     } else { $psi.FileName = $j.Exe; $psi.Arguments = ($j.Args -join ' ') }
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true

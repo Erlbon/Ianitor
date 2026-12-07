@@ -25,6 +25,7 @@
   none; the caller says so before it asks.
 #>
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $IatFormat = 1
 $IatWhyWords = @('runtime', 'driver', 'maker', 'update', 'other')
 

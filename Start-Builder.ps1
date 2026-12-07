@@ -26,7 +26,7 @@ foreach ($r in @($Rest)) { if ($null -ne $r -and $r -ne '') { $list += (Format-S
 try {
     # Start-Process -WindowStyle Hidden: the window's own PowerShell never shows a console (powershell -WindowStyle
     # Hidden alone draws one first)
-    Start-Process -FilePath 'powershell.exe' -Verb RunAs -WindowStyle Hidden -ArgumentList ($list -join ' ') -ErrorAction Stop | Out-Null
+    Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -Verb RunAs -WindowStyle Hidden -ArgumentList ($list -join ' ') -ErrorAction Stop | Out-Null
 } catch {
     $msg = 'The Ianitor builder could not start.' + [Environment]::NewLine + [Environment]::NewLine + $_.Exception.Message
     $msg += [Environment]::NewLine + [Environment]::NewLine + 'The builder needs administrator rights. When Windows asks, answer Yes.'
