@@ -137,6 +137,7 @@ How Ianitor itself is tested, and the builder's **Developer** section: see [`dev
 | `recuperabit\` | the Salvage (recover formatted disk) worker and RecuperaBit's source |
 | `wifi\` | the Wi-Fi injector and boot step. Its build inputs are made from your own Windows image and are not in git |
 | `tests\` | `tests\builder\check.ps1` (engine tests) and each tool's host tests |
+| `docs\` | `STYLE.md`: how we write Ianitor's text. `.vale.ini` and `.vale\` hold the checks for it |
 | `dev\` | the developer's VM round scripts. Their local folders come from ONE file, `dev\ianitor-dev-settings.json`. `Run-IanitorVm.ps1 -BuilderStick` boots what a user gets (a VHDX written by MakeWinPEMedia /UFD; `-FromIso` boots the ISO) |
 
 Nothing from Microsoft and no other maker's program is in this repository: the engine takes them from your ADK, your
