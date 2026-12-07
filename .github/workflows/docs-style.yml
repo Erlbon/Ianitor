@@ -12,7 +12,8 @@ on:
 
 permissions:
   contents: read
+  checks: write
 
 jobs:
   vale:
-    uses: Erlbon/.github/.github/workflows/docs-style.yml@style-v1
+    uses: Erlbon/.github/.github/workflows/docs-style.yml@style-v2
