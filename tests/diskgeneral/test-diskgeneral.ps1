@@ -146,7 +146,7 @@ Check '4p nothing changed: no lines' (@(Get-DmChangeLines -Before @($ssd, $usb) 
 # ---------------------------------------------------------------------------
 # 5. in use (1426A 1513 1503): refusals before the click and right before the change, and the note Disk Generalmajor writes
 # ---------------------------------------------------------------------------
-$other = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
+$other = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-Command', 'Start-Sleep -Seconds 120')
 Start-Sleep -Milliseconds 300
 try {
     Check '5a a free disk: no refusal' ((Get-DmInUseRefusal $usb) -eq '')
@@ -215,7 +215,7 @@ try {
         # a window in its own process, output to a file, killed when it does not end in time (a hung one or a crash box)
         $n = [guid]::NewGuid().ToString('N').Substring(0, 8); $so = Join-Path $Work ('out-' + $n + '.txt'); $se = Join-Path $Work ('err-' + $n + '.txt')
         $q = @($More | ForEach-Object { if ($_ -match '\s|\.\.\.') { '"' + $_ + '"' } else { $_ } })
-        $p = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError $se `
+        $p = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -WindowStyle Hidden -PassThru -RedirectStandardOutput $so -RedirectStandardError $se `
             -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + $q)
         if (-not $p.WaitForExit($Seconds * 1000)) { try { $p.Kill() } catch { }; $script:Hung += (Split-Path -Leaf $Script) + ' ' + ($More -join ' ') }
         $lines = @(); foreach ($f in @($so, $se)) { if (Test-Path -LiteralPath $f) { $lines += @(Get-Content -LiteralPath $f | ForEach-Object { [string]$_ }) } }

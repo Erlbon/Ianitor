@@ -38,7 +38,7 @@ foreach ($case in @(@('flow', -1), @('handoff', 2), @('refused', 1), @('inuse', 
     # every window test runs with a timeout: a hung window or a crash box is killed here, never left on the desktop
     $limit = 90000; if ($case[0] -eq 'flow') { $limit = 300000 }
     $quoted = @($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
-    $proc = Start-Process -FilePath 'powershell.exe' -ArgumentList $quoted -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList $quoted -PassThru -WindowStyle Hidden
     if (-not $proc.WaitForExit($limit)) { try { $proc.Kill() } catch { }; 'TIMEOUT: the ' + $case[0] + ' window did not finish in ' + [int]($limit / 1000) + ' s and was closed' }
     '--- ' + $case[0] + ' ---'
     if (Test-Path $res) { $lines = @(Get-Content $res); $lines; if ($lines[-1] -ne 'ALL PASS') { $fail++ } } else { 'no results written'; $fail++ }

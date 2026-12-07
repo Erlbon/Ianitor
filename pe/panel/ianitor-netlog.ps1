@@ -16,7 +16,8 @@ $ErrorActionPreference = 'Continue'
 # (Start-Process -WindowStyle Hidden: no console flash)
 if (-not $Child) {
     try {
-        Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -WindowStyle Hidden -ErrorAction Stop `
+        # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1; this boot-time script loads no shared file)
+        Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -WindowStyle Hidden -ErrorAction Stop `
             -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $PSCommandPath, '-Child', '-WaitSec', [string]$WaitSec)
         exit 0
     } catch { exit 0 }   # could not hand over: no network log rather than holding up the panel for 90 s

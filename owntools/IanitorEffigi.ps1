@@ -38,6 +38,7 @@
   Invoke-EffigiAfter, Get-EffigiBadFiles.
 #>
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorPartBackup.ps1') }
 if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorProbe.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorProbe.ps1') }
 # the disk suite's shared logic (1421A 1426A): the one stick finder, the in-use notes
@@ -1189,7 +1190,7 @@ function Initialize-EfVirtDisk {
     if ($script:EfVdApi) { return $script:EfVdApi }
     $have = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorEffigiVirtDisk' } | Select-Object -First 1
     if ($have) { $script:EfVdApi = $have.GetType('IanitorEffigiVirtDisk'); return $script:EfVdApi }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorEffigiVirtDisk'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorEffigiVirtDisk'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
     $tb = $ab.DefineDynamicModule('IanitorEffigiVirtDisk').DefineType('IanitorEffigiVirtDisk', 'Public, Class, Sealed')
     $dllCtor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
     $fSle = [System.Runtime.InteropServices.DllImportAttribute].GetField('SetLastError')

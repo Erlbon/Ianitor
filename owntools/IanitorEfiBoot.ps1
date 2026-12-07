@@ -11,6 +11,7 @@
 #
 # ASCII only.
 
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $script:EbGlobalGuid = '{8BE4DF61-93CA-11D2-AA0D-00E098032B8C}'
 $script:EbEspGuid = 'c12a7328-f81f-11d2-ba4b-00a0c93ec93b'
 $script:EbNative = $null
@@ -253,7 +254,7 @@ function Initialize-EbNative {
     # ntdll!NtEnumerateSystemEnvironmentValuesEx: the names of all firmware variables (to find Boot#### entries that
     # are not in BootOrder). Reflection.Emit, not Add-Type (WinPE may have no C# compiler; as IanitorUefiVars.ps1).
     if ($script:EbNative) { return $script:EbNative }
-    $asm = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorEfiBoot'), 'Run')
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorEfiBoot'), 'Run')
     $tb = $asm.DefineDynamicModule('IanitorEfiBoot').DefineType('IanitorEfiBootNative', 'Public, Class, Sealed, Abstract')
     $dllImport = [Runtime.InteropServices.DllImportAttribute]
     $fields = [Reflection.FieldInfo[]]@($dllImport.GetField('SetLastError'), $dllImport.GetField('EntryPoint'))

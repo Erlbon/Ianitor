@@ -34,7 +34,7 @@ Check ($common -match 'SetUnhandledExceptionMode\(\[System\.Windows\.Forms\.Unha
 # ---------------------------------------------------------------------------------------------------------------------
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-errcatch-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [void](New-Item -ItemType Directory -Path $tmp)
-$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
 # Effigi's made-up disks: two small image files (never a real disk)
 $efd = Join-Path $tmp 'effigi-disks'; [void](New-Item -ItemType Directory -Path $efd)
 foreach ($n in @(@('old.img', 8MB), @('new.img', 16MB))) { $fs = [System.IO.File]::Create((Join-Path $efd $n[0])); $fs.SetLength($n[1]); $fs.Close() }

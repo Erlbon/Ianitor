@@ -389,7 +389,7 @@ function Open-BfReport {
     if (-not $p -or -not (Test-Path -LiteralPath $p)) { Write-FixLog 'the chkdsk report is not there any more'; return }
     $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
     try {
-        if (Test-Path $viewer) { Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
+        if (Test-Path $viewer) { Start-Process -FilePath (Get-IanitorPsExe) -WindowStyle Hidden -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $viewer + '"'), '-Open', ('"' + $p + '"')) | Out-Null }
         elseif (Test-Path 'X:\Program Files\Dossier\dossier.exe') { Start-Process -FilePath 'X:\Program Files\Dossier\dossier.exe' -ArgumentList @('edit', ('"' + $p + '"')) | Out-Null }
         else { Start-Process -FilePath 'notepad.exe' -ArgumentList @(('"' + $p + '"')) | Out-Null }
     } catch { Write-FixLog ('could not open the report: ' + $_.Exception.Message) }

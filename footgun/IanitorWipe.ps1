@@ -142,7 +142,7 @@ function Initialize-FgNative {
     if ($script:FgApi) { return $script:FgApi }
     $existing = [AppDomain]::CurrentDomain.GetAssemblies() | Where-Object { $_.GetName().Name -eq 'IanitorWipeNative' } | Select-Object -First 1
     if ($existing) { $script:FgApi = $existing.GetType('IanitorWipeNative'); return $script:FgApi }
-    $ab = [AppDomain]::CurrentDomain.DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorWipeNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorWipeNative'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
     $tb = $ab.DefineDynamicModule('IanitorWipeNative').DefineType('IanitorWipeNative', 'Public, Class, Sealed')
     $dllCtor = [System.Runtime.InteropServices.DllImportAttribute].GetConstructor([Type[]]@([string]))
     $fSle = [System.Runtime.InteropServices.DllImportAttribute].GetField('SetLastError')

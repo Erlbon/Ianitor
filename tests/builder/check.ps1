@@ -259,7 +259,7 @@ if ($kept) {
     $set = New-IbSettings $here; $set.WorkDir = $dw; $set.OutputDir = Join-Path $dw 'output'
     $sp = Join-Path $dw 'settings.json'; Save-IbSettings $set $sp
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'IanitorBuild.ps1') -Do FetchPinget -Settings $sp 2>&1 | Out-String
+    $o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $here 'IanitorBuild.ps1') -Do FetchPinget -Settings $sp 2>&1 | Out-String
     $c = $LASTEXITCODE; $ErrorActionPreference = $eap
     $pm = Find-IbPackageManager $dw
     Check ('FetchPinget: pinget ' + $IbPinget.Version + ' fetched into its own folder, hash and signature checked') ($c -eq 0 -and $pm.Kind -eq 'pinget') ($o.Trim())
@@ -275,7 +275,13 @@ if ($kept) {
                 $c = $LASTEXITCODE; $ErrorActionPreference = $eap
                 Check ('pinget downloads ' + $id + ' as ' + (Split-Path -Leaf $inst[$id]) + ', hash as winget pins it') ($c -eq 0 -and (Test-AdkInstaller $id)) ('exit ' + $c + ': ' + $o.Trim())
             }
-        } finally { foreach ($k in $keepEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $keepEnv[$k]) } }
+        } finally {
+            # not there before = removed again (PowerShell 7 keeps an empty variable when it is set to $null or '')
+            foreach ($k in $keepEnv.Keys) {
+                if ($null -eq $keepEnv[$k]) { Remove-Item -LiteralPath ('Env:' + $k) -ErrorAction SilentlyContinue }
+                else { [Environment]::SetEnvironmentVariable($k, $keepEnv[$k]) }
+            }
+        }
         $leak = @(); if (Test-Path -LiteralPath $hidden) { $leak = @(Get-ChildItem -LiteralPath $hidden -Recurse -File -ErrorAction SilentlyContinue | Where-Object { $_.LastWriteTime -ge $start }) }
         Check 'pinget kept its index in the work folder (PINGET_APPROOT), nothing new in AppData\Local\Devolutions\Pinget' ((@(Get-ChildItem -LiteralPath $denv.PINGET_APPROOT -Recurse -File -ErrorAction SilentlyContinue).Count -gt 0) -and $leak.Count -eq 0) (($leak | ForEach-Object { $_.FullName }) -join ', ')
         if (@($IbAdkIds | Where-Object { -not (Test-AdkInstaller $_) }).Count -eq 0) { [IO.File]::WriteAllText($stamp, ('passed ' + (Get-Date -Format 's'))) }
@@ -450,9 +456,9 @@ Check 'host check: https microsoft.com is ok, http or another host is not' ((Tes
 $bld = Join-Path $here 'ianitor-builder.ps1'
 $facts = Join-Path $PSScriptRoot 'facts-ready.json'
 $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bld -AutoBuild -TestConfirm -TestFacts $facts -SettingsPath (Join-Path $Work 'b.json') 2>&1 | Out-String
+$o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $bld -AutoBuild -TestConfirm -TestFacts $facts -SettingsPath (Join-Path $Work 'b.json') 2>&1 | Out-String
 $c1 = $LASTEXITCODE
-$o2 = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $bld -TestTool (Join-Path $PSScriptRoot 'fake-tool.ps1') -TestFacts $facts 2>&1 | Out-String
+$o2 = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $bld -TestTool (Join-Path $PSScriptRoot 'fake-tool.ps1') -TestFacts $facts 2>&1 | Out-String
 $c2 = $LASTEXITCODE
 $ErrorActionPreference = $eap
 Check 'builder: -AutoBuild -TestConfirm without -TestTool is refused' ($c1 -ne 0 -and $o -match 'need -TestTool') ($o.Trim())
@@ -463,7 +469,7 @@ $eng = Join-Path $here 'Build-Ianitor.ps1'
 $sysBuild = Join-Path $env:SystemDrive 'IanitorBuild'; $hadSysBuild = Test-Path -LiteralPath $sysBuild
 $defBuild = (Get-IbDefaultWork).Dir; $hadDefBuild = Test-Path -LiteralPath $defBuild
 $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-$o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings (Join-Path $Work 'no-such-settings.json') -Plan 2>&1 | Out-String
+$o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $eng -Settings (Join-Path $Work 'no-such-settings.json') -Plan 2>&1 | Out-String
 $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
 Check 'engine: a missing settings file stops it (no C:\IanitorBuild fallback)' ($c1 -eq 1 -and $o -match 'IANITOR-RESULT fail Not started' -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild)) ($o.Trim())
 if ((Find-IbAdk).PeFound) {
@@ -482,7 +488,7 @@ if ((Find-IbAdk).PeFound) {
     $psFile = Join-Path $pc 'settings.json'; Save-IbSettings $ps $psFile
     $before = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile -Plan 2>&1 | Out-String
+    $o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile -Plan 2>&1 | Out-String
     $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
     $after = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
     $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
@@ -503,7 +509,7 @@ if ((Find-IbAdk).PeFound) {
     $ps.Source.Kind = 'thispc'; $ps.Source.Path = ''; $ps.WorkDir = Join-Path $pc 'work-thispc'
     $psFile2 = Join-Path $pc 'settings-thispc.json'; Save-IbSettings $ps $psFile2
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    $o = & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile2 -Plan 2>&1 | Out-String
+    $o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $eng -Settings $psFile2 -Plan 2>&1 | Out-String
     $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
     $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
     $fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits
@@ -562,7 +568,9 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     $gitVars = @{}
     foreach ($gv in @('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_COMMON_DIR', 'GIT_PREFIX')) {
         $gitVars[$gv] = [Environment]::GetEnvironmentVariable($gv)
-        [Environment]::SetEnvironmentVariable($gv, $null)
+        # Remove-Item, not SetEnvironmentVariable($gv, $null): on PowerShell 7 that leaves GIT_DIR='' behind, and git
+        # then refuses every command ("The empty string is not a valid path")
+        Remove-Item -LiteralPath ('Env:' + $gv) -ErrorAction SilentlyContinue
     }
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     & git -C $vr init -q 2>$null; & git -C $vr -c user.name=t -c user.email=t@example.invalid add VERSION 2>$null
@@ -573,7 +581,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     Check 'version: git, at the tag = the version' ((Get-IbVersionLabel $vr) -eq 'Ianitor 2026-12-05#01') (Get-IbVersionLabel $vr)
     [IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`nchanged`n")
     Check 'version: git, at the tag but changed = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
-    foreach ($gv in $gitVars.Keys) { [Environment]::SetEnvironmentVariable($gv, $gitVars[$gv]) }
+    foreach ($gv in $gitVars.Keys) { if ($null -ne $gitVars[$gv]) { [Environment]::SetEnvironmentVariable($gv, $gitVars[$gv]) } }
 } else { Write-Host 'SKIP version git cases (no git)' }
 
 # ---- the test agent on COM1 and the VM scripts (1838A, 1840A, 1841C, 1843C; 6 Dec 2026)
@@ -598,7 +606,7 @@ function Invoke-CheckPlan([bool]$Agent) {
     $sp = New-IbSettings $rel (Join-Path $Work 'release-work'); $sp.Options.DevAgent = $Agent
     $spf = Join-Path $Work ('release-plan-' + $Agent + '.json'); Save-IbSettings $sp $spf
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $psi.FileName = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $rel 'Build-Ianitor.ps1') + '" -Settings "' + $spf + '" -Plan'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $p = [Diagnostics.Process]::Start($psi)
@@ -625,7 +633,7 @@ $agentPipe = 'ianitor-check-agent-' + $PID
 $rodaPipe = 'ianitor-check-roda-' + $PID
 $agentLog = Join-Path $Work 'agent.log'
 Remove-Item -LiteralPath $agentLog -ErrorAction SilentlyContinue
-$ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
 $agentP = Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $agent, '-Child', '-PipeName', $agentPipe, '-RodaPipe', $rodaPipe, '-Log', $agentLog, '-TestDamage', '3')
 # a stand-in for Roda's control channel (1839D): answers one line, then stops
 $fakeRoda = Join-Path $Work 'fake-roda.ps1'

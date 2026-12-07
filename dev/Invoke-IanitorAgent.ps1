@@ -23,6 +23,7 @@ param([ValidateSet('ping', 'run', 'read', 'windows', 'screen', 'roda', 'wait')][
       [string]$Command, [ValidateSet('cmd', 'powershell')][string]$Shell = 'cmd', [string]$Path, [string]$Out,
       [double]$Scale = 1, [ValidateSet('png', 'jpg')][string]$Format = 'png', [string]$RodaCmd, [hashtable]$RodaArgs,
       [string]$Pipe, [int]$TimeoutSec = 120, [switch]$Raw)
+$PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $ErrorActionPreference = 'Stop'
 
 if (-not $Pipe) {

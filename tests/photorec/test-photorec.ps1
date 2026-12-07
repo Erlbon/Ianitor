@@ -260,7 +260,7 @@ if (-not $NoWindow) {
     [System.IO.File]::WriteAllText($json, ($pats | ConvertTo-Json -Depth 3), [System.Text.Encoding]::ASCII)
     $png = Join-Path $Work 'renders'; if (Test-Path -LiteralPath $png) { Remove-Item -LiteralPath $png -Recurse -Force }; New-Item -ItemType Directory -Force -Path $png | Out-Null
     $wd = Join-Path $Work 'win-work'; if (Test-Path -LiteralPath $wd) { Remove-Item -LiteralPath $wd -Recurse -Force }
-    $ps = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $ps = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -PhotoRec $PhotoRec -WorkDir $wd -RenderAll $png 2>&1 | Out-String
     $err = @(Get-ChildItem -LiteralPath $png -Filter '*.error.txt')
     Check ($err.Count -eq 0) 'every state drawn without an error' $(if ($err.Count) { [System.IO.File]::ReadAllText($err[0].FullName).Substring(0, 300) } else { '' })

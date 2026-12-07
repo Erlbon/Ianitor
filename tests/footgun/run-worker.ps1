@@ -46,7 +46,7 @@ function Invoke-Case([string]$Name, [string]$Method, [switch]$Full, [switch]$Ref
         AtaPassword = ''; EraseMinutes = 0; Flbas = 0; StatusPath = $status; StopPath = $stop; CertPath = $cert }
     $jobFile = Join-Path $out ($Name + '.job.json'); ($job | ConvertTo-Json) | Set-Content -LiteralPath $jobFile -Encoding ASCII
     $psi = New-Object System.Diagnostics.ProcessStartInfo
-    $psi.FileName = 'powershell.exe'
+    $psi.FileName = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))
     $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $here 'IanitorWipeWorker.ps1') + '" -Job "' + $jobFile + '"'
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardError = $true
     $t0 = Get-Date

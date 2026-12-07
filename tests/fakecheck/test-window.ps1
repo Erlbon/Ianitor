@@ -21,7 +21,7 @@ function Show-Case([string]$Name, [string[]]$More = @()) {
     $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', $tool, '-FakeDrives', $json, '-RenderPng', $png, '-DumpState', $txt) + $More
     # every window runs with a timeout: a hung window or a crash box is killed here, never left on the desktop
     $quoted = @($a | ForEach-Object { if ($_ -match '\s') { '"' + $_ + '"' } else { $_ } })
-    $proc = Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -ArgumentList $quoted -PassThru -WindowStyle Hidden
+    $proc = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList $quoted -PassThru -WindowStyle Hidden
     if (-not $proc.WaitForExit(90000)) { try { $proc.Kill() } catch { }; $script:fail++; 'FAIL  the ' + $Name + ' window did not finish in 90 s and was closed' }
     if ($KeepRenders -and (Test-Path -LiteralPath $png)) { Copy-Item -LiteralPath $png -Destination $KeepRenders -Force }
     $s = @{}
