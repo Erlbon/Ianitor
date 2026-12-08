@@ -217,6 +217,21 @@
         "mingw-w64-qemu-11.0.1-1.src.tar.zst": "ee6e653021bf5ada03874453c21b4129a78dffec5ece01c5444a7952afd20ec9"
       },
       "note": "1357A (4 Dec 2026, Erlend: A, the copyleft ones only): MSYS2's source packages of the same name and version as the shipped qemu-img and its 11 LGPL DLLs, about 162 MB on the stick's data partition, never boot.wim. The other DLLs (MIT, BSD, Apache, zlib) need no source; their licence texts go beside them. Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned by SHA-256."
+    },
+    {
+      "id": "pwsh7",
+      "name": "PowerShell 7.7 (a test beside 5.1; nothing uses it yet)",
+      "licence": "MIT",
+      "closed": false,
+      "default": false,
+      "url": "https://github.com/PowerShell/PowerShell/releases/download/v7.7.0/PowerShell-7.7.0-win-x64.zip",
+      "sha256": "7c74e03b20a75b59715847439d046a6214b1863ee79b187872980f139bb4a05f",
+      "size": 115330228,
+      "unpack": "zip",
+      "pe": null,
+      "stick": "ianitorpe\\pwsh7",
+      "page": "https://github.com/PowerShell/PowerShell",
+      "note": "PowerShell 7 side track, step 3 (Erlend 7 Dec 2026): 2315B on the stick's data partition, never boot.wim; 2316A all of it, as Microsoft ships it (about 258 MB unpacked, its LICENSE.txt and ThirdPartyNotices.txt inside); 2317A unticked by default, any build may carry it; 2318A a console only (Programs, More: Consoles, and the desktop: PowerShell 7, through owntools\\ianitor-pwsh7.ps1). Windows PowerShell 5.1 stays the shell of the panel and the tools until step 4. Hash = GitHub's own sha256 digest of the release asset."
     }
   ]
 }
