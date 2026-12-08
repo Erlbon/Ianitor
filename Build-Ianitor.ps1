@@ -825,6 +825,29 @@ try {
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
     Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
+    # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026, 2315B 2317A 2318A): pwsh 7 itself
+    # is a stick part (manifest pwsh7, unticked by default). Its launcher ianitor-pwsh7.ps1 finds it on the stick and
+    # opens its console; Programs, More: Consoles and the desktop get "PowerShell 7" only when the tool is in this build.
+    # 5.1 stays the shell of the panel and every tool. NEW, so NON-FATAL.
+    $newTool.pwsh7 = $false
+    if ($tools.Contains('pwsh7')) {
+        try {
+            $p = Join-Path $src.OwnTools 'ianitor-pwsh7.ps1'
+            [void](Test-IbScript $p)
+            if (-not $Plan) {
+                Copy-Item -LiteralPath $p -Destination $web -Force
+                # pwsh.exe's own icon beside the launcher (ianitor-pwsh7.ico), so its entries look like PowerShell 7
+                try {
+                    Add-Type -AssemblyName System.Drawing
+                    $ico = [System.Drawing.Icon]::ExtractAssociatedIcon((Join-Path $tools['pwsh7'] 'pwsh.exe'))
+                    $fs = [System.IO.File]::Create((Join-Path $web 'ianitor-pwsh7.ico'))
+                    try { $ico.Save($fs) } finally { $fs.Dispose(); $ico.Dispose() }
+                } catch { Write-Log ('   PowerShell 7: its icon was not taken (' + $_.Exception.Message + '); its entries show the doorway') }
+            }
+            $newTool.pwsh7 = $true
+            Write-Log '   PowerShell 7: launcher ianitor-pwsh7.ps1 (a console from <stick>\ianitorpe\pwsh7; 5.1 stays the default)'
+        } catch { Add-IbNote ('Left out: the PowerShell 7 entries (' + $_.Exception.Message + '). PowerShell 7 itself is still on the stick, in \ianitorpe\pwsh7.') }
+    }
     # LibreHardwareMonitorLib + the PawnIO installer (197A): flat into X:\Windows\Web\Ianitor\lhm, licences in lhm\licenses.
     # Nothing else: PawnIO installs itself at run time. Without them the Sensors tab keeps its ACPI view. NON-FATAL.
     try {
@@ -932,14 +955,17 @@ try {
         # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
         'More: Internet' = @()
         'More: Files' = @(, (Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'))
-        'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
+        # + PowerShell 7 from the stick when it is in the build (2318A, 7 Dec 2026)
+        'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe),
+                             $(if ($newTool.pwsh7) { (Own 'PowerShell 7' 'ianitor-pwsh7.ps1') }))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
     if (-not $noWifi) { $apps['More: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
     foreach ($c in @($apps.Keys)) { $apps[$c] = @($apps[$c] | Where-Object { $_ }) }
     foreach ($c in @($apps.Keys)) { if (@($apps[$c]).Count -eq 0) { $apps.Remove($c) } }
     # 302: the own tools in this build, by their menu names (for whats-on-this-stick.txt)
-    $inMenu = @(foreach ($c in @($apps.Keys)) { foreach ($a in $apps[$c]) { if ([string]$a[1] -match 'wscript\.exe$' -or [string]$a[2] -match 'Web\\Ianitor\\') { $a[0] } } })
+    # (PowerShell 7's launcher is ours, but the program is Microsoft's: it is listed under the other makers' programs)
+    $inMenu = @(foreach ($c in @($apps.Keys)) { foreach ($a in $apps[$c]) { if (([string]$a[1] -match 'wscript\.exe$' -or [string]$a[2] -match 'Web\\Ianitor\\') -and $a[0] -ne 'PowerShell 7') { $a[0] } } })
     # (-Plan builds the same lists and files, writes the text files to <work>\plan\ and makes no shortcuts)
     $ws = $null; if (-not $Plan) { $ws = New-Object -ComObject WScript.Shell }
     $progDir = Join-Path $web 'Programs'; if ($ws) { New-Item -ItemType Directory -Force -Path $progDir | Out-Null }
@@ -990,11 +1016,19 @@ try {
         $webDesk = Join-Path $web 'Desktop'; New-Item -ItemType Directory -Force -Path $webDesk | Out-Null
         $desk = @(@('Command prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
         if ($placed['dossier']) { $desk = @(, @('Dossier', 'X:\Program Files\Dossier\dossier.exe')) + $desk }
+        # + PowerShell 7 from the stick (2318A): label, launcher, arguments, icon
+        if ($newTool.pwsh7) {
+            $p7 = Own 'PowerShell 7' 'ianitor-pwsh7.ps1'
+            $p7Ico = $(if (Test-Path -LiteralPath (Join-Path $web 'ianitor-pwsh7.ico')) { 'X:\Windows\Web\Ianitor\ianitor-pwsh7.ico,0' } else { 'X:\Windows\Web\Ianitor\ianitor.ico,0' })
+            $desk += , @($p7[0], $p7[1], $p7[2], $p7Ico)
+        }
         # NOT $s: PowerShell names ignore case, so $s IS the settings $S (it wiped $S in every real build until 1 Dec
         # 2026: the ISO and stick steps then read nothing and were skipped, and the stick parts step failed)
         foreach ($dk in $desk) {
             foreach ($d in @((Join-Path $prof 'Desktop'), $webDesk)) {
-                $lnk = $ws.CreateShortcut((Join-Path $d ($dk[0] + '.lnk'))); $lnk.TargetPath = $dk[1]; $lnk.WorkingDirectory = Split-Path $dk[1]; $lnk.Save()
+                $lnk = $ws.CreateShortcut((Join-Path $d ($dk[0] + '.lnk'))); $lnk.TargetPath = $dk[1]; $lnk.WorkingDirectory = Split-Path $dk[1]
+                if ($dk.Count -ge 4) { $lnk.Arguments = $dk[2]; $lnk.IconLocation = $dk[3]; $lnk.WindowStyle = 7 }
+                $lnk.Save()
             }
         }
         foreach ($to in @((Join-Path $prof 'Desktop\IanitorPE menu.lnk'), (Join-Path $webDesk 'IanitorPE menu.lnk'), (Join-Path $web 'IanitorPE menu.lnk'))) {
@@ -1005,7 +1039,7 @@ try {
             $lnk.Description = 'Show the IanitorPE menu'; $lnk.Save()
         }
     }
-    Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, IanitorPE menu')
+    Write-Log ('   menus: ' + (@($apps.Keys) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, ' + $(if ($newTool.pwsh7) { 'PowerShell 7, ' } else { '' }) + 'IanitorPE menu')
     # Files open in Dossier (Erlend, 3 Dec 2026, B): WinPE's own handlers are Microsoft Notepad and nothing for pictures.
     # Dossier writes its own keys (Dossier decisions 98A-105A, build 2026-12-03#01 on): the build runs the dossier.exe it
     # copies in, on this PC, as `dossier register <groups> --machine --default --exe <its X: path> --reg-file ... --root
