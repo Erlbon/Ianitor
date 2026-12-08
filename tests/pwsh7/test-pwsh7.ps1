@@ -1,5 +1,5 @@
 # test-pwsh7.ps1 - host test for "PowerShell 7" (owntools\ianitor-pwsh7.ps1; the PowerShell 7 side track, step 3,
-# Erlend 7 Dec 2026: 2315B on the stick, 2318A a console only). Only made-up folders: no disk or drive is touched.
+# Erlend 7 Dec 2026: 2390B on the stick, 2393A a console only). Only made-up folders: no disk or drive is touched.
 #   1. the launcher parses and is ASCII
 #   2. -Find -Root: a made-up stick with \ianitorpe\pwsh7\pwsh.exe is found; a folder without it gives nothing
 #   3. -RenderPng: the "not here" window is drawn to a PNG (off screen, as every test window) and the run ends

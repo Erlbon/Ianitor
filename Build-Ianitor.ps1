@@ -829,7 +829,7 @@ try {
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
     Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
-    # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026, 2315B 2317A 2318A): pwsh 7 itself
+    # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026, 2390B 2392A 2393A): pwsh 7 itself
     # is a stick part (manifest pwsh7, unticked by default). Its launcher ianitor-pwsh7.ps1 finds it on the stick and
     # opens its console; Programs, More: Consoles and the desktop get "PowerShell 7" only when the tool is in this build.
     # 5.1 stays the shell of the panel and every tool. NEW, so NON-FATAL.
@@ -962,7 +962,7 @@ try {
         # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
         'More: Internet' = @()
         'More: Files' = @(, (Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'))
-        # + PowerShell 7 from the stick when it is in the build (2318A, 7 Dec 2026)
+        # + PowerShell 7 from the stick when it is in the build (2393A, 7 Dec 2026)
         'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe),
                              $(if ($newTool.pwsh7) { (Own 'PowerShell 7' 'ianitor-pwsh7.ps1') }))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
@@ -1023,7 +1023,7 @@ try {
         $webDesk = Join-Path $web 'Desktop'; New-Item -ItemType Directory -Force -Path $webDesk | Out-Null
         $desk = @(@('Command prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $psExe))
         if ($placed['dossier']) { $desk = @(, @('Dossier', 'X:\Program Files\Dossier\dossier.exe')) + $desk }
-        # + PowerShell 7 from the stick (2318A): label, launcher, arguments, icon
+        # + PowerShell 7 from the stick (2393A): label, launcher, arguments, icon
         if ($newTool.pwsh7) {
             $p7 = Own 'PowerShell 7' 'ianitor-pwsh7.ps1'
             $p7Ico = $(if (Test-Path -LiteralPath (Join-Path $web 'ianitor-pwsh7.ico')) { 'X:\Windows\Web\Ianitor\ianitor-pwsh7.ico,0' } else { 'X:\Windows\Web\Ianitor\ianitor.ico,0' })

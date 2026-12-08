@@ -3,7 +3,7 @@
   Licence: MIT (see LICENSE).
 
   PowerShell 7 on the stick beside Windows PowerShell 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026:
-  2315B on the stick, 2316A all of it, 2317A an unticked row in the builder, 2318A a console only). PowerShell 7 itself
+  2390B on the stick, 2391A all of it, 2392A an unticked row in the builder, 2393A a console only). PowerShell 7 itself
   is a stick part (tools-manifest.json, id pwsh7): <stick>\ianitorpe\pwsh7\pwsh.exe. 5.1 stays the shell of the panel
   and of every Ianitor tool.
 
