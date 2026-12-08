@@ -312,7 +312,7 @@ Check 'every tool has one place (pe, stick or web)' ($placed.Count -eq @($man | 
 Check 'stick parts are relative ianitorpe\ folders' (@($man | Where-Object { $_.stick -and -not ([string]$_.stick -match '^ianitorpe\\[A-Za-z0-9\\.\-]+$') }).Count -eq 0) 'bad stick folder'
 Check 'the four 212A parts are in the manifest' (@('peroxide-engine', 'peroxide-source', 'clamav', 'clamav-source', 'lhm' | Where-Object { $i = $_; -not @($man | Where-Object { $_.id -eq $i }).Count }).Count -eq 0) 'missing'
 $p7 = @($man | Where-Object { $_.id -eq 'pwsh7' })[0]
-Check 'PowerShell 7 (2315B 2317A): on the stick in ianitorpe\pwsh7, unticked, not required, a pinned https download' ($p7 -and [string]$p7.stick -eq 'ianitorpe\pwsh7' -and -not $p7.pe -and -not $p7.default -and -not $p7.required -and ([string]$p7.url).StartsWith('https://github.com/PowerShell/PowerShell/releases/download/') -and [int64]$p7.size -gt 0) 'wrong or missing'
+Check 'PowerShell 7 (2390B 2392A): on the stick in ianitorpe\pwsh7, unticked, not required, a pinned https download' ($p7 -and [string]$p7.stick -eq 'ianitorpe\pwsh7' -and -not $p7.pe -and -not $p7.default -and -not $p7.required -and ([string]$p7.url).StartsWith('https://github.com/PowerShell/PowerShell/releases/download/') -and [int64]$p7.size -gt 0) 'wrong or missing'
 Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -not ($_.sha256 -match '^[0-9a-f]{64}$') }).Count -eq 0) 'bad hash'
 # 1708A / erbo2 job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
 # required one) has a pinned https download. A tool left out here must be named in this list, with why, and is printed
@@ -486,7 +486,7 @@ if ((Find-IbAdk).PeFound) {
     $ps.Source.Kind = 'file'; $ps.Source.Path = Join-Path $pc 'install.wim'
     $ps.Tools['clamav'] = $true
     $ps.ToolPaths['rodape'] = Join-Path $pc 'rodape'; $ps.ToolPaths['7zip'] = Join-Path $pc '7zip'; $ps.ToolPaths['clamav'] = Join-Path $pc 'clamav'
-    $ps.Tools['pwsh7'] = $true; $ps.ToolPaths['pwsh7'] = Join-Path $pc 'pwsh7'   # PowerShell 7 ticked (2317A)
+    $ps.Tools['pwsh7'] = $true; $ps.ToolPaths['pwsh7'] = Join-Path $pc 'pwsh7'   # PowerShell 7 ticked (2392A)
     $ps.Keyboard = 'de'; $ps.TimeZone = 'GMT Standard Time'; $ps.Output.BootSigning = '2023'
     $psFile = Join-Path $pc 'settings.json'; Save-IbSettings $ps $psFile
     $before = @(Get-ChildItem -LiteralPath $here -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike ($Work + '*') -and $_.FullName -notmatch '\\\.git\\' }).Count
@@ -508,7 +508,7 @@ if ((Find-IbAdk).PeFound) {
     Check 'engine -Plan: no override in a user build, /bootex for 2023 signing, paths only as variables' ((-not ([IO.File]::ReadAllText((Join-Path $pl 'winpeshl.ini')) -match 'override')) -and ([IO.File]::ReadAllText((Join-Path $pl 'makemedia-run.cmd')) -match '/bootex "%IB_PE%" "%IB_ISO%"')) 'wrong'
     Check 'engine -Plan: menu entries start through the windowless launcher' (([IO.File]::ReadAllText((Join-Path $pl 'AppConfig.xml')) -match 'Programs') -and (Test-Path -LiteralPath (Join-Path $pl 'ianitor-run.vbs'))) 'no launcher'
     Check 'engine -Plan: the Wi-Fi drivers folder on the stick has its README (1850A)' (Test-Path -LiteralPath (Join-Path $pl 'stick\ianitorpe\drivers\wifi\README.txt')) 'missing'
-    # PowerShell 7 ticked (2315B 2318A): a stick part, "PowerShell 7" in More: Consoles, listed as another maker's program
+    # PowerShell 7 ticked (2390B 2393A): a stick part, "PowerShell 7" in More: Consoles, listed as another maker's program
     $pcons = [regex]::Match([IO.File]::ReadAllText((Join-Path $pl 'AppConfig.xml')), '(?s)<Category Name="More: Consoles".*?</Category>').Value
     $pwhats = [IO.File]::ReadAllText((Join-Path $pl 'stick\ianitorpe\whats-on-this-stick.txt'))
     $pown = [string]@($pwhats -split "`r?`n" | Where-Object { $_ -match "Ianitor's own tools:" })[0]
