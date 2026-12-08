@@ -231,7 +231,7 @@
       "pe": null,
       "stick": "ianitorpe\\pwsh7",
       "page": "https://github.com/PowerShell/PowerShell",
-      "note": "PowerShell 7 side track, step 3 (Erlend 7 Dec 2026): 2315B on the stick's data partition, never boot.wim; 2316A all of it, as Microsoft ships it (about 258 MB unpacked, its LICENSE.txt and ThirdPartyNotices.txt inside); 2317A unticked by default, any build may carry it; 2318A a console only (Programs, More: Consoles, and the desktop: PowerShell 7, through owntools\\ianitor-pwsh7.ps1). Windows PowerShell 5.1 stays the shell of the panel and the tools until step 4. Hash = GitHub's own sha256 digest of the release asset."
+      "note": "PowerShell 7 side track, step 3 (Erlend 7 Dec 2026): 2390B on the stick's data partition, never boot.wim; 2391A all of it, as Microsoft ships it (about 258 MB unpacked, its LICENSE.txt and ThirdPartyNotices.txt inside); 2392A unticked by default, any build may carry it; 2393A a console only (Programs, More: Consoles, and the desktop: PowerShell 7, through owntools\\ianitor-pwsh7.ps1). Windows PowerShell 5.1 stays the shell of the panel and the tools until step 4. Hash = GitHub's own sha256 digest of the release asset."
     }
   ]
 }
