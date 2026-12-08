@@ -58,7 +58,7 @@ function Get-IatCatalog {
             $wg = $null
             if ($p.sources -and $p.sources.pinget) { $wg = [string]$p.sources.pinget }
             elseif ($p.sources -and $p.sources.winget) { $wg = [string]$p.sources.winget }
-            elseif ($p.manager -eq 'winget') { $wg = [string]$p.id }
+            elseif (@('winget', 'pinget') -contains [string]$p.manager) { $wg = [string]$p.id }   # the same ids (pinget switch, 6 Dec)
             $out += [pscustomobject]@{ Id = [string]$p.id; Manager = [string]$p.manager; Winget = $wg; Name = [string]$p.name; Sources = $p.sources
                                        Enabled = (-not ($p.PSObject.Properties['enabled'] -and $p.enabled -eq $false)) }
         }
@@ -181,9 +181,10 @@ function Resolve-IatPrograms {
     # note; manager/id are $null for "none". LeftOut: @{ Name; Why; Word }. Unlisted: app packages the table does not
     # know (a count). -Catalog: W11PPI's catalogue (Get-IatCatalog); without it the table's W11PPI id is taken as the
     # catalogue's Chocolatey id (as it is in every catalogue entry the table names, 6 Dec 2026).
-    param($Programs, $Table, $Overrides = $null, $Catalog = @(), $PingetMap = @{})
+    param($Programs, $Table, $Overrides = $null, $Catalog = @(), $PingetMap = @{}, $Org = $null)
     $rows = New-Object System.Collections.Generic.List[object]
     $left = New-Object System.Collections.Generic.List[object]
+    $orgs = New-Object System.Collections.Generic.List[object]
     $unlisted = 0
     $seen = @{}
     $byWinget = @{}; $byId = @{}
@@ -194,6 +195,18 @@ function Resolve-IatPrograms {
     }
     foreach ($p in @($Programs)) {
         if (-not $p -or -not $p.Name) { continue }
+        # 1383A, 1857A: a program the organisation put there (Get-IatOrgRecords) is listed as theirs, never ticked
+        if ($Org) {
+            $how = $null
+            $code = ConvertTo-IatCode ([string]$p.Key)
+            if ($code -and $Org.Codes.ContainsKey($code)) { $how = $Org.Codes[$code] }
+            elseif ($Org.Names.ContainsKey(([string]$p.Name).Trim().ToLowerInvariant())) { $how = $Org.Names[([string]$p.Name).Trim().ToLowerInvariant()] }
+            if ($how) {
+                $nz = { param($s) if ([string]::IsNullOrWhiteSpace([string]$s)) { $null } else { [string]$s } }
+                $orgs.Add([pscustomobject][ordered]@{ name = [string]$p.Name; publisher = (& $nz $p.Publisher); was = (& $nz $p.Version); by = $how })
+                continue
+            }
+        }
         $row = $null; $why = $null
         if ($Overrides) {
             foreach ($r in @($Overrides.leave_out)) { if ($r -and (Test-IatRule $r $p)) { $why = [string]$r.why; break } }
@@ -233,6 +246,9 @@ function Resolve-IatPrograms {
         if (@($Catalog).Count) {
             if ($row.pinget -and $byWinget.ContainsKey($row.pinget.ToLowerInvariant())) { $cat = $byWinget[$row.pinget.ToLowerInvariant()] }
             elseif ($row.w11ppi -and $byId.ContainsKey($row.w11ppi.ToLowerInvariant())) { $cat = $byId[$row.w11ppi.ToLowerInvariant()] }
+            # 1855A (Erlend 6 Dec 2026): a catalogue entry with ANOTHER winget id (Python.Python.3.12 when the PC has
+            # 3.15) is not this program: the line the PC has is written as a program of its own, the box stays as it is
+            if ($cat -and $row.pinget -and $cat.Winget -and $cat.Winget -ne $row.pinget) { $cat = $null }
             $row.w11ppi = $(if ($cat) { $cat.Id } else { $null })
         }
         # Erlend 6 Dec 2026: W11PPI installs with pinget. The spec's manager "winget" means pinget first (1387A), and
@@ -243,8 +259,8 @@ function Resolve-IatPrograms {
         if ($cat -and $cat.Sources) { foreach ($sp in $cat.Sources.PSObject.Properties) { if ($sp.Value) { $src[$sp.Name] = [string]$sp.Value } } }
         if ($cat -and $cat.Manager -eq 'choco' -and -not $src.Contains('choco')) { $src['choco'] = $cat.Id }
         if (-not $cat -and $row.w11ppi -and $row.pinget) { $src['choco'] = $row.w11ppi }
-        # a catalogue entry that does not carry this pinget id (no winget source, or another Python line) is written
-        # with its own id (1372B), so its box is ticked; the pinget id goes into sources
+        # a catalogue entry with no winget id at all (Everything, Speccy) is written with its own id (1372B), so its
+        # box is ticked; the pinget id goes into sources
         $catOwn = ($cat -and @('choco', 'winget', 'scoop') -contains $cat.Manager -and -not ($row.pinget -and $cat.Winget -and $cat.Winget -eq $row.pinget))
         if ($catOwn) {
             $row.manager = $cat.Manager; $row.id = $cat.Id
@@ -273,7 +289,8 @@ function Resolve-IatPrograms {
         $seen[$dk] = $true
         $rows.Add($row)
     }
-    return [pscustomobject]@{ Rows = @($rows | Sort-Object { $_.name }); LeftOut = @($left | Sort-Object Name); Unlisted = $unlisted }
+    return [pscustomobject]@{ Rows = @($rows | Sort-Object { $_.name }); LeftOut = @($left | Sort-Object Name); Unlisted = $unlisted
+                              Organisation = @($orgs | Sort-Object name) }
 }
 
 function New-IatRow($P, $Pinget, $W11ppi, [string]$Match, [string]$Note, [string]$Label) {
@@ -335,6 +352,47 @@ function Get-IatManagedBy {
     return $null
 }
 
+function ConvertTo-IatCode([string]$Code) {
+    # an installer (product) code made comparable: no braces, lower case
+    return ([string]$Code).Trim().Trim('{', '}').ToLowerInvariant()
+}
+
+function Get-IatOrgRecords {
+    # 1857A (Erlend 6 Dec 2026): what the organisation put on the PC, from records Windows keeps (readable offline too):
+    #   Group Policy's managed installs: SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\AppMgmt\<id>
+    #     ("Deployment Name", "Product ID" = the MSI product code);
+    #   Intune's MSI installs: SOFTWARE\Microsoft\EnterpriseDesktopAppManagement\<user SID>\MSI\<product code>.
+    # Intune's own Win32 installs (IntuneManagementExtension\Win32Apps) keep no names: they are counted only.
+    # Returns @{ Codes = @{ <code> = <how> }; Names = @{ <deployment name, lower> = <how> }; Win32 = <count> }.
+    # NOT YET TRIED ON A REAL MANAGED PC (Erlend offers two, 6 Dec 2026).
+    param([string]$Root = 'HKLM:\SOFTWARE')
+    $res = [pscustomobject]@{ Codes = @{}; Names = @{}; Win32 = 0 }
+    $gp = $Root + '\Microsoft\Windows\CurrentVersion\Group Policy\AppMgmt'
+    if (Test-Path -LiteralPath $gp) {
+        foreach ($k in @(Get-ChildItem -LiteralPath $gp -ErrorAction SilentlyContinue)) {
+            try { $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop } catch { continue }
+            $pid0 = [string]$v.'Product ID'; $dn = [string]$v.'Deployment Name'
+            if ($pid0) { $res.Codes[(ConvertTo-IatCode $pid0)] = 'Group Policy' }
+            if ($dn) { $res.Names[$dn.Trim().ToLowerInvariant()] = 'Group Policy' }
+        }
+    }
+    $ed = $Root + '\Microsoft\EnterpriseDesktopAppManagement'
+    if (Test-Path -LiteralPath $ed) {
+        foreach ($u in @(Get-ChildItem -LiteralPath $ed -ErrorAction SilentlyContinue)) {
+            $msi = Join-Path $u.PSPath 'MSI'
+            if (-not (Test-Path -LiteralPath $msi)) { continue }
+            foreach ($k in @(Get-ChildItem -LiteralPath $msi -ErrorAction SilentlyContinue)) { $res.Codes[(ConvertTo-IatCode $k.PSChildName)] = 'Intune' }
+        }
+    }
+    $w32 = $Root + '\Microsoft\IntuneManagementExtension\Win32Apps'
+    if (Test-Path -LiteralPath $w32) {
+        foreach ($u in @(Get-ChildItem -LiteralPath $w32 -ErrorAction SilentlyContinue)) {
+            $res.Win32 += @(Get-ChildItem -LiteralPath $u.PSPath -ErrorAction SilentlyContinue | Where-Object { $_.PSChildName -match '^[0-9a-f]{8}-' }).Count
+        }
+    }
+    return $res
+}
+
 function Get-IatPcName([string]$Name) {
     # <PC> in the folder and file names: characters outside [A-Za-z0-9_-] become _
     $n = ([string]$Name) -replace '[^A-Za-z0-9_-]', '_'
@@ -364,7 +422,8 @@ function Get-IatWrittenBy {
 
 function ConvertTo-IatHandoff {
     # the list (format 1) as an ordered object, from the rows as the technician left them
-    param([string]$FromPc, [string]$Windows, $ManagedBy = $null, $Rows, $LeftOut = @(), [datetime]$When = (Get-Date), [string]$WrittenBy = (Get-IatWrittenBy))
+    param([string]$FromPc, [string]$Windows, $ManagedBy = $null, $Rows, $LeftOut = @(), [datetime]$When = (Get-Date), [string]$WrittenBy = (Get-IatWrittenBy),
+          $Organisation = @())
     $pk = @(); $nm = @()
     foreach ($r in @($Rows)) {
         if (-not $r) { continue }
@@ -381,10 +440,12 @@ function ConvertTo-IatHandoff {
         }
     }
     $nmv = @($LeftOut | Where-Object { $_ } | ForEach-Object { [pscustomobject][ordered]@{ name = $_.Name; why = $_.Word; detail = $_.Why } })
+    # 1857A: the organisation's programs (Resolve-IatPrograms -Org), the three fields of the format
+    $org = @($Organisation | Where-Object { $_ } | ForEach-Object { [pscustomobject][ordered]@{ name = $_.name; publisher = $_.publisher; was = $_.was } })
     return [pscustomobject][ordered]@{
         format = $IatFormat; from_pc = $FromPc; read_on = $When.ToString('s'); windows = $Windows
         managed_by = $(if ($ManagedBy) { [string]$ManagedBy } else { $null }); written_by = $WrittenBy
-        packages = $pk; organisation = @(); not_matched = $nm; not_moved = $nmv; used_on = @()
+        packages = $pk; organisation = $org; not_matched = $nm; not_moved = $nmv; used_on = @()
     }
 }
 

@@ -3,7 +3,7 @@
   IanitorPE panel shows on the tool's tile (Get-ToolIcon) and the Programs menu uses; the build copies owntools\*.ico.
   Same look as the doorway icon (art\make_icon.py): a slate rounded square, the sign in amber with light accents.
     shield Virus scan, broom PEroxide, power plug Startup doctor, chip Hardware, disk Disk Generalmajor, wrench Windows repair,
-    boot arrow Boot repair, person Account unlock, key Licence mover, cracked screen Minidump reader, list Logs,
+    boot arrow Boot repair, person Account unlock, key Licence transfer, cracked screen Minidump reader, list Logs,
     RAM stick Memory test, Wi-Fi waves Wi-Fi.
   Each sign is drawn on a 100 x 100 grid at 4 times the size and scaled down (smooth edges at 16 px too). Plain 32-bit
   icon images at 16, 24, 32, 48 and 64 px (no PNG inside, as Make-FootgunIcon.ps1), so every icon reader in the PE can
@@ -157,7 +157,7 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $G.FillEllipse($light, 43, 73, 14, 14)
         }
         'person' {
-            # Account unlock (Erlend, 4 Dec 2026): a person, so it is not a second key beside Licence mover
+            # Account unlock (Erlend, 4 Dec 2026): a person, so it is not a second key beside Licence transfer
             $G.FillEllipse($amber, 32, 10, 36, 36)
             $p = New-Object System.Drawing.Drawing2D.GraphicsPath
             $p.AddArc(14, 52, 72, 64, 180, 180)

@@ -11,7 +11,7 @@
 #      a picked installer copied in, UTF-8 without BOM
 #   5. registry reading: Uninstall keys with Key, Kind and User; app-package store; managed-PC detection
 #   6. W11PPI's own reader (origin/main of a w11ppi checkout beside this repo, or IANITOR_W11PPI) accepts the hand-off
-#   7. the window draws (-RenderPng, off screen); Licence mover is keys and the record again
+#   7. the window draws (-RenderPng, off screen); Licence transfer is keys and the record again
 # Exit code = number of failures. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -131,7 +131,7 @@ Check ($c4.manager -eq 'winget' -and $c4.id -eq 'Google.Chrome' -and $c4.sources
 $m4 = Row $r4 'Mp3tag'
 Check ($m4.manager -eq 'choco' -and $m4.id -eq 'mp3tag' -and $m4.sources['winget'] -eq 'FlorianHeidenreich.Mp3tag') 'catalogue without a winget id: its own choco id (1372B), the pinget id in sources'
 $p4 = Row $r4 'Python'
-Check ($p4.manager -eq 'choco' -and $p4.id -eq 'python' -and $p4.sources['winget'] -eq 'Python.Python.3.12') 'another Python line in the catalogue: the catalogue wins'
+Check ($p4.manager -eq 'winget' -and $p4.id -eq 'Python.Python.3.15' -and $null -eq $p4.w11ppi -and -not $p4.sources.Contains('choco')) 'another Python line in the catalogue: the line the PC has, as a program of its own (1855A)' ($p4 | Out-String)
 $t4 = Row $r4 'Windows Terminal'
 Check ($t4.manager -eq 'choco' -and -not $t4.ticked -and $t4.match -eq 'sure' -and (Get-IatOnNewPc $t4) -eq 'not ticked') 'a catalogue entry switched off starts unticked'
 $cl4 = Row $r4 'Claude'
@@ -169,7 +169,7 @@ Check (-not @($h.not_moved | Where-Object { $IatWhyWords -notcontains $_.why }).
 $root = Join-Path $tmp 'stick'
 $f1 = Get-IatHandoffFolder -Root $root -Pc 'ERBO 2/old' -When $when
 Check ($f1.Base -eq 'ERBO_2_old-2026-12-06' -and $f1.Folder -eq (Join-Path $root 'w11ppi\app-transfer\ERBO_2_old-2026-12-06')) 'folder name: <PC>-<date>, odd characters made _'
-$h1 = ConvertTo-IatHandoff -FromPc 'ERBO2' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when
+$h1 = ConvertTo-IatHandoff -FromPc 'ERBO2' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -Organisation @([pscustomobject]@{ name = 'Company VPN client'; publisher = 'Example AS'; was = '4.0'; by = 'Intune' })
 $f1 = Get-IatHandoffFolder -Root $root -Pc 'ERBO2' -When $when
 $sv = Save-IatHandoff -Folder $f1.Folder -Base $f1.Base -Handoff $h1 -Rows $rows -When $when
 Check ($sv.Ok -and (Test-Path -LiteralPath $sv.List) -and (Test-Path -LiteralPath $sv.Winget) -and (Test-Path -LiteralPath $sv.Cmd)) 'the list, the winget file and the .cmd are written' $sv.Problem
@@ -188,7 +188,8 @@ Check ($wj.'$schema' -eq 'https://aka.ms/winget-packages.schema.2.0.json' -and $
 $wids = @($wj.Sources[0].Packages | ForEach-Object { $_.PackageIdentifier })
 Check (($wids -contains 'Google.Chrome') -and ($wids -contains 'FlorianHeidenreich.Mp3tag') -and -not ($wids -contains 'Nobody.UnknownTool') -and -not @($wj.Sources[0].Packages | Where-Object { $_.PSObject.Properties['Version'] }).Count) 'winget file: ticked winget ids and choco''s winget ids, no Version'
 $back = Get-Content -LiteralPath $sv.List -Raw | ConvertFrom-Json
-Check ($back.organisation -is [array] -and $back.used_on -is [array] -and @($back.used_on).Count -eq 0) 'organisation and used_on are empty lists, not null'
+Check ($back.organisation -is [array] -and @($back.organisation).Count -eq 1 -and $back.used_on -is [array] -and @($back.used_on).Count -eq 0) 'organisation a list (one here), used_on an empty list, not null'
+Check ($h.organisation -is [array] -and @($h.organisation).Count -eq 0) 'no organisation programs: an empty list'
 
 # ---- 5. registry reading (a scratch key under HKCU, removed afterwards)
 $base = 'HKCU:\Software\IanitorTest-' + [guid]::NewGuid().ToString('N')
@@ -224,6 +225,23 @@ try {
     New-ItemProperty -Path ($en + '\B2') -Name UPN -Value 'kari@example.no' | Out-Null
     New-ItemProperty -Path ($en + '\B2') -Name EnrollmentState -Value 1 -PropertyType DWord | Out-Null
     Check ((Get-IatManagedBy -Root $base) -eq 'Intune: example.no') 'an Intune enrolment: managed by its organisation'
+    # the organisation's programs (1857A): Group Policy's AppMgmt, Intune's MSI list, Intune's Win32 count
+    $o0 = Get-IatOrgRecords -Root $base
+    Check ($o0.Codes.Count -eq 0 -and $o0.Names.Count -eq 0 -and $o0.Win32 -eq 0) 'no organisation records: nothing'
+    $gp = $base + '\Microsoft\Windows\CurrentVersion\Group Policy\AppMgmt\{AAAA0000-0000-0000-0000-000000000001}'
+    New-Item -Path $gp -Force | Out-Null
+    New-ItemProperty -Path $gp -Name 'Deployment Name' -Value 'Company VPN client' | Out-Null
+    New-ItemProperty -Path $gp -Name 'Product ID' -Value '{BBBB0000-0000-0000-0000-00000000000B}' | Out-Null
+    New-Item -Path ($base + '\Microsoft\EnterpriseDesktopAppManagement\S-1-5-21-1-2-3-1001\MSI\{CCCC0000-0000-0000-0000-00000000000C}') -Force | Out-Null
+    New-Item -Path ($base + '\Microsoft\IntuneManagementExtension\Win32Apps\00000000-0000-0000-0000-000000000000\0a1b2c3d-0000-0000-0000-000000000001_1') -Force | Out-Null
+    New-Item -Path ($base + '\Microsoft\IntuneManagementExtension\Win32Apps\00000000-0000-0000-0000-000000000000\GRS') -Force | Out-Null
+    $o1 = Get-IatOrgRecords -Root $base
+    Check ($o1.Codes['bbbb0000-0000-0000-0000-00000000000b'] -eq 'Group Policy' -and $o1.Codes['cccc0000-0000-0000-0000-00000000000c'] -eq 'Intune' -and $o1.Names['company vpn client'] -eq 'Group Policy' -and $o1.Win32 -eq 1) 'organisation records: codes without braces, names, Win32 counted' ($o1 | Out-String)
+    $ro = Resolve-IatPrograms -Programs @((P 'Company VPN client' '4.0' 'Example AS'), (P 'Accounting 2024' '2024.3' 'Example AS' '{CCCC0000-0000-0000-0000-00000000000C}'), (P 'Mp3tag v3.36.1' '3.36.1' 'Florian Heidenreich' 'Mp3tag')) -Table $table -Org $o1
+    Check (@($ro.Organisation).Count -eq 2 -and -not @($ro.Rows | Where-Object { $_.name -in @('Company VPN client', 'Accounting 2024') }).Count -and @($ro.Rows | Where-Object { $_.name -like 'Mp3tag*' }).Count -eq 1) 'the organisation''s programs: by name and by code, out of the rows' ($ro.Organisation | Out-String)
+    $ho = ConvertTo-IatHandoff -FromPc 'PC1' -Windows 'Windows 11 Pro' -Rows $ro.Rows -LeftOut $ro.LeftOut -When $when -Organisation $ro.Organisation
+    $vpn = @($ho.organisation | Where-Object { $_.name -eq 'Company VPN client' })
+    Check ($vpn.Count -eq 1 -and $vpn[0].publisher -eq 'Example AS' -and $vpn[0].was -eq '4.0' -and ((@($vpn[0].PSObject.Properties.Name) -join ',') -eq 'name,publisher,was')) 'organisation in the list: name, publisher, was'
 } finally { Remove-Item -LiteralPath $base -Recurse -Force -ErrorAction SilentlyContinue }
 Check (-not (Test-Path -LiteralPath $base)) 'the scratch registry key is gone'
 Check ((Expand-IatId 'Python.Python.{v2}' '3.12.10') -eq 'Python.Python.3.12') '{v2} from a three-part version'
@@ -253,12 +271,12 @@ $f = @(Find-AppTransferHandoffs -Roots @($Root))
 $s = Select-AppTransferHandoff $f
 $p = Get-AppTransferPlan $s.Handoff $null
 $cmd = [IO.File]::ReadAllText((Join-Path $s.Handoff.Folder 'Install these programs.cmd'))
-'found=' + $f.Count + ';ok=' + $f[0].Ok + ';mode=' + $s.Mode + ';skipped=' + @($p.Skipped).Count + ';extra=' + @($p.Extra).Count + ';problems=' + @($p.Extra | Where-Object { $_.problem }).Count + ';nm=' + @($p.NotMatched).Count + ';cmd=' + ($cmd -ceq (Get-RunnerCmdText))
+'found=' + $f.Count + ';ok=' + $f[0].Ok + ';mode=' + $s.Mode + ';skipped=' + @($p.Skipped).Count + ';extra=' + @($p.Extra).Count + ';problems=' + @($p.Extra | Where-Object { $_.problem }).Count + ';nm=' + @($p.NotMatched).Count + ';org=' + @($p.Organisation).Count + ';cmd=' + ($cmd -ceq (Get-RunnerCmdText))
 '@
     [IO.File]::WriteAllText($rd, $code)
     $res = Invoke-Hidden (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) ('-NoProfile -ExecutionPolicy Bypass -File "' + $rd + '" -Lib "' + $lib + '" -Root "' + $root + '"')
     $line = @($res.Out -split "`r?`n" | Where-Object { $_ -like 'found=*' })[0]
-    $want = 'found=1;ok=True;mode=apply;skipped=0;extra=' + @($h1.packages).Count + ';problems=0;nm=' + @($h1.not_matched).Count + ';cmd=True'
+    $want = 'found=1;ok=True;mode=apply;skipped=0;extra=' + @($h1.packages).Count + ';problems=0;nm=' + @($h1.not_matched).Count + ';org=1;cmd=True'
     Check ($res.Code -eq 0 -and $line -eq $want) 'W11PPI''s reader (origin/main) accepts the hand-off: found, applied, nothing skipped, the installer found, the .cmd the same' ($line + ' / want ' + $want + ' ' + $res.Out)
 }
 
@@ -275,10 +293,10 @@ if (Test-Path -LiteralPath $png) {
 }
 $kf = Join-Path $own 'ianitor-keyfinder.ps1'
 $kft = [IO.File]::ReadAllText($kf)
-Check (-not ($kft -cmatch 'programs\.json|IanitorAppMover|IanitorAppTransfer|\[string\]\$Programs')) 'Licence mover is keys and the record again (no programs file, no app mover)'
+Check (-not ($kft -cmatch 'programs\.json|IanitorAppMover|IanitorAppTransfer|\[string\]\$Programs')) 'Licence transfer is keys and the record again (no programs file, no app mover)'
 $png2 = Join-Path $tmp 'keyfinder.png'
 $res = Invoke-Hidden (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) ('-NoProfile -ExecutionPolicy Bypass -File "' + $kf + '" -RenderPng "' + $png2 + '"') @{ IANITOR_TEST_OFFSCREEN = '1' }
-Check ($res.Code -eq 0 -and (Test-Path -LiteralPath $png2)) 'Licence mover still draws' $res.Out
+Check ($res.Code -eq 0 -and (Test-Path -LiteralPath $png2)) 'Licence transfer still draws' $res.Out
 $menu = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
 Check ($menu -match "'apptransfer'\s*=\s*\(New-OwnTool 'App Transfer' 'ianitor-apptransfer\.ps1'" -and -not ($menu -match "'apptransfer'[^\r\n]*Planned")) 'the menu tile starts App Transfer (not planned any more)'
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
