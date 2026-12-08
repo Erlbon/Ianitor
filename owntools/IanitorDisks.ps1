@@ -638,7 +638,8 @@ function Show-DmRestorePick($Disk, $List) {
     $dlg.ClientSize = New-Object System.Drawing.Size(530, ($y + 60))
     if ($script:DmConfirmPng) {
         # TEST ONLY (-RenderConfirm): draw it next to the confirm's PNG and take the newest, so the confirm after it is drawn
-        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-3000, -3000); $dlg.ShowInTaskbar = $false
+        # never on screen: far off, fully transparent, out of the taskbar (DrawToBitmap still draws it)
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-20000, -20000); $dlg.ShowInTaskbar = $false; $dlg.Opacity = 0
         $dlg.Show(); [System.Windows.Forms.Application]::DoEvents()
         $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
         $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
@@ -770,7 +771,8 @@ function Show-DmConfirm {
     $dlg.ClientSize = New-Object System.Drawing.Size(460, ($btnY + 48))
     if ($script:DmConfirmPng) {
         # TEST ONLY (ianitor-diskman.ps1 -RenderConfirm): draw the dialog to a PNG and answer Cancel, so nothing runs
-        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-3000, -3000); $dlg.ShowInTaskbar = $false
+        # never on screen: far off, fully transparent, out of the taskbar (DrawToBitmap still draws it)
+        $dlg.StartPosition = 'Manual'; $dlg.Location = New-Object System.Drawing.Point(-20000, -20000); $dlg.ShowInTaskbar = $false; $dlg.Opacity = 0
         $dlg.Show(); [System.Windows.Forms.Application]::DoEvents()
         $bmp = New-Object System.Drawing.Bitmap($dlg.Width, $dlg.Height)
         $dlg.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $dlg.Width, $dlg.Height)))
