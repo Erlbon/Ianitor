@@ -58,7 +58,7 @@ function Get-AtSource {
     # what to read: -Hive; in the PE the first installed Windows (C: first); else the running Windows.
     # Returns @{ Programs; Appx; Windows; ManagedBy; Pc; ReadFrom; Live; UserNote; Problem; Others }
     $s = [pscustomobject]@{ Programs = @(); Appx = @(); Windows = $null; ManagedBy = $null; Pc = $env:COMPUTERNAME; ReadFrom = 'This Windows (running)'
-                            Live = $true; UserNote = ''; Problem = ''; Others = @() }
+                            Live = $true; UserNote = ''; Problem = ''; Others = @(); Org = $null }
     $inPe = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
     $hivePath = $Hive
     if (-not $hivePath -and $inPe) {
@@ -77,6 +77,7 @@ function Get-AtSource {
         try { $s.Appx = @(Get-IatAppxPrograms -Root 'HKLM:\SOFTWARE' -Live) } catch { }
         $s.Windows = Get-IatWindowsName -Root 'HKLM:\SOFTWARE'
         $s.ManagedBy = Get-IatManagedBy -Root 'HKLM:\SOFTWARE' -Live
+        try { $s.Org = Get-IatOrgRecords -Root 'HKLM:\SOFTWARE' } catch { }
         $s.UserNote = 'Programs installed for one user only: read for ' + $env:USERNAME + ' only (the other users'' lists are closed while Windows runs).'
         return $s
     }
@@ -91,6 +92,7 @@ function Get-AtSource {
         try { $s.Appx = @(Get-IatAppxPrograms -Root "HKLM:\$m") } catch { }
         $s.Windows = Get-IatWindowsName -Root "HKLM:\$m"
         $s.ManagedBy = Get-IatManagedBy -Root "HKLM:\$m"
+        try { $s.Org = Get-IatOrgRecords -Root "HKLM:\$m" } catch { }
     } catch { $s.Problem = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?' }
     $ok = $false; try { $ok = Dismount-IanitorHive $m } catch { }
     if (-not $ok) { $script:AtWarn = $AtUnloadText; return $s }
@@ -131,7 +133,7 @@ function Get-AtMatches {
     $cat = @(Get-IatCatalog -PacksDir $Catalog)
     $map = @{}
     if ($PingetExe -and $Src.Live) { $map = Invoke-IatPingetList -Exe $PingetExe }
-    $r = Resolve-IatPrograms -Programs (@($Src.Programs) + @($Src.Appx)) -Table $table -Overrides $ov -Catalog $cat -PingetMap $map
+    $r = Resolve-IatPrograms -Programs (@($Src.Programs) + @($Src.Appx)) -Table $table -Overrides $ov -Catalog $cat -PingetMap $map -Org $Src.Org
     $r | Add-Member -NotePropertyName TableMissing -NotePropertyValue (-not $table) -Force
     $r | Add-Member -NotePropertyName PingetAsked -NotePropertyValue ([bool]$map.Count) -Force
     return $r
@@ -142,7 +144,7 @@ function Save-AtHandoff {
     param([string]$Root, $Src, $Res, [string]$PcName)
     $now = Get-Date
     $hf = Get-IatHandoffFolder -Root $Root -Pc $PcName -When $now
-    $h = ConvertTo-IatHandoff -FromPc $PcName -Windows $Src.Windows -ManagedBy $Src.ManagedBy -Rows $Res.Rows -LeftOut $Res.LeftOut -When $now
+    $h = ConvertTo-IatHandoff -FromPc $PcName -Windows $Src.Windows -ManagedBy $Src.ManagedBy -Rows $Res.Rows -LeftOut $Res.LeftOut -When $now -Organisation $Res.Organisation
     return (Save-IatHandoff -Folder $hf.Folder -Base $hf.Base -Handoff $h -Rows $Res.Rows -When $now)
 }
 
@@ -169,6 +171,8 @@ if ($Probe -or $Out) {
     }
     'Left out: ' + (@($res.LeftOut | ForEach-Object { $_.Name + ' (' + $_.Why + ')' }) -join '; ')
     if ($res.Unlisted) { 'App packages not in the table (not listed): ' + $res.Unlisted }
+    if (@($res.Organisation).Count) { 'The organisation''s (shown, never ticked): ' + (@($res.Organisation | ForEach-Object { $_.name + ' (' + $_.by + ')' }) -join '; ') }
+    if ($src.Org -and $src.Org.Win32) { 'Intune also installed ' + $src.Org.Win32 + ' program(s) it keeps no names for: they are listed with the rest.' }
     if ($src.UserNote) { $src.UserNote }
     if ($res.TableMissing) { 'Ianitor''s program table (ianitor-apps.json) is missing: nothing could be matched.' }
     if ($Out) {
@@ -282,6 +286,8 @@ $fill = {
     $t = ('{0} ticked, {1} with a package left unticked, {2} by hand. Left out: {3} (drivers, runtimes, parts of other programs; listed in the file, folded away).' -f `
         @($rows | Where-Object { $_.ticked }).Count, @($rows | Where-Object { $_.manager -and -not $_.ticked }).Count, @($rows | Where-Object { -not $_.manager }).Count, @($st.Res.LeftOut).Count)
     if ($st.Res.Unlisted) { $t += ' ' + $st.Res.Unlisted + ' Store app packages without a known package are left out.' }
+    if (@($st.Res.Organisation).Count) { $t += ' ' + @($st.Res.Organisation).Count + ' put there by the organisation: listed in the file as theirs, never ticked.' }
+    if ($src.Org -and $src.Org.Win32) { $t += ' Intune also installed ' + $src.Org.Win32 + ' program(s) it keeps no names for: check those rows.' }
     if ($st.Res.PingetAsked) { $t += ' pinget was asked about the rest: its matches say "check it" and start unticked.' }
     if ($src.UserNote) { $t += ' ' + $src.UserNote }
     if ($st.Res.TableMissing) { $t = 'Ianitor''s program table (ianitor-apps.json) is missing, so nothing could be matched.' }

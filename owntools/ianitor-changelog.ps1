@@ -55,7 +55,7 @@ Add-LogCard 'Before the first release (28 November - 3 December 2026)' ('The fir
     'then the IanitorPE menu, the About menu (What is this?, Documentation, Changelog, Contact), and our own tools in ' +
     'place of the NirSoft utilities: Effigi (copy to a new disk), Salvage, Litmus, Viper, Virus scan, Startup doctor, ' +
     'PEroxide dejunker, Wi-Fi, Hardware, Logs, Boot repair, Windows repair, Account unlock, Minidump reader and ' +
-    'Licence mover.')
+    'Licence transfer.')
 
 $closeBtn = Add-IanitorPageFoot -Page $page -Form $form -Credit ''
 

@@ -695,17 +695,17 @@ try {
     Write-Log ('   own tools: ' + ($own.Count + 4) + ' files (with samreset and Viper), all ASCII and parsing')
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
-    # + Licence mover's app mover (24C): its engine here, its table (ianitor-apps.json) just below
-    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1', 'IanitorAppMover.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
+    # (App Transfer's engine, once Licence mover's app mover, is a new tool below; its table, ianitor-apps.json, just below)
+    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
         $p = Join-Path $src.OwnTools $f
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }
         catch { Add-IbNote ($f + ' NOT IN THIS BUILD: ' + $_.Exception.Message) }
     }
-    # the app mover's table (24C): data, not a script; Licence mover matches nothing without it (and says so)
+    # App Transfer's table (24C, 1185A): data, not a script; App Transfer matches nothing without it (and says so)
     $amTable = Join-Path $src.OwnTools 'ianitor-apps.json'
     if (Test-Path -LiteralPath $amTable) {
-        try { $null = Get-Content -LiteralPath $amTable -Raw | ConvertFrom-Json; if (-not $Plan) { Copy-Item -LiteralPath $amTable -Destination $web -Force }; Write-Log '   own helper: ianitor-apps.json (the app mover''s table)' }
+        try { $null = Get-Content -LiteralPath $amTable -Raw | ConvertFrom-Json; if (-not $Plan) { Copy-Item -LiteralPath $amTable -Destination $web -Force }; Write-Log '   own helper: ianitor-apps.json (App Transfer''s table)' }
         catch { Add-IbNote ('ianitor-apps.json NOT IN THIS BUILD: ' + $_.Exception.Message) }
     }
     # the four new tools (212A, 1 Dec 2026): PEroxide dejunker, Virus scan (ClamAV), the detailed sensors (LibreHW)
@@ -721,7 +721,8 @@ try {
                      'ianitor-unformat.ps1',      # Salvage (recover formatted disk) (808A); its engine is a stick part (recuperabit)
                      'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
                      'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Salvage (recover formatted disk) (1439A)
-                     'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1')) {   # Effigi, Copy to a new disk (504)
+                     'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1',   # Effigi, Copy to a new disk (504)
+                     'ianitor-apptransfer.ps1', 'IanitorAppTransfer.ps1')) {   # App Transfer, the programs list for W11PPI (1185A)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -809,7 +810,10 @@ try {
         unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
         # Effigi (504): window + engine + worker + the pinned copy tools (IanitorPartBackup / IanitorProbe are helpers above)
         effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
+        # App Transfer (1185A): window + engine; it needs IanitorHive.ps1 for the offline Windows
+        apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'] -and $newIn['IanitorHive.ps1'])
     }
+    if (-not $newTool.apptransfer -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-apptransfer.ps1') -Force -ErrorAction SilentlyContinue }
     # TestDisk-I (1398A): our window drives the unchanged TestDisk, so it needs TestDisk itself and the table backup helper;
     # without our window the panel and the menu keep the bare TestDisk console
     $newTool.testdisk = [bool]($newIn['ianitor-testdisk.ps1'] -and $newIn['IanitorTestDisk.ps1'] -and $placed['testdisk'] -and
@@ -948,8 +952,11 @@ try {
                                $(if ($newTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
                                (Own 'Account unlock' 'ianitor-accountunlock.ps1'), @('Registry Editor', 'X:\Windows\regedit.exe'),
                                (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
-        # 1184J: Rescue record -> Licence mover; the IanitorPE menu entry opens the panel (Install Windows is there)
-        'Windows: Put it on again' = @((Own 'Licence mover' 'ianitor-keyfinder.ps1'), @('IanitorPE menu', $menuLnk))
+        # 1184J: Rescue record -> Licence mover -> Licence transfer (Erlend 6 Dec 2026 23:39, to match App Transfer);
+        # the IanitorPE menu entry opens the panel (Install Windows is there)
+        'Windows: Put it on again' = @((Own 'Licence transfer' 'ianitor-keyfinder.ps1'),
+                               $(if ($newTool.apptransfer) { (Own 'App Transfer' 'ianitor-apptransfer.ps1') }),
+                               @('IanitorPE menu', $menuLnk))
         'Hardware' = @(, $(if ($newTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }))
         # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
         # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
