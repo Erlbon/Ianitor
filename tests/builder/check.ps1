@@ -364,7 +364,7 @@ Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -no
 # 1708A / erbo2 job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
 # required one) has a pinned https download. A tool left out here must be named in this list, with why, and is printed
 # on every run, so the gap is never silent.
-$noUrlKnown = @{}   # 6 Dec 2026: empty; testdisk-source got its zip on tools-2026-12-05
+$noUrlKnown = @{ vigil = 'vigil.exe is not uploaded yet (9 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths vigil) works' }   # 6 Dec 2026: was empty; testdisk-source got its zip on tools-2026-12-05
 $noUrl = @($man | Where-Object { -not $_.helper -and ($_.required -or $_.default) -and -not ($_.url -and ([string]$_.url).StartsWith('https://') -and $_.sha256 -and [int64]$_.size -gt 0) } | ForEach-Object { $_.id })
 $noUrlOpen = @($noUrl | Where-Object { -not $noUrlKnown.ContainsKey($_) })
 Check 'every default or required tool has a pinned https download (url, sha256, size)' ($noUrlOpen.Count -eq 0) ($noUrlOpen -join ', ')

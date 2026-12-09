@@ -677,6 +677,17 @@ try {
             Write-Log '   WinDirStat: WinDirStat.ini (portable, dark, every delete question on)'
         } else { Add-IbNote ('WinDirStat settings were not found (' + $wdsIni + '); it runs with its own defaults.') }
     }
+    # 2506-2515 (9 Dec 2026): vigil.exe is the program only; the Apache-2.0 licence and the third-party notices of
+    # Spoke-Vigil (the registry reader it is built with) go beside it. NON-FATAL.
+    if ($placed['vigil']) {
+        foreach ($vf in @('LICENSE.txt', 'THIRD-PARTY-NOTICES.md')) {
+            $vSrc = Join-Path $src.Theming ('vigil\' + $vf)
+            if (Test-Path -LiteralPath $vSrc) {
+                if (-not $Plan) { try { Copy-Item -LiteralPath $vSrc -Destination (Join-Path $pf 'Vigil') -Force } catch { Add-IbNote ('Vigil ' + $vf + ' NOT COPIED: ' + $_.Exception.Message) } }
+                Write-Log ('   Vigil: ' + $vf + ' beside it')
+            } else { Add-IbNote ('Missing: Vigil''s ' + $vf + ' (' + $vSrc + '). Add it before you give this stick to someone.') }
+        }
+    }
     # 2486A (9 Dec 2026): gdu's release zip holds the program only; its MIT licence goes beside it. NON-FATAL.
     if ($placed['gdu']) {
         $gduLic = Join-Path $src.Theming 'gdu\LICENSE.md'
@@ -760,7 +771,8 @@ try {
                      'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Salvage (recover formatted disk) (1439A)
                      'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1',   # Effigi, Copy to a new disk (504)
                      'ianitor-apptransfer.ps1', 'IanitorAppTransfer.ps1',   # App Transfer, the programs list for W11PPI (1185A)
-                     'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1')) {   # Disk space, our map over gdu (2480 mockup B/D, 2486A)
+                     'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1',   # Disk space, our map over gdu (2480 mockup B/D, 2486A)
+                     'ianitor-vigil.ps1', 'IanitorVigil.ps1')) {   # Vigil, our window over vigil.exe (Spoke-Vigil, 2506-2515)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -853,6 +865,12 @@ try {
         # Disk space (2480 mockup B/D, 2483A): window + engine; it reads with gdu, WinDirStat one button away, so at
         # least one of the two must be in this build
         diskspace = [bool]($newIn['ianitor-diskspace.ps1'] -and $newIn['IanitorDiskSpace.ps1'] -and ($placed['gdu'] -or $placed['windirstat']))
+        # Vigil (2506-2515): window + engine, and vigil.exe itself placed in the PE (no vigil.exe: no tile)
+        vigil = [bool]($newIn['ianitor-vigil.ps1'] -and $newIn['IanitorVigil.ps1'] -and $placed['vigil'])
+    }
+    if (-not $newTool.vigil -and -not $Plan) {
+        Remove-Item -LiteralPath (Join-Path $web 'ianitor-vigil.ps1') -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath (Join-Path $web 'IanitorVigil.ps1') -Force -ErrorAction SilentlyContinue
     }
     if (-not $newTool.diskspace -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-diskspace.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.apptransfer -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-apptransfer.ps1') -Force -ErrorAction SilentlyContinue }
@@ -870,7 +888,7 @@ try {
     if (-not $newTool.hardware -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-hardware.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
-    Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
+    Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Vigil ' + $newTool.vigil + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
     # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026, 2390B 2392A 2393A): pwsh 7 itself
     # is a stick part (manifest pwsh7, unticked by default). Its launcher ianitor-pwsh7.ps1 finds it on the stick and
     # opens its console; Programs, More: Consoles and the desktop get "PowerShell 7" only when the tool is in this build.
@@ -993,6 +1011,7 @@ try {
                                $(if ($newTool.photorec) { (Own 'PhotoRec-I' 'ianitor-photorec.ps1') } elseif ($placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\photorec_win.exe', '') }))
         'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
                                $(if ($newTool.startupdoctor) { (Own 'Startup doctor' 'ianitor-startupdoctor.ps1') }),
+                               $(if ($newTool.vigil) { (Own 'Vigil' 'ianitor-vigil.ps1') }),
                                $(if ($newTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
                                $(if ($newTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
                                (Own 'Account unlock' 'ianitor-accountunlock.ps1'), @('Registry Editor', 'X:\Windows\regedit.exe'),
