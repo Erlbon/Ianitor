@@ -36,6 +36,7 @@ $Icons = [ordered]@{
     'ianitor-memtest'        = 'ram'
     'ianitor-wifi'           = 'wifi'
     'ianitor-apptransfer'    = 'transfer'
+    'ianitor-vigil'          = 'eye'
 }
 
 function New-Pen([System.Drawing.Color]$C, [single]$W) {
@@ -155,6 +156,16 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $wp = New-Pen $AmberC 9
             foreach ($r in @(16, 31, 46)) { $G.DrawArc($wp, (50 - $r), (80 - $r), (2 * $r), (2 * $r), 225, 90) }
             $G.FillEllipse($light, 43, 73, 14, 14)
+        }
+        'eye' {
+            # Vigil (2506-2515): the watchman's eye
+            $ep = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $ep.AddBezier((Pt 8 50), (Pt 26 20), (Pt 74 20), (Pt 92 50))
+            $ep.AddBezier((Pt 92 50), (Pt 74 80), (Pt 26 80), (Pt 8 50))
+            $ep.CloseFigure()
+            $G.FillPath($amber, $ep)
+            $G.FillEllipse($slate, 32, 32, 36, 36)
+            $G.FillEllipse($light, 42, 42, 16, 16)
         }
         'person' {
             # Account unlock (Erlend, 4 Dec 2026): a person, so it is not a second key beside Licence transfer

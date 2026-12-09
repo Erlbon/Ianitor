@@ -94,6 +94,13 @@
       "note": "2486A (9 Dec 2026): the engine of the Disk space tile (owntools\\ianitor-diskspace.ps1), which reads its JSON export. Erlbon/gdu, the public MIT fork of dundee/gdu 6: the NTFS $MFT read (with admin rights, else it walks the folders) and the lean tree (--ianitor: small files and folders lumped per folder, file types in the meta). Release ianitor-2026-12-09 (tag on main at 91f029e, PR Erlbon/gdu#1); the sha256 is GitHub's own digest of the asset. Windows amd64, CGO_ENABLED=0, no self-update; its imports were checked against the PE's System32 (9 Dec 2026). A full 792 GB C:: 2.8-8.1 s and about 200 MB with the $MFT, about 22 s walking; 7.4 MB of JSON. The download is the program only; the build puts theming\\gdu\\LICENSE.md (its MIT licence) beside it."
     },
     {
+      "id": "vigil", "name": "Vigil (spyware and open-door check, Spoke-Vigil)", "licence": "Apache-2.0", "closed": false, "default": true,
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-09/vigil.exe",
+      "sha256": "3f20277c92ed1a697aa60add0748fc90bf33e4c38aadec836a3d9e30ef542b9a", "size": 37793333, "unpack": "copy",
+      "pe": { "folder": "Vigil", "exe": "vigil.exe" }, "page": "https://github.com/Erlbon/Spoke-Vigil",
+      "note": "2506-2515 (9 Dec 2026): the engine of the Vigil tile (owntools\\ianitor-vigil.ps1), which runs vigil.exe check --target <drive> --json <file> on a switched-off Windows. Spoke-Vigil is Erlend's own program (private repo Erlbon/Spoke-Vigil, Apache-2.0), built with its Publish-Vigil.ps1: self-contained .NET 10, one file, win-x64, about 38 MB. Uploaded 9 Dec 2026 as a release asset of tools-2026-12-09 on Erlbon/Ianitor (pre-release); the sha256 is GitHub's own digest, equal to the local file's. A local build still works: set ToolPaths vigil to the folder that holds vigil.exe. Spoke-Vigil's THIRD-PARTY-NOTICES.md is not in the download: the build puts theming\\vigil\\THIRD-PARTY-NOTICES.md beside it when that file is in the repo."
+    },
+    {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/peroxide-engine.zip",
       "sha256": "edad92b5c8dbee259bd873b971ffd712bce91a456155a7fde0259285b5bf14a7", "size": 17008804, "unpack": "zip",
