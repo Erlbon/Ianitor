@@ -19,11 +19,20 @@
     NewImage                the image file to copy INTO instead of NewNumber (.vhdx or .img, 1350B / 1357A). It is made
                             when the used space is known and there is room (Test-EffigiImageTarget); a stopped copy goes
                             on in the same file. A VHD/VHDX is attached for the copy and detached at the end.
+    Notes                   2530A: the person's "Notes for the report" (text, may be empty); goes into the report as written
+    Verify                  2528B: true = after the copy, read the From disk a second time and compare it with the copy
+                            (only when the copy ended with nothing unreadable; 513B: a failing disk is never read twice)
+    Unhidden                true = the window unhid an HPA on the From disk before this job (the report says so)
     FakeJson                TEST ONLY: disks from a JSON file of image files (Get-EffigiDisks -FakeJson)
     FakeVolumes             TEST ONLY: volumes from a JSON file (Get-EffigiVolumes -FakeJson), for the room check
     TestBadMap, MaxRate     TEST ONLY: ddrescue test mode (these areas fail to read) and a read-rate cap (to test Stop)
   Status: State (running | done | failed | stopped | quiet), Phase, Area, Pct, Rescued, Bad, Domain, Message, Folder,
-  Map, DomainFile, Steps (after-copy results), Plan (areas with names and sizes), Updated.
+  Map, DomainFile, Steps (after-copy results), Plan (areas with names and sizes), Report (the text report's path,
+  every-byte copies only), Updated.
+  Evidence (2526B-2532A, 9 Dec 2026): the From disk is set read-only in Windows for the job and set back at the end;
+  hidden space is read as Viper reads it; a job that ends with unreadable parts fills them with zeros on the To disk
+  (2529A); an every-byte copy is read once more on the To side for SHA-256 and MD5, optionally compared with a second
+  read of the From disk, and ends with a text report (copy folder, beside an image, the stick's logs).
   quiet = ddrescue gave up because the old disk stopped answering (526A): "let it cool, Go on" starts the same job
   again and it goes on from the map.
 
@@ -80,14 +89,52 @@ function Clear-EfInUse {
     $script:InUse.Clear()
 }
 
+$script:RO = $null     # what Set-EffigiOldReadOnly did to the From disk (set back on every way out)
+$script:Filled = $false
+# the evidence table of this job (New-EffigiReportText reads it); Enabled = an every-byte copy, which gets hashes and a report
+$script:Ev = @{ Enabled = $false; Notes = [string]$script:Wj.Notes; Started = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'); Ended = ''; State = ''; Message = ''
+                EveryByte = [bool]$script:Wj.EveryByte; Old = $null; New = $null; OldImage = [string]$script:Wj.OldImage; NewImage = [string]$script:Wj.NewImage
+                ToolLines = @(); ReadOnly = $null; Restore = $null; Hidden = $null; Unhidden = [bool]$script:Wj.Unhidden; BadRuns = @(); BadBytes = [long]0
+                Fill = $null; Hashes = $null; Verify = $null; Folder = ''; Map = ''; DomainFile = ''; Tools = $null }
+
+function Write-EfReport([string]$State, [string]$Msg) {
+    # DI-RO-17: the report, once the job has ended with a result (done or failed); NON-FATAL
+    $ev = $script:Ev
+    if (-not $ev.Enabled -or -not $ev.Folder -or -not $ev.Old -or -not $ev.New) { return }
+    try {
+        $ev.State = $State; $ev.Message = $Msg; $ev.Ended = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+        if ($ev.Map -and $ev.DomainFile -and (Test-Path -LiteralPath $ev.Map)) {
+            $ur = @(Get-EffigiUnreadRuns -Map $ev.Map -DomainFile $ev.DomainFile)
+            $ev.BadRuns = $ur; $b = [long]0; foreach ($r in $ur) { $b += ([long]$r[1] - [long]$r[0]) }; $ev.BadBytes = $b
+        }
+        $t = $ev.Tools
+        if ($t) { $ev.ToolLines = @((Get-EfToolLine $t.Ddrescue 'ddrescue'), (Get-EfToolLine $t.Sgdisk 'sgdisk64')) }
+        $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
+        $p = Write-EffigiReport -Ev $ev -Folder $ev.Folder -CopiesRoot $root -Image $(if ($ev.NewImage) { $ev.NewImage } else { '' })
+        $script:St.Report = $p
+        Write-Log ('report: ' + $p)
+    } catch { Write-Log ('report NOT written: ' + $_.Exception.Message) }
+}
+
+function Restore-EfReadOnly {
+    if (-not $script:RO) { return '' }
+    $rs = Restore-EffigiOldReadOnly $script:RO
+    Write-Log ('From disk read-only, at the end: ' + $rs.Message)
+    $script:Ev.Restore = $rs; $script:RO = $null
+    if ($rs.Ok) { return '' } else { return $rs.Message }
+}
+
 function Exit-EfJob([string]$State, [string]$Msg) {
     Clear-EfInUse
+    $roWarn = Restore-EfReadOnly
+    if ($roWarn) { $Msg = ($Msg.TrimEnd() + ' Warning: ' + $roWarn) }
     Close-EfImages
     # 1511: a tool still open beside Effigi (Disk Generalmajor) is told that the To disk may have changed, so it reads the
     # disks again (Get-IanitorDisksChanged); NON-FATAL
     if ([int]$script:Wj.NewNumber -ge 0 -and -not [string]$script:Wj.FakeJson -and (Get-Command Set-IanitorDisksChanged -ErrorAction SilentlyContinue)) { try { Set-IanitorDisksChanged -Tool 'effigi' -Number ([int]$script:Wj.NewNumber) } catch { } }
     $script:St.State = $State; $script:St.Message = $Msg
     Write-Log ('END ' + $State + ': ' + $Msg)
+    if ($State -in @('done', 'failed')) { Write-EfReport $State $Msg }
     Write-Status -Force
     exit 0
 }
@@ -184,6 +231,56 @@ function Invoke-EfConvertJob {
     Exit-EfJob 'done' ('Converted into ' + $tf + ' and compared: the result holds the same disk as the source. The source file is kept.')
 }
 
+function Invoke-EfEvidence($old, $new, $plan, $tools, [string]$folder, [string]$map, $p) {
+    # after the copy, before anything else is written: 2529A the zeros in the unreadable spots (every kind of copy), then,
+    # for an every-byte copy only, 2528B the hashes of the copy from one read of the To side, and the offered second
+    # read of the From disk. Returns @( @{ Step; Ok; Message } ). A stop asked while reading ends the job as stopped.
+    $steps = New-Object System.Collections.Generic.List[object]
+    $ev = $script:Ev
+    $bad = [long]$p.Bad
+    if ($bad -gt 0 -and -not $old.QemuFormat) {
+        $script:St.Phase = 'Filling the unreadable spots with zeros'; $script:St.Area = ''; Write-Status -Force
+        $f = Invoke-EffigiFill -Old $old -New $new -Plan $plan -Tools $tools -Map $map -Folder $folder -Log { param($s) Write-Log $s }
+        $ev.Fill = $f; $script:Filled = [bool]$f.Ok
+        Write-Log ('zero fill: ' + $f.Message)
+        $steps.Add(@{ Step = 'Unreadable spots filled'; Ok = [bool]$f.Ok; Message = $f.Message })
+    } else { $ev.Fill = @{ Ok = $true; Message = 'nothing unreadable: nothing to fill' } }
+    if (-not $ev.Enabled) { return $steps.ToArray() }
+
+    $script:HashTotal = [long]$old.Size
+    $script:St.Phase = 'Reading the copy to make its hashes'; $script:St.Area = ''; $script:St.Domain = $script:HashTotal; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $h = Get-EffigiHashes -Target ([string]$new.Target) -Length $script:HashTotal `
+        -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Floor(100.0 * $d / [math]::Max(1, $script:HashTotal)); Write-Status } -ShouldStop { Test-StopAsked }
+    if ($h.Stopped) { Exit-EfJob 'stopped' 'Stopped while reading the copy for its hashes. The copy is kept; press Go on to make them.' }
+    $ev.Hashes = $h
+    if ($h.Ok) {
+        Write-Log ('hashes of the copy (first ' + $h.Bytes + ' bytes of the To side): SHA-256 ' + $h.Sha256 + ', MD5 ' + $(if ($h.Md5) { $h.Md5 } else { '(not available)' }))
+        $steps.Add(@{ Step = 'Hashes of the copy'; Ok = $true; Message = ('SHA-256 ' + $h.Sha256 + $(if ($h.Md5) { ', MD5 ' + $h.Md5 } else { '' }) + ' (in the report)') })
+    } else {
+        Write-Log ('hashes NOT made: ' + $h.Message)
+        $steps.Add(@{ Step = 'Hashes of the copy'; Ok = $false; Message = ('could not be made: ' + $h.Message) })
+    }
+    if ([bool]$script:Wj.Verify) {
+        $vo = Test-EffigiVerifyOffered -Old $old -BadBytes $bad
+        if (-not $vo.Ok) { $ev.Verify = @{ Done = $false; Ok = $true; Message = ('not done: ' + $vo.Why + '.') } }
+        elseif (-not $h.Ok) { $ev.Verify = @{ Done = $false; Ok = $false; Message = 'not done: the copy''s own hashes could not be made.' } }
+        else {
+            $script:St.Phase = 'Reading the From disk a second time'; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+            $h2 = Get-EffigiHashes -Target ([string]$old.Target) -Length $script:HashTotal `
+                -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Floor(100.0 * $d / [math]::Max(1, $script:HashTotal)); Write-Status } -ShouldStop { Test-StopAsked }
+            if ($h2.Stopped) { Exit-EfJob 'stopped' 'Stopped while reading the From disk a second time. The copy and its hashes are kept; press Go on to compare again.' }
+            if (-not $h2.Ok) { $ev.Verify = @{ Done = $false; Ok = $false; Message = ('not done: the From disk could not be read a second time (' + $h2.Message + ').') } }
+            else {
+                $same = ($h2.Sha256 -eq $h.Sha256 -and (-not $h.Md5 -or $h2.Md5 -eq $h.Md5))
+                $ev.Verify = @{ Done = $true; Ok = $same; Message = $(if ($same) { 'done: the From disk was read a second time and gives the same SHA-256 and MD5 as the copy (SHA-256 ' + $h2.Sha256 + ').' } else { 'done: the From disk gives a DIFFERENT result than the copy (From SHA-256 ' + $h2.Sha256 + ', copy ' + $h.Sha256 + '). Do not use this copy as evidence.' }) }
+            }
+        }
+        Write-Log ('second read: ' + $ev.Verify.Message)
+        $steps.Add(@{ Step = 'Second read of the From disk'; Ok = [bool]$ev.Verify.Ok; Message = $ev.Verify.Message })
+    }
+    return $steps.ToArray()
+}
+
 function Update-Progress($Plan, [string]$Map) {
     $p = Get-EffigiProgress -Map $Map -DomainFile $Plan.DomainFile -Areas $Plan.Areas
     $script:St.Pct = $p.Pct; $script:St.Rescued = $p.Rescued; $script:St.Bad = $p.Bad; $script:St.Domain = $p.Domain
@@ -234,6 +331,9 @@ try {
     if (-not $folder) { $folder = New-EffigiCopyFolder -Root $root -Old $old -New $new -Mode $mode }
     $script:LogFile = Join-Path $folder 'effigi.log'
     $script:St.Folder = $folder
+    # evidence: an every-byte copy gets hashes and a report (2527B); the table the report reads
+    $script:Ev.Enabled = ($mode -eq 'every-byte' -and -not $old.QemuFormat)
+    $script:Ev.Old = $old; $script:Ev.New = $new; $script:Ev.Folder = $folder; $script:Ev.Tools = $tools
     Write-Log ('START phase ' + $phase + ', mode ' + $mode + $(if ($resumed) { ', going on in this folder' } else { '' }) + '. Old: disk ' + $old.Number + ' ' + $old.Model + ' ' + $old.Serial + ' ' + $old.Size + ' bytes ' + $old.Style + '. New: disk ' + $new.Number + ' ' + $new.Model + ' ' + $new.Serial + ' ' + $new.Size + ' bytes.')
     foreach ($k in @('Ddrescue', 'Sgdisk', 'NtfsCat', 'NtfsCluster')) { if ($tools.$k) { Write-Log ('tool ' + $k + ' ' + $tools.$k + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $tools.$k).Hash) } }
     $why = @(Test-EffigiNewDisk -Old $old -New $new)
@@ -248,6 +348,16 @@ try {
     }
     if (-not $oldImg) { Set-EfInUse $old 'copying from this disk' $false }
     if (-not $newImg) { Set-EfInUse $new $(if ($old.QemuFormat) { 'writing an image file onto this disk' } else { 'copying onto this disk' }) $true }
+
+    # ---- evidence: hidden space as Viper reads it (DI-RM-05; asked BEFORE the disk is set read-only, the drive questions
+    # need a read/write handle), then the From disk read-only in Windows for the length of the job (DI-RO-18)
+    $script:St.Phase = 'Checking the From disk for hidden space'; Write-Status -Force
+    $script:Ev.Hidden = Get-EffigiHidden $old
+    foreach ($ln in @(Get-EffigiHiddenLines $script:Ev.Hidden ([bool]$oldImg))) { Write-Log ('hidden space: ' + $ln.Text) }
+    $ro = Set-EffigiOldReadOnly $old
+    Write-Log ('From disk read-only: ' + $ro.Message)
+    if ($ro.Ok) { $script:RO = $ro; $script:Ev.ReadOnly = $ro }
+    else { $script:Ev.ReadOnly = @{ Ok = $false; Changed = $false; Message = ('NOT set read-only: ' + $ro.Message + '. Effigi''s own tools only read the From disk, but Windows was not stopped from writing to it.') } }
 
     # ---- /dev/sdX of both, checked before every run (563A)
     $script:St.Phase = 'Checking that the disks are the ones you picked'; Write-Status -Force
@@ -287,6 +397,7 @@ try {
     foreach ($n in $plan.Notes) { Write-Log ('  note: ' + $n) }
     if (-not $plan.Ok) { Exit-EfJob 'failed' $plan.Message }
     $script:St.DomainFile = $plan.DomainFile
+    $script:Ev.Map = $map; $script:Ev.DomainFile = $plan.DomainFile
     $script:St.Plan = @($plan.Areas | ForEach-Object { @{ Name = $_.Name; InPos = $_.InPos; Size = $_.Size; OutPos = $_.OutPos; Used = $_.Used; Note = $_.Note } })
     [IO.File]::WriteAllText((Join-Path $folder 'plan.json'), (@{ Areas = $script:St.Plan; Notes = @($plan.Notes); RecoveryMove = $plan.RecoveryMove; DomainBytes = $plan.DomainBytes; EveryByte = [bool]$plan.EveryByte } | ConvertTo-Json -Depth 5), (New-Object Text.ASCIIEncoding))
 
@@ -302,7 +413,7 @@ try {
         if ($why.Count) { Exit-EfJob 'failed' (($why -join ' ') + ' Nothing was written.') }
         $made = Open-EffigiImageTarget -Old $old -Path $new.ImageFile
         if ($made -is [string]) { Exit-EfJob 'failed' $made }
-        $new = $made
+        $new = $made; $script:Ev.New = $new
         if ($new.ImageAttached) { $script:Attached.Add($new.ImageFile) }
         Write-Log ('image ready: ' + $(if ($new.ImageAttached) { 'attached as disk ' + $new.Number } else { 'raw file' }))
         $w = Test-EffigiStillSame $new; if ($w) { Exit-EfJob 'failed' $w }
@@ -409,14 +520,21 @@ try {
         }
         $p = Update-Progress $plan $map
         Write-Log ('copy done: ' + $p.Rescued + ' bytes copied, ' + $p.Bad + ' bytes unreadable, ' + $p.Todo + ' bytes not tried')
-        if ($phase -eq 'copy') { Exit-EfJob 'done' ((Format-EfSize $p.Rescued) + ' copied.' + $(if ([long]$p.Bad -gt 0) { ' ' + (Format-EfSize $p.Bad) + ' could not be read.' } else { '' })) }
+        # 2529A zero fill, 2528B hashes and the second read; before the after-steps write anything else
+        $script:EvSteps = @(Invoke-EfEvidence $old $new $plan $tools $folder $map $p)
+        if ($phase -eq 'copy') {
+            $script:St.Steps = @($script:EvSteps); $ef = @($script:EvSteps | Where-Object { -not $_.Ok })
+            if ($ef.Count) { Exit-EfJob 'failed' ('The data was copied, but these steps failed: ' + (($ef | ForEach-Object { $_.Step }) -join ', ') + '.') }
+            Exit-EfJob 'done' ((Format-EfSize $p.Rescued) + ' copied.' + $(if ([long]$p.Bad -gt 0) { ' ' + (Format-EfSize $p.Bad) + ' could not be read.' } else { '' }))
+        }
         }   # end of the ddrescue copy
     }
 
     # ---- after the copy (on the new disk only)
     $script:St.Phase = 'Getting ready to copy'; $script:St.Area = ''; Write-Status -Force
-    $steps = Invoke-EffigiAfter -Old $old -New $new -Plan $plan -Tools $tools -Folder $folder -Map $map -Log { param($s) Write-Log $s }
+    $steps = Invoke-EffigiAfter -Old $old -New $new -Plan $plan -Tools $tools -Folder $folder -Map $map -Log { param($s) Write-Log $s } -Filled:$script:Filled
     if ($old.QemuFormat -and $script:St.Compared) { $steps = @($script:St.Compared) + @($steps) }
+    if ($script:EvSteps) { $steps = @($script:EvSteps) + @($steps) }
     $script:St.Steps = @($steps)
     if (-not $newImg) {
         $newAfter = @(Get-EffigiDisks -FakeJson $fake | Where-Object { $_.Number -eq $new.Number })[0]
@@ -430,6 +548,7 @@ try {
     $m = $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'
     Write-Log ('ERROR ' + $m)
     try { Clear-EfInUse } catch { }
+    try { [void](Restore-EfReadOnly) } catch { }
     try { Close-EfImages } catch { }
     $script:St.State = 'failed'; $script:St.Message = ('The copy stopped with an error: ' + ([string]$_.Exception.Message).TrimEnd('.') + '. Open the log for the details.'); Write-Status -Force
     exit 1

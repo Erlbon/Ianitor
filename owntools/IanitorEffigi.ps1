@@ -44,8 +44,16 @@ if (-not (Get-Command Resolve-IanitorPartitionId -ErrorAction SilentlyContinue) 
 # the disk suite's shared logic (1421A 1426A): the one stick finder, the in-use notes
 if (-not (Get-Command Get-IanitorStickDisks -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorDiskShared.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorDiskShared.ps1') }
 
+# evidence basics (9 Dec 2026, NIST DI-RM-05): Viper's hidden-space reader (Get-FgHiddenInfo), shared, not copied. On the
+# stick IanitorWipe.ps1 sits beside this file; in the repo it is in footgun\. NON-FATAL: without it the report says so.
+if (-not (Get-Command Get-FgHiddenInfo -ErrorAction SilentlyContinue)) {
+    foreach ($efW in @((Join-Path $PSScriptRoot 'IanitorWipe.ps1'), (Join-Path (Split-Path -Parent $PSScriptRoot) 'footgun\IanitorWipe.ps1'))) {
+        if (Test-Path -LiteralPath $efW) { try { . $efW } catch { }; break }
+    }
+}
+
 $script:EfMiB = 1048576
-$script:EfTimeoutSec = 300        # 526A: "the disk stopped answering". PROVISIONAL: the time is to be set by a test.
+$script:EfTimeoutSec = 300       # 526A: "the disk stopped answering". PROVISIONAL: the time is to be set by a test.
 $script:EfMergeGap = 1048576      # used-space runs closer than this are read as one (fewer seeks on a failing disk)
 $script:EfGptEfi = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B'
 $script:EfGptMsr = 'E3C9E316-0B5C-4DB8-817D-F92DF00215AE'
@@ -354,7 +362,8 @@ function Get-EfBaseDisk {
               UniqueId = ''; IsBoot = $false; IsSystem = $false; IsOffline = $false; IsReadOnly = $false; Target = ''; Device = ''
               IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
-              ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = '' }
+              ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = ''
+              Ata = $null }   # Ata: TEST ONLY, a made-up answer of the drive (a fake disk with "Hpa"); real disks are asked by Get-FgHiddenInfo
 }
 
 function Get-EffigiDisks {
@@ -374,6 +383,10 @@ function Get-EffigiDisks {
             $h.UniqueId = 'IMAGE-' + $img
             if ($f.SectorSize) { $h.SectorSize = [int]$f.SectorSize; $h.PhysSector = [int]$f.SectorSize }
             if ($f.IsStick) { $h.Refuse = @((Get-EfWords 'stick')) }
+            # TEST ONLY: what the drive would say about hidden space ({ "Hpa": {"User": sectors, "Native": sectors}, "Dco": sectors }, or "NoAnswer")
+            if ($f.Hpa -or $f.Dco) {
+                $h.Ata = @{ Ok = $true; HpaSupported = [bool]$f.Hpa; DcoSupported = [bool]$f.Dco; UserSectors = [uint64]$(if ($f.Hpa) { $f.Hpa.User } else { [Math]::Floor([double]$h.Size / $h.SectorSize) }); NativeSectors = [uint64]$(if ($f.Hpa) { $f.Hpa.Native } else { 0 }); DcoSectors = [uint64]$(if ($f.Dco) { $f.Dco } else { 0 }) }
+            } elseif ($f.Healthy) { $h.Ata = @{ Ok = $true; HpaSupported = $true; DcoSupported = $true; UserSectors = [uint64]($h.Size / 512); NativeSectors = [uint64]($h.Size / 512); DcoSectors = [uint64]($h.Size / 512) } }
             $out += (New-EfDisk $h)
         }
         return $out
@@ -1000,7 +1013,7 @@ function Invoke-EfDiskpart([string[]]$Lines, [string]$Folder) {
 function Invoke-EffigiAfter {
     # everything after the copy, on the NEW disk only. -Steps limits it (tests). Returns @( @{ Step; Ok; Message } ).
     # A step that fails stops the ones that need it (no grow without a disk online).
-    param($Old, $New, $Plan, $Tools, [string]$Folder, [string]$Map, [scriptblock]$Log = { param($s) })
+    param($Old, $New, $Plan, $Tools, [string]$Folder, [string]$Map, [scriptblock]$Log = { param($s) }, [switch]$Filled)
     $res = New-Object System.Collections.Generic.List[object]
     # $m is the plain result the user reads; $detail (command, exit code ...) goes only to the log
     $add = { param($s, $ok, $m, $detail = '') $res.Add(@{ Step = $s; Ok = [bool]$ok; Message = $m }); & $Log ($s + ': ' + $(if ($ok) { 'OK' } else { 'FAILED' }) + ' - ' + $m + $(if ($detail) { ' [' + $detail + ']' } else { '' })) }
@@ -1016,7 +1029,7 @@ function Invoke-EffigiAfter {
         $ur = @(Get-EffigiUnreadRuns -Map $Map -DomainFile $Plan.DomainFile)
         $ub = [long]0; foreach ($r in $ur) { $ub += ([long]$r[1] - [long]$r[0]) }
         if ($ur.Count) {
-            $ul = @('Areas of the From disk that could not be read (byte positions, start to end). They were not written on the copy: there it holds what was there before (zeros in a new image file).')
+            $ul = @('Areas of the From disk that could not be read (byte positions, start to end). ' + $(if ($Filled) { 'On the copy they hold zeros (Effigi filled them, so no old data is left there).' } else { 'They were not written on the copy: there it holds what was there before (zeros in a new image file).' }))
             foreach ($r in $ur) { $ul += ('{0} to {1} ({2})' -f $r[0], $r[1], (Format-EfSize ([long]$r[1] - [long]$r[0]))) }
             [IO.File]::WriteAllLines((Join-Path $Folder 'unreadable-areas.txt'), [string[]]$ul, (New-Object Text.ASCIIEncoding))
             & $add 'Unread areas' $true ((Format-EfSize $ub) + ' in ' + $ur.Count + $(if ($ur.Count -eq 1) { ' area' } else { ' areas' }) + ' (list in unreadable-areas.txt)')
@@ -1723,6 +1736,271 @@ function Find-EffigiImages {
         }
     }
     return $out
+}
+
+# ---------------------------------------------------------------------------
+# Evidence basics (9 Dec 2026): the copy's hashes, the From disk read-only, zeros in the unreadable spots, hidden
+# space, and the report. Decisions 2526B-2532A (the NIST list is the bar: STANDARDS.md); requirement ids DI-RM / DI-RO
+# are NIST's Digital Data Acquisition Tool Specification.
+# ---------------------------------------------------------------------------
+
+function Get-EffigiHashes {
+    # DI-RO-05: SHA-256 and MD5 of the first -Length bytes of a disk or an image file, from ONE read (2528B).
+    # -OnProgress { param([long]$Done) }, -ShouldStop { $true to give up }. @{ Ok; Stopped; Sha256; Md5; Bytes; Message }
+    param([string]$Target, [long]$Length, [scriptblock]$OnProgress = $null, [scriptblock]$ShouldStop = $null)
+    $r = @{ Ok = $false; Stopped = $false; Sha256 = ''; Md5 = ''; Bytes = [long]0; Message = '' }
+    $s = $null
+    try {
+        $s = Open-PbStream -Target $Target
+        $sha = [Security.Cryptography.SHA256]::Create()
+        $md5 = $null; try { $md5 = [Security.Cryptography.MD5]::Create() } catch { $md5 = $null }   # a FIPS-only PC refuses MD5: the report says so
+        $chunk = [long]4MB; $pos = [long]0
+        while ($pos -lt $Length) {
+            if ($ShouldStop -and (& $ShouldStop)) { $r.Stopped = $true; $r.Message = 'stopped'; return $r }
+            $n = [int][math]::Min($chunk, $Length - $pos)
+            $b = Read-PbBytes $s $pos $n
+            [void]$sha.TransformBlock($b, 0, $n, $null, 0)
+            if ($md5) { [void]$md5.TransformBlock($b, 0, $n, $null, 0) }
+            $pos += $n
+            if ($OnProgress) { & $OnProgress $pos }
+        }
+        [void]$sha.TransformFinalBlock((New-Object byte[] 0), 0, 0)
+        $r.Sha256 = ([BitConverter]::ToString($sha.Hash) -replace '-', '')
+        if ($md5) { [void]$md5.TransformFinalBlock((New-Object byte[] 0), 0, 0); $r.Md5 = ([BitConverter]::ToString($md5.Hash) -replace '-', '') }
+        $r.Bytes = $pos; $r.Ok = $true
+    } catch { $r.Message = $_.Exception.Message } finally { if ($s) { $s.Close() } }
+    return $r
+}
+
+function Set-EffigiOldReadOnly {
+    # DI-RO-18 (2526B and its record): the From disk is set read-only in Windows for the length of a job and set back
+    # afterwards; the report says so. An image file is only ever opened for reading. @{ Ok; Changed; Message }
+    # Not checked on a real disk yet: whether the switch stirs a failing disk (a remount) is for a VM round to show.
+    param($Old)
+    $r = @{ Ok = $false; Changed = $false; Number = [int]$Old.Number; Message = '' }
+    if ($Old.IsImage -or $Old.ImageFile) { $r.Ok = $true; $r.Message = 'an image file: Effigi opens it for reading only and never writes to it'; return $r }
+    try { $g = Get-Disk -Number $Old.Number -ErrorAction Stop } catch { $r.Message = ('Windows could not be asked about disk ' + $Old.Number + ', so it was not set read-only'); return $r }
+    if ($g.IsReadOnly) { $r.Ok = $true; $r.Message = 'was already read-only in Windows; left as it was'; return $r }
+    try {
+        Set-Disk -Number $Old.Number -IsReadOnly $true -ErrorAction Stop
+        Start-Sleep -Milliseconds 300
+        $g = Get-Disk -Number $Old.Number -ErrorAction Stop
+        if ($g.IsReadOnly) { $r.Ok = $true; $r.Changed = $true; $r.Message = 'set read-only in Windows for this job; it is set back when the job ends' }
+        else { $r.Message = 'Windows did not keep the read-only setting on disk ' + $Old.Number }
+    } catch { $r.Message = ('could not be set read-only (' + ([string]$_.Exception.Message).Trim().TrimEnd('.') + ')') }
+    return $r
+}
+
+function Restore-EffigiOldReadOnly {
+    # sets the From disk back as it was, when Set-EffigiOldReadOnly changed it. @{ Ok; Message }
+    param($State)
+    if (-not $State -or -not $State.Changed) { return @{ Ok = $true; Message = 'nothing to set back' } }
+    try {
+        Set-Disk -Number ([int]$State.Number) -IsReadOnly $false -ErrorAction Stop
+        $g = Get-Disk -Number ([int]$State.Number) -ErrorAction Stop
+        if (-not $g.IsReadOnly) { return @{ Ok = $true; Message = 'set back: the From disk is writable in Windows again, as it was' } }
+        return @{ Ok = $false; Message = ('Disk ' + $State.Number + ' is still read-only in Windows. Set it back with Disk Generalmajor or diskpart (attributes disk clear readonly).') }
+    } catch { return @{ Ok = $false; Message = ('Disk ' + $State.Number + ' could not be set back from read-only (' + ([string]$_.Exception.Message).Trim().TrimEnd('.') + '). Set it back with diskpart (attributes disk clear readonly).') } }
+}
+
+function Get-EffigiHidden {
+    # DI-RM-05, 138B, 1457A: hidden space as Viper reads it (Get-FgHiddenInfo, shared). @{ Checked; Hpa; Dco; NativeSectors; Note }
+    # Hpa / Dco in bytes. Checked = the drive answered; Note says why not (or that there is nothing to ask).
+    param($Disk)
+    if (-not (Get-Command Get-FgHiddenInfo -ErrorAction SilentlyContinue)) { return @{ Checked = $false; Hpa = [uint64]0; Dco = [uint64]0; NativeSectors = [uint64]0; Note = 'Viper''s hidden-space reader is not on this stick' } }
+    try { return (Get-FgHiddenInfo $Disk) }
+    catch { return @{ Checked = $false; Hpa = [uint64]0; Dco = [uint64]0; NativeSectors = [uint64]0; Note = ('the hidden-space reading failed: ' + ([string]$_.Exception.Message).Trim().TrimEnd('.')) } }
+}
+
+function Get-EffigiHiddenLines {
+    # the same words for the From card, the window and the report. -> @( @{ Kind = 'ok' | 'warn' | 'info'; Text } )
+    param($Hidden, [bool]$IsImage = $false)
+    $out = @()
+    if (-not $Hidden) { return $out }
+    if ([uint64]$Hidden.Hpa -gt 0) { $out += @{ Kind = 'warn'; Text = ('Hidden space: ' + (Format-EfSize ([double]$Hidden.Hpa)) + ' at the end of this disk (HPA) is NOT in the copy. Press "Unhide it first" to include it; the unhide lasts until you switch the PC off.') } }
+    if ([uint64]$Hidden.Dco -gt 0) { $out += @{ Kind = 'warn'; Text = ('Hidden space: ' + (Format-EfSize ([double]$Hidden.Dco)) + ' more (DCO). Effigi cannot unhide this part, so it is NOT in the copy. This is written in the report.') } }
+    if ([uint64]$Hidden.Hpa -eq 0 -and [uint64]$Hidden.Dco -eq 0) {
+        if ($Hidden.Checked) { $out += @{ Kind = 'ok'; Text = ('No hidden space (HPA / DCO) found' + $(if ($Hidden.Note) { ': ' + $Hidden.Note } else { '' }) + '.') } }
+        elseif ($IsImage) { $out += @{ Kind = 'info'; Text = 'An image file has no hidden space to look for.' } }
+        else { $out += @{ Kind = 'warn'; Text = ('Hidden space was NOT checked: ' + $Hidden.Note + '.') } }
+    }
+    return $out
+}
+
+function Invoke-EffigiUnhide {
+    # 138B: "Unhide it first" (volatile; Viper's code). @{ Ok; Message }
+    param($Disk, $Hidden)
+    if (-not (Get-Command Invoke-FgUnhideDisk -ErrorAction SilentlyContinue)) { return @{ Ok = $false; Message = 'Viper''s unhide code is not on this stick.' } }
+    if (-not $Hidden -or [uint64]$Hidden.Hpa -eq 0) { return @{ Ok = $false; Message = 'This disk has no hidden area (HPA) to unhide.' } }
+    return (Invoke-FgUnhideDisk -Number ([int]$Disk.Number) -NativeSectors ([uint64]$Hidden.NativeSectors))
+}
+
+function Test-EffigiVerifyOffered {
+    # 2528B: "Afterwards, compare the copy with the From disk" (reads the From disk a second time) can run only when the
+    # copy ended with nothing unreadable (513B: a failing disk is never read twice). The From side must be readable
+    # by us directly, which a qcow2, vmdk or vdi file is not. @{ Ok; Why }
+    param($Old, [long]$BadBytes)
+    if ($Old.QemuFormat) { return @{ Ok = $false; Why = 'the From file is read through qemu-img, which is compared area by area already' } }
+    if ($BadBytes -gt 0) { return @{ Ok = $false; Why = ((Format-EfSize $BadBytes) + ' could not be read, and a disk that fails is never read twice') } }
+    return @{ Ok = $true; Why = '' }
+}
+
+function Get-EffigiFillArgs {
+    # DI-RM-08 (2529A): ddrescue's fill mode, one area: the zero file is written where the map says unreadable
+    # ('-' bad, '/' not split, '*' not trimmed), area by area so -o puts it where the area was copied to
+    param($Old, $New, $Area, [string]$ZeroFile, [string]$Map)
+    return @('-q', '-f', '-b', [string]$Old.SectorSize, '--fill-mode=*/-', '-i', [string]$Area.InPos, '-s', [string]$Area.Size, '-o', [string]$Area.OutPos, $ZeroFile, $New.Device, $Map)
+}
+
+function Invoke-EffigiFill {
+    # 2529A: zeros in the unreadable spots on a To disk, written when a job ends with unreadable parts left. A later
+    # "Go on" that reads a spot overwrites the fill. The fill works on a COPY of the map (fill.map): copy.map stays
+    # exactly as the copy left it. The same set of spots is not filled twice (the after-steps may have written there).
+    # @{ Ok; Filled (bytes); Runs; Skipped; Message }
+    param($Old, $New, $Plan, $Tools, [string]$Map, [string]$Folder, [scriptblock]$Log = { param($s) })
+    $r = @{ Ok = $true; Filled = [long]0; Runs = 0; Skipped = $false; Message = '' }
+    $bad = @(Get-EffigiBadRuns -Map $Map -DomainFile $Plan.DomainFile)
+    if (-not $bad.Count) { $r.Message = 'nothing unreadable: nothing to fill'; return $r }
+    $bytes = [long]0; foreach ($b in $bad) { $bytes += ([long]$b[1] - [long]$b[0]) }
+    $r.Runs = $bad.Count
+    if (-not $New.Device) { $r.Ok = $false; $r.Message = 'the To disk has no name this tool can write to'; return $r }
+    $sig = (($bad | ForEach-Object { [string]$_[0] + '-' + [string]$_[1] }) -join ';') + '|' + [string]$New.Size
+    $sf = Join-Path $Folder 'fill.json'
+    $prev = $null; if (Test-Path -LiteralPath $sf) { try { $prev = Get-Content -LiteralPath $sf -Raw | ConvertFrom-Json } catch { $prev = $null } }
+    if ($prev -and [string]$prev.Signature -eq $sig) { $r.Skipped = $true; $r.Filled = $bytes; $r.Message = ((Format-EfSize $bytes) + ' in ' + $bad.Count + ' spots: already filled with zeros by an earlier run'); return $r }
+    $zero = Join-Path $Folder 'zero.bin'; [IO.File]::WriteAllBytes($zero, [byte[]](0))
+    $fm = Join-Path $Folder 'fill.map'; Copy-Item -LiteralPath $Map -Destination $fm -Force
+    $i = 0
+    foreach ($a in @($Plan.Areas)) {
+        $i++
+        $in = @(foreach ($b in $bad) { if ([long]$b[1] -gt [long]$a.InPos -and [long]$b[0] -lt ([long]$a.InPos + [long]$a.Size)) { $b } })
+        if (-not $in.Count) { continue }
+        $args2 = Get-EffigiFillArgs -Old $Old -New $New -Area $a -ZeroFile $zero -Map $fm
+        & $Log ('ddrescue ' + ($args2 -join ' '))
+        $x = Invoke-EfNative $Tools.Ddrescue $args2 $Folder
+        & $Log ('  fill exit ' + $x.Code + $(if ($x.Text.Trim()) { ': ' + (($x.Text.Trim() -split "`n") | Select-Object -Last 2) -join ' / ' } else { '' }))
+        if ($x.Code -ne 0) { $r.Ok = $false; $r.Message = ('ddrescue could not fill the unreadable spots of ' + $a.Name + ' with zeros'); return $r }
+    }
+    foreach ($x in @($zero, $fm)) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue }
+    [IO.File]::WriteAllText($sf, (@{ Signature = $sig; At = (Get-Date).ToString('s') } | ConvertTo-Json), (New-Object Text.ASCIIEncoding))
+    $r.Filled = $bytes
+    $r.Message = ((Format-EfSize $bytes) + ' in ' + $bad.Count + $(if ($bad.Count -eq 1) { ' spot' } else { ' spots' }) + ' filled with zeros on the To disk')
+    return $r
+}
+
+function Get-EfToolLine([string]$Exe, [string]$Name) {
+    # "ddrescue: GNU ddrescue 1.30, sha256 ..." for the report
+    if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) { return ($Name + ': not found') }
+    $v = ''; try { $x = Invoke-EfNative $Exe @('--version'); $v = (($x.Out | Where-Object { $_ -match '\S' } | Select-Object -First 1) -as [string]).Trim() } catch { }
+    return ($Name + ': ' + $(if ($v) { $v + ', ' } else { '' }) + 'sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash)
+}
+
+function ConvertTo-EfAscii([string]$s) {
+    # the report is plain ASCII (the PE's scripts are): anything else becomes '?'
+    if (-not $s) { return '' }
+    $sb = New-Object System.Text.StringBuilder
+    foreach ($c in $s.ToCharArray()) { if ([int]$c -ge 32 -and [int]$c -lt 127) { [void]$sb.Append($c) } elseif ($c -eq "`n" -or $c -eq "`r" -or $c -eq "`t") { [void]$sb.Append($c) } else { [void]$sb.Append('?') } }
+    return $sb.ToString()
+}
+
+function New-EffigiReportText {
+    # DI-RO-17 and DI-RM-04..08: the job report as text. $Ev is the worker's evidence table:
+    #   Notes, Started, Ended, State, Message, Mode, EveryByte, Old, New (disk objects), OldImage, NewImage, ToolLines,
+    #   ReadOnly, Restore, Hidden, BadRuns, BadBytes, Copied, Fill, Hashes, HashedBytes, Verify, Folder
+    param($Ev)
+    $L = New-Object System.Collections.Generic.List[string]
+    $disk = {
+        param($D, [string]$Image)
+        $o = @()
+        if ($Image) { $o += ('  Image file:   ' + $Image) } else { $o += ('  Disk number:  ' + $D.Number + ' (Windows)') }
+        $o += ('  Model:        ' + $D.Model)
+        $o += ('  Serial:       ' + $(if ($D.Serial) { $D.Serial } else { '(none)' }))
+        $o += ('  Size:         ' + $D.Size + ' bytes (' + (Format-EfSize $D.Size) + '), ' + $D.SectorSize + '-byte sectors')
+        $o += ('  Partitions:   ' + $D.Style + ', ' + @($D.Partitions).Count + ' partition(s)')
+        return $o
+    }
+    $L.Add('EFFIGI COPY REPORT')
+    $L.Add('==================')
+    $L.Add('Made by Effigi in IanitorPE. This is a plain text file; the numbers are exact.')
+    $L.Add('')
+    $L.Add('RESULT')
+    $L.Add('  State:        ' + $Ev.State + $(if ($Ev.Message) { ' - ' + $Ev.Message } else { '' }))
+    $L.Add('  Started:      ' + $Ev.Started)
+    $L.Add('  Ended:        ' + $Ev.Ended)
+    $L.Add('  Mode:         ' + $(if ($Ev.EveryByte) { 'every byte of the From disk, also its empty space (nothing changed on the copy afterwards)' } else { 'used space only' }))
+    $L.Add('')
+    $L.Add('NOTES FROM THE PERSON WHO MADE THE COPY')
+    if ($Ev.Notes) { foreach ($ln in ((ConvertTo-EfAscii ([string]$Ev.Notes)) -split "`r?`n")) { $L.Add('  ' + $ln) } } else { $L.Add('  (none written)') }
+    $L.Add('')
+    $L.Add('FROM (the source)')
+    foreach ($x in (& $disk $Ev.Old ([string]$Ev.OldImage))) { $L.Add($x) }
+    $L.Add('')
+    $L.Add('TO (the copy)')
+    foreach ($x in (& $disk $Ev.New ([string]$Ev.NewImage))) { $L.Add($x) }
+    if ($Ev.New -and $Ev.Old -and [long]$Ev.New.Size -gt [long]$Ev.Old.Size) {
+        $L.Add('  Left-over:    the To disk is bigger by ' + ([long]$Ev.New.Size - [long]$Ev.Old.Size) + ' bytes. Those bytes were not written and were left as they were (NIST DI-RO-13).')
+    }
+    $L.Add('')
+    $L.Add('THE FROM DISK WAS NOT CHANGED')
+    $L.Add('  Read-only in Windows: ' + $(if ($Ev.ReadOnly) { $Ev.ReadOnly.Message } else { 'not recorded' }))
+    if ($Ev.Restore) { $L.Add('  At the end:           ' + $Ev.Restore.Message) }
+    $L.Add('')
+    $L.Add('HIDDEN SPACE ON THE FROM DISK (HPA / DCO)')
+    $hl = @(Get-EffigiHiddenLines $Ev.Hidden ([bool]($Ev.OldImage)))
+    if (-not $hl.Count) { $L.Add('  not recorded') }
+    foreach ($h in $hl) { $L.Add('  ' + $h.Text) }
+    if ($Ev.Hidden -and $Ev.Unhidden) { $L.Add('  The HPA was unhidden before the copy, so it is part of the From disk as copied.') }
+    $L.Add('  What was and was not reached: the copy holds the From disk as Windows showed it at the start of the job' + $(if ($Ev.Hidden -and ([uint64]$Ev.Hidden.Hpa -gt 0 -or [uint64]$Ev.Hidden.Dco -gt 0) -and -not $Ev.Unhidden) { '; the hidden space named above is NOT in it.' } else { '.' }))
+    $L.Add('')
+    $L.Add('UNREADABLE PARTS OF THE FROM DISK')
+    if ([long]$Ev.BadBytes -eq 0) { $L.Add('  none: every byte that was to be copied was read.') }
+    else {
+        $L.Add('  ' + $Ev.BadBytes + ' bytes (' + (Format-EfSize ([double]$Ev.BadBytes)) + ') in ' + @($Ev.BadRuns).Count + ' area(s). Byte positions on the From disk, start to end:')
+        $n = 0
+        foreach ($b in @($Ev.BadRuns)) { $n++; if ($n -gt 200) { $L.Add('  ... and ' + (@($Ev.BadRuns).Count - 200) + ' more (the full list is in unreadable-areas.txt in the copy folder)'); break }; $L.Add(('  {0} to {1} ({2} bytes)' -f $b[0], $b[1], ([long]$b[1] - [long]$b[0]))) }
+    }
+    $L.Add('  Fill on the copy: ' + $(if ($Ev.Fill) { $Ev.Fill.Message } else { 'not recorded' }))
+    $L.Add('')
+    $L.Add('HASHES OF THE COPY')
+    if ($Ev.Hashes -and $Ev.Hashes.Ok) {
+        $L.Add('  Read once from the To side after the copy: the first ' + $Ev.Hashes.Bytes + ' bytes (the whole copy).')
+        $L.Add('  SHA-256: ' + $Ev.Hashes.Sha256)
+        $L.Add('  MD5:     ' + $(if ($Ev.Hashes.Md5) { $Ev.Hashes.Md5 } else { '(not available on this PC)' }))
+    } elseif ($Ev.EveryByte) { $L.Add('  not made: ' + $(if ($Ev.Hashes) { $Ev.Hashes.Message } else { 'the job did not reach that step' })) }
+    else { $L.Add('  not made: a used-space copy is a repair copy, not an evidence copy.') }
+    $L.Add('')
+    $L.Add('SECOND READ (compare the copy with the From disk)')
+    $L.Add('  ' + $(if ($Ev.Verify) { $Ev.Verify.Message } else { 'not asked for' }))
+    $L.Add('')
+    $L.Add('TOOLS')
+    foreach ($t in @($Ev.ToolLines)) { $L.Add('  ' + $t) }
+    $L.Add('')
+    $L.Add('STATED DIFFERENCES FROM THE NIST SPECIFICATION (Digital Data Acquisition Tool, 2004 draft)')
+    $L.Add('  DI-RO-14: a To disk smaller than the From disk is refused; Effigi does not make a cut-off copy.')
+    $L.Add('  DI-RO-04, 07, 10, 12, 16 (split images, a second destination, a part of a disk, cylinder-aligned clones, hashes per block): not offered.')
+    $L.Add('')
+    $L.Add('The full step-by-step log of this job: effigi.log in the copy folder.')
+    return (($L -join "`r`n") + "`r`n")
+}
+
+function Write-EffigiReport {
+    # saves the report as text: in the copy folder, beside an image file, and in the stick's logs (the folder beside the
+    # copies folder). Returns the copy folder's path. Each run keeps its own file (a copy that is gone on with gets a new one).
+    param($Ev, [string]$Folder, [string]$CopiesRoot = '', [string]$Image = '')
+    $txt = New-EffigiReportText $Ev
+    $enc = New-Object Text.ASCIIEncoding
+    $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss')
+    $main = Join-Path $Folder ('effigi-report-' + $stamp + '.txt')
+    [IO.File]::WriteAllText($main, (ConvertTo-EfAscii $txt), $enc)
+    if ($Image -and (Test-Path -LiteralPath (Split-Path -Parent $Image))) { try { [IO.File]::WriteAllText(($Image + '.effigi-report.txt'), (ConvertTo-EfAscii $txt), $enc) } catch { } }
+    if ($CopiesRoot) {
+        try {
+            $logs = Join-Path (Split-Path -Parent $CopiesRoot) 'logs'
+            if (-not (Test-Path -LiteralPath $logs)) { New-Item -ItemType Directory -Force -Path $logs | Out-Null }
+            [IO.File]::WriteAllText((Join-Path $logs ('effigi-report-' + $stamp + '-' + (Split-Path -Leaf $Folder) + '.txt')), (ConvertTo-EfAscii $txt), $enc)
+        } catch { }
+    }
+    return $main
 }
 
 # End of IanitorEffigi.ps1 library.
