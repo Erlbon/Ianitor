@@ -311,6 +311,23 @@ try {
     $script:DmTick = 1; Set-DmStatus ''; Update-DmWatch
     Check '7i read once: the next look finds nothing new' ($script:DmStatus.Text -eq '') $script:DmStatus.Text
     Check '7i2 ... and the list stays until the next re-read' (@($script:DmChange.Lines).Count -eq 2)
+    # Erlend 5 Dec, the easter egg: the same card a third time in a row gets one grey line under it; another card or a
+    # re-read takes it away
+    $eggText = '[Logic - Easy: Success] Yes, this is the disk you clicked twice already.'
+    # (disk 0 = the system disk of the fake set; disk 1 = the IanitorPE stick, which never gets the line)
+    Step-DmClickEgg 0; Step-DmClickEgg 0
+    Check '7v two clicks on one card: no line yet' ($null -eq $script:DmEggLabel)
+    Step-DmClickEgg 0
+    $eggAt = $(if ($script:DmEggLabel) { $script:DmList.Controls.GetChildIndex($script:DmEggLabel) } else { -1 })
+    $cardAt = $script:DmList.Controls.GetChildIndex($script:DmCards['0'])
+    Check '7v2 the third click: the line, right under that card, in TextOff grey' ($script:DmEggLabel -and $script:DmEggLabel.Text -eq $eggText -and $eggAt -eq ($cardAt + 1) -and $script:DmEggLabel.ForeColor -eq $IanitorTheme.TextOff) ('label ' + [bool]$script:DmEggLabel + ', at ' + $eggAt + ', card at ' + $cardAt)
+    Step-DmClickEgg 4
+    Check '7v3 a click on another card takes it away' ($null -eq $script:DmEggLabel -and -not @($script:DmList.Controls | Where-Object { $_.Text -eq $eggText }).Count)
+    Check '7v4 the IanitorPE stick is disk 1 here' ((Test-IanitorStickDisk -Finder $script:DmFinder -Number 1) -eq 'stick')
+    Step-DmClickEgg 1; Step-DmClickEgg 1; Step-DmClickEgg 1
+    Check '7v5 ... and its card never gets the line' ($null -eq $script:DmEggLabel -and -not @($script:DmList.Controls | Where-Object { $_.Text -eq $eggText }).Count)
+    Step-DmClickEgg 0; Step-DmClickEgg 0; Step-DmClickEgg 0; Build-DmList
+    Check '7v6 a re-read takes it away' ($null -eq $script:DmEggLabel -and -not @($script:DmList.Controls | Where-Object { $_.Text -eq $eggText }).Count)
     # 1511: Effigi stays open after a copy and writes "a disk was changed"; Disk Generalmajor reads again once
     Start-Sleep -Milliseconds 120
     Set-IanitorDisksChanged -Tool 'effigi' -Number 4

@@ -292,6 +292,7 @@ function Get-DmPartLine($Part) {
 # ---------------------------------------------------------------------------
 
 $script:DmFinder = $null    # the IanitorPE stick finder (Get-IanitorStickDisks), read with the disks
+$script:DmEggLabel = $null; $script:DmEggDisk = -1; $script:DmEggCount = 0   # the third-click line (Step-DmClickEgg)
 $script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinIsPe); Viper wipes only VHDs outside Ianitor
 $script:DmHubList = @(
     # the order of the hub row; Text = the button, Icon = New-DmHubIcon's kind, Doing = Get-IanitorRefusalLine's verb.
@@ -1158,7 +1159,7 @@ function New-DmCard($D, [string]$Why = '') {
     $map = New-DmDiskMap -Disk $D -Off $off
     $card = New-IanitorDiskCard -Disk $D -Width $script:DmCardW -KindLine $kindLine -Warn $warn -Why $Why -WindowsLine (Get-DmWindowsLine $D) -Strip $map -Accent $IanitorTheme.Gold `
         -Chosen:((-not $off) -and (Test-DmWholeChosen ([int]$D.Number))) -Live -Off $off -Data @{ DiskNo = [int]$D.Number } `
-        -OnClick { param($t) if ($script:DmCardRight) { $script:DmCardRight = $false; return }; Select-DmWholeDisk ([int]$t.DiskNo) }
+        -OnClick { param($t) if ($script:DmCardRight) { $script:DmCardRight = $false; return }; Select-DmWholeDisk ([int]$t.DiskNo); Step-DmClickEgg ([int]$t.DiskNo) }
     # the right-click menu from the card too (finding 11): select the whole disk, then the menu. MouseDown comes before
     # the click, so the flag tells the card's own click to leave the selection alone.
     foreach ($x in @($card) + @($card.Controls)) {
@@ -1176,7 +1177,25 @@ function New-DmCard($D, [string]$Why = '') {
     return $card
 }
 
+function Step-DmClickEgg([int]$Dn) {
+    # Erlend 5 Dec, a small easter egg: the SAME card clicked a third time in a row gets one grey line under it. Gone on
+    # a click on another card or a re-read (Build-DmList). Never for the IanitorPE stick's card.
+    if ($script:DmEggLabel) { try { $script:DmList.Controls.Remove($script:DmEggLabel); $script:DmEggLabel.Dispose() } catch { }; $script:DmEggLabel = $null }
+    if ($script:DmEggDisk -eq $Dn) { $script:DmEggCount++ } else { $script:DmEggDisk = $Dn; $script:DmEggCount = 1 }
+    if ($script:DmEggCount -ne 3) { return }
+    $stick = ''; try { $stick = [string](Test-IanitorStickDisk -Finder $script:DmFinder -Number $Dn) } catch { $stick = 'unknown' }
+    if ($stick) { return }
+    $card = $script:DmCards[[string]$Dn]
+    if (-not $card -or -not $script:DmList.Controls.Contains($card)) { return }
+    $l = New-IanitorLabel -Text '[Logic - Easy: Success] Yes, this is the disk you clicked twice already.'
+    $l.ForeColor = $IanitorTheme.TextOff; $l.Margin = New-Object System.Windows.Forms.Padding(4, 0, 0, 6)
+    $script:DmList.Controls.Add($l)
+    $script:DmList.Controls.SetChildIndex($l, $script:DmList.Controls.GetChildIndex($card) + 1)
+    $script:DmEggLabel = $l
+}
+
 function Build-DmList {
+    $script:DmEggLabel = $null; $script:DmEggDisk = -1; $script:DmEggCount = 0
     $script:DmList.SuspendLayout(); $script:DmList.Controls.Clear(); $script:DmMapPanels = @{}; $script:DmCards = @{}
     if (@($script:DmDisks).Count -eq 0) {
         $script:DmList.Controls.Add((New-IanitorLabel -Text 'No disks found. Press Refresh, or check that the drive is connected.' -Dim))
