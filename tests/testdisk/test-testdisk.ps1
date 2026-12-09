@@ -672,6 +672,9 @@ if (-not $NoWindow) {
     Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk Generalmajor passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
 
     # closing: idle = closes; working = asks "Stop it and close?", No keeps it, Yes closes (1508)
+    # the off-screen test window has no MainWindowHandle; tests\common\TestWindow.ps1 finds it by title and posts WM_CLOSE,
+    # the same message Effigi's close request sends
+    . (Join-Path $repo 'tests\common\TestWindow.ps1')
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
         $env:IANITOR_TEST_OFFSCREEN = '1'   # the window opens off screen (tests never put a window on the screen)
@@ -680,12 +683,12 @@ if (-not $NoWindow) {
             '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ Proc = $p; AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ((Find-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void]$p.CloseMainWindow()
+            [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I')
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+                if (-not $p.HasExited) { [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') }
             }
             $res.Closed = $p.WaitForExit(40000)
         } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }
@@ -697,8 +700,8 @@ if (-not $NoWindow) {
     Check ($c.AliveAfterNo -eq $true) 'searching: the first close asks, the answer No keeps the window' ([string]$c.AliveAfterNo)
     Check $c.Closed 'searching: the second close, answered Yes, closes it'
     Start-Sleep -Seconds 2
-    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match 'images with space' })
-    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count)
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match [regex]::Escape($img) })   # this run's own images only, not another test run's on the same PC
+    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count + ': ' + (($left | ForEach-Object { [string]$_.ProcessId + ' started ' + $_.CreationDate.ToString('HH:mm:ss') + ' ' + $_.CommandLine }) -join ' | '))
     Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
 }
 
