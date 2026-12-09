@@ -151,11 +151,12 @@ try {
     Check '7m Save list: size, share and path of every kept folder and file, biggest first' ($list -match '(?m)^\s+5\.0 GB\s+\d+\.\d%\s+C:\\Users\\anna\\Videos\\\r?$' -and $list.IndexOf('Users\anna\Videos\') -lt $list.IndexOf('Users\bob\big.iso')) (($list -split "`n") | Select-Object -First 5) -join ' / '
     # Erlbon/gdu's lean JSON: lumps already summed (no folder totals on that folder), types in the meta
     $lean = New-TDir 'D:\' @((New-TFile 'movie.mkv' (2 * $GB)), (New-TDir 'Docs' @((New-TFile 'a.pdf' (3 * $MB)), @{ D = $false; Lump = $true; S = 900000; Count = 40 }, (New-TDir 'Old' @((New-TFile 'z.docx' (2 * $MB)))))))
-    $j3 = Join-Path $work 'lean.json'; Write-GduJson $j3 $lean $false '{"progname":"gdu","progver":"ianitor","ianitor_types":{".mkv":[2147483648,1],".pdf":[4000000,30],".docx":[2097152,1]}}'
+    $j3 = Join-Path $work 'lean.json'; Write-GduJson $j3 $lean $false '{"progname":"gdu","progver":"ianitor","ianitor_source":"walk","ianitor_types":{".mkv":[2147483648,1],".pdf":[4000000,30],".docx":[2097152,1],"":[5000,3],"*":[300,1]}}'
     $top = New-DspNode 'This PC' $true $null; $top.Virtual = $true
     $r3 = Open-DspReader -Path $j3 -Parent $top -Name 'D:\'; while (-not (Step-DspReader $r3)) { }
     $docs = Get-Kid $r3.Root 'Docs'
     Check '7n Erlbon/gdu''s lump ("ianitor_lump": true) is the folder''s lump, with its count' ([double]$docs.Lump -eq 900000 -and [double]$docs.LumpCount -eq 40 -and [double]$docs.S -eq (5 * $MB + 900000)) ([string]$docs.Lump + ' / ' + $docs.S)
+    # (the meta has "" for files with no dot and "*" for the rest: 5.1's ConvertFrom-Json throws on "", so it is read by hand)
     Check '7o ... the drive goes under This PC; its types come from the meta' ($top.K.Count -eq 1 -and [double]$top.S -eq [double]$r3.Root.S -and (@(Get-DspTypes $r3.Root $r3.Meta)[0].Text) -eq 'Videos (.mkv)') (@(Get-DspTypes $r3.Root $r3.Meta | ForEach-Object { $_.Text }) -join ' | ')
     $cut = Join-Path $work 'cut.json'; $t1 = [IO.File]::ReadAllText($j1); [IO.File]::WriteAllText($cut, $t1.Substring(0, [int]($t1.Length * 0.6)))
     $r4 = Read-DspJson $cut
