@@ -36,3 +36,11 @@ with a checksum, and lost pieces are fetched again.
 `Invoke-IanitorVmOutside.ps1` works from outside the VM, with nothing inside it: the VM's screen, typing, keys and
 the mouse (click, right click, double click, drag, scroll). Each VM program has its own adapter in `vm-outside\`;
 Hyper-V is the first. Run both from an elevated shell, like `Run-IanitorVm.ps1`.
+
+## Round 1's helpers on the stick (`vm-tests\`)
+
+`vm-tests\` keeps the helpers of VM round 1 (4 and 5 Dec 2026), as a record and a start for the next round. Each
+`.cmd` is one part of that round, copied to `<stick>\t\` and run in the PE with nothing to type; its comment says
+which part. Their results and logs go to `<stick>\t\` or `<stick>\ianitorpe\logs\`. `td.ps1` damages a 2 GB
+scratch disk for TestDisk-I (it touches only that one disk, and saves every byte it overwrites first) and
+`prtest.ps1` checks that PhotoRec runs in the PE; both are worth keeping for later rounds.

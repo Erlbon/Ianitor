@@ -214,6 +214,35 @@ if (-not $NoWindow) {
     # a slow stand-in for the worker (waits 40 s, then is the worker), so the scan is surely still running at the close
     $slow = Join-Path $Work 'slow-worker.py'
     [IO.File]::WriteAllLines($slow, @('import runpy, sys, time', 'time.sleep(40)', ('runpy.run_path(r"' + $worker + '", run_name="__main__")')))
+    # The window in test mode is off screen and out of the taskbar (Set-IanitorOffscreen). ShowInTaskbar = $false gives
+    # the form a hidden owner, and Process.MainWindowHandle skips owned windows, so it stays 0 and CloseMainWindow() asks
+    # nothing (these three checks failed from 4 Dec 2026 on). Find the form among the process's own top-level windows
+    # by its title instead, and post it WM_CLOSE: the same message CloseMainWindow (Effigi's close request) sends.
+    if (-not ('IanitorTest.UfWin' -as [type])) {
+        Add-Type -Namespace IanitorTest -Name UfWin -MemberDefinition @'
+public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, System.IntPtr l);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
+[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
+[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
+public static System.IntPtr Find(int pid, string titleStart) {
+    System.IntPtr hit = System.IntPtr.Zero;
+    EnumWindows(delegate (System.IntPtr h, System.IntPtr l) {
+        uint id; GetWindowThreadProcessId(h, out id);
+        if (id != (uint)pid) { return true; }
+        System.Text.StringBuilder sb = new System.Text.StringBuilder(256); GetWindowText(h, sb, 256);
+        if (sb.ToString().StartsWith(titleStart, System.StringComparison.Ordinal)) { hit = h; return false; }
+        return true;
+    }, System.IntPtr.Zero);
+    return hit;
+}
+'@
+    }
+    function Close-UfTestWindow($P) {
+        $h = [IanitorTest.UfWin]::Find($P.Id, 'Ianitor - Salvage')
+        if ($h -eq [IntPtr]::Zero) { return $false }
+        return [IanitorTest.UfWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)   # WM_CLOSE
+    }
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
         $env:IANITOR_TEST_OFFSCREEN = '1'   # the window opens off screen (tests never put a window on the screen)
@@ -223,12 +252,12 @@ if (-not $NoWindow) {
             '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ([IanitorTest.UfWin]::Find($p.Id, 'Ianitor - Salvage') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void]$p.CloseMainWindow()
+            [void](Close-UfTestWindow $p)
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+                if (-not $p.HasExited) { [void](Close-UfTestWindow $p) }
             }
             $res.Closed = $p.WaitForExit(40000)
         } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }

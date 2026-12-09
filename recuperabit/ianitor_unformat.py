@@ -121,12 +121,19 @@ class Out:
         self.line(dict(self.st, event="status"))
         if self.status_path:
             tmp = self.status_path + ".tmp"
-            try:
-                with open(tmp, "w", encoding="utf-8") as f:
-                    json.dump(self.st, f, ensure_ascii=True)
-                os.replace(tmp, self.status_path)
-            except OSError:
-                pass
+            # the window may have the status file open just then (os.replace fails on Windows); a lost progress write is
+            # fine, but a lost forced write (phase change, "done") left the window at "running" for ever (5 Dec 2026),
+            # so forced writes try again for about 3 seconds
+            tries = 30 if force else 1
+            for i in range(tries):
+                try:
+                    with open(tmp, "w", encoding="utf-8") as f:
+                        json.dump(self.st, f, ensure_ascii=True)
+                    os.replace(tmp, self.status_path)
+                    break
+                except OSError:
+                    if i + 1 < tries:
+                        time.sleep(0.1)
 
     def stop_wanted(self):
         return bool(self.stop_path) and os.path.exists(self.stop_path)
