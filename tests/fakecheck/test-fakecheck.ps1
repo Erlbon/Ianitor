@@ -158,6 +158,11 @@ try {
     $txt = Format-FcReport -Drive $drive -Probe $probe -Fill $null -Fix $null
     Check 'report: verdict FAKE with both sizes' ($txt -match 'VERDICT:\s+FAKE' -and $txt -match '2\.2 TB' -and $txt -match '34 MB')
     Check 'report: ASCII only' (-not ($txt.ToCharArray() | Where-Object { [int]$_ -gt 126 -and [int]$_ -ne 13 -and [int]$_ -ne 10 }))
+    # Erlend 5 Dec: the easter egg is the last line of a fake verdict's report, and only there
+    $egg = 'Thought internalised: The stick lied about its size. You will never trust a 2 TB stick for 9 euros again.'
+    Check 'report: fake verdict ends with the internalised thought' ((($txt -split "`r`n") | Select-Object -Last 1) -eq $egg)
+    $realTxt = Format-FcReport -Drive $drive -Probe ([pscustomobject]@{ Verdict = 'real'; Claimed = [int64]$drive.Size; Real = [int64]$drive.Size; Kind = ''; Module = [int64]0; Tests = 3; Seconds = 1; Restored = $true; RestoreNote = 'Put back 3 saved blocks; all read back the same.'; Log = @() }) -Fill $null -Fix $null
+    Check 'report: no internalised thought on a real verdict' (-not $realTxt.Contains('Thought internalised'))
     Check 'report name' ((Get-FcReportName $drive) -match '^fakecheck-4C5300012309-\d{8}-\d{6}\.txt$')
     $d1 = Add-FcRefusals ([pscustomobject]@{ Bus = 'SATA'; IsReadOnly = $false; Refuse = @() })
     $d2 = Add-FcRefusals ([pscustomobject]@{ Bus = 'USB'; IsReadOnly = $false; Refuse = @() })
