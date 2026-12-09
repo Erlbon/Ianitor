@@ -132,6 +132,7 @@ function New-EfIcon {
         'fresh' { $g.DrawRectangle($pen, (P 2.5), (P 1.5), (P 11), (P 13)); $g.DrawLine($pen, (P 8), (P 5), (P 8), (P 11)); $g.DrawLine($pen, (P 5), (P 8), (P 11), (P 8)) }
         'folder' { $g.DrawPolygon($pen, (Poly @(1.5, 4, 6, 4, 7.5, 5.5, 14.5, 5.5, 14.5, 13, 1.5, 13))) }
         'log' { $g.DrawRectangle($pen, (P 3), (P 1.5), (P 10), (P 13)); foreach ($y in 5, 8, 11) { $g.DrawLine($pen, (P 5), (P $y), (P 11), (P $y)) } }
+        'hidden' { $pen.DashStyle = 'Dash'; $g.DrawRectangle($pen, (P 2), (P 4), (P 12), (P 8)); $pen.DashStyle = 'Solid'; $g.DrawLine($pen, (P 5), (P 12), (P 11), (P 4)) }
         'key' { $g.DrawEllipse($pen, (P 1.5), (P 5), (P 6), (P 6)); $g.DrawLine($pen, (P 7.5), (P 8), (P 14.5), (P 8)); $g.DrawLine($pen, (P 12), (P 8), (P 12), (P 11)) }
         'snow' { foreach ($a in 0, 60, 120) { $r = $a * [Math]::PI / 180; $g.DrawLine($pen, (P (8 - 6.5 * [Math]::Cos($r))), (P (8 - 6.5 * [Math]::Sin($r))), (P (8 + 6.5 * [Math]::Cos($r))), (P (8 + 6.5 * [Math]::Sin($r)))) } }
     }
@@ -230,6 +231,9 @@ $script:Ef = @{ Disks = @(); Old = $null; New = $null; Step = 'pick'; Resume = $
                 ToNeed = $null; FromWhy = ''
                 # 1455A: "Copy every byte (for TestDisk)"
                 EveryByte = [bool]$EveryByte
+                # evidence basics (2528B 2530A, 138B): the second-read tick, the notes for the report, the From disk's hidden
+                # space as read ('number' -> the reading), and the disks whose HPA was unhidden in this window
+                Verify = $false; Notes = ''; Hidden = @{}; Unhidden = @{}
                 # 1425A: opened with a disk, the From column shows only that one until "Change disk..." is pressed
                 FromFolded = ($OldDisk -ge 0)
                 # 1500 1501: what the hand-off came to (Resolve-IanitorHandOff); read once, at the first look
@@ -324,6 +328,7 @@ function Get-EfNewChoices {
 }
 
 function Update-EfDisks {
+    $script:Ef.Hidden = @{}   # the drive is asked again after "Look again"
     $script:Ef.Disks = @(Get-EffigiDisks -FakeJson $FakeJson)
     # volumes and images: test disks never look at this PC's own volumes
     $script:Ef.Volumes = @(); if ($FakeVolumes -or -not $FakeJson) { $script:Ef.Volumes = @(Get-EffigiVolumes -FakeJson $FakeVolumes) }
@@ -396,6 +401,30 @@ function Test-EfEveryByteOffered {
 }
 
 function Test-EfEveryByte { return [bool]($script:Ef.EveryByte -and (Test-EfEveryByteOffered)) }
+
+function Get-EfHidden($Disk) {
+    # 138B, 1457A: the From disk's hidden space (HPA / DCO) as Viper reads it, once per disk (read-only questions to
+    # the drive). Cached by disk number; "Look again" (Update-EfDisks) forgets it. A disk that is not the From disk is not asked.
+    if (-not $Disk) { return $null }
+    $k = [int]$Disk.Number; if ($Disk.ImageFile) { $k = -1 }
+    if ($script:Ef.Hidden.ContainsKey($k) -and $script:Ef.Hidden[$k].Size -eq [long]$Disk.Size) { return $script:Ef.Hidden[$k].Reading }
+    $rd = Get-EffigiHidden $Disk
+    $script:Ef.Hidden[$k] = @{ Size = [long]$Disk.Size; Reading = $rd }
+    return $rd
+}
+
+function Invoke-EfUnhide {
+    # 138B: "Unhide it first": the volatile unhide of an HPA on the From disk, then the disks are read again so the card
+    # shows the full size
+    $o = $script:Ef.Old
+    if (-not $o) { return }
+    $hid = Get-EfHidden $o
+    $r = Invoke-EffigiUnhide -Disk $o -Hidden $hid
+    if ($r.Ok) { $script:Ef.Unhidden[[int]$o.Number] = $true; $script:Ef.Hidden = @{} }
+    Update-EfDisks
+    $script:Ef.Note = [string]$r.Message; $script:Ef.NoteBad = (-not $r.Ok)
+    Show-EfAll
+}
 
 function Set-EfEveryByte([bool]$On) {
     # the tick changes what is copied, the room an image needs and which earlier copy can go on
@@ -660,6 +689,10 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
     # 1509: a wipe on it is said in red, with what it means for the copy
     $danger = @()
     if ($IsOld -and -not $Disk.ImageFile -and $script:Ef.Step -eq 'pick') { $iu = Get-EfInUseInfo $Disk; if ($iu.Text) { if ($iu.Wipe) { $danger += $iu.Text } else { $warn += $iu.Text } } }
+    # 138B 1457A, NIST DI-RM-05: the From disk's hidden space, as Viper reads it, on the From card (only the chosen one is asked)
+    if ($IsOld -and $Chosen -and -not $Disk.ImageFile -and -not $off -and $script:Ef.Step -eq 'pick') {
+        foreach ($hl in @(Get-EffigiHiddenLines (Get-EfHidden $Disk) $false)) { if ($hl.Kind -eq 'warn') { $warn += $hl.Text } else { $lines += $hl.Text } }
+    }
     # 1502: on the To side (it is erased) the Windows on the disk and its computer name
     $winLine = ''; if (-not $IsOld -and -not $Disk.ImageFile -and $script:Ef.WinLines.ContainsKey([int]$Disk.Number)) { $winLine = [string]$script:Ef.WinLines[[int]$Disk.Number] }
     $c = New-IanitorDiskCard -Disk $Disk -Width $W -Title $title -Badge $badge -KindLine $kindLine -NoIdLine:$noId -Lines $lines -Warn $warn -Danger $danger `
@@ -921,6 +954,19 @@ function Get-EfPlanPreview {
     return $rows
 }
 
+function Add-EfNotesBox($Band, [int]$W) {
+    # 2530A: ONE box, "Notes for the report", on the confirm step before the serial code; never required. Only for an
+    # every-byte copy (the one that gets a report). What is typed goes into the job and into the report as written.
+    if (-not (Test-EfEveryByte)) { return }
+    $Band.Controls.Add((New-EfRow -Icon 'log' -Text 'Notes for the report (case number, who handed in the disk, anything the report should say). Not required.' -Bold -Width $W))
+    $tb = New-Object System.Windows.Forms.TextBox
+    $tb.Multiline = $true; $tb.AcceptsReturn = $true; $tb.ScrollBars = 'Vertical'; $tb.Width = [Math]::Min(620, $W - 26); $tb.Height = 64
+    $tb.BackColor = $IanitorTheme.SlateDark; $tb.ForeColor = $IanitorTheme.Text; $tb.Font = $IanitorTheme.UiFont; $tb.BorderStyle = 'FixedSingle'
+    $tb.Margin = New-Object System.Windows.Forms.Padding(26, 2, 0, 6); $tb.Text = [string]$script:Ef.Notes; $tb.Name = 'NotesBox'
+    $tb.Add_TextChanged({ param($s, $e) $script:Ef.Notes = [string]$s.Text })
+    $Band.Controls.Add($tb)
+}
+
 function Show-EfBand {
     $script:Live = $null
     $band = $script:Band
@@ -937,14 +983,34 @@ function Show-EfBand {
                 # raw/VHD/VHDX image as the From side
                 if (Test-EfEveryByteOffered) {
                     $cb = New-Object System.Windows.Forms.CheckBox
-                    $cb.Text = 'Copy every byte (for TestDisk)'; $cb.AutoSize = $true; $cb.FlatStyle = 'Flat'
+                    $cb.Text = 'Copy every byte (for TestDisk, or as evidence)'; $cb.AutoSize = $true; $cb.FlatStyle = 'Flat'
                     $cb.ForeColor = $IanitorTheme.Text; $cb.BackColor = $IanitorTheme.SlateRise; $cb.Font = $IanitorTheme.UiFontBold
                     $cb.Margin = New-Object System.Windows.Forms.Padding(0, 2, 0, 0); $cb.Checked = [bool]$script:Ef.EveryByte
                     $cb.Add_CheckedChanged({ param($s, $e) Set-EfEveryByte ([bool]$s.Checked) })
                     $c.Controls.Add($cb)
                     $room = $(if ($o) { ' The To ' + $(if ($script:Ef.ToMode -eq 'image') { 'image' } else { 'disk' }) + ' needs room for all ' + (Format-EfSize $o.Size) + '.' } else { '' })
-                    $ebt = $(if ($script:Ef.EveryByte) { 'The whole disk is read, also its empty space, so TestDisk can look for lost partitions on the copy. Slower than a used-space copy.' + $room } else { 'Tick it when TestDisk is to look for lost partitions on the copy: a used-space copy leaves out the empty space where they are found.' })
+                    $ebt = $(if ($script:Ef.EveryByte) { 'The whole disk is read, also its empty space, so TestDisk can look for lost partitions on the copy. The copy gets SHA-256 and MD5 hashes and a text report. Slower than a used-space copy.' + $room } else { 'Tick it when TestDisk is to look for lost partitions on the copy, or when the copy is evidence (hashes and a text report): a used-space copy leaves out the empty space where lost partitions are found.' })
                     $c.Controls.Add((New-EfRow -Icon 'info' -Text $ebt -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                    if ($script:Ef.EveryByte) {
+                        # 2528B: the second read, off unless asked for
+                        $vb = New-Object System.Windows.Forms.CheckBox
+                        $vb.Text = 'Afterwards, compare the copy with the From disk (reads the From disk a second time)'; $vb.AutoSize = $true; $vb.FlatStyle = 'Flat'
+                        $vb.ForeColor = $IanitorTheme.Text; $vb.BackColor = $IanitorTheme.SlateRise; $vb.Font = $IanitorTheme.UiFont
+                        $vb.Margin = New-Object System.Windows.Forms.Padding(26, 2, 0, 0); $vb.Checked = [bool]$script:Ef.Verify
+                        $vb.Add_CheckedChanged({ param($s, $e) $script:Ef.Verify = [bool]$s.Checked })
+                        $c.Controls.Add($vb)
+                        $c.Controls.Add((New-EfRow -Icon 'info' -Text 'Only runs when the copy ended with nothing unreadable: a disk that is failing is never read twice.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                    }
+                }
+                # 138B 1457A: hidden space on the From disk (HPA / DCO), with Viper's "Unhide it first" for an HPA
+                if ($o -and -not $o.ImageFile -and -not $o.QemuFormat) {
+                    $hid = Get-EfHidden $o
+                    foreach ($hl in @(Get-EffigiHiddenLines $hid $false)) { $c.Controls.Add((New-EfRow -Icon $(if ($hl.Kind -eq 'warn') { 'warn' } elseif ($hl.Kind -eq 'ok') { 'ok' } else { 'info' }) -Text $hl.Text -Color $(if ($hl.Kind -eq 'warn') { $IanitorTheme.Warn } else { $IanitorTheme.TextDim }) -IconColor $(if ($hl.Kind -eq 'warn') { $IanitorTheme.Warn } elseif ($hl.Kind -eq 'ok') { $IanitorTheme.Good } else { $IanitorTheme.TextDim }) -Width $W)) }
+                    if ($hid -and [uint64]$hid.Hpa -gt 0) {
+                        $ub = New-EfButton 'Unhide it first' 'hidden'
+                        $ub.Add_Click({ Invoke-EfUnhide })
+                        $ubr = New-EfButtonRow; $ubr.Controls.Add($ub); $c.Controls.Add($ubr)
+                    }
                 }
                 if ($cv -and $n -and -not @(Get-EfPairWhy).Count) {
                     # 1359A: a convert, in the same screen
@@ -1003,6 +1069,7 @@ function Show-EfBand {
                 $t = $(if ($cv) { 'qemu-img makes ' + $n.ImageFile + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($script:Ef.ToNeed) { ', about ' + (Format-EfSize $script:Ef.ToNeed.Bytes) } else { '' }) + ', and then compares it with the source. Nothing else on that volume is changed.' } elseif ($going) { 'The copy goes on in ' + $n.ImageFile + '.' } else { 'The image file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($script:Ef.ToNeed) { ', about ' + (Format-EfSize $script:Ef.ToNeed.Bytes) } else { '' }) + '. Nothing else on that volume is changed.' })
                 if (Test-EfEveryByte) { $t += ' Every byte of the From disk goes into it (for TestDisk), and nothing in it is changed afterwards.' }
                 $c.Controls.Add((New-EfRow -Icon 'info' -Text ($t + ' ' + (Get-EfName $o).Substring(0, 1).ToUpper() + (Get-EfName $o).Substring(1) + ' itself is only read.') -Width $W))
+                Add-EfNotesBox $c $W
                 $br = New-EfButtonRow
                 $go = New-EfButton $(if ($cv) { 'Convert' } elseif ($going) { 'Go on with the image' } else { 'Make the image' }) 'go' -Primary
                 $go.Add_Click({ $script:Ef.Count = 10; $script:Ef.Step = 'countdown'; Show-EfAll; $script:CountTimer.Start() })
@@ -1014,6 +1081,7 @@ function Show-EfBand {
               }
                 $c = New-EfBand 'Confirm the To disk' 'key'
                 $c.Controls.Add((New-EfRow -Icon 'warn' -Text ('Everything on disk ' + $n.Number + ' (' + $n.Model + ', ' + (Format-EfSize $n.Size) + ', ' + (Get-EfDiskId $n).Short + ') will be erased and overwritten with ' + $(if (Test-EfEveryByte) { 'every byte of ' } else { 'a copy of ' }) + (Get-EfName $o) + '. This cannot be undone. ' + (Get-EfName $o).Substring(0, 1).ToUpper() + (Get-EfName $o).Substring(1) + ' itself is not changed.') -Color $IanitorTheme.Warn -Width $W))
+                Add-EfNotesBox $c $W
                 $how = $(if ($script:Ef.CodeFromSerial) { 'Type the last 6 characters of the To disk''s serial number: ' } else { 'This disk has no usable serial number. Type this code: ' })
                 $c.Controls.Add((New-EfRow -Icon 'key' -Text ($how + $script:Ef.Code) -Bold -Width $W))
                 $br = New-EfButtonRow
@@ -1095,6 +1163,8 @@ function Show-EfBand {
                 $nb = Get-EfNoBackText; if ($step -eq 'done' -and $nb) { $c.Controls.Add((New-EfRow -Icon 'info' -Text $nb -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 # a convert cannot go on: it starts again from the beginning
                 if ($step -in @('quiet', 'stopped')) { $b = New-EfButton $(if ($cv) { 'Convert again' } else { 'Go on' }) 'go' -Primary; $b.Add_Click({ Start-EfJob }); $br.Controls.Add($b) }
+                # DI-RO-17: the text report of an every-byte copy
+                if ($s -and $s.Report -and (Test-Path -LiteralPath ([string]$s.Report))) { $b = New-EfButton 'Open the report' 'log'; $b.Tag = [string]$s.Report; $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-areas.txt'))) { $b = New-EfButton 'Unread areas' 'log'; $b.Tag = (Join-Path $folder 'unreadable-areas.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'effigi.log'))) { $b = New-EfButton 'Open the log' 'log'; $b.Tag = (Join-Path $folder 'effigi.log'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
@@ -1250,6 +1320,7 @@ function Start-EfJob {
     # a resumed run: the new disk as it is now (its table is the copied one) is what the worker must find
     $job = [ordered]@{
         OldNumber = $o.Number; NewNumber = $n.Number; OldIdentity = [string]$o.Identity; NewIdentity = [string]$n.Identity
+        Notes = $(if (Test-EfEveryByte) { [string]$script:Ef.Notes } else { '' }); Verify = [bool]((Test-EfEveryByte) -and $script:Ef.Verify); Unhidden = [bool]($o -and -not $o.ImageFile -and $script:Ef.Unhidden.ContainsKey([int]$o.Number))
         CopiesRoot = $root; Fresh = [bool]$script:Ef.Fresh; EveryByte = (Test-EfEveryByte); Bin = [string]$script:EfToolsBin; NtfsBin = [string]$script:EfToolsNtfs
         StatusPath = (Join-Path $script:Work ('status-' + $stamp + '.json')); StopPath = (Join-Path $script:Work ('stop-' + $stamp + '.flag'))
         Phase = 'all'; FakeJson = [string]$FakeJson; FakeVolumes = [string]$FakeVolumes
@@ -1465,7 +1536,9 @@ if ($RenderPng) {
                     $whole = [long]$o.Size
                     $script:Ef.Domain = @(, @([long]0, $whole)); $script:Ef.Blocks = @(@([long]0, [long]($whole / 2), '+'), @([long]($whole / 2), [long]65536, '-'), @([long]($whole / 2 + 65536), [long]($whole / 2 - 65536), '+'))
                     $script:Ef.Step = 'done'
-                    $ebSteps = @(@{ Step = 'Copy kept exactly'; Ok = $true; Message = 'every byte as it was read from the From disk; nothing was changed on the copy afterwards' },
+                    $ebSteps = @(@{ Step = 'Unreadable spots filled'; Ok = $true; Message = '64 KB in 1 spot filled with zeros on the To disk' },
+                                 @{ Step = 'Hashes of the copy'; Ok = $true; Message = 'SHA-256 and MD5 of the whole copy (in the report)' },
+                                 @{ Step = 'Copy kept exactly'; Ok = $true; Message = 'every byte as it was read from the From disk; nothing was changed on the copy afterwards' },
                                  @{ Step = 'Disk kept hidden from Windows'; Ok = $true; Message = 'it stays offline, so Windows does not write to it; TestDisk reads it as it is' },
                                  @{ Step = 'Unread areas'; Ok = $true; Message = '64 KB in 1 area (list in unreadable-areas.txt)' },
                                  @{ Step = 'Damaged files'; Ok = $true; Message = '1 file (list in unreadable-files.txt)' })
