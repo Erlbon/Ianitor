@@ -88,10 +88,10 @@
     },
     {
       "id": "gdu", "name": "gdu (the Disk space map's engine)", "licence": "MIT", "closed": false, "default": true,
-      "url": "https://github.com/dundee/gdu/releases/download/v6.0.0/gdu_windows_amd64.exe.zip",
-      "sha256": "832cf6301fd61fdfabdb363c44bc6c4abd18f44d1a333c9e7620bfe459a79eb5", "size": 8135421, "unpack": "zip",
-      "pe": { "folder": "gdu", "exe": "gdu_windows_amd64.exe" }, "page": "https://github.com/dundee/gdu",
-      "note": "2486A (9 Dec 2026): the engine of the Disk space tile (owntools\\ianitor-diskspace.ps1), which reads its JSON export. Stock gdu 6.0.0 (7 Dec 2026) for now; the sha256 is GitHub's own digest of the asset. Erlbon/gdu (the public MIT fork: the NTFS $MFT read and the lean tree, --ianitor) replaces it once it has a pinned release. Its imports were checked against the PE's System32 and API sets (9 Dec 2026): all present. The zip has the program only; the build puts theming\\gdu\\LICENSE.md (its MIT licence, from the source) beside it."
+      "url": "https://github.com/Erlbon/gdu/releases/download/ianitor-2026-12-09/gdu.exe",
+      "sha256": "03117519c92258a1332eeae5d32b934293e4ce288626005760842aa5d5a46301", "size": 20045312, "unpack": "copy",
+      "pe": { "folder": "gdu", "exe": "gdu.exe" }, "page": "https://github.com/Erlbon/gdu/releases/tag/ianitor-2026-12-09",
+      "note": "2486A (9 Dec 2026): the engine of the Disk space tile (owntools\\ianitor-diskspace.ps1), which reads its JSON export. Erlbon/gdu, the public MIT fork of dundee/gdu 6: the NTFS $MFT read (with admin rights, else it walks the folders) and the lean tree (--ianitor: small files and folders lumped per folder, file types in the meta). Release ianitor-2026-12-09 (tag on main at 91f029e, PR Erlbon/gdu#1); the sha256 is GitHub's own digest of the asset. Windows amd64, CGO_ENABLED=0, no self-update; its imports were checked against the PE's System32 (9 Dec 2026). A full 792 GB C:: 2.8-8.1 s and about 200 MB with the $MFT, about 22 s walking; 7.4 MB of JSON. The download is the program only; the build puts theming\\gdu\\LICENSE.md (its MIT licence) beside it."
     },
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,

@@ -2,7 +2,8 @@
 # B/D, 2486A). No window here: finding gdu, starting it, reading its JSON into a lean tree, the treemap layout
 # (squarified), the lists beside the map and the saved list. ASCII only (it ships in the PE).
 #
-# The engine is gdu (MIT, Go): stock gdu 6 now, Erlbon/gdu's rewrite ($MFT read, lean tree, --ianitor) when it is pinned.
+# The engine is gdu (MIT, Go): Erlbon/gdu's release ianitor-2026-12-09 ($MFT read, lean tree, --ianitor). Stock gdu 6's
+# full JSON (no --ianitor) is still read, more slowly.
 # Its JSON is the ncdu export format: [1,2,{meta},[{dir},{file},[{subdir},...],...]]. gdu writes one entry per line,
 # which keeps reading cheap; the reader below does not depend on it (it walks the tokens of each line).
 #
@@ -434,8 +435,8 @@ $script:DspListThr = [double]1MB
 # ---- gdu ----
 
 function Get-DspGduExe {
-    # gdu's program ('' = not here). In the PE: X:\Program Files\gdu (tools-manifest.json, id gdu): the release's own
-    # name gdu_windows_amd64.exe, or gdu.exe. IANITOR_GDU names another file (tests, or a gdu built on this PC).
+    # gdu's program ('' = not here). In the PE: X:\Program Files\gdu\gdu.exe (tools-manifest.json, id gdu), or stock
+    # gdu's own name gdu_windows_amd64.exe. IANITOR_GDU names another file (tests, or a gdu built on this PC).
     $e = [string]$env:IANITOR_GDU
     if ($e) { if (Test-Path -LiteralPath $e) { return $e }; return '' }
     $dir = Join-Path $env:SystemDrive 'Program Files\gdu'
