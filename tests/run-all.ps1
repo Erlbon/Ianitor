@@ -1,8 +1,11 @@
 <#
   run-all.ps1 - the quick host tests in one go (2466). The pre-push hook calls this, so a change that breaks one of them
-  does not get pushed. Every test runs as a hidden child of Windows PowerShell 5.1 (the stick's shell) or python; nothing
-  puts a window on the screen, and each one's output goes to a log under -Work.
+  does not get pushed. Every test runs as a hidden child of the PowerShell that runs this script (the PowerShell 7 side
+  track, step 2: the current host, never a fixed path) or of python; nothing puts a window on the screen, and each one's
+  output goes to a log under -Work. The pre-push hook starts this with Windows PowerShell 5.1 (the stick's shell), so
+  there every test runs on 5.1; started with pwsh 7, every test runs on 7 (Decem, the ReactOS fork, has only 7).
     powershell -File tests\run-all.ps1 -Work <scratch folder> [-RequireAll] [-Only <name>[,<name>]]
+    pwsh -File tests\run-all.ps1 -Work <scratch folder> [...]
   The quick tests:
     builder    tests\builder\check.ps1           (parse + ASCII of the whole repo, the engine's functions, the plan runs)
     pwsh7      tests\pwsh7\test-pwsh7.ps1
@@ -18,7 +21,7 @@ param([Parameter(Mandatory)][string]$Work, [switch]$RequireAll, [string[]]$Only)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 $Work = (New-Item -ItemType Directory -Force -Path $Work).FullName
-$ps51 = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+$psHost = (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' }))   # the current host (Get-IanitorPsExe's rule)
 
 function Invoke-RaChild([string]$Exe, [string]$Arguments, [string]$Log, [int]$TimeoutSec) {
     # a hidden child; stdout + stderr to $Log. -> the exit code (124 = timed out and killed)
@@ -58,7 +61,7 @@ foreach ($t in $tests) {
         if (-not $py -or -not $eng) { Write-Host ('SKIP ' + $t.Name + ': no python or no IANITOR_PEROXIDE_ENGINE'); $skipped += $t.Name; continue }
         $code = Invoke-RaChild $py.Source ('-I "' + $path + '" "' + $eng + '"') $log $t.Timeout
     } else {
-        $code = Invoke-RaChild $ps51 ('-NoProfile -ExecutionPolicy Bypass -File "' + $path + '" ' + $t.Extra) $log $t.Timeout
+        $code = Invoke-RaChild $psHost ('-NoProfile -ExecutionPolicy Bypass -File "' + $path + '" ' + $t.Extra) $log $t.Timeout
     }
     $out = [IO.File]::ReadAllText($log)
     if ($code -ne 0) {
