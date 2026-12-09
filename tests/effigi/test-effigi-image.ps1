@@ -119,7 +119,7 @@ $x = Why (Join-Path $VolOf['F'].Root 'Effigi images\a.vhdx'); Check ('2b FAT32 r
 $x = Why (Join-Path $VolOf['G'].Root 'Effigi images\a.vhdx'); Check ('2c a volume on the From disk refused: ' + $x) ($x -eq 'This volume is on the From disk.')
 $x = Why (Join-Path $VolOf['H'].Root 'Effigi images\a.vhdx'); Check ('2d too little room: ' + $x) ($x -eq 'Too little room on H: (Tiny): the image needs about 100 MB, 20 MB is free.')
 $x = Why (Join-Path $VolOf['I'].Root 'Effigi images\a.vhdx'); Check ('2e the Ianitor stick''s volume accepted (1353B) "' + $x + '"') ($x -eq '')
-$x = Why (Join-Path $VolOf['E'].Root 'Effigi images\a.iso'); Check ('2f a wrong file name: ' + $x) ($x -eq 'The file name must end in .vhdx or .img.')
+$x = Why (Join-Path $VolOf['E'].Root 'Effigi images\a.iso'); Check ('2f a wrong file name: ' + $x) ($x -eq 'The file name must end in .vhdx, .img, .E01 or .Ex01.')
 $taken = Join-Path $VolOf['E'].Root 'Effigi images\taken.img'; New-Img $taken 1
 $x = Why $taken; Check ('2g a file already there: ' + $x) ($x -eq 'A file with this name is already there. Change the name.')
 Remove-Item -LiteralPath $taken -Force
@@ -247,7 +247,7 @@ Check '10b only image files are listed' (-not @($found | Where-Object { -not $_.
 # ---- 11 not an image
 $txt = Join-Path $w 'notes.txt'; Set-Content -LiteralPath $txt -Value 'x' -Encoding Ascii
 $x = Get-EffigiImageSource -Path $txt
-Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk and \.vdi files')
+Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.E01 and \.Ex01 files')
 
 # ---- 12 ADMINISTRATOR ONLY: VHDX attached, copied, detached
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

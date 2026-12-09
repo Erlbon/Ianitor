@@ -185,6 +185,30 @@
       "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
     },
     {
+      "id": "effigi-ewf", "name": "Effigi E01 and Ex01 tools (libewf: ewfacquire, ewfexport, ewfverify, ewfinfo)", "licence": "LGPL-3.0-or-later (libewf and its ewftools), zlib (zlib, linked in), LGPL (msys2 runtime, already carried by effigi-tools)", "closed": false, "default": true,
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-09/effigi-ewf.zip",
+      "unpack": "zip",
+      "pe": null, "web": "effigi", "page": "https://github.com/libyal/libewf/releases/tag/20260924 (built on the build machine from libewf-experimental-20260924, see effigi\\source\\BUILD.txt, section libewf)",
+      "pin": {
+        "ewfacquire.exe": "99a49891dd1b0404c301156513969e7809a5010de6bf37b2f6c17b1a79610c91",
+        "ewfexport.exe": "ee04a2e1da2593ae2be8f37a105f9c9d3d2ae6f4d15ab61a874a3fada725c27c",
+        "ewfverify.exe": "cc35606683fb5289d2e92e9c048e0744ae0e628a76c6f6807739bb5008c282ee",
+        "ewfinfo.exe": "4f32fbe59565de9a7ec914942e2938938b7d6ff2cbe5b9e44ce725d726d47b8b"
+      },
+      "note": "E01 and Ex01 images for Effigi (9 Dec 2026). The four stripped programs (3,722,752 + 1,844,736 + 1,776,640 + 1,728,000 bytes), built from libewf 20260924 under MSYS2 (MSYSTEM=MSYS) with no patch; each needs only msys-2.0.dll (the one effigi-tools already pins, SHA-256 d5983eccf5ac3340bc35774f68e576ea1735eb01e7a7578d9bfb30e8b065a5e2, checked equal on the build machine) and KERNEL32. They go into the same effigi folder as ddrescue. NO url, sha256 OR size YET: the zip is not uploaded (the upload needs Erlend's yes), so the builder leaves the E01 programs out and says 'no download yet' (tests\\builder\\check.ps1 lists effigi-ewf and effigi-ewf-source as known gaps). The pin hashes are of the four .exe files themselves (the builder checks them file by file), so they are final; the zip's own sha256 and size come after the upload. After the upload (release asset tools-2026-12-09/effigi-ewf.zip, flat: the four .exe files at the top; if the release tag differs, change the date in plannedUrl), rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take effigi-ewf and effigi-ewf-source out of noUrlKnown in tests\\builder\\check.ps1. Until then a local build works: set ToolPaths effigi-ewf to a folder that holds the four files. The licence texts come from the repo's effigi\\licenses\\libewf."
+    },
+    {
+      "id": "effigi-ewf-source", "name": "Effigi E01 and Ex01 tools: source (LGPL Corresponding Source)", "licence": "LGPL-3.0-or-later (libewf), zlib (zlib is not shipped as source here)", "closed": false, "default": true,
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-09/effigi-ewf-source.zip",
+      "unpack": "zip",
+      "pe": null, "stick": "ianitorpe\\effigi\\ewf-source", "page": "https://github.com/libyal/libewf/releases/tag/20260924",
+      "sourceOf": "effigi-ewf", "subName": "its source (LGPL): libewf 20260924",
+      "pin": {
+        "libewf-experimental-20260924.tar.gz": "e2da4fdb8999b855948863d1bcb11e9427af959e789093491ed94dca397905b5"
+      },
+      "note": "libewf-experimental-20260924.tar.gz, 2,681,717 bytes, unchanged, from the libyal/libewf GitHub release 20260924 (the release's .asc signature was fetched but not checked). About 2.6 MB on the stick's data partition, never boot.wim. NO url, sha256 OR size YET: not uploaded (needs Erlend's yes); same steps as effigi-ewf once it is. zlib is linked in statically; its notice is in effigi\\licenses\\libewf and its source is zlib's own (https://zlib.net/), not carried. A local folder (ToolPaths effigi-ewf-source) still wins, each file pinned by SHA-256. The build recipe is the libewf section of the repo's effigi\\source\\BUILD.txt, which the effigi-source entry already carries to the stick."
+    },
+    {
       "id": "effigi-qemu", "name": "Image converter for Effigi (qemu-img)", "licence": "GPL-2.0 (qemu-img), LGPL (glib2, gnutls, nettle, gmp, libiconv, libidn2, gettext, libnfs, libssh, libtasn1, libunistring), MIT/BSD/Apache/zlib (the other DLLs)", "closed": false, "default": true,
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu.zip",
       "sha256": "96dcd8b64bfea0d8d65044cb332bf3db577863672e0fdf22365669de8a7c6bd4", "size": 11490550, "unpack": "zip",
