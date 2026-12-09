@@ -393,7 +393,7 @@ function Invoke-EfConvertJob {
     $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
     $vol = Get-EffigiVolumeOf -Path $to -Volumes $vols
     if ($direct) { $need = @{ Bytes = [long]0; Exact = $false } }
-    else { $need = Get-EffigiConvertNeed -Path $from -Format $tf -FileSystem $(if ($vol) { [string]$vol.FileSystem } else { 'NTFS' }) }
+    else { $need = Get-EffigiConvertNeed -Path $from -Format $tf -FileSystem $(if ($vol) { [string]$vol.FileSystem } else { 'NTFS' }) -Variant ([string]$script:Wj.ToVariant) }
     if ($script:Ewf.Dst) {
         # the E01 itself, on top of the raw working file (when there is one)
         $eo = Get-EfEwfOpt
@@ -402,7 +402,7 @@ function Invoke-EfConvertJob {
     }
     Write-Log ('source: ' + $info.Format + ', a disk of ' + $info.DiskSize + ' bytes; the result (' + $tf + ') needs ' + $need.Bytes + ' bytes' + $(if ($vol) { ', ' + $vol.Free + ' free on ' + (Get-EfVolumeName $vol) } else { '' }))
     $src = [pscustomobject]@{ Number = -2; ImageFile = $from; Size = [long]$info.DiskSize }
-    $why = @(Test-EffigiImageTarget -Old $src -Path $to -Volumes $vols -Need $need.Bytes -AnyFormat -SegmentBytes $(if ($direct) { [long](Get-EfEwfOpt).SegmentBytes } else { [long]0 }))
+    $why = @(Test-EffigiImageTarget -Old $src -Path $to -Volumes $vols -Need $need.Bytes -AnyFormat -SegmentBytes $(if ($direct) { [long](Get-EfEwfOpt).SegmentBytes } else { [long]0 }) -Variant ([string]$script:Wj.ToVariant))
     if ($why.Count) { Exit-EfJob 'failed' (($why -join ' ') + ' Nothing was written.') }
     $dir = Split-Path -Parent $to; if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
     $size = [long]$info.DiskSize; $script:St.Domain = $size
@@ -413,7 +413,7 @@ function Invoke-EfConvertJob {
 
     # ---- the convert
     $script:St.Phase = 'Converting'; $script:St.Area = ($info.Format + ' to ' + $tf); Write-Status -Force
-    $a = Get-EffigiConvertArgs -From $from -To $to -Rate ([string]$script:Wj.MaxRate)
+    $a = Get-EffigiConvertArgs -From $from -To $to -Rate ([string]$script:Wj.MaxRate) -Variant ([string]$script:Wj.ToVariant)
     Write-Log ('qemu-img ' + ($a -join ' '))
     $base = Join-Path $folder 'qemu-convert'
     $r = Wait-EfQemu (Start-EffigiQemu -Arguments $a -OutBase $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
