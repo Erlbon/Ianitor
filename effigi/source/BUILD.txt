@@ -54,3 +54,26 @@ How they were built (details and every workaround: ianitor\BUILD-NOTES.md):
      msys-gcc_s-seh-1.dll and msys-stdc++-6.dll from MSYS2's usr\bin.
 
 The ianitor folder holds our patches, the build script and the full build notes.
+
+libewf (E01 and Ex01 images)
+
+  libewf-experimental-20260924.tar.gz
+      libewf, release 20260924 of https://github.com/libyal/libewf, unchanged, no patch
+      -> ewfacquire.exe, ewfexport.exe, ewfverify.exe, ewfinfo.exe (LGPL 3 or later),
+         with zlib linked in statically (zlib licence; zlib's own source is at https://zlib.net/)
+      This file is NOT in the effigi\source folder; it is in \ianitorpe\effigi\ewf-source
+      on a stick made for giving away, and it is the whole source of the four programs.
+
+  How it was built (tested 9 Dec 2026; ianitor\BUILD-NOTES.md has the failed attempt and the details):
+
+  1. MSYS2 with base-devel, gcc 15.2.0, make 4.4.1 and zlib-devel. Nothing else was needed.
+  2. Unpack the tarball and build INSIDE the unpacked folder, in MSYSTEM=MSYS (the Cygwin-style
+     toolchain, as for ddrescue). Not in a separate build folder: the tarball ships a stale
+     common/config.h from the author's Linux machine, and only an in-tree configure overwrites it.
+  3. ./configure --enable-static --disable-shared --enable-static-executables --disable-python --without-libfuse
+     make -j12
+     make install
+  4. strip the four programs. MD5, SHA-1 and SHA-256 come from libewf's own code (no OpenSSL), no bzip2.
+  5. Put the four .exe files in the effigi folder beside ddrescue.exe. They need only msys-2.0.dll
+     (the same file ddrescue uses) and KERNEL32.
+  libewf's signature file (.asc) was fetched with the release but not checked.

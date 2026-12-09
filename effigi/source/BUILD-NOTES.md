@@ -171,6 +171,41 @@ Windows then removes the partition devices (VHDX write test run 1).
 **2026-12-03: the v2 exes are now in `<ianitor-tools>\bin\`** (user's OK after the VHDX write tests).
 `<ianitor-tools>\bin-espipe-fix\` was moved to the Recycle Bin; mentions of it above are history.
 
+## libewf 20260924 (MSYS env, no patch), 2026-12-09
+
+- Source: `libewf-experimental-20260924.tar.gz`, 2,681,717 bytes, SHA-256
+  `e2da4fdb8999b855948863d1bcb11e9427af959e789093491ed94dca397905b5`, from the libyal/libewf GitHub
+  release 20260924. The `.asc` signature (488 bytes) was fetched, **not checked** (it needs the author's key).
+- Tools: MSYS2, `MSYSTEM=MSYS`, gcc 15.2.0, make 4.4.1, zlib-devel (the programs report zlib 1.4 inside, from
+  MSYS2's zlib 1.4-1). No other package, no patch.
+- Attempt 1, a separate build folder: **failed**. The tarball ships a stale `common/config.h` from the author's
+  Linux machine; a separate build folder picks it up before its own, and `libcfile_file.c` then asks for `linux/fs.h`.
+- Attempt 2, inside the unpacked tree (so configure overwrites that file): OK.
+  `./configure --enable-static --disable-shared --enable-static-executables --disable-python --without-libfuse`,
+  `make -j12`, `make install`. Two compiler warnings (unused variables), no errors.
+- Configure's summary: zlib for deflate and Adler-32; MD5, SHA-1 and SHA-256 from libewf's own code (no OpenSSL);
+  bzip2 no; UUID no; FUSE no; multi-threading yes.
+- Taken, stripped, each needs only `msys-2.0.dll` and KERNEL32: `ewfacquire.exe` 3,722,752 bytes,
+  `ewfexport.exe` 1,844,736, `ewfverify.exe` 1,776,640, `ewfinfo.exe` 1,728,000. Also built, not taken:
+  ewfacquirestream, ewfdebug, ewfmount, ewfrecover.
+- Tests (an 8 MiB raw file, a third of its 64 KiB blocks random):
+  - raw to E01 (`-f encase6`, fast compression, case number, evidence number, examiner, description, notes): exit 0,
+    `ewfinfo` shows all five texts as typed; `ewfexport -f raw` gives back the source byte for byte (`cmp`).
+  - `ewfverify`: SUCCESS, exit 0. With one byte flipped in the E01: FAILURE, exit 1, naming the sectors.
+  - split in 1 MiB parts (`-S 1MiB`): nine files `.E01` to `.E09`. With parts missing, `ewfverify` and `ewfexport`
+    fail with exit 1 ("missing segment file"), but `ewfinfo` still answers with exit 0: its answer is no proof that
+    an E01 is whole.
+  - Ex01 (`-f encase7-v2`): written and read back byte for byte the same. `ewfinfo` says "no compression" for a file
+    made with best compression, though the file is compressed (2,825,600 bytes for 8 MiB).
+  - header bytes: an E01 starts `45 56 46 09 0D 0A FF 00`, an Ex01 `45 56 46 32 0D 0A 81 00`.
+  - the file stores MD5 only. With `-d sha1 -d sha256` the tools work the others out and print them, but `ewfinfo`
+    and `ewfverify` show "SHA256 hash stored in file: N/A" for both E01 and Ex01.
+  - `ewfinfo` records "Operating system used: Cygwin" and "Software version used: 20260924" inside the file.
+- **Not tested**: reading a real disk (`/dev/sdX`) with ewfacquire (needs an administrator); running in IanitorPE
+  (a VM round); speed on a big disk; an E01 made by EnCase or FTK Imager.
+- The 95 minutes between configure's start and end in attempt 2 are not explained (attempt 1's configure took 6
+  minutes; not checked whether the laptop slept).
+
 ## Rebuild checklist
 
 1. Install MSYS2 and the packages above.
