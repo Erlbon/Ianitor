@@ -21,13 +21,12 @@ function Check([bool]$Pass, [string]$Name, [string]$Detail = '') {
 $windowFiles = @(
     'owntools\ianitor-aboutpe.ps1', 'owntools\ianitor-accountunlock.ps1', 'owntools\ianitor-apptransfer.ps1',
     'owntools\ianitor-bootfix.ps1', 'owntools\ianitor-changelog.ps1', 'owntools\ianitor-contact.ps1',
-    'owntools\ianitor-diskman.ps1', 'owntools\ianitor-disks-hardware.ps1', 'owntools\ianitor-diskspace.ps1',
-    'owntools\ianitor-docs.ps1',
+    'owntools\ianitor-diskman.ps1', 'owntools\ianitor-diskspace.ps1', 'owntools\ianitor-disks-hardware.ps1', 'owntools\ianitor-docs.ps1',
     'owntools\ianitor-effigi.ps1', 'owntools\ianitor-fakecheck.ps1', 'owntools\ianitor-hardware.ps1',
     'owntools\ianitor-health.ps1', 'owntools\ianitor-keyfinder.ps1', 'owntools\ianitor-logs.ps1',
     'owntools\ianitor-minidump.ps1', 'owntools\ianitor-peroxide.ps1', 'owntools\ianitor-photorec.ps1',
     'owntools\ianitor-pwsh7.ps1', 'owntools\ianitor-sensors.ps1', 'owntools\ianitor-startupdoctor.ps1',
-    'owntools\ianitor-testdisk.ps1', 'owntools\ianitor-unformat.ps1', 'owntools\ianitor-virusscan.ps1',
+    'owntools\ianitor-testdisk.ps1', 'owntools\ianitor-unformat.ps1', 'owntools\ianitor-vigil.ps1', 'owntools\ianitor-virusscan.ps1',
     'owntools\ianitor-wifi.ps1', 'owntools\ianitor-winrepair.ps1',
     'footgun\ianitor-footgun.ps1', 'ianitor-builder.ps1', 'pe\panel\ianitor-menu.ps1'
 )
@@ -68,6 +67,7 @@ $cases = @(
     @{ Tool = 'contact'; File = 'owntools\ianitor-contact.ps1'; More = @(); Shown = 'bar' },
     @{ Tool = 'docs'; File = 'owntools\ianitor-docs.ps1'; More = @(); Shown = 'bar' },
     @{ Tool = 'wifi'; File = 'owntools\ianitor-wifi.ps1'; More = @('-Mock'); Shown = 'own' },
+    @{ Tool = 'vigil'; File = 'owntools\ianitor-vigil.ps1'; More = @('-Target', ('"' + $tmp + '"')); Shown = 'own' },
     @{ Tool = 'fakecheck'; File = 'owntools\ianitor-fakecheck.ps1'; More = @('-FakeDrives', ('"' + (Join-Path $repo 'tests\fakecheck\fake-drives.json') + '"')); Shown = 'own' },
     @{ Tool = 'footgun'; File = 'footgun\ianitor-footgun.ps1'; More = @('-FakeDisks', ('"' + (Join-Path $repo 'tests\footgun\fake-disks.json') + '"')); Shown = 'own' }
 )
