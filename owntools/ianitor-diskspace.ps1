@@ -16,7 +16,14 @@
     ianitor-diskspace.ps1 -Drive C: [-Drive D:] # these drives (Disk Generalmajor's Disk content passes them)
     ianitor-diskspace.ps1 -Probe [-Drive C:]    # no UI: the biggest folders and the kinds of file, as text
     TEST ONLY: -FromJson <gdu.json>[,<gdu2.json>] (read these instead of running gdu) -Open <path> (go into it)
-               -RenderPng <f> (draw the GUI to a PNG, print what it shows, exit) -SaveList <f> (write the list there)
+               -RenderPng <f> (draw the GUI to a PNG, print what it shows, exit) -SaveList <f> (write the list there;
+               a .csv name writes the spreadsheet list) -Find <text> (as typed in the Find box and Find pressed)
+               -Kind <kind> (as that row of File types clicked) -Colour kinds (as the Colour button pressed)
+
+  Answers 2516-2522 (9 Dec 2026): a chain of single folders is one block (2516A); a Colour button switches the blocks
+  between folders and kinds of file (2517B); Find (2518A); Back (2519A); click a kind of file to see its biggest files
+  (2520A); Save list writes text or CSV (2521A). The reading, the layout and the lists stay in IanitorDiskSpace.ps1
+  with no window code, so Roda's own C# view can translate them later (2522A).
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1 and
   IanitorDiskSpace.ps1. ASCII only.
@@ -28,7 +35,10 @@ param(
     [string]$FromJson = '',
     [string]$Open = '',
     [string]$RenderPng = '',
-    [string]$SaveList = ''
+    [string]$SaveList = '',
+    [string]$Find = '',
+    [string]$Kind = '',
+    [string]$Colour = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,13 +71,17 @@ function Get-DsHome {
 function Find-DsNode([string]$Path) {
     # the node of a path ('C:\Users\anna\Videos'), $null when it was not kept
     if (-not $Path) { return $null }
+    # the top whose path holds this one: a drive ('C:\') or a folder that was read on its own ('C:\Program Files')
     $p = $Path.TrimEnd('\')
-    $parts = @($p -split '\\' | Where-Object { $_ })
-    if (-not $parts.Count) { return $null }
-    $n = $null
-    foreach ($d in $script:DsTop.K) { if ((Get-DspShowName $d) -ieq $parts[0].Substring(0, [Math]::Min(2, $parts[0].Length))) { $n = $d } }
+    $n = $null; $rest = ''; $best = -1
+    foreach ($d in $script:DsTop.K) {
+        $r = (Get-DspPath $d).TrimEnd('\')
+        if ($r.Length -gt $best -and ($p -ieq $r -or $p.StartsWith($r + '\', [StringComparison]::OrdinalIgnoreCase))) {
+            $n = $d; $best = $r.Length; $rest = $p.Substring($r.Length)
+        }
+    }
     if (-not $n) { return $null }
-    foreach ($part in @($parts | Select-Object -Skip 1)) {
+    foreach ($part in @($rest -split '\\' | Where-Object { $_ })) {
         $next = $null
         foreach ($k in $n.K) { if ($k.D -and [string]$k.N -ieq $part) { $next = $k; break } }
         if (-not $next) { return $n }
@@ -132,6 +146,9 @@ function New-DsIcon([string]$Kind) {
         'folder' { $g.DrawRectangle($pen, 1.5, 4.5, 13, 9); $g.DrawLine($pen, 1.5, 4.5, 3.5, 2.5); $g.DrawLine($pen, 3.5, 2.5, 7, 2.5); $g.DrawLine($pen, 7, 2.5, 8.5, 4.5) }
         'save' { $g.DrawRectangle($pen, 1.5, 1.5, 13, 13); $g.DrawRectangle($pen, 4.5, 1.5, 7, 4); $g.FillRectangle($br, 4, 9, 8, 4) }
         'map' { $g.DrawRectangle($pen, 1.5, 1.5, 13, 13); $g.DrawLine($pen, 8.5, 1.5, 8.5, 14.5); $g.DrawLine($pen, 8.5, 7.5, 14.5, 7.5); $g.DrawLine($pen, 11.5, 7.5, 11.5, 14.5) }
+        'back' { $g.DrawLine($pen, 14, 8, 3, 8); $g.DrawLine($pen, 7.5, 3.5, 2.5, 8); $g.DrawLine($pen, 7.5, 12.5, 2.5, 8) }
+        'find' { $g.DrawEllipse($pen, 1.5, 1.5, 9, 9); $pen.Width = 2.4; $g.DrawLine($pen, 9.5, 9.5, 14.5, 14.5) }
+        'colour' { $g.FillRectangle($br, 1, 1, 6, 6); $g.DrawRectangle($pen, 9.5, 1.5, 5, 5); $g.DrawRectangle($pen, 1.5, 9.5, 5, 5); $g.FillRectangle($br, 9, 9, 6, 6) }
         'scan' { $g.DrawArc($pen, 2.5, 2.5, 11, 11, 30, 300); $g.FillPolygon($br, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(13, 1.5)), (New-Object System.Drawing.PointF(14.5, 6.5)), (New-Object System.Drawing.PointF(9.5, 5.5)))) }
     }
     $pen.Dispose(); $br.Dispose(); $g.Dispose()
@@ -148,19 +165,29 @@ function New-DsBarButton([string]$Text, [string]$Icon, [string]$Tip) {
     return $b
 }
 
-# the bar: the four buttons of mockup B, then the path
+# the bar: Back (2519A), the four buttons of mockup B, Colour (2517B), Find (2518A); the path on its own row below
 $bar = New-Object System.Windows.Forms.FlowLayoutPanel
 $bar.Dock = 'Top'; $bar.Height = 46; $bar.BackColor = $IanitorTheme.SlateDark; $bar.WrapContents = $false
 $bar.Padding = New-Object System.Windows.Forms.Padding(8, 8, 8, 0)
-$script:DsUp = New-DsBarButton 'Up' 'up' 'Back to the folder above (Backspace)'
+$script:DsBack = New-DsBarButton 'Back' 'back' 'Back to where you were before (Backspace)'
+$script:DsUp = New-DsBarButton 'Up' 'up' 'To the folder above (Alt+Up)'
 $script:DsDossier = New-DsBarButton 'Open in Dossier' 'folder' 'Open this folder in Dossier, the file manager'
-$script:DsSave = New-DsBarButton 'Save list' 'save' 'Save the biggest folders and files under this folder as a text file (Ctrl+S)'
+$script:DsSave = New-DsBarButton 'Save list' 'save' 'Save the folders and files under this folder as a text file or a CSV for a spreadsheet (Ctrl+S)'
 $script:DsWds = New-DsBarButton 'Open in WinDirStat' 'map' 'Open this folder in WinDirStat (it can delete files; it asks first)'
-foreach ($b in @($script:DsUp, $script:DsDossier, $script:DsSave, $script:DsWds)) { $bar.Controls.Add($b) }
+$script:DsColour = New-DsBarButton 'Colour: folders' 'colour' 'Switch the colours of the blocks between folders and kinds of file'
+$script:DsFindBox = New-Object System.Windows.Forms.TextBox
+$script:DsFindBox.Width = 150; $script:DsFindBox.Font = $IanitorTheme.UiFont; $script:DsFindBox.BorderStyle = 'FixedSingle'
+$script:DsFindBox.BackColor = $IanitorTheme.SlateRise; $script:DsFindBox.ForeColor = $IanitorTheme.Text
+$script:DsFindBox.Margin = New-Object System.Windows.Forms.Padding(6, 4, 4, 0)
+$tips.SetToolTip($script:DsFindBox, 'A part of a name: folders and files of 1 MB and more under this folder (Enter finds)')
+$script:DsFind = New-DsBarButton 'Find' 'find' 'Find folders and files under this folder whose name holds the text (Enter)'
+foreach ($b in @($script:DsBack, $script:DsUp, $script:DsDossier, $script:DsSave, $script:DsWds, $script:DsColour, $script:DsFindBox, $script:DsFind)) { $bar.Controls.Add($b) }
+$crumbBar = New-Object System.Windows.Forms.Panel
+$crumbBar.Dock = 'Top'; $crumbBar.Height = 30; $crumbBar.BackColor = $IanitorTheme.SlateDark
 $script:DsCrumb = New-Object System.Windows.Forms.FlowLayoutPanel
 $script:DsCrumb.AutoSize = $true; $script:DsCrumb.WrapContents = $false; $script:DsCrumb.BackColor = [System.Drawing.Color]::Transparent
-$script:DsCrumb.Margin = New-Object System.Windows.Forms.Padding(8, 6, 0, 0)
-$bar.Controls.Add($script:DsCrumb)
+$script:DsCrumb.Location = New-Object System.Drawing.Point(14, 4)
+$crumbBar.Controls.Add($script:DsCrumb)
 
 # the foot: "Reads only"
 $foot = New-Object System.Windows.Forms.Panel
@@ -190,7 +217,7 @@ $script:DsList.Dock = 'Fill'; $script:DsList.BackColor = $IanitorTheme.Slate; $s
 Set-DsDoubleBuffered $script:DsList
 $body.Controls.Add($script:DsMap, 0, 0); $body.Controls.Add($script:DsList, 1, 0)
 
-$form.Controls.Add($body); $form.Controls.Add($foot); $form.Controls.Add($bar)
+$form.Controls.Add($body); $form.Controls.Add($foot); $form.Controls.Add($crumbBar); $form.Controls.Add($bar)
 $body.BringToFront()
 
 # ---- the map ----
@@ -208,20 +235,48 @@ function Get-DsTint([System.Drawing.Color]$C, [double]$F) {
     return [System.Drawing.Color]::FromArgb([int]($C.R + (255 - $C.R) * $F), [int]($C.G + (255 - $C.G) * $F), [int]($C.B + (255 - $C.B) * $F))
 }
 
+# 2517B: the colours of the kinds of file (the same lightness as mockup B's; the legend is in File types)
+$script:DsByKind = $false
+$script:DsKindPal = @{}
+foreach ($kv in @(('Videos', '#E07B6A'), ('Pictures', '#E8C35A'), ('Music', '#C3A6DA'), ('Documents', '#9FB7E0'), ('Disk images', '#7FC4C4'),
+                  ('Archives', '#D6A57A'), ('Programs', '#8FC79A'), ('System', '#B4BCCB'), ('AI models', '#E8A33D'), ('Code', '#C9A3C9'),
+                  ('Web', '#A3C9E0'), ('Fonts', '#D8B4A0'), ('No extension', '#C8BFA8'), ('Other', '#D9D4C7'))) {
+    $script:DsKindPal[$kv[0]] = [System.Drawing.ColorTranslator]::FromHtml($kv[1])
+}
+$script:DsPick = $null   # Find's hits or one kind's files: @{ Title; Base; Nodes; Hl (the blocks on the way to them) }
+
+function Get-DsKindColor([string]$K) {
+    if ($script:DsKindPal.ContainsKey($K)) { return $script:DsKindPal[$K] }
+    return $script:DsGrey
+}
+
 function Get-DsColor($Item, [int]$I) {
     if ($Item.IsLump) { return $script:DsGrey }
+    if ($script:DsByKind) { return (Get-DsKindColor (Get-DspMainKind $Item)) }
     return $script:DsPal[$I % $script:DsPal.Count]
 }
 
-function Show-DsBlock($G, [System.Drawing.RectangleF]$R, $Item, [System.Drawing.Color]$Fill, [System.Drawing.Color]$Edge, [int]$Depth) {
-    # one block: rounded 4 px, a 2 px edge, the name in bold and the size under it (on one line when it is low)
+function Show-DsBlock($G, [System.Drawing.RectangleF]$R, $Item, [System.Drawing.Color]$Fill, [System.Drawing.Color]$Edge, [int]$Depth, [string]$Name = '', $Target = $null) {
+    # one block: rounded 4 px, a 2 px edge, the name in bold and the size under it (on one line when it is low).
+    # $Name: a chain's 'A \ B \ C' (2516A); $Target: where a click goes (the chain's last folder).
     if ($R.Width -lt 2 -or $R.Height -lt 2) { return }
     $path = New-IanitorRoundPath $R.X $R.Y $R.Width $R.Height 4
     $br = New-Object System.Drawing.SolidBrush($Fill); $G.FillPath($br, $path); $br.Dispose()
-    $pen = New-Object System.Drawing.Pen($Edge, 2); $G.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
-    $script:DsHits.Add(@{ R = $R; Node = $Item; Depth = $Depth })
+    $pen = New-Object System.Drawing.Pen($Edge, 2); $G.DrawPath($pen, $path); $pen.Dispose()
+    if ($script:DsPick) {
+        if ($script:DsPick.Hl.Contains($Item)) {
+            # Find's hit or a file of the kind clicked, or a block they are in: an amber edge (2518A 2520A)
+            $hp = New-Object System.Drawing.Pen($IanitorTheme.Amber, 3); $G.DrawPath($hp, $path); $hp.Dispose()
+        } else {
+            # the rest dimmed, so the hits stand out also on an amber block
+            $dim = New-Object System.Drawing.SolidBrush([System.Drawing.Color]::FromArgb(150, $IanitorTheme.SlateDark)); $G.FillPath($dim, $path); $dim.Dispose()
+        }
+    }
+    $path.Dispose()
+    $name = $(if ($Name) { $Name } else { Get-DspShowName $Item })
+    $script:DsHits.Add(@{ R = $R; Node = $(if ($Target) { $Target } else { $Item }); Depth = $Depth; Name = $name; Item = $Item })
     if ($R.Width -lt 34 -or $R.Height -lt 16) { return }
-    $name = Get-DspShowName $Item; $size = Format-IanitorDiskSize ([double]$Item.S)
+    $size = Format-IanitorDiskSize ([double]$Item.S)
     $tr = New-Object System.Drawing.Rectangle(([int]$R.X + 6), ([int]$R.Y + 3), ([int]$R.Width - 10), ([int]$R.Height - 5))
     $fl = [System.Windows.Forms.TextFormatFlags]'Left, Top, EndEllipsis, NoPrefix, SingleLine'
     if ($R.Height -ge 38) {
@@ -253,17 +308,23 @@ function Show-DsMap($G, [System.Drawing.Rectangle]$Area) {
     $rects = Get-DspLayout -Sizes $sizes -X $Area.X -Y $Area.Y -W $Area.Width -H $Area.Height
     for ($i = 0; $i -lt $items.Count; $i++) {
         $it = $items[$i]; $r = $rects[$i]; $c = Get-DsColor $it $i
-        Show-DsBlock $G $r $it $c $IanitorTheme.Slate 0
+        # 2516A: a chain of single folders is one block, named by them all; a click goes to the last
+        $end = $(if ($it.D) { Get-DspChainEnd $it } else { $it })
+        $nm = $(if (-not [object]::ReferenceEquals($end, $it)) { Get-DspChainName $it } else { '' })
+        Show-DsBlock $G $r $it $c $IanitorTheme.Slate 0 $nm $end
         # the biggest folders' own folders inside them (mockup B: Ola holds Videos, AppData, Pictures, Downloads)
-        if ($it.D -and $it.K.Count -and $r.Width -ge 90 -and $r.Height -ge 70) {
-            $kids = Get-DspItems $it
+        if ($end.D -and $end.K.Count -and $r.Width -ge 90 -and $r.Height -ge 70) {
+            $kids = Get-DspItems $end
             $ix = $r.X + 6; $iy = $r.Y + 38; $iw = $r.Width - 12; $ih = $r.Height - 44
             if ($iw -gt 20 -and $ih -gt 20) {
                 $kr = Get-DspLayout -Sizes ([double[]]@($kids | ForEach-Object { [double]$_.S })) -X $ix -Y $iy -W $iw -H $ih
                 $tint = $(if ($it.IsLump) { $c } else { Get-DsTint $c 0.4 })
                 for ($j = 0; $j -lt $kids.Count; $j++) {
-                    $kc = $(if ($kids[$j].IsLump) { Get-DsTint $script:DsGrey 0.3 } else { $tint })
-                    Show-DsBlock $G $kr[$j] $kids[$j] $kc $c 1
+                    $kd = $kids[$j]
+                    $kc = $(if ($kd.IsLump) { Get-DsTint $script:DsGrey 0.3 } elseif ($script:DsByKind) { Get-DsTint (Get-DsColor $kd $j) 0.4 } else { $tint })
+                    $kend = $(if ($kd.D) { Get-DspChainEnd $kd } else { $kd })
+                    $knm = $(if (-not [object]::ReferenceEquals($kend, $kd)) { Get-DspChainName $kd } else { '' })
+                    Show-DsBlock $G $kr[$j] $kd $kc $c 1 $knm $kend
                 }
             }
         }
@@ -325,6 +386,35 @@ function Show-DsLists($G, [System.Drawing.Rectangle]$Area) {
         [System.Windows.Forms.TextRenderer]::DrawText($G, 'size', $IanitorTheme.UiFont, $r, $IanitorTheme.TextDim, $fr)
         $G.DrawLine($pen, 0, $y + $rowH - 1, $w, $y + $rowH - 1)
     }
+    if ($script:DsPick) {
+        # Find's hits or one kind's files, biggest first; a button in the header goes back to the normal list
+        $hr = New-Object System.Drawing.Rectangle(0, $y, $w, $rowH)
+        $bw = 120; $brc = New-Object System.Drawing.Rectangle(($w - $bw), ($y + 1), ($bw - 1), ($rowH - 3))
+        [System.Windows.Forms.TextRenderer]::DrawText($G, $script:DsPick.Title, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, ($w - $bw - 4), $rowH)), $IanitorTheme.TextDim, $fl)
+        $bp = New-IanitorRoundPath $brc.X $brc.Y $brc.Width $brc.Height 8
+        $bb = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateRise); $G.FillPath($bb, $bp); $bb.Dispose()
+        $bpen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $G.DrawPath($bpen, $bp); $bpen.Dispose(); $bp.Dispose()
+        $G.DrawImage($script:DsBackIcon, ($brc.X + 6), ($brc.Y + [int](($brc.Height - 16) / 2)))
+        [System.Windows.Forms.TextRenderer]::DrawText($G, 'Back to the list', $script:DsSmall, (New-Object System.Drawing.Rectangle(($brc.X + 24), $brc.Y, ($brc.Width - 26), $brc.Height)), $IanitorTheme.Text, $fl)
+        $script:DsRows.Add(@{ R = $brc; Node = $null; Act = 'unpick' })
+        $G.DrawLine($pen, 0, $y + $rowH - 1, $w, $y + $rowH - 1); $y += $rowH
+        if (-not $script:DsPick.Nodes.Count) {
+            [System.Windows.Forms.TextRenderer]::DrawText($G, $script:DsPick.Empty, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, $w, ($rowH * 3))), $IanitorTheme.TextDim, ([System.Windows.Forms.TextFormatFlags]'Left, Top, WordBreak, NoPrefix'))
+        }
+        foreach ($n in $script:DsPick.Nodes) {
+            if ($y + $rowH -gt $Area.Height) { break }
+            $r = New-Object System.Drawing.Rectangle(0, $y, $w, $rowH)
+            $here = ([object]::ReferenceEquals($n, $script:DsCur) -or [object]::ReferenceEquals($n.P, $script:DsCur))
+            $ink = $(if ($here) { $IanitorTheme.Amber } elseif ($n.D) { $IanitorTheme.Text } else { $IanitorTheme.TextDim })
+            [System.Windows.Forms.TextRenderer]::DrawText($G, (Get-DsPickText $n), $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, ($w - 76), $rowH)), $ink, $fl)
+            [System.Windows.Forms.TextRenderer]::DrawText($G, (Format-IanitorDiskSize ([double]$n.S)), $IanitorTheme.UiFont, $r, $ink, $fr)
+            $G.DrawLine($pen, 0, $y + $rowH - 1, $w, $y + $rowH - 1)
+            $script:DsRows.Add(@{ R = $r; Node = $n; Act = 'goto' })
+            $y += $rowH
+        }
+        $pen.Dispose()
+        return
+    }
     $name = $(if ($script:DsCur.Virtual) { 'This PC' } else { Get-DspShowName $script:DsCur })
     & $head ('Biggest in ' + $name); $y += $rowH
     foreach ($b in (Get-DspBiggest $script:DsCur 8)) {
@@ -333,7 +423,7 @@ function Show-DsLists($G, [System.Drawing.Rectangle]$Area) {
         [System.Windows.Forms.TextRenderer]::DrawText($G, $b.Text, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, ($w - 76), $rowH)), $ink, $fl)
         [System.Windows.Forms.TextRenderer]::DrawText($G, (Format-IanitorDiskSize $b.Size), $IanitorTheme.UiFont, $r, $ink, $fr)
         $G.DrawLine($pen, 0, $y + $rowH - 1, $w, $y + $rowH - 1)
-        $script:DsRows.Add(@{ R = $r; Node = $b.Node })
+        $script:DsRows.Add(@{ R = $r; Node = $b.Node; Act = $(if ($b.Node.D) { 'goto' } else { '' }) })
         $y += $rowH
     }
     $y += 8
@@ -342,9 +432,17 @@ function Show-DsLists($G, [System.Drawing.Rectangle]$Area) {
     $meta = $(if ($drv) { $script:DsMeta[[string]$drv.N] } else { $null })
     foreach ($t in (Get-DspTypes $script:DsCur $meta 6)) {
         $r = New-Object System.Drawing.Rectangle(0, $y, $w, $rowH)
-        [System.Windows.Forms.TextRenderer]::DrawText($G, $t.Text, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, ($w - 76), $rowH)), $IanitorTheme.Text, $fl)
+        $tx = 0
+        if ($script:DsByKind) {
+            # the legend of the kinds view (2517B)
+            $sq = New-Object System.Drawing.SolidBrush($(if ($t.Kind -eq 'Small') { $script:DsGrey } else { Get-DsKindColor $t.Kind }))
+            $G.FillRectangle($sq, 1, ($y + 6), 11, 11); $sq.Dispose(); $tx = 17
+        }
+        [System.Windows.Forms.TextRenderer]::DrawText($G, $t.Text, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle($tx, $y, ($w - 76 - $tx), $rowH)), $IanitorTheme.Text, $fl)
         [System.Windows.Forms.TextRenderer]::DrawText($G, (Format-IanitorDiskSize $t.Size), $IanitorTheme.UiFont, $r, $IanitorTheme.Text, $fr)
         $G.DrawLine($pen, 0, $y + $rowH - 1, $w, $y + $rowH - 1)
+        # a kind's row lists its biggest files (2520A); small files were never named, so that row does nothing
+        if ($t.Kind -ne 'Small') { $script:DsRows.Add(@{ R = $r; Node = $null; Act = 'kind'; Kind = $t.Kind }) }
         $y += $rowH
     }
     $pen.Dispose()
@@ -354,12 +452,63 @@ $script:DsList.Add_Resize({ param($s, $e) $s.Invalidate() })
 $script:DsList.Add_MouseMove({
     param($s, $e)
     $on = $null; foreach ($r in $script:DsRows) { if ($r.R.Contains($e.X, $e.Y)) { $on = $r } }
-    $s.Cursor = $(if ($on -and $on.Node.D) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default })
+    $s.Cursor = $(if ($on -and $on.Act) { [System.Windows.Forms.Cursors]::Hand } else { [System.Windows.Forms.Cursors]::Default })
+    $tip = $(if (-not $on) { '' } elseif ($on.Act -eq 'kind') { 'Show the biggest files of this kind under this folder' } elseif ($on.Act -eq 'unpick') { 'Back to the biggest folders and the file types' } elseif ($on.Node) { Get-DsTipText $on.Node } else { '' })
+    if ($tip -ne $script:DsListTip) { $script:DsListTip = $tip; $tips.SetToolTip($s, $tip) }
 })
+$script:DsListTip = ''
 $script:DsList.Add_MouseClick({
     param($s, $e)
-    foreach ($r in $script:DsRows) { if ($r.R.Contains($e.X, $e.Y) -and $r.Node.D) { Set-DsFolder $r.Node; return } }
+    if ($e.Button -ne 'Left') { return }
+    foreach ($r in $script:DsRows) {
+        if (-not $r.R.Contains($e.X, $e.Y)) { continue }
+        switch ($r.Act) {
+            'goto' { if ($r.Node.D) { Set-DsFolder $r.Node } else { Set-DsFolder $r.Node.P } }
+            'kind' { Set-DsKindPick $r.Kind }
+            'unpick' { Clear-DsPick }
+        }
+        return
+    }
 })
+
+# ---- Find (2518A) and one kind's files (2520A) ----
+$script:DsBackIcon = New-DsIcon 'back'
+
+function Get-DsPickText($Node) {
+    # a hit's path from where it was looked for ('anna\Videos\film.mp4')
+    $base = $script:DsPick.Base
+    $p = Get-DspPath $Node
+    if ($base -and -not $base.Virtual) {
+        $b = (Get-DspPath $base).TrimEnd('\') + '\'
+        if ($p.StartsWith($b, [StringComparison]::OrdinalIgnoreCase)) { return $p.Substring($b.Length) }
+    }
+    return $p
+}
+
+function Set-DsPick([string]$Title, $Nodes, [string]$Empty) {
+    $script:DsPick = @{ Title = $Title; Base = $script:DsCur; Nodes = $Nodes; Hl = (Get-DspHighlight $Nodes); Empty = $Empty }
+    $script:DsMap.Invalidate(); $script:DsList.Invalidate()
+}
+
+function Clear-DsPick {
+    $script:DsPick = $null
+    $script:DsMap.Invalidate(); $script:DsList.Invalidate()
+}
+
+function Invoke-DsFind {
+    if (-not $script:DsDone) { return }
+    $t = $script:DsFindBox.Text.Trim()
+    if (-not $t) { Clear-DsPick; return }
+    $hits = Find-DspNames $script:DsCur $t
+    $where = $(if ($script:DsCur.Virtual) { 'This PC' } else { Get-DspShowName $script:DsCur })
+    Set-DsPick ('Found ' + $hits.Count + $(if ($hits.Count -ge 200) { '+' } else { '' }) + ': "' + $t + '" in ' + $where) $hits ('Nothing named "' + $t + '" here. Files under 1 MB are only counted, never named, so they cannot be found.')
+}
+
+function Set-DsKindPick([string]$K) {
+    $files = Get-DspKindFiles $script:DsCur $K
+    $where = $(if ($script:DsCur.Virtual) { 'This PC' } else { Get-DspShowName $script:DsCur })
+    Set-DsPick ($K + ' in ' + $where) $files ('No ' + $K.ToLower() + ' file of 1 MB or more here: they are all in Small files.')
+}
 
 # ---- the path and the buttons ----
 function Get-DsCrumbText($Node) {
@@ -398,7 +547,10 @@ function Update-DsButtons {
     $hm = Get-DsHome
     $cur = $script:DsCur
     $real = ($script:DsDone -and -not $cur.Virtual)
-    $script:DsUp.Enabled = ($script:DsDone -and -not [object]::ReferenceEquals($cur, $hm) -and $null -ne $cur.P)
+    $script:DsUp.Enabled = ($script:DsDone -and $null -ne (Get-DsUpTarget))
+    $script:DsBack.Enabled = ($script:DsDone -and $script:DsHist.Count -gt 0)
+    $script:DsColour.Enabled = $script:DsDone
+    $script:DsFind.Enabled = $script:DsDone
     $script:DsSave.Enabled = $script:DsDone
     $script:DsDossier.Enabled = ($real -and [bool](Get-DsDossierExe))
     $tips.SetToolTip($script:DsDossier, $(if (Get-DsDossierExe) { 'Open this folder in Dossier, the file manager' } else { 'Dossier is not on this stick' }))
@@ -415,11 +567,28 @@ function Update-DsFoot {
     $script:DsFoot.Text = $t
 }
 
-function Set-DsFolder($Node) {
+$script:DsHist = New-Object System.Collections.Generic.List[object]   # where Back goes (2519A), the last one last
+
+function Set-DsFolder($Node, [bool]$Remember = $true) {
+    # go into a folder; a chain of single folders is passed through to its last one (2516A)
     if (-not $Node -or -not $Node.D) { return }
+    $Node = Get-DspChainEnd $Node
+    if ([object]::ReferenceEquals($Node, $script:DsCur)) { return }
+    if ($Remember -and $script:DsDone -and $script:DsCur) { $script:DsHist.Add($script:DsCur); if ($script:DsHist.Count -gt 200) { $script:DsHist.RemoveAt(0) } }
     $script:DsCur = $Node
     Update-DsCrumb; Update-DsButtons; Update-DsFoot
     $script:DsMap.Invalidate(); $script:DsList.Invalidate()
+}
+
+function Get-DsUpTarget {
+    # the folder above, past the folders of a chain (they would only lead back here); $null at the top
+    $hm = Get-DsHome
+    $cur = $script:DsCur
+    if ([object]::ReferenceEquals($cur, $hm)) { return $null }
+    $p = $cur.P
+    while ($p -and -not [object]::ReferenceEquals($p, $hm) -and [object]::ReferenceEquals((Get-DspChainEnd $p), $cur)) { $p = $p.P }
+    if (-not $p -or [object]::ReferenceEquals((Get-DspChainEnd $p), $cur)) { return $null }
+    return $p
 }
 
 function Get-DsDossierExe {
@@ -445,7 +614,24 @@ function Start-DsProgram([string]$Exe, [string]$ArgLine, [string]$Name) {
     } catch { $script:DsNote = ($Name + ' did not start: ' + $_.Exception.Message); Update-DsFoot }
 }
 
-$script:DsUp.Add_Click({ $h = Get-DsHome; if ($script:DsCur.P -and -not [object]::ReferenceEquals($script:DsCur, $h)) { Set-DsFolder $script:DsCur.P } })
+$script:DsUp.Add_Click({ $t = Get-DsUpTarget; if ($t) { Set-DsFolder $t } })
+$script:DsBack.Add_Click({
+    if (-not $script:DsHist.Count) { return }
+    $to = $script:DsHist[$script:DsHist.Count - 1]; $script:DsHist.RemoveAt($script:DsHist.Count - 1)
+    Set-DsFolder $to $false
+    Update-DsButtons
+})
+$script:DsColour.Add_Click({
+    $script:DsByKind = -not $script:DsByKind
+    $script:DsColour.Text = $(if ($script:DsByKind) { 'Colour: kinds' } else { 'Colour: folders' })
+    $script:DsMap.Invalidate(); $script:DsList.Invalidate()
+})
+$script:DsFind.Add_Click({ Invoke-DsFind })
+$script:DsFindBox.Add_KeyDown({
+    param($s, $e)
+    if ($e.KeyCode -eq 'Enter') { Invoke-DsFind; $e.Handled = $true; $e.SuppressKeyPress = $true }
+    elseif ($e.KeyCode -eq 'Escape') { $s.Text = ''; Clear-DsPick; $e.Handled = $true; $e.SuppressKeyPress = $true }
+})
 $script:DsDossier.Add_Click({
     $p = Get-DspPath $script:DsCur
     Start-DsProgram (Get-DsDossierExe) ('"' + $p.TrimEnd('\') + '\."') 'Dossier'
@@ -465,14 +651,20 @@ function Get-DsListName {
 function Save-DsList([string]$Path = '') {
     if (-not $Path) {
         $d = New-Object System.Windows.Forms.SaveFileDialog
-        $d.Title = 'Save the list'; $d.Filter = 'Text file (*.txt)|*.txt'; $d.FileName = (Get-DsListName)
+        $d.Title = 'Save the list'; $d.FileName = (Get-DsListName)
+        $d.Filter = 'Text file (*.txt)|*.txt|CSV for a spreadsheet (*.csv)|*.csv'   # 2521A
         $stick = Find-IanitorStick
         $d.InitialDirectory = $(if ($stick) { $stick + '\' } else { [Environment]::GetFolderPath('MyDocuments') })
         if ($d.ShowDialog($form) -ne 'OK') { return }
         $Path = $d.FileName
     }
     try {
-        [System.IO.File]::WriteAllText($Path, (Format-DspList $script:DsCur), (New-Object System.Text.UTF8Encoding($false)))
+        if ([System.IO.Path]::GetExtension($Path) -ieq '.csv') {
+            # with a byte order mark: Excel reads the names' letters (ae, o-slash, a-ring) right only then
+            [System.IO.File]::WriteAllText($Path, (Format-DspCsv $script:DsCur), (New-Object System.Text.UTF8Encoding($true)))
+        } else {
+            [System.IO.File]::WriteAllText($Path, (Format-DspList $script:DsCur), (New-Object System.Text.UTF8Encoding($false)))
+        }
         $script:DsNote = ('The list is saved: ' + $Path)
     } catch { $script:DsNote = ('The list was NOT saved: ' + $_.Exception.Message) }
     Update-DsFoot
@@ -482,8 +674,11 @@ $script:DsSave.Add_Click({ Save-DsList })
 $form.Add_KeyDown({
     param($s, $e)
     # shortcuts only: every one of them has its button
-    if ($e.KeyCode -eq 'Back' -or ($e.Alt -and $e.KeyCode -eq 'Left')) { if ($script:DsUp.Enabled) { $script:DsUp.PerformClick() }; $e.Handled = $true }
+    if ($script:DsFindBox.Focused -and -not $e.Control -and -not $e.Alt) { return }   # typing in the Find box
+    if ($e.KeyCode -eq 'Back' -or ($e.Alt -and $e.KeyCode -eq 'Left')) { if ($script:DsBack.Enabled) { $script:DsBack.PerformClick() }; $e.Handled = $true }
+    elseif ($e.Alt -and $e.KeyCode -eq 'Up') { if ($script:DsUp.Enabled) { $script:DsUp.PerformClick() }; $e.Handled = $true }
     elseif ($e.Control -and $e.KeyCode -eq 'S') { if ($script:DsSave.Enabled) { $script:DsSave.PerformClick() }; $e.Handled = $true }
+    elseif ($e.Control -and $e.KeyCode -eq 'F') { $script:DsFindBox.Focus(); $script:DsFindBox.SelectAll(); $e.Handled = $true }
 })
 
 # ---- reading: gdu per drive, then its JSON, a step at a time ----
@@ -503,7 +698,8 @@ function Complete-DsRead {
     if ($script:DsTmp) { try { Remove-Item -LiteralPath $script:DsTmp -Recurse -Force -ErrorAction Stop } catch { } }
     $n = $(if ($Open) { Find-DsNode $Open } else { $null })
     if (-not $n) { $n = Get-DsHome }
-    Set-DsFolder $n
+    Set-DsFolder $n $false
+    Update-DsButtons
 }
 
 function Step-DsRead {
@@ -589,11 +785,19 @@ $form.Add_Shown({
         $until = (Get-Date).AddMinutes(5)
         while (-not $script:DsDone -and (Get-Date) -lt $until) { Step-DsRead; [System.Windows.Forms.Application]::DoEvents() }
         [System.Windows.Forms.Application]::DoEvents()
+        # the test switches do what the buttons do
+        if ($Colour -eq 'kinds') { $script:DsColour.PerformClick() }
+        if ($Find) { $script:DsFindBox.Text = $Find; $script:DsFind.PerformClick() }
+        if ($Kind) { Set-DsKindPick $Kind }
+        [System.Windows.Forms.Application]::DoEvents()
         if ($SaveList) { Save-DsList $SaveList }
         Save-DsPng $RenderPng
         ('path: ' + (@($script:DsCrumb.Controls | ForEach-Object { $_.Text }) -join '')) | Out-Host
-        ('blocks: ' + (@($script:DsHits | Where-Object { $_.Depth -eq 0 } | ForEach-Object { (Get-DspShowName $_.Node) + ' ' + (Format-IanitorDiskSize ([double]$_.Node.S)) }) -join ' | ')) | Out-Host
-        ('inner: ' + (@($script:DsHits | Where-Object { $_.Depth -eq 1 } | ForEach-Object { Get-DspShowName $_.Node }) -join ' | ')) | Out-Host
+        ('blocks: ' + (@($script:DsHits | Where-Object { $_.Depth -eq 0 } | ForEach-Object { $_.Name + ' ' + (Format-IanitorDiskSize ([double]$_.Node.S)) }) -join ' | ')) | Out-Host
+        ('inner: ' + (@($script:DsHits | Where-Object { $_.Depth -eq 1 } | ForEach-Object { $_.Name }) -join ' | ')) | Out-Host
+        ('colours: ' + $(if ($script:DsByKind) { 'kinds: ' + (@($script:DsHits | Where-Object { $_.Depth -eq 0 } | Select-Object -First 6 | ForEach-Object { $_.Name + '=' + (Get-DspMainKind $_.Item) }) -join ' | ') } else { 'folders' })) | Out-Host
+        ('marked: ' + (@($script:DsHits | Where-Object { $script:DsPick -and $script:DsPick.Hl.Contains($_.Item) } | ForEach-Object { $_.Name }) -join ' | ')) | Out-Host
+        ('pick: ' + $(if ($script:DsPick) { $script:DsPick.Title + ': ' + (@($script:DsPick.Nodes | Select-Object -First 6 | ForEach-Object { (Get-DsPickText $_) + ' ' + (Format-IanitorDiskSize ([double]$_.S)) }) -join ' | ') } else { '' })) | Out-Host
         ('biggest: ' + (@(Get-DspBiggest $script:DsCur 8 | ForEach-Object { $_.Text + ' ' + (Format-IanitorDiskSize $_.Size) }) -join ' | ')) | Out-Host
         $drv = Get-DsDriveOf $script:DsCur
         ('types: ' + (@(Get-DspTypes $script:DsCur $(if ($drv) { $script:DsMeta[[string]$drv.N] } else { $null }) 6 | ForEach-Object { $_.Text + ' ' + (Format-IanitorDiskSize $_.Size) }) -join ' | ')) | Out-Host
