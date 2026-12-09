@@ -832,6 +832,12 @@ function Get-PxFailedUsers($Res) {
     return @($Res.failed_users | Where-Object { $_ })
 }
 
+function Get-PxSkippedLocked($Res) {
+    # 2441: the paths of files that were in use and left alone (older engines: none listed)
+    if (-not $Res -or -not ($Res.PSObject.Properties.Name -contains 'skipped_locked')) { return @() }
+    return @($Res.skipped_locked | Where-Object { $_ })
+}
+
 function Get-PxFailedUserText($Res, [string]$Verb) {
     # "1 user could not be read (anna): see the log." or ''
     $f = @(Get-PxFailedUsers $Res)
@@ -935,8 +941,14 @@ function Start-PxClean {
         if ($itemErr -gt 0) { $txt += ' ' + $itemErr + $(if ($itemErr -eq 1) { ' item' } else { ' items' }) + ' could not be deleted (see the log).' }
         $fail = Get-PxFailedUserText $res 'cleaned'
         if ($fail) { $txt += ' ' + $fail }
+        # 2441: files another program had open were left alone: say so, and log each path
+        $locked = @(Get-PxSkippedLocked $res)
+        if ($locked.Count -gt 0) {
+            $txt += ' ' + $locked.Count + $(if ($locked.Count -eq 1) { ' file was' } else { ' files were' }) + ' in use and ' + $(if ($locked.Count -eq 1) { 'was' } else { 'were' }) + ' left alone (see the log).'
+            foreach ($lp in $locked) { Write-PxLog ('  in use, left alone: ' + $lp) }
+        }
         foreach ($f in $failed) { Write-PxLog ('  user ' + $f.sid + ' (' + $f.path + ') could not be cleaned: exit ' + $f.code + ', see ' + (Join-Path (Get-PxWorkDir) $f.log)) }
-        $kind = $(if ($itemErr -gt 0 -or $fail) { 'warn' } else { 'good' })
+        $kind = $(if ($itemErr -gt 0 -or $fail -or $locked.Count -gt 0) { 'warn' } else { 'good' })
         Write-PxLog $txt
         Clear-PxItems; $script:PxPreview = $null
         Set-PxJunkStatus ($txt + ' Press "Look for junk" to look again.') $kind

@@ -1223,6 +1223,20 @@ function Get-VsFreshFailure([string]$Text) {
     return 'other'
 }
 
+function Get-VsFreshLogSince([string]$Path, [long]$Start) {
+    # 2457: only the text this run appended to the freshclam log (from byte $Start on), never an older run's lines
+    try {
+        if (-not (Test-Path -LiteralPath $Path)) { return '' }
+        $fs = [System.IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try {
+            if ($Start -lt 0 -or $Start -gt $fs.Length) { $Start = 0 }   # the file was replaced or shortened: all of it is new
+            [void]$fs.Seek($Start, 'Begin')
+            $sr = New-Object System.IO.StreamReader($fs)
+            return $sr.ReadToEnd()
+        } finally { $fs.Dispose() }
+    } catch { return '' }
+}
+
 function Get-VsFreshFailureMessage([string]$Kind) {
     $tail = ' Pressing Update again at once makes the block longer. Try later (a day is safe) or from another network. The old signatures are kept.'
     if ($Kind -eq 'blocked') { return 'The ClamAV download service refused this address (HTTP 403). This is usually a blocked location, not a broken network.' + $tail }
@@ -1238,6 +1252,9 @@ function Start-VsUpdate {
     $psi.Arguments = ('"--config-file=' + $p.Conf + '" "--datadir=' + $p.Db + '" "--log=' + (Join-Path $p.Logs 'ianitor-freshclam.txt') + '"')
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.WorkingDirectory = $p.Bin
+    # 2457: where the log ends now; only what freshclam writes after this point is read when it fails
+    $script:VsFreshLogPos = 0
+    try { $lf0 = Join-Path $p.Logs 'ianitor-freshclam.txt'; if (Test-Path -LiteralPath $lf0) { $script:VsFreshLogPos = (Get-Item -LiteralPath $lf0).Length } } catch { }
     try { $script:VsFresh = [System.Diagnostics.Process]::Start($psi) } catch { Set-VsStatus ('The update did not start: ' + $_.Exception.Message) 'bad'; return }
     $script:VsFreshOut = New-Object System.Text.StringBuilder
     $script:VsFreshTasks = @($script:VsFresh.StandardOutput.ReadToEndAsync(), $script:VsFresh.StandardError.ReadToEndAsync())
@@ -1262,8 +1279,8 @@ function Invoke-VsFreshTick {
     elseif ($code -eq 0) { Set-VsStatus ('Signatures updated (' + $changed + ' file' + $(if ($changed -eq 1) { '' } else { 's' }) + ').') 'good' }
     else {
         $logText = ''
-        try { $lf = Join-Path $script:VsPaths.Logs 'ianitor-freshclam.txt'; if (Test-Path -LiteralPath $lf) { $logText = (Get-Content -LiteralPath $lf -Tail 30 -ErrorAction Stop) -join "`n" } } catch { }
-        # live output first; the log tail (may hold an older run) only when the output names no cause
+        try { $logText = Get-VsFreshLogSince (Join-Path $script:VsPaths.Logs 'ianitor-freshclam.txt') ([long]$script:VsFreshLogPos) } catch { }
+        # live output first; this run's log lines (never an older run's) only when the output names no cause
         $kind = Get-VsFreshFailure $out
         if ($kind -eq 'other') { $kind = Get-VsFreshFailure $logText }
         Set-VsStatus (Get-VsFreshFailureMessage $kind) 'warn'

@@ -72,7 +72,7 @@ function Get-IbToolDir([string]$Id) {
     if (-not $t) { return $null }
     if ($t.sourceOf -and -not $giveAway) { return $null }   # 1358B: the GPL source stays with the builder (even a local folder)
     if ($S.ToolPaths -and $S.ToolPaths.Contains($Id) -and $S.ToolPaths[$Id]) { return [string]$S.ToolPaths[$Id] }
-    if (-not $t.required -and -not (Test-IbToolWanted $t $S)) { return $null }
+    if (-not $t.required -and -not (Test-IbToolWanted $t $S $manifest)) { return $null }
     if (-not $t.url) { return $null }
     $dir = Join-Path $work ('cache\tools\' + $Id)
     $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$t.url).AbsolutePath))
@@ -86,6 +86,9 @@ function Get-IbToolDir([string]$Id) {
     $have = $(if (Test-Path -LiteralPath $stampFile) { [IO.File]::ReadAllText($stampFile).Trim() } else { '' })
     if ((Test-Path -LiteralPath $out) -and $have -ne $want) { Remove-Item -LiteralPath $out -Recurse -Force }
     if (-not (Test-Path -LiteralPath $out)) {
+        # 2433: the zip in the cache is checked just before it is unpacked: a tool zip keeps its name across releases, and a
+        # damaged or old one must not be unpacked and stamped with the new hash
+        if (-not (Test-IbCachedFileOk $file ([string]$t.sha256))) { throw ($t.name + ' is not downloaded or damaged (' + $file + '). Run the Tools step again.') }
         $tmp = Join-Path $dir 'unpacked.tmp'
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -237,7 +240,7 @@ function Use-IbHive([string]$Name, [string]$File, [scriptblock]$Body) {
 
 # ---------------------------------------------------------------- the build ---------------------------------------
 
-$noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $cairoShell = [bool]$S.Options.CairoShell
+$noWifi = [bool]$S.Options.NoWifi; $classic = -not [bool]$S.Options.Aero; $rodaShell = [bool]$S.Options.RodaShell
 $devOverride = [bool]$S.Options.DevOverride   # 256: the boot overlay from \ianitorpe\override only in developer builds
 $showPlanned = [bool]$S.Options.ShowPlanned   # 1706A: planned tiles in the IanitorPE menu only in developer builds
 $devAgent = [bool]$S.Options.DevAgent         # 1838A/1840A: the test agent on COM1 only in developer builds, never in a release
@@ -253,14 +256,23 @@ try {
     $env:TEMP = $tmpDir; $env:TMP = $tmpDir
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
     Write-Log ('Temporary files (DISM scratch, unpacking): ' + $tmpDir)
-    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' CairoShell=' + $cairoShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' DevAgent=' + $devAgent + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
+    Write-Log ('Settings: ' + $Settings + '; work: ' + $work + '; options: NoWifi=' + $noWifi + ' Aero=' + (-not $classic) + ' RodaShell=' + $rodaShell + ' DevOverride=' + $devOverride + ' ShowPlanned=' + $showPlanned + ' DevAgent=' + $devAgent + ' BootSigning=' + $bootSign + ' GiveAway=' + $giveAway)
     # 1840A: a release build never carries a developer-only switch (the test agent would answer on any PC's serial port)
     $relLabel = Get-IbVersionLabel $S.RepoRoot
     $relOn = @(Test-IbReleaseSwitches $S $relLabel)
-    if ($relOn.Count) { throw ('This is a release (' + $relLabel + '); it is never built with ' + ($relOn -join ', ') + ' on. Untick it under Developer, or build from a development checkout.') }
+    if ($relOn.Count) {
+        $relWhy = $(if ($relLabel -and $relLabel -ne 'development build') { 'This is a release (' + $relLabel + ')' } else { 'This stick is given away ("Include the GPL source" is ticked)' })
+        throw ($relWhy + '; it is never built with ' + ($relOn -join ', ') + ' on. Untick it under Developer, or build from a development checkout for your own use.')
+    }
+    # 2456: the work folder must be one DISM can use (a fixed NTFS drive of this PC), found now and not at step 4
+    $wfProblem = Get-IbWorkFolderProblem $work
+    if ($wfProblem) { throw ('The work folder ' + $work + ' ' + $wfProblem + '. Choose another work folder.') }
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
-        $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter))
+        # 2432: a stick left in an old settings file is never erased: the confirmation must be recent
+        $conf = Test-IbStickConfirmed $S.Output.Stick
+        if (-not $conf.Ok) { throw ($conf.Why + '. Nothing was erased. Choose the stick in the builder and confirm it again.') }
+        $onStick = @(Get-IbStickProblems $S ([string]$S.Output.Stick.Letter) -DiskNumber ([int]$S.Output.Stick.Number))
         if ($onStick.Count) { throw ('Stopped before anything was erased. These files or folders are on the USB stick you chose to erase: ' + ($onStick -join '; ') + '. Move them to another drive, or pick another stick.') }
     }
     $adk = Find-IbAdk
@@ -393,8 +405,8 @@ try {
     $rodaDir = Join-Path $pf 'Roda'     # Roda 439A (2 Dec 2026): X:\Program Files\Roda\Roda.exe
     if (-not $Plan) { New-Item -ItemType Directory -Force -Path $rodaDir | Out-Null }
     Copy-IbTree $tools['rodape'] $rodaDir @('/XD', '$PLUGINSDIR', '/XF', '*.pdb')
-    # the Ianitor shell theme (palette rule, 1 Dec 2026): Cairo loads <its folder>\Themes\Ianitor.xaml when settings.json
-    # says Theme = Ianitor. Without the file the shell keeps Cairo's own look (and the keyboard list's white rows).
+    # the Ianitor shell theme (palette rule, 1 Dec 2026): Roda loads <its folder>\Themes\Ianitor.xaml when settings.json
+    # says Theme = Ianitor. Without the file the shell keeps Roda's own look (and the keyboard list's white rows).
     $themeFile = $(if ($rodaThemeSrc) { $rodaThemeSrc } else { Join-Path $tools['rodape'] 'Themes\Ianitor.xaml' })
     $haveTheme = Test-Path -LiteralPath $themeFile
     # Roda 1883B (6 Dec 2026): from RodaPE 0.4.560 on, Ianitor's colours are Roda's own Dark (Themes\Dark.xaml) and there is
@@ -450,7 +462,7 @@ try {
         $chk = Test-IbPeLoadable $Folder $sys32
         foreach ($o in @($chk.Out)) {
             $p = Join-Path $Folder $o.Dll
-            $v = ''; try { $v = [string](Get-Item -LiteralPath $p).VersionInfo.FileVersionRaw } catch { }
+            $v = ''; try { $v = [string](Get-Item -LiteralPath $p).VersionInfo.FileVersion } catch { }
             Remove-Item -LiteralPath $p -Force
             $lines += ('Left out: ' + $o.Dll + ' ' + $fromWord + $(if ($v) { ' (' + $v + ')' } else { '' }) + ': ' + $o.Why + '.')
             if (@($o.Functions).Count) { Write-Log ('   ' + $o.Dll + ' needs: ' + (@($o.Functions) -join ', ')) }
@@ -507,11 +519,11 @@ try {
         Use-IbHive 'IANITOR_SW' $swHive {
             if ((Invoke-IbReg @('import', $proxyReg)) -ne 0) { throw ('importing ' + $proxyReg + ' failed') }
             if ((Invoke-IbReg @('query', ('HKLM' + $bs + 'IANITOR_SW\Classes\Interface\{000214E6-0000-0000-C000-000000000046}\ProxyStubClsid32'), '/ve')) -ne 0) { throw 'the IShellFolder proxy key is missing after the import' }
-            if ($cairoShell) {
+            if ($rodaShell) {
                 if ((Invoke-IbReg @('add', ('HKLM' + $bs + 'IANITOR_SW\Microsoft\Windows NT\CurrentVersion\WinLogon'), '/v', 'Shell', '/t', 'REG_SZ', '/d', 'X:\Program Files\Roda\Roda.exe', '/f')) -ne 0) { throw 'setting the WinLogon Shell failed' }
             }
         }
-        if ($cairoShell) { [IO.File]::WriteAllText((Join-Path $mount 'Windows\ianitor-rodashell.flag'), "1`r`n", (New-Object System.Text.UTF8Encoding($false))) }
+        if ($rodaShell) { [IO.File]::WriteAllText((Join-Path $mount 'Windows\ianitor-rodashell.flag'), "1`r`n", (New-Object System.Text.UTF8Encoding($false))) }
     }
 
     Step $false $(if ($noWifi) { 'Wi-Fi left out (your setting)' } else { 'Adding the Wi-Fi stack ' + $fromWord })
@@ -553,6 +565,12 @@ try {
             foreach ($l in @([IO.File]::ReadAllLines($wNotes) | Where-Object { $_ })) { Add-IbNote $l }
             $sr = New-IbWlanServiceReg $wifiCache
             Write-Log ('   Wi-Fi service keys from this PC' + [char]39 + 's registry: ' + (@($sr.Report) -join '; '))
+            # 2455: the service keys always come from THIS PC's registry; with another Windows source on a PC of another build
+            # the drivers and the keys do not fit, and it shows first at boot on a real laptop
+            if (-not $thisPc) {
+                $pcBuild = 0; try { $pcBuild = [int](Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction Stop).CurrentBuildNumber } catch { }
+                if ($pcBuild -and $pcBuild -ne $IbPeBuild) { Add-IbNote ('The Wi-Fi service keys come from this PC' + [char]39 + 's Windows (build ' + $pcBuild + '), but the Wi-Fi drivers come from the Windows you chose (build ' + $IbPeBuild + '). Test Wi-Fi on a real laptop before you trust this stick for it.') }
+            }
             $inj = Join-Path $src.Wifi 'Inject-WlanStack.ps1'
             # -CollectTool must name an existing file; the closure is filled above, so it is never run
             & $inj -Mount $mount -Esd $image -Seven $seven -Backend $src.Wifi -PeList $peList -Index ([int]$(if ($index) { $index } else { 1 })) -CollectTool $PSCommandPath `
@@ -670,7 +688,7 @@ try {
     }
     Write-Log ('   background, icon, Calibri (from ' + $(if ($thisPc) { 'this PC' + [char]39 + 's Windows' } else { 'the Windows image' }) + ')')
     # Calibri as a SYSTEM font too (Build-TestPe 3g, 1 Dec 2026): the shell theme's font is Calibri, and WinPE has neither
-    # Calibri nor Arial (WPF's last resort), so the keyboard list's search box made WPF FailFast (dump cairo-crash-1768).
+    # Calibri nor Arial (WPF's last resort), so the keyboard list's search box made WPF FailFast (a shell crash dump, 1768).
     # The theme names fallbacks (Segoe UI, Tahoma); this makes Calibri itself available. NEW, so NON-FATAL.
     try {
         $fonts = @(@('calibri.ttf', 'Calibri (TrueType)'), @('calibrib.ttf', 'Calibri Bold (TrueType)'))
@@ -810,8 +828,8 @@ try {
         unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
         # Effigi (504): window + engine + worker + the pinned copy tools (IanitorPartBackup / IanitorProbe are helpers above)
         effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
-        # App Transfer (1185A): window + engine; it needs IanitorHive.ps1 for the offline Windows
-        apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'] -and $newIn['IanitorHive.ps1'])
+        # App Transfer (1185A): window + engine. 2446: it loads the offline hives through IanitorCommon (reg load), never IanitorHive.ps1
+        apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'])
     }
     if (-not $newTool.apptransfer -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-apptransfer.ps1') -Force -ErrorAction SilentlyContinue }
     # TestDisk-I (1398A): our window drives the unchanged TestDisk, so it needs TestDisk itself and the table backup helper;
@@ -881,19 +899,19 @@ try {
     # and the IanitorPE menu shows them (dimmed, marked "planned") only when it is there
     if ($showPlanned) { Save-IbText (Join-Path $sys32 'ianitor-showplanned.flag') "1`r`n"; Write-Log '   planned tiles: shown (developer build)' }
     else { Write-Log '   planned tiles: hidden' }
-    $cairoSettings = [ordered]@{ IsFirstRun = $false; DesktopBackgroundType = 'cairoImageWallpaper'
+    $rodaSettings = [ordered]@{ IsFirstRun = $false; DesktopBackgroundType = 'cairoImageWallpaper'
         CairoBackgroundImagePath = 'X:\Windows\Web\Ianitor\desktop.png'; CairoBackgroundImageStyle = 3
         DesktopDirectory = 'X:\Windows\Web\Ianitor\Desktop'; EnableDynamicDesktop = $false
         DesktopLabelPosition = 1   # an INTEGER (a string broke the whole file, VM 28 Nov)
         EnableMenuExtraVolume = $false; EnableMenuExtraActionCenter = $false; EnableMenuExtraSearch = $false
         TimeFormat = 'ddd d MMM yyyy  HH:mm' }
-    if ($haveTheme) { $cairoSettings['Theme'] = 'Ianitor' }   # a string: the theme file name without .xaml
-    Save-IbText (Join-Path $local 'settings.json') ($cairoSettings | ConvertTo-Json -Compress)
-    # the Programs menu, layout B (Erlend, 1 Dec 2026: "Cairo - B"): the PANEL's groups. RodaPE splits a category name at
+    if ($haveTheme) { $rodaSettings['Theme'] = 'Ianitor' }   # a string: the theme file name without .xaml
+    Save-IbText (Join-Path $local 'settings.json') ($rodaSettings | ConvertTo-Json -Compress)
+    # the Programs menu, layout B (Erlend, 1 Dec 2026: "B"): the PANEL's groups. RodaPE splits a category name at
     # ": " into the section heading (one column each: Disks, Windows, Hardware, More) and the group heading. Each tool once,
     # in its first panel group; entries only for tools that are in this build; empty groups are left out.
     $psExe = 'X:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
-    # 290: Cairo has no console, so "powershell -WindowStyle Hidden" drew a console and then hid it (a flash) for every
+    # 290: Roda has no console, so "powershell -WindowStyle Hidden" drew a console and then hid it (a flash) for every
     # Programs entry and the doorway. A tiny .vbs run by wscript.exe (in the PE: WinPE-Scripting) starts PowerShell with
     # window style 0 instead. NON-FATAL: without it the entries keep the plain PowerShell line.
     $wsExe = 'X:\Windows\System32\wscript.exe'
@@ -981,7 +999,7 @@ try {
             $list = @()
             foreach ($a in $apps[$c]) {
                 if ($a.Count -ge 3 -and $a[2]) {
-                    # Cairo does not pass <Target> as arguments (VM 30 Nov): entries with arguments get a real .lnk
+                    # Roda does not pass <Target> as arguments (VM 30 Nov): entries with arguments get a real .lnk
                     $base = ($a[0] -replace '[\\/:*?"<>|]', '').Trim()
                     if ($ws) {
                         $lnk = $ws.CreateShortcut((Join-Path $progDir ($base + '.lnk')))
@@ -1008,7 +1026,7 @@ try {
         # puts the lines of system-menu.txt (same format) at its top
         Save-IbText (Join-Path $rodaDir 'system-menu.txt') ((@('# RodaPE system menu, top entries (written by Build-Ianitor.ps1): Label|Target|Arguments', ('IanitorPE menu|' + $menuLnk)) -join "`r`n") + "`r`n")
         $esc = { param($s) [Security.SecurityElement]::Escape($s) }
-        $x = @('<CategoryList>')   # NO xml declaration: Cairo takes ChildNodes[0] as the root (VM 28 Nov)
+        $x = @('<CategoryList>')   # NO xml declaration: Roda takes ChildNodes[0] as the root (VM 28 Nov)
         foreach ($c in $apps.Keys) {
             $x += ('  <Category Name="' + (& $esc $c) + '" ShowInMenu="True" Type="0">')
             foreach ($a in $apps[$c]) { $x += ('    <Application AskAlwaysAdmin="False" AlwaysAdmin="False" AllowRunAsAdmin="False"><Name>' + (& $esc $a[0]) + '</Name><Path>' + (& $esc $a[1]) + '</Path><Target></Target></Application>') }

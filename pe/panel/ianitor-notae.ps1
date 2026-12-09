@@ -30,16 +30,8 @@ $ErrorActionPreference = 'Continue'
 # IanitorTheme.ps1's Get-IanitorThemeName (the stick's ianitorpe\roda\settings.json, then %LOCALAPPDATA%\Roda; the
 # IANITOR_THEME variable overrides). "Ianitor Light" gives the pale wall (background-light*.png, make_background.py) and
 # dark text; anything else, or a build without the light pictures, gives the dark desktop.
-$NotaeTheme = 'dark'
-$themeFile = @((Join-Path $Dir 'IanitorTheme.ps1'), (Join-Path $PSScriptRoot '..\..\owntools\IanitorTheme.ps1')) |
-    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-if ($themeFile) { try { . $themeFile; if ($IanitorThemeName -eq 'light') { $NotaeTheme = 'light' } } catch { } }
-elseif ([string]$env:IANITOR_THEME -match '^\s*light\s*$') { $NotaeTheme = 'light' }
-$bgName = 'background'
-if ($NotaeTheme -eq 'light') {
-    $lightBg = if ($Background) { Join-Path (Split-Path $Background) 'background-light.png' } else { Join-Path $Dir 'background-light.png' }
-    if (Test-Path -LiteralPath $lightBg) { $Background = $lightBg; $bgName = 'background-light' } else { $NotaeTheme = 'dark' }
-}
+# 2460: the theme is read late, just before the picture is drawn (after the network wait), the same moment the panel
+# reads it, so a slow stick does not give a dark wallpaper under a light panel. See "theme" further down.
 if (-not $Background) { $Background = Join-Path $Dir 'background.png' }
 if (-not $Out) { $Out = Join-Path $Dir 'desktop.png' }
 if (-not $FontDir) { $FontDir = $Dir }
@@ -297,6 +289,17 @@ $facts.Add(@('Firmware', $firmware))
 
 # ---- drawing ----------------------------------------------------------------------------------------------------
 Show-Splash 5 6 'Drawing the desktop ...'
+# theme (2460): read now, not at the start of the script
+$NotaeTheme = 'dark'
+$themeFile = @((Join-Path $Dir 'IanitorTheme.ps1'), (Join-Path $PSScriptRoot '..\..\owntools\IanitorTheme.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($themeFile) { try { . $themeFile; if ($IanitorThemeName -eq 'light') { $NotaeTheme = 'light' } } catch { } }
+elseif ([string]$env:IANITOR_THEME -match '^\s*light\s*$') { $NotaeTheme = 'light' }
+$bgName = 'background'
+if ($NotaeTheme -eq 'light') {
+    $lightBg = Join-Path (Split-Path $Background) 'background-light.png'
+    if (Test-Path -LiteralPath $lightBg) { $Background = $lightBg; $bgName = 'background-light' } else { $NotaeTheme = 'dark' }
+}
 if (-not $Width -or -not $Height) {
     try { $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds; $Width = $b.Width; $Height = $b.Height } catch { }
 }

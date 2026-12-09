@@ -31,7 +31,7 @@
     "Options":  {
                     "NoWifi":  false,
                     "Aero":  false,
-                    "CairoShell":  false,
+                    "RodaShell":  false,
                     "DevOverride":  true,
                     "DevAgent":  true
                 },

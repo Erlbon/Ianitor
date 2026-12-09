@@ -56,10 +56,12 @@ function Set-IanitorOffscreen($Form) {
 
 function Test-IanitorOffscreen {
     # True when the running tool is in test mode: its -RenderPng or -RenderAll is set (found through the caller
-    # scopes, as every tool dot-sources this file) or the environment says so. Real use is never affected.
-    if ($env:IANITOR_TEST_OFFSCREEN -eq '1') { return $true }
-    foreach ($n in @('RenderPng', 'RenderAll')) {
-        if ([bool](Get-Variable -Name $n -ValueOnly -ErrorAction SilentlyContinue)) { return $true }
+    # scopes, as every tool dot-sources this file), or one of the test switches the builder and Windows repair
+    # document (-TestTool, -AutoBuild, -TestFacts, -AutoRun; 2468), or the environment says so. Real use is never
+    # affected. Once seen, the answer is kept (event handlers do not always see the caller's variables).
+    if ($env:IANITOR_TEST_OFFSCREEN -eq '1' -or $script:IcTestMode) { return $true }
+    foreach ($n in @('RenderPng', 'RenderAll', 'TestTool', 'AutoBuild', 'TestFacts', 'AutoRun')) {
+        if ([bool](Get-Variable -Name $n -ValueOnly -ErrorAction SilentlyContinue)) { $script:IcTestMode = $true; return $true }
     }
     return $false
 }
@@ -765,12 +767,13 @@ function Select-IanitorFolder {
 
 function Get-IanitorErrorLog {
     # <stick>\ianitorpe\logs\ianitor-<tool>-<time>.txt (67A). A render or test run writes beside its picture; a tool
-    # with its own log folder (-LogDir) writes there; with no stick, the TEMP folder.
+    # with its own log folder (-LogDir) writes there; in test mode or with no stick, the TEMP folder.
     $c = $script:IcErr
     if ($c.Log) { return $c.Log }
     $dir = ''
     if ($c.Png) { $dir = Split-Path -Parent $c.Png }
     elseif ($c.LogDir) { $dir = $c.LogDir }
+    elseif (Test-IanitorOffscreen) { $dir = '' }   # 2468: a test run never writes onto a real stick: the TEMP folder
     else { try { $s = Find-IanitorStick; if ($s) { $dir = Join-Path ($s + '\') 'ianitorpe\logs' } } catch { } }
     if (-not $dir) { $dir = [System.IO.Path]::GetTempPath() }
     try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = [System.IO.Path]::GetTempPath() }

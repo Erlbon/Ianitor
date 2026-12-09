@@ -280,6 +280,7 @@ function Resolve-IatPrograms {
         # a catalogue entry W11PPI has switched off (WhatsApp on 6 Dec 2026: no package it can install) starts unticked
         if ($cat -and -not $cat.Enabled -and $row.manager) {
             $row.ticked = $false
+            $row.off = $true   # 2444: "Tick all sure" leaves it alone
             $row.note = (($row.note + ' W11PPI has it switched off in its catalogue (no package it can install now): ticked only if you tick it.').Trim())
         }
         # one row per package: x64 and x86 of the same program, its registry entry and its app package, or the same
@@ -300,18 +301,25 @@ function New-IatRow($P, $Pinget, $W11ppi, [string]$Match, [string]$Note, [string
         was = (& $nz $P.Version); publisher = (& $nz $P.Publisher); user = (& $nz $P.User)
         pinget = (& $nz $Pinget); w11ppi = (& $nz $W11ppi); manager = $null; id = $null; sources = $null
         match = $Match; ticked = $false; note = $(if ($Note) { $Note } else { '' })
-        file = $null; args = ''; interactive = $false
+        file = $null; args = ''; interactive = $false; off = $false
     }
 }
 
 function Set-IatPicked {
     # an installer file picked by hand for a row (1381C): it becomes a "local" package, match "picked", ticked.
     # $Args: its silent switches; none = interactive (run last, "needs you").
-    param($Row, [string]$File, [string]$Args = '')
+    # $Rows: the other rows of the list (2442): two picked files with the same name (setup.exe from two folders) must
+    # not land on one name in the hand-off's installers folder, so the later one becomes installers\2-setup.exe.
+    param($Row, [string]$File, [string]$Args = '', $Rows = @())
     $Row.file = $File
     $Row.args = ([string]$Args).Trim()
     $Row.interactive = (-not $Row.args)
-    $Row.manager = 'local'; $Row.id = 'installers\' + [System.IO.Path]::GetFileName($File)
+    $leaf = [System.IO.Path]::GetFileName($File)
+    $taken = @{}
+    foreach ($o in @($Rows)) { if ($o -and -not [object]::ReferenceEquals($o, $Row) -and $o.manager -eq 'local' -and $o.id) { $taken[([string]$o.id).ToLowerInvariant()] = $true } }
+    $id = 'installers\' + $leaf; $n = 1
+    while ($taken.ContainsKey($id.ToLowerInvariant())) { $n++; $id = 'installers\' + $n + '-' + $leaf }
+    $Row.manager = 'local'; $Row.id = $id
     $Row.sources = [ordered]@{}
     $Row.match = 'picked'; $Row.ticked = $true
 }

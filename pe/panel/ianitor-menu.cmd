@@ -19,13 +19,13 @@ echo     5   Restart the PC
 echo.
 set C=
 set /p C=  Number, then Enter:
-if "%C%"=="1" goto cairo
+if "%C%"=="1" goto roda
 if "%C%"=="2" call X:\Windows\System32\ianitor-isotest.cmd
 if "%C%"=="3" call X:\Windows\System32\w11ppi-start.cmd
 if "%C%"=="4" start "Ianitor prompt" cmd /k
 if "%C%"=="5" wpeutil reboot
 goto menu
-:cairo
+:roda
 echo Starting the desktop ...
 start "" "X:\Program Files\Roda\Roda.exe"
 echo Desktop started. This menu stays open behind it.

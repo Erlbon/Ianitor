@@ -1,6 +1,6 @@
 # test-folderpicker.ps1 - host test for Select-IanitorFolder (IanitorCommon.ps1), the folder picker that replaces the
 # Windows one (empty in WinPE; finding 6 of the 3 Dec 2026 round). A timer drives the real dialog: type a path, New
-# folder + rename, a path that is not there (made after Yes), X: refused with -NoX, Cancel. Everything happens in a new
+# folder + rename, a relative path refused, X: refused with -NoX, Cancel, the drive list. Everything happens in a new
 # folder under the system temp folder, removed at the end. Exit 0 = all passed.
 $ErrorActionPreference = 'Stop'
 # test mode: the pickers this test drives open off screen, fully transparent, out of the taskbar (CLAUDE.md: tests
