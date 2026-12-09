@@ -42,6 +42,19 @@ try {
     $t = [System.IO.File]::ReadAllText($launcher)
     Check ($t -match 'Look again' -and $t -match '\\ianitorpe\\pwsh7') 'the window says where PowerShell 7 should be and can look again'
 
+    # ---- 3b. 2459: a pwsh.exe that is found but will not start (here a 0-byte file) gives the window with the reason
+    $png2 = Join-Path $tmp 'wontstart.png'; $out2 = Join-Path $tmp 'wontstart.txt'
+    $env:IANITOR_TEST_OFFSCREEN = '1'
+    try {
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $launcher + '"'), '-Root', ('"' + $stick + '"'), '-RenderPng', ('"' + $png2 + '"'))
+        $p = Start-Process -FilePath $ps -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $out2
+        if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch { } }
+    } finally { Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }
+    $o2 = $(if (Test-Path -LiteralPath $out2) { [System.IO.File]::ReadAllText($out2) } else { '' })
+    Check ($o2 -match 'would not start') 'a pwsh.exe that will not start is reported with its reason' $o2
+    Check (Test-Path -LiteralPath $png2) 'the window is drawn for it'
+    Check ($t -match 'try \{ Start-Pwsh7 \$exe; return \}') 'the start is in a try'
+
     # ---- 4. the console's environment
     Check ($t -match "POWERSHELL_TELEMETRY_OPTOUT = '1'" -and $t -match "POWERSHELL_UPDATECHECK = 'Off'") 'telemetry and update check off for the console'
     Check ($t -match '\$env:PSModulePath = \$null') 'no inherited 5.1 module path for the console'

@@ -198,7 +198,38 @@ Check ($o2 -and $o2.IsImage -and $o2.Where -eq 'image file copy-target.img') 'a 
 Remove-Item -LiteralPath $imgCopy -Force
 Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld) -Root $cr)) 'the image file is gone: no line'
 Remove-Item -LiteralPath $fc -Recurse -Force
-Check ((Format-TdMade (Get-Date '2026-12-05 12:26:00') -replace '^on .*', 'on') -in @('today at 12:26', 'on') -and (Format-TdMade (Get-Date).Date.AddHours(9).AddMinutes(5)) -eq 'today at 09:05' -and (Format-TdMade (Get-Date).Date.AddDays(-1).AddHours(9)) -eq 'yesterday at 09:00') 'times in plain words (today, yesterday, a date)'
+# 2438: two disks of the same model and size without a serial: no disk is offered as the copy
+$inv = [System.Globalization.CultureInfo]::InvariantCulture
+$pNs1 = [pscustomobject]@{ Kind = 'disk'; Source = 'y'; Number = 6; Model = 'Twin M'; Serial = ''; Size = [int64]2GB; Parts = @(); Refuse = @() }
+$pNs2 = [pscustomobject]@{ Kind = 'disk'; Source = 'z'; Number = 7; Model = 'Twin M'; Serial = ''; Size = [int64]2GB; Parts = @(); Refuse = @() }
+$ens = & $mkEf $pNs1; $ens | Add-Member -NotePropertyName Identity -NotePropertyValue (Get-EfIdentity $ens)
+$fc = New-FakeCopy $cr $eo $ens $true
+$tw1 = Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNs1) -Root $cr
+Check ($tw1 -and $tw1.Target.Number -eq 6) 'a copy disk without a serial: found while it is the only one of its model and size'
+Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld, $pNs1, $pNs2) -Root $cr)) '2438 two disks look like the copy: none is offered'
+Remove-Item -LiteralPath $fc -Recurse -Force
+$d5 = (Get-Date).Date.AddDays(-5).AddHours(12).AddMinutes(26)
+Check ((Format-TdMade $d5) -eq ('on ' + $d5.ToString('d MMM', $inv) + ' at 12:26') -and (Format-TdMade (Get-Date).Date.AddHours(9).AddMinutes(5)) -eq 'today at 09:05' -and (Format-TdMade (Get-Date).Date.AddDays(-1).AddHours(9)) -eq 'yesterday at 09:00') 'times in plain words (today, yesterday, a date)'
+
+# 2437: which disk a folder is on (a junction is followed; a network path is not on a disk here; an unknown local one is -1)
+$dnWork = Get-TdDiskOfFolder -Folder $Work
+Check ($null -ne $dnWork -and [int]$dnWork -ge 0) '2437 the scratch folder is on a known disk' ([string]$dnWork)
+$jTarget = Join-Path $Work 'junction-target'; $jLink = Join-Path $Work 'junction-link'
+New-Item -ItemType Directory -Force -Path $jTarget | Out-Null
+if (Test-Path -LiteralPath $jLink) { Remove-Item -LiteralPath $jLink -Force }
+try { New-Item -ItemType Junction -Path $jLink -Value $jTarget -ErrorAction Stop | Out-Null } catch { }
+if (Test-Path -LiteralPath $jLink) {
+    Check ((Get-TdDiskOfFolder -Folder (Join-Path $jLink 'sub')) -eq $dnWork) '2437 a folder under a junction is found on the disk the junction leads to'
+    (Get-Item -LiteralPath $jLink -Force).Delete()
+}
+Check ($null -eq (Get-TdDiskOfFolder -Folder '\\ianitor-test-host\share\x')) '2437 a network path is not on a disk of this PC ($null)'
+# a drive letter no volume uses (pwsh 7 does not throw on 'a<b>:|?': it is a relative path on the current drive)
+$freeLetter = ([char[]]'ZYXWVUTSRQPONM' | Where-Object { -not (Test-Path -LiteralPath ([string]$_ + ':\')) } | Select-Object -First 1)
+$thrownDn = $false; $dnBad = $null; try { $dnBad = Get-TdDiskOfFolder -Folder ([string]$freeLetter + ':\no\such\folder') } catch { $thrownDn = $true }
+Check (-not $thrownDn -and $dnBad -eq -1) '2437 a nonsense local path is -1 (unknown), never an error' ([string]$dnBad)
+$srcTd = (Get-Content -LiteralPath (Join-Path $repo 'owntools\ianitor-testdisk.ps1') -Raw) -replace '\s+', ' '
+Check ($srcTd -match 'could not tell which disk that folder is on') '2437 the window refuses a local folder whose disk is unknown'
+Check ($srcTd -match "\`$Job -in @\('write', 'writedeep', 'mendmbr', 'bsfix'\)" -and $srcTd -match 'rebuilding a boot sector on this disk') '2434 rebuilding a boot sector counts as writing in the in-use note'
 
 Write-Host 'Stop and show what was found (1555A)'
 $fk = Join-Path $Work 'fake-status.txt'
@@ -313,6 +344,12 @@ Check ((B64 (Read-At $mftBad $sb.MirrByte $sb.Size)) -eq (B64 $mirBefore)) 'the 
 Check (@(Get-ChildItem -LiteralPath $saveM -Filter 'mft*-before-*.bin').Count -eq 2) 'both areas were saved first'
 $sc = Get-TdMftState -Target $mftBad -Start $ntfsStart -Length $ntfsLen
 Check ($sc.Ok -and -not $sc.Differ) 'the copies match now: the button is gone'
+# 2435: the repair that ran must be the one that was shown: the plan says "MFT is trusted" but the MFT is the damaged one
+$mftMis = Join-Path $img 'mftmis.img'; Copy-Item -LiteralPath $healthy -Destination $mftMis -Force
+Write-At $mftMis $sa.MftByte (New-Object byte[] 4)
+$planMis = $planB.PSObject.Copy(); $planMis.Kind = 'fix-mirror'
+$xmis = Repair-TdMft -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $mftMis) -WorkRoot $mftDir -Table gpt -Part 2 -Target $mftMis -Start $ntfsStart -Length $ntfsLen -Plan $planMis -SaveDir (Join-Path $Work 'mft-save-mis')
+Check (-not $xmis.Ok -and $xmis.Message -like 'TestDisk made a different repair than the one shown;*saved in*') 'a repair of another kind than the one shown fails and says so' $xmis.Message
 # the other way: the mirror damaged, the MFT sound
 $mirBad = Join-Path $img 'mirbad.img'; Copy-Item -LiteralPath $healthy -Destination $mirBad -Force
 Write-At $mirBad $sa.MirrByte (New-Object byte[] 4)
@@ -414,8 +451,18 @@ if ($FilesSource) {
     $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
     $cl = Read-TdCopyLog -Path $jc.Log
     Check ($cl.Done -and $cl.Ok -eq 1 -and (Test-Path -LiteralPath (Join-Path $dst2 'New stuff\new-2.bin'))) 'a single file inside a folder is copied, keeping its folder' ('ok ' + $cl.Ok)
+    # 2479: names with Norwegian letters (written as char codes so this file stays ASCII): oe a-ring ae in the destination
+    # folder (an environment variable for TestDisk's Cygwin side) and in the list of paths (a UTF-8 file)
+    $oe = [string][char]0x00F8; $aa = [string][char]0x00E5; $ae = [string][char]0x00E6
+    $nname = 'Bilder fra hytta, Gr' + $oe + 'nn ' + $ae + $aa
+    $dst4 = Join-Path $Work ('copy dest ' + $nname); if (Test-Path -LiteralPath $dst4) { Remove-Item -LiteralPath $dst4 -Recurse -Force }; New-Item -ItemType Directory -Force -Path $dst4 | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $cpImg) -Job copypart -WorkRoot $runs -Table gpt -Part 2 -CopyDest $dst4 -CopyPaths @('/New stuff/new-2.bin', ('/' + $nname))
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    Check ($cl.Done -and $cl.Ok -eq 1 -and (Test-Path -LiteralPath (Join-Path $dst4 'New stuff\new-2.bin'))) '2479 a destination folder with Norwegian letters: the file lands in it, not in a mangled folder' ('ok ' + $cl.Ok + '; folders next to it: ' + ((@(Get-ChildItem -LiteralPath $Work -Directory -Filter 'copy dest*') | ForEach-Object { ($_.Name.ToCharArray() | ForEach-Object { if ([int]$_ -gt 126) { '[' + [int]$_ + ']' } else { [string]$_ } }) -join '' }) -join ' | '))
+    Check ($cl.NotFound -eq 1 -and @($cl.Bad).Count -eq 1 -and ([string]$cl.Bad[0]).Contains($oe) -and ([string]$cl.Bad[0]).Contains($ae + $aa)) '2479 a path with Norwegian letters reaches TestDisk unchanged (its not-found line names it as written)' ((@($cl.Bad) | ForEach-Object { ($_.ToCharArray() | ForEach-Object { if ([int]$_ -gt 126) { '[' + [int]$_ + ']' } else { [string]$_ } }) -join '' }) -join ' | ')
     # the first find, before any table is written
-    $lostB = Join-Path $img 'copy-lost.img'; Copy-Item -LiteralPath $cpImg -Destination $lostB -Force
+    $lostB =Join-Path $img 'copy-lost.img'; Copy-Item -LiteralPath $cpImg -Destination $lostB -Force
     Write-At $lostB 0 $zero34; Write-At $lostB (((Get-Item -LiteralPath $lostB).Length / 512 - 33) * 512) $zero33
     $dst3 = Join-Path $Work 'copy dest 3'; if (Test-Path -LiteralPath $dst3) { Remove-Item -LiteralPath $dst3 -Recurse -Force }; New-Item -ItemType Directory -Force -Path $dst3 | Out-Null
     $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $lostB) -Job copyfirst -WorkRoot $runs -Table gpt -CopyDest $dst3 -CopyPaths @('/New stuff')
@@ -625,22 +672,26 @@ if (-not $NoWindow) {
     Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk Generalmajor passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
 
     # closing: idle = closes; working = asks "Stop it and close?", No keeps it, Yes closes (1508)
+    # the off-screen test window has no MainWindowHandle; tests\common\TestWindow.ps1 finds it by title and posts WM_CLOSE,
+    # the same message Effigi's close request sends
+    . (Join-Path $repo 'tests\common\TestWindow.ps1')
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
+        $env:IANITOR_TEST_OFFSCREEN = '1'   # the window opens off screen (tests never put a window on the screen)
         $extra = @(); if ($Working) { $extra = @('-AutoSearch') }
         $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-TestDisk', ('"' + $TestDisk + '"'),
-            '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
+            '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ Proc = $p; AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ((Find-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void]$p.CloseMainWindow()
+            [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I')
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+                if (-not $p.HasExited) { [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') }
             }
             $res.Closed = $p.WaitForExit(40000)
-        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
+        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }
         return $res
     }
     $c = Test-Close '' $false
@@ -649,8 +700,8 @@ if (-not $NoWindow) {
     Check ($c.AliveAfterNo -eq $true) 'searching: the first close asks, the answer No keeps the window' ([string]$c.AliveAfterNo)
     Check $c.Closed 'searching: the second close, answered Yes, closes it'
     Start-Sleep -Seconds 2
-    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match 'images with space' })
-    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count)
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match [regex]::Escape($img) })   # this run's own images only, not another test run's on the same PC
+    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count + ': ' + (($left | ForEach-Object { [string]$_.ProcessId + ' started ' + $_.CreationDate.ToString('HH:mm:ss') + ' ' + $_.CommandLine }) -join ' | '))
     Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
 }
 

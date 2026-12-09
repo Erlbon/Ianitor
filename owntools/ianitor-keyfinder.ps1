@@ -230,6 +230,21 @@ function Get-WifiProfiles {
     return $out
 }
 
+function Get-KfLogPath {
+    # this tool's log, ianitor-keyfinder-<time>.txt: on the stick's ianitorpe\logs; in test mode, or with no stick, TEMP
+    if ($script:KfLogFile) { return $script:KfLogFile }
+    $dir = ''
+    if (-not (Test-IanitorOffscreen)) { try { $s0 = Find-IanitorStick; if ($s0) { $dir = Join-Path ($s0 + '\') 'ianitorpe\logs' } } catch { } }
+    if (-not $dir) { $dir = [System.IO.Path]::GetTempPath() }
+    try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = [System.IO.Path]::GetTempPath() }
+    $script:KfLogFile = Join-Path $dir ('ianitor-keyfinder-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    return $script:KfLogFile
+}
+
+function Write-KfLog([string]$Text) {
+    try { [System.IO.File]::AppendAllText((Get-KfLogPath), (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $Text + "`r`n") } catch { }
+}
+
 function Read-OfflineHive {
     # loads a dead install's SOFTWARE hive ONCE, reads key + product + programs, unloads.
     # NOTE: reg load can hit Windows error 87 for elevated processes Claude starts on this
@@ -237,11 +252,12 @@ function Read-OfflineHive {
     # 268: Mount-IanitorHive clears a stale mount from a killed run first; Dismount-IanitorHive retries. A failed
     # unload keeps what was read and adds UnloadFailed (the caller tells the user); it never throws the keys away.
     param([string]$HivePath)
+    # 2448: the plain sentence stays; the real message goes to the tool's log (named in the sentence)
     $readErr = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'
     if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = $readErr } }
     $mount = 'IANITOR_KF'
     try { Mount-IanitorHive -Name $mount -File $HivePath }
-    catch { return @{ Error = $readErr } }
+    catch { Write-KfLog ('Mount of ' + $HivePath + ' failed: ' + $_.Exception.Message); return @{ Error = ($readErr + ' (The real message is in ' + (Get-KfLogPath) + '.)') } }
     $res = $null
     try {
         $base = "HKLM:\$mount\Microsoft\Windows NT\CurrentVersion"
@@ -252,7 +268,8 @@ function Read-OfflineHive {
         $office = Get-OfficeKeys -Root "HKLM:\$mount"
         $res = @{ Key = $key; Product = $prod; Programs = $progs; Office = $office; UnloadFailed = $false }
     } catch {
-        $res = @{ Error = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'; UnloadFailed = $false }
+        Write-KfLog ('Reading ' + $HivePath + ' failed: ' + $_.Exception.Message)
+        $res = @{ Error = ($readErr + ' (The real message is in ' + (Get-KfLogPath) + '.)'); UnloadFailed = $false }
     }
     $ok = $false
     try { $ok = Dismount-IanitorHive $mount } catch { $ok = $false }
@@ -321,11 +338,29 @@ function Get-RescueData {
 function Get-RescueFileName {
     # 313: each saved record is named with the PC and the date (Anna-PC-rescue-2026-12-02.txt). In the PE the computer
     # name is the PE's own (MININT-...), so the serial number names the PC then.
-    param($Pc)
+    # 2447: -Dir: the folder it is saved in; when the name is taken there, -2, -3 ... is added (a saved record is
+    # never replaced). White-box BIOSes report a placeholder as the serial; that counts as no serial.
+    param($Pc, [string]$Dir = '')
     $n = [string]$Pc.Name
-    if ((-not $n -or $n -like 'MININT-*') -and $Pc.Serial -and ([string]$Pc.Serial).Trim()) { $n = 'PC-' + ([string]$Pc.Serial).Trim() }
+    $serial = ([string]$Pc.Serial).Trim()
+    if (Test-PlaceholderSerial $serial) { $serial = '' }
+    if ((-not $n -or $n -like 'MININT-*') -and $serial) { $n = 'PC-' + $serial }
     if (-not $n) { $n = 'PC' }
-    return (($n + '-rescue-' + (Get-Date -Format 'yyyy-MM-dd') + '.txt') -replace '[^\w\.-]', '_')
+    $base = ($n + '-rescue-' + (Get-Date -Format 'yyyy-MM-dd')) -replace '[^\w\.-]', '_'
+    $name = $base + '.txt'
+    if ($Dir) {
+        $i = 1
+        while (Test-Path -LiteralPath (Join-Path $Dir $name)) { $i++; $name = $base + '-' + $i + '.txt' }
+    }
+    return $name
+}
+
+function Test-PlaceholderSerial([string]$Serial) {
+    # the "serial numbers" white-box PCs report when nobody filled the field in
+    $s = ([string]$Serial).Trim()
+    if (-not $s) { return $true }
+    if ($s -match '^(0+|1+|x+|\.+|-+)$') { return $true }
+    return ($s -match '(?i)^(to be filled by o\.?e\.?m\.?|default string|system serial number|chassis serial number|serial number|not specified|not applicable|n/?a|none|unknown|o\.?e\.?m\.?|123456789(0)?|0123456789|empty)$')
 }
 
 function Format-RescueRecord {
@@ -514,7 +549,8 @@ if ($stick) {
     $saveStick = New-IanitorButton -Text ('Save to stick (' + $stick + ')') -Width 170 -Height 28
     $saveStick.Location = New-Object System.Drawing.Point(20, $y)
     $saveStick.Add_Click({
-        $path = Join-Path $stick ('ianitorpe\keys\' + (Get-RescueFileName $pc))
+        $keysDir = Join-Path $stick 'ianitorpe\keys'
+        $path = Join-Path $keysDir (Get-RescueFileName $pc -Dir $keysDir)
         if (Save-RescueRecord -Path $path -Data $data -IncludeBitLocker:$blBox.Checked) { $status.ForeColor = $IanitorTheme.TextDim; $status.Text = 'Saved to ' + $path }
         else { $status.ForeColor = $IanitorTheme.Bad; $status.Text = 'Could not save to the stick (' + $stick + '). Is it full or write-protected? Try Save as... and pick another place.' }
     }.GetNewClosure())

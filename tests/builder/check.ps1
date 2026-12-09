@@ -14,13 +14,62 @@
   - Save-IbDownload against a local http server: right hash = saved; wrong hash = refused, no file left
   Prints OK/FAIL per case; exit code = number of failures. ASCII only. Lives in <repo>\tests\builder.
 #>
-param([Parameter(Mandatory)][string]$Work, [string]$CatalogCab, [string]$ServeFile)
+param([Parameter(Mandatory)][string]$Work, [string]$CatalogCab, [string]$ServeFile, [switch]$RequireAll)
+# -RequireAll (2466): a group that is skipped (no ADK, no python, no git) counts as a failure. The main PC's pre-push hook
+# uses it (git config ianitor.requireAll true); without it a skipped group is only counted and printed.
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)   # the repo root
 . (Join-Path $here 'IanitorBuild.ps1')
 $fails = 0
+$skipped = @()
 function Check([string]$Name, [bool]$Ok, [string]$Got) {
     if ($Ok) { Write-Host ('OK   ' + $Name) } else { Write-Host ('FAIL ' + $Name + '  got: ' + $Got); $script:fails++ }
+}
+function Skip-Group([string]$Name) {
+    # 2466: a group of checks that did not run is counted and listed in the summary, never silent
+    Write-Host ('SKIP ' + $Name)
+    $script:skipped += $Name
+}
+function Get-Head([string]$Text, [int]$Max = 300) {
+    # 2470: squeeze the white space FIRST, then cut: the length of the squeezed text is what Substring needs
+    $s = ($Text -replace '\s+', ' ')
+    if ($s.Length -gt $Max) { return $s.Substring(0, $Max) }
+    return $s
+}
+function Get-IbParseErrors([string[]]$Paths) {
+    # 2467: the stick's tools run on Windows PowerShell 5.1, so the syntax is checked with 5.1's parser. Under pwsh 7 the
+    # parse step goes through powershell.exe (a hidden child). -> hashtable path -> 'message, line N' for each that fails
+    $res = @{}
+    if ($PSVersionTable.PSEdition -ne 'Core') {
+        foreach ($p in $Paths) {
+            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($p), [ref]$null, [ref]$e)
+            if ($e.Count) { $res[$p] = ($e[0].Message + ', line ' + $e[0].Extent.StartLineNumber) }
+        }
+        return $res
+    }
+    $tmp = Join-Path $script:Work 'parse51'
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    $list = Join-Path $tmp 'files.txt'; [IO.File]::WriteAllLines($list, [string[]]$Paths)
+    $scr = Join-Path $tmp 'parse51.ps1'
+    [IO.File]::WriteAllLines($scr, [string[]]@(
+        'param([string]$ListFile)',
+        'foreach ($p in [IO.File]::ReadAllLines($ListFile)) {',
+        '    $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($p), [ref]$null, [ref]$e)',
+        '    if ($e.Count) { $p + [char]9 + $e[0].Message.Replace([char]9, [char]32) + [char]9 + $e[0].Extent.StartLineNumber }',
+        '}'))
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe')
+    $psi.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + $scr + '" -ListFile "' + $list + '"'
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $pr = [Diagnostics.Process]::Start($psi)
+    $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
+    if (-not $pr.WaitForExit(300000)) { try { $pr.Kill() } catch { } }
+    foreach ($l in @($o.Result -split "`r?`n" | Where-Object { $_ })) {
+        $f = $l -split "`t"
+        if ($f.Count -ge 3) { $res[$f[0]] = ($f[1] + ', line ' + $f[2]) }
+    }
+    if ($pr.ExitCode -ne 0 -or $er.Result.Trim()) { $res['(powershell.exe parse step)'] = ('exit ' + $pr.ExitCode + ' ' + (Get-Head $er.Result 200)) }
+    return $res
 }
 $Work = (New-Item -ItemType Directory -Force -Path $Work).FullName   # full path: the cases below compare paths with it
 # a build PC's folders (C:\Temp, C:\Dev, a real C:\Users\<name>), the home server, a share address. Allowed: X: (the
@@ -28,12 +77,12 @@ $Work = (New-Item -ItemType Directory -Force -Path $Work).FullName   # full path
 # made-up test users (alice, bob, anna, Oyvind).
 $privatePath = '(?i)\b[A-W]:(?>\\{1,2})(Temp|Dev)\\|\bC:(?>\\{1,2})Users(?>\\{1,2})(?!(Default|Public|alice|bob|anna|Oyvind)\\)|homeserver|\\\\\d+\.\d+\.\d+\.\d+'   # 296: JSON doubles backslashes
 
-foreach ($f in @('IanitorBuild.ps1', 'IanitorPe.ps1', 'Build-Ianitor.ps1', 'pe\w11ppi-start.cmd', 'ianitor-builder.ps1', 'tests\builder\fake-tool.ps1', 'tests\builder\check.ps1', 'tests\builder\compare-python.ps1', 'Start-Builder.cmd', 'Start-Builder.ps1', 'Update-IanitorStick.ps1', 'tools-manifest.json', 'README.md', 'LICENSE', '.gitignore')) {
+foreach ($f in @('IanitorBuild.ps1', 'IanitorPe.ps1', 'Build-Ianitor.ps1', 'pe\w11ppi-start.cmd', 'ianitor-builder.ps1', 'tests\builder\fake-tool.ps1', 'tests\builder\check.ps1', 'tests\builder\compare-python.ps1', 'tests\run-all.ps1', 'Start-Builder.cmd', 'Start-Builder.ps1', 'Update-IanitorStick.ps1', 'tools-manifest.json', 'README.md', 'LICENSE', '.gitignore')) {
     $p = Join-Path $here $f
     if (-not (Test-Path -LiteralPath $p)) { Check ('exists ' + $f) $false 'missing'; continue }
     $t = [IO.File]::ReadAllText($p)
     Check ('ASCII ' + $f) (-not ($t -match '[^\x00-\x7F]')) 'non-ASCII characters'
-    if ($f -like '*.ps1') { $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($t, [ref]$null, [ref]$e); Check ('parses ' + $f) ($e.Count -eq 0) ($(if ($e.Count) { $e[0].Message } else { '' })) }
+    if ($f -like '*.ps1') { $pe1 = Get-IbParseErrors @($p); Check ('parses ' + $f) ($pe1.Count -eq 0) (($pe1.Values) -join '; ') }
 }
 
 # the whole repo: the files git would commit (tracked + untracked, minus .gitignore), else every file but .git\
@@ -46,7 +95,7 @@ if ((Test-Path -LiteralPath (Join-Path $here '.git')) -and (Get-Command git -Err
 if (-not $files.Count) { $files = @(Get-ChildItem -LiteralPath $here -Recurse -File | Where-Object { $_.FullName -notmatch '\\\.git\\' } | ForEach-Object { $_.FullName.Substring($here.Length + 1) }) }
 $text = '\.(ps1|psm1|cmd|bat|py|md|json|txt|xml|qss|conf|hdb|reg|ini|html|csv)$|^(LICENSE|COPYING|\.gitignore)$|\\(LICENSE|COPYING)$'
 $bad = @{ parse = @(); ascii = @(); private = @() }
-$nPs = 0
+$nPs = 0; $psPaths = @()
 foreach ($f in $files) {
     $p = Join-Path $here $f
     if (-not (Test-Path -LiteralPath $p)) { continue }
@@ -54,15 +103,13 @@ foreach ($f in $files) {
     $t = [IO.File]::ReadAllText($p)
     if ($f -match '\.(ps1|cmd)$') {
         if ($t -match '[^\x00-\x7F]') { $bad.ascii += $f }
-        if ($f -like '*.ps1') {
-            $nPs++
-            $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($t, [ref]$null, [ref]$e)
-            if ($e.Count) { $bad.parse += ($f + ' (' + $e[0].Message + ', line ' + $e[0].Extent.StartLineNumber + ')') }
-        }
+        if ($f -like '*.ps1') { $nPs++; $psPaths += $p }
     }
     # release-ready: no paths of anyone's PC or home server. This file holds the pattern itself, so it is left out.
     if ($f -ne 'tests\builder\check.ps1' -and $t -match $privatePath) { $bad.private += ($f + ' (' + $Matches[0] + ')') }
 }
+$parseBad = Get-IbParseErrors $psPaths   # 2467: with 5.1's parser, also when this runs under pwsh 7
+foreach ($k in @($parseBad.Keys)) { $bad.parse += ($k.Replace($here + '\', '') + ' (' + $parseBad[$k] + ')') }
 Check ('whole repo: ' + $files.Count + ' files, ' + $nPs + ' .ps1 all parse') ($bad.parse.Count -eq 0) ($bad.parse -join '; ')
 Check 'whole repo: every .ps1 and .cmd is ASCII' ($bad.ascii.Count -eq 0) ($bad.ascii -join '; ')
 Check 'whole repo: no private paths in any file git would commit' ($bad.private.Count -eq 0) ($bad.private -join '; ')
@@ -360,12 +407,12 @@ Check 'give-away off: the plan says so in one sentence, not as a left-out tool' 
 $man = @(Read-IbManifest (Join-Path $here 'tools-manifest.json'))
 $bs = New-IbSettings $here; $bs.WorkDir = Join-Path $Work 'size-check'; $bs.Source.Kind = 'download'
 $bdl = Get-IbBuildDownload $man $bs $null
-$wantTools = [int64](@($man | Where-Object { ($(if ($_.helper) { $true } else { $_.required -or (Test-IbToolWanted $_ $bs) })) -and $_.url -and $_.sha256 } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
+$wantTools = [int64](@($man | Where-Object { ($(if ($_.helper) { $true } else { $_.required -or (Test-IbToolWanted $_ $bs $man) })) -and $_.url -and $_.sha256 } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
 Check 'build download: the tools wanted, the source left out with give-away off' ($bdl.Tools -eq $wantTools -and $bdl.Tools -gt 0) ('' + $bdl.Tools + ' vs ' + $wantTools)
 Check 'build download: Windows counted as about 4.4 GB before the list is read' ($bdl.WindowsGuess -and $bdl.Windows -eq $IbEsdGuess -and $bdl.Bytes -eq ($bdl.Tools + $IbEsdGuess)) ($bdl | ConvertTo-Json -Compress)
 $bs.Options['GiveAway'] = $true
 $bdg = Get-IbBuildDownload $man $bs @{ Name = 'x.esd'; Size = [int64]123 }
-$srcB = [int64](@($man | Where-Object { $_.sourceOf -and $_.url } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
+$srcB = [int64](@($man | Where-Object { $_.sourceOf -and $_.url -and (Test-IbToolWanted $_ $bs $man) } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
 Check 'build download: give-away adds the GPL source; a listed ESD counts its exact size' ($bdg.Tools -eq ($wantTools + $srcB) -and $bdg.Windows -eq 123 -and -not $bdg.WindowsGuess) ($bdg | ConvertTo-Json -Compress)
 $td = @($man | Where-Object { $_.id -eq 'testdisk' })[0]; $cdi = @($man | Where-Object { $_.id -eq 'crystaldiskinfo' })[0]; $dsr = @($man | Where-Object { $_.id -eq 'dossier' })[0]
 Check 'TestDisk and PhotoRec is flagged as an Ianitor build' ([string]$td.ianitorBuild -match 'not the standard program' -and (Get-IbToolOrigin $td) -eq 'Ianitor''s tools release (our own build)') ([string]$td.ianitorBuild)
@@ -522,11 +569,11 @@ if ((Find-IbAdk).PeFound) {
     $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
     $fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits
     Check ('engine -Plan with this PC''s Windows: exit 0, ' + $(if ($fitsHere) { 'named as the source, its Wi-Fi drivers counted' } else { 'a note says why it does not fit' })) ($c1 -eq 0 -and $res -match '^IANITOR-RESULT (ok|warn)' -and $(if ($fitsHere) { $o -match 'Windows source: this PC.s own Windows' -and $o -match 'Wi-Fi drivers for the stick: \d+ packages' } else { $o -match 'cannot be the Windows source' })) ([string]$res)
-} else { Write-Host 'SKIP engine -Plan case (no Windows ADK with the PE add-on on this PC)' }
+} else { Skip-Group 'engine -Plan case (no Windows ADK with the PE add-on on this PC)' }
 
 # ---- the hash test always runs (296): with no -ServeFile, a small file of this repo is served
 if (-not $ServeFile -and (Get-Command python -ErrorAction SilentlyContinue)) { $ServeFile = Join-Path $here 'LICENSE' }
-if (-not $ServeFile) { Write-Host 'SKIP download tests (no python for the local http server)' }
+if (-not $ServeFile) { Skip-Group 'download tests (no python for the local http server)' }
 if ($ServeFile) {
     $port = 0; foreach ($q in 8771..8790) { if (-not (Get-NetTCPConnection -LocalPort $q -ErrorAction SilentlyContinue)) { $port = $q; break } }
     $dir = Split-Path -Parent $ServeFile; $name = Split-Path -Leaf $ServeFile
@@ -590,7 +637,7 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
     [IO.File]::WriteAllText((Join-Path $vr 'VERSION'), "2026-12-05#01`nchanged`n")
     Check 'version: git, at the tag but changed = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
     foreach ($gv in $gitVars.Keys) { if ($null -ne $gitVars[$gv]) { [Environment]::SetEnvironmentVariable($gv, $gitVars[$gv]) } }
-} else { Write-Host 'SKIP version git cases (no git)' }
+} else { Skip-Group 'version git cases (no git)' }
 
 # ---- the test agent on COM1 and the VM scripts (1838A, 1840A, 1841C, 1843C; 6 Dec 2026)
 # 1840A: off by default, refused in a release build, allowed in a development build
@@ -604,6 +651,77 @@ Check 'DevAgent: a release build without it is fine' (@(Test-IbReleaseSwitches $
 $oldA = Join-Path $Work 'old-noagent.json'
 [IO.File]::WriteAllText($oldA, '{"SchemaVersion":2,"WorkDir":"W","Options":{"DevOverride":true}}', (New-Object System.Text.UTF8Encoding($false)))
 Check 'DevAgent: an older settings file gets it off' ((Read-IbSettings $oldA 'R').Options.DevAgent -eq $false) ((Read-IbSettings $oldA 'R').Options | ConvertTo-Json -Compress)
+$man0 = @(Read-IbManifest (Join-Path $here 'tools-manifest.json'))
+# 2430: DevOverride and ShowPlanned are refused like DevAgent, and a give-away build refuses all three whatever its label
+foreach ($sw in @('DevAgent', 'DevOverride', 'ShowPlanned')) {
+    $sx = New-IbSettings 'R' 'W'; $sx.Options[$sw] = $true
+    Check ($sw + ': a release build refuses it') ((@(Test-IbReleaseSwitches $sx 'Ianitor 2026-12-05#01')) -contains $sw) (@(Test-IbReleaseSwitches $sx 'Ianitor 2026-12-05#01') -join ',')
+    Check ($sw + ': a development build for your own use takes it') (@(Test-IbReleaseSwitches $sx 'development build').Count -eq 0) (@(Test-IbReleaseSwitches $sx 'development build') -join ',')
+    $sx.Options.GiveAway = $true
+    Check ($sw + ': a give-away build refuses it, even labelled development build') ((@(Test-IbReleaseSwitches $sx 'development build')) -contains $sw) (@(Test-IbReleaseSwitches $sx 'development build') -join ',')
+    Check ($sw + ': a give-away build refuses it with no label') ((@(Test-IbReleaseSwitches $sx '')) -contains $sw) (@(Test-IbReleaseSwitches $sx '') -join ',')
+    $sx.Options[$sw] = $false
+    Check ($sw + ': a give-away build without it is fine') (@(Test-IbReleaseSwitches $sx 'development build').Count -eq 0) (@(Test-IbReleaseSwitches $sx 'development build') -join ',')
+}
+# 2471: the option is RodaShell; an older file's CairoShell is read once into it and the old key is gone
+$oldC = Join-Path $Work 'old-cairo.json'
+[IO.File]::WriteAllText($oldC, '{"SchemaVersion":2,"WorkDir":"W","Options":{"CairoShell":true}}', (New-Object System.Text.UTF8Encoding($false)))
+$rc2 = Read-IbSettings $oldC 'R'
+Check 'RodaShell: new settings have it off, and no CairoShell key' ((New-IbSettings 'R').Options.Contains('RodaShell') -and -not (New-IbSettings 'R').Options.Contains('CairoShell')) ((New-IbSettings 'R').Options | ConvertTo-Json -Compress)
+Check 'RodaShell: an older file with CairoShell = true is read once into RodaShell' ($rc2.Options.RodaShell -eq $true -and -not $rc2.Options.Contains('CairoShell')) ($rc2.Options | ConvertTo-Json -Compress)
+[IO.File]::WriteAllText($oldC, '{"SchemaVersion":2,"WorkDir":"W","Options":{"CairoShell":true,"RodaShell":false}}', (New-Object System.Text.UTF8Encoding($false)))
+Check 'RodaShell: when both keys are there, RodaShell wins' ((Read-IbSettings $oldC 'R').Options.RodaShell -eq $false) ((Read-IbSettings $oldC 'R').Options | ConvertTo-Json -Compress)
+# 2431: a folder on ANOTHER partition of the stick's disk is on the stick too (the engine's disk lookup is replaced here)
+$origDisk = ${function:Get-IbDiskNumberOfPath}
+function Get-IbDiskNumberOfPath([string]$Path) { if ($Path -like 'G:*') { return 7 }; if ($Path -like 'E:*') { return 7 }; return 3 }
+$s = New-IbSettings 'R'; $s.WorkDir = 'G:\work'; $s.OutputDir = 'D:\out'
+Check 'stick disk: a work folder on a second partition of the stick disk is refused' (@(Get-IbStickProblems $s 'E' -DiskNumber 7).Count -eq 1 -and (@(Get-IbStickProblems $s 'E' -DiskNumber 7))[0] -match 'work folder') (@(Get-IbStickProblems $s 'E' -DiskNumber 7) -join '; ')
+Check 'stick disk: without the disk number only the letter counts (as before)' (@(Get-IbStickProblems $s 'E').Count -eq 0) (@(Get-IbStickProblems $s 'E') -join '; ')
+Check 'stick disk: another disk is fine' (@(Get-IbStickProblems $s 'E' -DiskNumber 9).Count -eq 0) (@(Get-IbStickProblems $s 'E' -DiskNumber 9) -join '; ')
+${function:Get-IbDiskNumberOfPath} = $origDisk
+Check 'stick disk: a share path has no disk' ((Get-IbDiskNumberOfPath '\\server\share\x') -eq -1) ([string](Get-IbDiskNumberOfPath '\\server\share\x'))
+# 2432: the stick in a settings file counts only with a fresh confirmation
+$nowT = [datetime]'2026-12-09T12:00:00'
+Check 'stick confirmed: a fresh confirmation is fine' ((Test-IbStickConfirmed ([ordered]@{ Number = 2; Confirmed = '2026-12-09T11:30:00' }) $nowT).Ok) 'refused'
+Check 'stick confirmed: one from days ago is refused' (-not (Test-IbStickConfirmed ([ordered]@{ Number = 2; Confirmed = '2026-12-05T11:30:00' }) $nowT).Ok) 'accepted'
+Check 'stick confirmed: none at all is refused' (-not (Test-IbStickConfirmed ([ordered]@{ Number = 2 }) $nowT).Ok) 'accepted'
+Check 'stick confirmed: rubbish is refused' (-not (Test-IbStickConfirmed ([ordered]@{ Number = 2; Confirmed = 'yesterday-ish' }) $nowT).Ok) 'accepted'
+# 2433: a cached download is used only when it is there and its hash fits
+$cf = Join-Path $Work 'cached.zip'; [IO.File]::WriteAllText($cf, 'cached')
+$cfh = (Get-FileHash -LiteralPath $cf -Algorithm SHA256).Hash.ToLowerInvariant()
+Check 'cached download: the right hash is used' (Test-IbCachedFileOk $cf $cfh) 'refused'
+Check 'cached download: a file that is not the pinned one is refused' (-not (Test-IbCachedFileOk $cf ('0' * 64))) 'accepted'
+Check 'cached download: a missing file is refused' (-not (Test-IbCachedFileOk (Join-Path $Work 'no-such.zip') $cfh)) 'accepted'
+Check 'cached download: no pinned hash = the file is enough' (Test-IbCachedFileOk $cf '') 'refused'
+# 2452: a GPL source is wanted only when give-away is on AND its tool is wanted
+$m2 = @([ordered]@{ id = 'a'; name = 'A'; default = $true }, [ordered]@{ id = 'a-src'; name = 'A src'; sourceOf = 'a' },
+        [ordered]@{ id = 'r'; name = 'R'; required = $true }, [ordered]@{ id = 'r-src'; name = 'R src'; sourceOf = 'r' })
+$s2 = New-IbSettings 'R'; $s2.Options.GiveAway = $true
+Check 'source wanted: give-away on and its tool ticked (default)' (Test-IbToolWanted $m2[1] $s2 $m2) 'not wanted'
+$s2.Tools['a'] = $false
+Check 'source wanted: give-away on but its tool unticked = not wanted' (-not (Test-IbToolWanted $m2[1] $s2 $m2)) 'wanted'
+$s2.ToolPaths['a'] = 'local-build-folder'
+Check 'source wanted: its tool unticked but a local build is in = wanted' (Test-IbToolWanted $m2[1] $s2 $m2) 'not wanted'
+Check 'source wanted: the source of a required tool follows give-away' (Test-IbToolWanted $m2[3] $s2 $m2) 'not wanted'
+$s2.Options.GiveAway = $false
+Check 'source wanted: give-away off = never' (-not (Test-IbToolWanted $m2[3] $s2 $m2)) 'wanted'
+$s3 = New-IbSettings 'R'; $s3.Options.GiveAway = $true; $s3.Tools['clamav'] = $false
+$cl = @(Get-IbToolPlan $man0 $s3 | Where-Object { $_.Id -eq 'clamav-source' })[0]
+Check 'source wanted: the real manifest leaves the ClamAV source out when Virus scan is unticked' ($cl -and -not $cl.In) ($cl | ConvertTo-Json -Compress)
+# 2456: the work folder DISM needs (a fixed NTFS drive of this PC, not a share)
+Check 'work folder: a share is refused' ((Get-IbWorkFolderProblem '\\server\share\build') -match 'network share') (Get-IbWorkFolderProblem '\\server\share\build')
+Check 'work folder: the folder of this check (a fixed NTFS drive in test PCs) is fine, or says why not' ($(if ((New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot($Work))).DriveFormat -eq 'NTFS' -and (New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot($Work))).DriveType -eq 'Fixed') { (Get-IbWorkFolderProblem $Work) -eq '' } else { [bool](Get-IbWorkFolderProblem $Work) })) (Get-IbWorkFolderProblem $Work)
+Check 'work folder: an empty name is not judged' ((Get-IbWorkFolderProblem '') -eq '') 'judged'
+# 2453: PowerShell 7's name no longer says nothing uses it
+$pw7 = @($man0 | Where-Object { $_.id -eq 'pwsh7' })[0]
+Check 'PowerShell 7: its name in the tools file is plain' ($pw7 -and [string]$pw7.name -eq 'PowerShell 7.7') ([string]$pw7.name)
+# 2454: the left-out file's version is read from FileVersion, which 5.1 has (FileVersionRaw is .NET Core only)
+$engSrc = [IO.File]::ReadAllText((Join-Path $here 'Build-Ianitor.ps1'))
+Check 'left-out version: read from FileVersion, never FileVersionRaw' ($engSrc -match 'VersionInfo\.FileVersion\b' -and $engSrc -notmatch 'FileVersionRaw') 'wrong property'
+Check 'left-out version: FileVersion is filled for a Windows file on this PC' (-not [string]::IsNullOrEmpty([string](Get-Item -LiteralPath (Join-Path $env:SystemRoot 'System32\kernel32.dll')).VersionInfo.FileVersion)) 'empty'
+# 2477: the two copies of the shared theme file are the same bytes
+$th1 = Join-Path $here 'owntools\IanitorTheme.ps1'; $th2 = Join-Path $here 'theming\palette\IanitorTheme.ps1'
+Check 'the two IanitorTheme.ps1 copies (owntools, theming\palette) are byte for byte equal' ((Test-Path -LiteralPath $th1) -and (Test-Path -LiteralPath $th2) -and (Get-FileHash -LiteralPath $th1 -Algorithm SHA256).Hash -eq (Get-FileHash -LiteralPath $th2 -Algorithm SHA256).Hash) 'differ or missing'
 # the engine itself, in plan mode, from a copy of the engine that looks like a release's source zip (VERSION, no .git)
 $rel = Join-Path $Work 'release-copy'
 if (Test-Path -LiteralPath $rel) { Remove-Item -LiteralPath $rel -Recurse -Force }
@@ -623,9 +741,9 @@ function Invoke-CheckPlan([bool]$Agent) {
     return @{ Code = $p.ExitCode; Text = ($o.Result + $e.Result) }
 }
 $pr = Invoke-CheckPlan $true
-Check 'DevAgent: the engine refuses it in a release (plan mode)' ($pr.Code -ne 0 -and $pr.Text -match 'never built with DevAgent') ($pr.Code.ToString() + ' ' + ($pr.Text -replace '\s+', ' ').Substring(0, [Math]::Min(300, $pr.Text.Length)))
+Check 'DevAgent: the engine refuses it in a release (plan mode)' ($pr.Code -ne 0 -and $pr.Text -match 'never built with DevAgent') ($pr.Code.ToString() + ' ' + (Get-Head $pr.Text))
 $pr = Invoke-CheckPlan $false
-Check 'DevAgent: the engine goes on in a release without it (plan mode)' ($pr.Text -notmatch 'never built with') ($pr.Text -replace '\s+', ' ').Substring(0, [Math]::Min(300, $pr.Text.Length))
+Check 'DevAgent: the engine goes on in a release without it (plan mode)' ($pr.Text -notmatch 'never built with') (Get-Head $pr.Text)
 $eng = [IO.File]::ReadAllText((Join-Path $here 'Build-Ianitor.ps1'))
 # every code line that names the agent sits inside "if ($devAgent) { ... }", and the boot line takes it after the overlay
 $engL = $eng -split "`r?`n"
@@ -659,7 +777,7 @@ try {
     Check 'agent: run (cmd)' ($r.Code -eq 0 -and ($r.Out | ConvertFrom-Json).stdout -match 'agent-run-ok' -and ($r.Out | ConvertFrom-Json).exitCode -eq 0) $r.Out
     $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = 'Write-Output (6 * 7); exit 3' }
     $j = $r.Out | ConvertFrom-Json
-    Check 'agent: run (PowerShell), exit code and no progress noise' ($r.Code -eq 0 -and $j.stdout.Trim() -eq '42' -and $j.exitCode -eq 3 -and -not $j.stderr) $r.Out
+    Check 'agent: run (PowerShell), exit code and no progress noise' ($r.Code -eq 3 -and $j.stdout.Trim() -eq '42' -and $j.exitCode -eq 3 -and -not $j.stderr) $r.Out
     # a long answer: every third piece is damaged on the first send (-TestDamage 3), so the host end must ask again
     $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = '1..400 | ForEach-Object { ''L'' + $_.ToString(''D5'') + ''abcdefghijklmnopqrstuvwxyz'' }' }
     $lines = @((($r.Out | ConvertFrom-Json).stdout -split "`r`n") | Where-Object { $_ })
@@ -712,5 +830,8 @@ foreach ($ad in @(Get-ChildItem -LiteralPath (Join-Path $here 'dev\vm-outside') 
 $rv = [IO.File]::ReadAllText((Join-Path $here 'dev\Run-IanitorVm.ps1'))
 Check 'Run-IanitorVm: COM1 on the pipe before each Start-VM' (([regex]::Matches($rv, 'Set-TestVmCom1\s+Start-VM')).Count -eq 2 -and ([regex]::Matches($rv, 'Start-VM -Name')).Count -eq 3) 'Set-TestVmCom1 is not right before Start-VM'
 
+# 2466: skipped groups are never silent; with -RequireAll each one is a failure
+Write-Host ('skipped groups: ' + $skipped.Count + $(if ($skipped.Count) { ' (' + ($skipped -join '; ') + ')' } else { '' }))
+if ($RequireAll -and $skipped.Count) { Write-Host ('FAIL -RequireAll: ' + $skipped.Count + ' group(s) did not run'); $fails += $skipped.Count }
 Write-Host ('failures: ' + $fails)
 exit $fails

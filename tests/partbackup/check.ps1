@@ -151,7 +151,11 @@ $bad = $txt -replace '("DiskOffset":\s+)20971520\b', '${1}31457280'   # in Files
 $h = Sha $mbr
 $r = Restore-IanitorPartTable -Folder $b.Folder -Path $mbr
 Check ('8 moved area refused: ' + $r.Message) ((-not $r.Ok) -and $r.Message -match 'Nothing written' -and (Sha $mbr) -eq $h -and $bad -ne $txt)
-$bad2 = $txt -replace '"File":\s+"ebr-20971520.bin",\s+"FileOffset"', '"File":  "..\\x.bin", "FileOffset"'
+# (edit the parsed object, not the text: pwsh 7 randomises the key order of a hashtable, so a text pattern on
+# "File" followed by "FileOffset" only matched on some runs)
+$o2 = $txt | ConvertFrom-Json
+foreach ($rr in @($o2.Restore)) { if ([string]$rr.File -eq 'ebr-20971520.bin') { $rr.File = '..\x.bin' } }
+$bad2 = $o2 | ConvertTo-Json -Depth 6
 [IO.File]::WriteAllText($ij, $bad2, (New-Object Text.UTF8Encoding($true)))
 $r = Restore-IanitorPartTable -Folder $b.Folder -Path $mbr
 Check ('8 area from an unlisted file refused: ' + $r.Message) ((-not $r.Ok) -and (Sha $mbr) -eq $h -and $bad2 -ne $txt)

@@ -177,7 +177,7 @@ function New-IbSettings([string]$RepoRoot, [string]$WorkDir = '') {
         # ShowPlanned (1706A, 5 Dec 2026): the planned tiles show in the IanitorPE menu only in a developer build
         # DevAgent (1838A/1840A, 6 Dec 2026): the test agent on COM1 (ianitor-agent.ps1) for test rounds in a VM; the engine
         # refuses it in a release build (Test-IbReleaseSwitches)
-        Options       = [ordered]@{ NoWifi = $false; Aero = $false; CairoShell = $false; DevOverride = $false; GiveAway = $false; ShowPlanned = $false; DevAgent = $false }
+        Options       = [ordered]@{ NoWifi = $false; Aero = $false; RodaShell = $false; DevOverride = $false; GiveAway = $false; ShowPlanned = $false; DevAgent = $false }
         # BootSigning (314): '2011' (older PCs) or '2023' (PCs with the 2023 Secure Boot certificate: MakeWinPEMedia /bootex)
         Output        = [ordered]@{ Iso = $true; IsoName = 'IanitorPE.iso'; Stick = $null; BootSigning = '2011' }
         Keyboard      = ''   # 303: the stick's keyboard (an id from the panel's list, e.g. no, us, de); '' = the panel's own default
@@ -206,18 +206,64 @@ function Test-IbPathOnLetter([string]$Path, [string]$Letter) {
     return ($r -and $r.Length -ge 2 -and $r[1] -eq ':' -and $r.Substring(0, 1).ToUpperInvariant() -eq $Letter.Substring(0, 1).ToUpperInvariant())
 }
 
-function Get-IbStickProblems($S, [string]$Letter, [switch]$WithAdvice) {
+function Get-IbDiskNumberOfPath([string]$Path) {
+    # 2431: the number of the disk a path's drive letter lives on; -1 when it cannot be told (a share, no such drive)
+    if (-not $Path) { return -1 }
+    try {
+        $r = [IO.Path]::GetPathRoot([IO.Path]::GetFullPath($Path))
+        if (-not $r -or $r.Length -lt 2 -or $r[1] -ne ':') { return -1 }
+        $part = Get-Partition -DriveLetter $r.Substring(0, 1) -ErrorAction Stop
+        return [int]@($part)[0].DiskNumber
+    } catch { return -1 }
+}
+
+function Test-IbPathOnStick([string]$Path, [string]$Letter, [int]$DiskNumber = -1) {
+    # 2431: is this path on the stick that is erased? The same letter, or ANOTHER letter on the same disk (MakeWinPEMedia
+    # /UFD erases the whole disk, so a second partition of the stick goes with it).
+    if (Test-IbPathOnLetter $Path $Letter) { return $true }
+    if ($DiskNumber -lt 0) { return $false }
+    return ((Get-IbDiskNumberOfPath $Path) -eq $DiskNumber)
+}
+
+function Get-IbStickProblems($S, [string]$Letter, [switch]$WithAdvice, [int]$DiskNumber = -1) {
     # 252: the work folder, the output folder and the Windows source must not be on the stick that is erased
     # -WithAdvice (915B): each item also says what to do (the builder's "Still needed" list)
+    # -DiskNumber (2431): the stick's disk number, so a folder on a second partition of the stick is found as well
     $p = @()
     if (-not $Letter) { return $p }
     $fix = $(if ($WithAdvice) { ': choose a folder on another drive' } else { '' })
     $fixFile = $(if ($WithAdvice) { ': choose a file on another drive' } else { '' })
-    if (Test-IbPathOnLetter $S.WorkDir $Letter) { $p += ('the work folder is on the stick (' + $Letter + ':)' + $fix) }
-    if (Test-IbPathOnLetter $S.OutputDir $Letter) { $p += ('the output folder is on the stick (' + $Letter + ':)' + $fix) }
-    if ($S.Source.Kind -eq 'file' -and (Test-IbPathOnLetter $S.Source.Path $Letter)) { $p += ('the Windows file is on the stick (' + $Letter + ':)' + $fixFile) }
-    if ($S.Contains('ExtraDrivers') -and (Test-IbPathOnLetter $S.ExtraDrivers $Letter)) { $p += ('the extra drivers folder is on the stick (' + $Letter + ':)' + $fix) }
+    if (Test-IbPathOnStick $S.WorkDir $Letter $DiskNumber) { $p += ('the work folder is on the stick (' + $Letter + ':)' + $fix) }
+    if (Test-IbPathOnStick $S.OutputDir $Letter $DiskNumber) { $p += ('the output folder is on the stick (' + $Letter + ':)' + $fix) }
+    if ($S.Source.Kind -eq 'file' -and (Test-IbPathOnStick $S.Source.Path $Letter $DiskNumber)) { $p += ('the Windows file is on the stick (' + $Letter + ':)' + $fixFile) }
+    if ($S.Contains('ExtraDrivers') -and (Test-IbPathOnStick $S.ExtraDrivers $Letter $DiskNumber)) { $p += ('the extra drivers folder is on the stick (' + $Letter + ':)' + $fix) }
     return $p
+}
+
+function Test-IbStickConfirmed($Stick, [datetime]$Now = (Get-Date), [double]$MaxHours = 12) {
+    # 2432: the stick in a settings file counts only when the user typed the confirmation for THIS run a short time ago;
+    # a stick left in a settings file from an old run is never erased by a later engine run. -> @{ Ok; Why }
+    $c = $null
+    if ($Stick -and $Stick.Contains('Confirmed')) { try { $c = [datetime]::Parse([string]$Stick['Confirmed'], [Globalization.CultureInfo]::InvariantCulture) } catch { $c = $null } }
+    if (-not $c) { return @{ Ok = $false; Why = 'The USB stick in the settings was never confirmed' } }
+    $age = ($Now - $c).TotalHours
+    if ($age -gt $MaxHours -or $age -lt -1) { return @{ Ok = $false; Why = ('The USB stick was confirmed ' + [int][Math]::Abs($age) + ' hours ago, not for this build') } }
+    return @{ Ok = $true; Why = '' }
+}
+
+function Get-IbWorkFolderProblem([string]$Path) {
+    # 2456: DISM needs the work folder on a fixed NTFS drive of this PC, not on a share, a stick or an exFAT disk.
+    # '' = fine or cannot be told (a drive that is not there yet); otherwise one plain sentence about the folder.
+    if (-not $Path) { return '' }
+    try { $full = [IO.Path]::GetFullPath($Path); $root = [IO.Path]::GetPathRoot($full) } catch { return 'is not a folder name Windows accepts' }
+    if (-not $root -or $root.Length -lt 2 -or $root[1] -ne ':') { return 'is on a network share (use a drive of this PC)' }
+    try {
+        $di = New-Object System.IO.DriveInfo($root)
+        if (-not $di.IsReady) { return '' }
+        if ($di.DriveType -ne [System.IO.DriveType]::Fixed) { return ('is on a ' + ([string]$di.DriveType).ToLowerInvariant() + ' drive (use a fixed disk inside this PC)') }
+        if ($di.DriveFormat -ne 'NTFS') { return ('is on a drive formatted as ' + $di.DriveFormat + ' (Windows needs NTFS for the build)') }
+    } catch { return '' }
+    return ''
 }
 
 function Test-IbStickNow($Stick) {
@@ -266,6 +312,12 @@ function Read-IbSettings([string]$Path, [string]$RepoRoot, [switch]$MustExist) {
         if ($d[$k] -is [System.Collections.Specialized.OrderedDictionary] -and $j[$k] -is [System.Collections.Specialized.OrderedDictionary]) {
             foreach ($kk in @($j[$k].Keys)) { $d[$k][$kk] = $j[$k][$kk] }
         } else { $d[$k] = $j[$k] }
+    }
+    # 2471: the option was called CairoShell once; an older file's value is read once into RodaShell, and the old key is
+    # dropped (the next save writes only RodaShell)
+    if ($d.Options.Contains('CairoShell')) {
+        if (-not ($j['Options'] -is [System.Collections.Specialized.OrderedDictionary] -and $j['Options'].Contains('RodaShell'))) { $d.Options['RodaShell'] = [bool]$d.Options['CairoShell'] }
+        $d.Options.Remove('CairoShell')
     }
     # 1844A (6 Dec 2026): this PC's own Windows is the default whenever the PC fits. A file saved before job 4
     # (SchemaVersion 1) says "download" only because that was the default then; it moves to this PC's Windows once, on
@@ -534,13 +586,16 @@ function Get-IbVersionLabel([string]$RepoRoot) {
     } catch { return 'development build' }
 }
 
-$IbReleaseRefuses = @('DevAgent')   # 1840A: Options that never go into a release build
+$IbReleaseRefuses = @('DevAgent', 'DevOverride', 'ShowPlanned')   # 1840A, 2430: Options that never go into a release or give-away build
 
 function Test-IbReleaseSwitches($S, [string]$Label) {
     # 1840A (6 Dec 2026): a release build ($Label is 'Ianitor <version>', Get-IbVersionLabel) refuses the developer-only
     # switches: the test agent answers anyone on the PC's serial port, so it must never be on a real rescue stick.
-    # Returns the names of those that are on; empty for a development build.
-    if (-not $Label -or $Label -eq 'development build') { return @() }
+    # 2430: a stick that is given away (GiveAway on) refuses them too, whatever the label (an untagged or edited checkout
+    # is labelled "development build"); DevOverride runs scripts from the stick's override folder, ShowPlanned shows
+    # planned tiles. Returns the names of those that are on; empty for a development build that is not given away.
+    $release = ($Label -and $Label -ne 'development build')
+    if (-not $release -and -not (Test-IbGiveAway $S)) { return @() }
     return @($IbReleaseRefuses | Where-Object { $S.Options -and $S.Options.Contains($_) -and [bool]$S.Options[$_] })
 }
 
@@ -680,6 +735,13 @@ function Test-IbFileHash([string]$Path, [string]$Hash) {
     return ($got -eq $Hash.ToUpperInvariant())
 }
 
+function Test-IbCachedFileOk([string]$Path, [string]$Hash) {
+    # 2433: a cached download is fine when the file is there and, if the manifest pins a hash, it matches
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    if (-not $Hash) { return $true }
+    return (Test-IbFileHash $Path $Hash)
+}
+
 function Test-IbHostOk([Uri]$Uri, [string]$HostPattern) {
     # an https address whose host matches the pattern (e.g. Microsoft's own download hosts)
     return ($Uri -and $Uri.Scheme -eq 'https' -and $Uri.Host -match $HostPattern)
@@ -771,9 +833,17 @@ function Test-IbGiveAway($Settings) {
     return [bool]($Settings -and $Settings.Options -and $Settings.Options.GiveAway)
 }
 
-function Test-IbToolWanted($Tool, $Settings) {
+function Test-IbToolWanted($Tool, $Settings, $Manifest = $null) {
     # 1358B: a GPL source entry follows the one give-away switch, never a tick of its own
-    if ($Tool.sourceOf) { return (Test-IbGiveAway $Settings) }
+    # 2452: and only when its tool is wanted too (-Manifest finds the tool); without a manifest the switch alone decides
+    if ($Tool.sourceOf) {
+        if (-not (Test-IbGiveAway $Settings)) { return $false }
+        if ($null -eq $Manifest) { return $true }
+        $base = @($Manifest | Where-Object { $_.id -eq $Tool.sourceOf })[0]
+        if (-not $base) { return $true }
+        if ($Settings.ToolPaths -and $Settings.ToolPaths.Contains($base.id) -and $Settings.ToolPaths[$base.id]) { return $true }   # a local build is in the stick
+        return [bool]($base.required -or (Test-IbToolWanted $base $Settings $Manifest))
+    }
     if ($Settings.Tools -and $Settings.Tools.Contains($Tool.Id)) { return [bool]$Settings.Tools[$Tool.Id] }
     return [bool]$Tool.Default
 }
@@ -817,7 +887,7 @@ function Get-IbToolPlan($Manifest, $Settings) {
         if ($t.sourceOf -and -not (Test-IbGiveAway $Settings)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'source kept here' }; continue }
         $local =($Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($t.id) -and $Settings.ToolPaths[$t.id])
         if ($local) { $out += @{ Id = $t.id; Name = $t.name; In = $true; Why = 'your local build' }; continue }
-        if (-not $t.required -and -not (Test-IbToolWanted $t $Settings)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'not ticked' }; continue }
+        if (-not $t.required -and -not (Test-IbToolWanted $t $Settings $Manifest)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'not ticked' }; continue }
         if (-not ($t.url -and $t.sha256)) { $out += @{ Id = $t.id; Name = $t.name; In = $false; Why = 'no download yet' }; continue }
         $out += @{ Id = $t.id; Name = $t.name; In = $true; Why = 'from its maker' }
     }
@@ -832,9 +902,9 @@ function Get-IbBuildDownload($Manifest, $Settings, $Esd) {
     # -> @{ Bytes; Have; Tools; Windows; Unknown = names without a known size }
     $r = @{ Bytes = [int64]0; Have = [int64]0; Tools = [int64]0; Windows = [int64]0; WindowsGuess = $false; Unknown = @() }
     $isLocal = { param($id) $Settings.Contains('ToolPaths') -and $Settings.ToolPaths -and $Settings.ToolPaths.Contains($id) -and $Settings.ToolPaths[$id] }
-    $need7zr = @($Manifest | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $Settings)) }).Count -gt 0
+    $need7zr = @($Manifest | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $Settings $Manifest)) }).Count -gt 0
     foreach ($t in @($Manifest)) {
-        $want = $(if ($t.helper) { $need7zr } else { $t.required -or (Test-IbToolWanted $t $Settings) })
+        $want = $(if ($t.helper) { $need7zr } else { $t.required -or (Test-IbToolWanted $t $Settings $Manifest) })
         if (-not $want -or (& $isLocal $t.id) -or -not ($t.url -and $t.sha256)) { continue }
         $size = [int64]$t.size
         if ($size -le 0) { $r.Unknown += [string]$t.name; continue }
@@ -917,8 +987,8 @@ function Invoke-IbFetchTools($S) {
     $man = Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json')
     $isLocal = { param($id) $S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($id) -and $S.ToolPaths[$id] }
     # 7zr (a helper) only when a 7-Zip installer will actually be downloaded and opened
-    $need7zr = @($man | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $S)) }).Count -gt 0
-    $want = @($man | Where-Object { ($(if ($_.helper) { $need7zr } else { $_.required -or (Test-IbToolWanted $_ $S) })) })
+    $need7zr = @($man | Where-Object { $_.unpack -eq '7z' -and -not (& $isLocal $_.id) -and ($_.required -or (Test-IbToolWanted $_ $S $man)) }).Count -gt 0
+    $want = @($man | Where-Object { ($(if ($_.helper) { $need7zr } else { $_.required -or (Test-IbToolWanted $_ $S $man) })) })
     $i = 0; $skipped = @(); $failed = @(); $noDl = @()
     foreach ($t in $want) {
         $i++
@@ -977,7 +1047,10 @@ function Invoke-IbFetchPinget($S) {
     Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
     $exe = Join-Path $dir 'pinget.exe'
     $sig = Get-AuthenticodeSignature -LiteralPath $exe
-    if ($sig.Status -ne 'Valid') { Write-IbResult fail ('The helper pinget.exe has no valid digital signature (' + $sig.Status + '), so it was not used.'); exit 1 }
+    if ($sig.Status -ne 'Valid') {
+        # 2440: the exe must not stay behind: Find-IbPackageManager takes it by Test-Path alone
+        try { Remove-Item -LiteralPath $exe -Force -ErrorAction Stop } catch { }
+        Write-IbResult fail ('The helper pinget.exe has no valid digital signature (' + $sig.Status + '), so it was not used.'); exit 1 }
     Write-IbOut ('Signed by: ' + $sig.SignerCertificate.Subject)
     Write-IbResult ok ('pinget is ready: ' + $exe)
 }

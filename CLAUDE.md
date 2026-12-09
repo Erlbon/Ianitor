@@ -24,7 +24,7 @@ Keys are shortcuts only; no function key is ever the only way to do something.
 
 ## Before every commit
 - Run `tests\builder\check.ps1` with a full `-Work` path and look at its real exit code (never pipe it into something
-  that hides the exit code). The pre-commit and pre-push hooks (`git config core.hooksPath .githooks`) enforce it.
+  that hides the exit code). The pre-commit hook (`git config core.hooksPath .githooks`) only parses the staged files; the pre-push hook runs the check.
 - No drive paths of the build machine in any file (not its temp folders, not its user profile); write "on the build machine"
   or a placeholder such as `<repo>`. check.ps1 refuses them, and the pre-push hook then blocks every push.
 - Commit only your own files, by name. Commit messages go through a file (`git commit -F <file>`).
