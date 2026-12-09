@@ -247,7 +247,7 @@ Check '10b only image files are listed' (-not @($found | Where-Object { -not $_.
 # ---- 11 not an image
 $txt = Join-Path $w 'notes.txt'; Set-Content -LiteralPath $txt -Value 'x' -Encoding Ascii
 $x = Get-EffigiImageSource -Path $txt
-Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.E01 and \.Ex01 files')
+Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.hdd, \.dmg, \.E01 and \.Ex01 files')
 
 # ---- 12 ADMINISTRATOR ONLY: VHDX attached, copied, detached
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)

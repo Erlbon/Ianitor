@@ -41,6 +41,13 @@
   file). Render states pick-e01-to, confirm-e01, packing-e01, done-e01, pick-convert-e01, and pick-e01-from (needs an
   .E01 in \Effigi images\ of a test volume).
 
+  qemu-img's formats (step 2 of the format work, 2536B 2537A, 9 Dec 2026): as the From image, Parallels .hdd (and .hds),
+  Apple .dmg, a split VMDK (its descriptor; the parts must sit beside it), and, as "experimental support", QED, qcow v1,
+  bochs and cloop; each is known by its first bytes (a .dmg by its last 512), not by its ending. As a convert's result,
+  a Parallels .hdd, a VMDK for ESXi (streamOptimized) and a fixed VHD for Azure, each labelled as not tried on the
+  program it is meant for. Render states pick-from-<hdd|dmg|qed|qcow|bochs|cloop|vmdk> (an image of that format in
+  \Effigi images\ as the From image) and pick-convert-<esxi|azure|hdd> (the first qcow2 converted into it).
+
   Disk suite (1421A-1429A, 4 Dec 2026): the disk cards and lists are the shared ones (IanitorDiskCard.ps1); opened
   with -OldDisk, the From column is folded to that disk with "Change disk..." (1425A); a To disk another tool is
   working on is refused and a From disk in use is warned about (1426A, the worker writes the notes);
@@ -69,7 +76,9 @@ param(
     [ValidateSet('pick', 'resume', 'confirm', 'countdown', 'copying', 'quiet', 'done', 'failed', 'pick-image-to', 'pick-image-from', 'confirm-image', 'done-image',
                  'pick-convert', 'confirm-convert', 'converting', 'done-convert', 'pick-foreign-to-disk',
                  'pick-everybyte', 'confirm-everybyte', 'copying-everybyte', 'done-everybyte',
-                 'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01')]
+                 'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01',
+                 'pick-from-hdd', 'pick-from-dmg', 'pick-from-qed', 'pick-from-qcow', 'pick-from-bochs', 'pick-from-cloop', 'pick-from-vmdk',
+                 'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
     [string]$Qemu = '',
@@ -241,7 +250,7 @@ $script:Ef = @{ Disks = @(); Old = $null; New = $null; Step = 'pick'; Resume = $
                 Count = 10; Job = $null; Status = $null; Proc = $null; JobStart = $null; Note = ''; NoteBad = $false
                 Blocks = @(); Domain = @(); MapRead = [DateTime]::MinValue; CloseAsked = $false
                 # image files (1355A): which kind each column holds; the To image's volume, path and kind
-                FromMode = 'disk'; ToMode = 'disk'; Volumes = @(); Images = @(); ToVol = $null; ToPath = ''; ToFormat = 'vhdx'
+                FromMode = 'disk'; ToMode = 'disk'; Volumes = @(); Images = @(); ToVol = $null; ToPath = ''; ToFormat = 'vhdx'; ToVariant = ''
                 ToNeed = $null; FromWhy = ''
                 # 1455A: "Copy every byte (for TestDisk)"
                 EveryByte = [bool]$EveryByte
@@ -481,6 +490,13 @@ function Get-EfToFormat {
     return [string]$script:Ef.ToFormat
 }
 
+function Get-EfToVariant {
+    # 2537A: 'esxi' / 'azure' when a convert's result is picked as that special kind (and its format still matches), else ''
+    $v = [string]$script:Ef.ToVariant
+    if ($v -and (Test-EfConvert) -and $script:Ef.ToMode -eq 'image' -and (Get-EfToFormat) -eq (Get-EfVariantFormat $v)) { return $v }
+    return ''
+}
+
 function Test-EfEwfTo { return [bool]((Get-EfToFormat) -in $script:EfEwf) }
 
 function Get-EfEwfSegBytes {
@@ -560,7 +576,8 @@ function Get-EfNeed([string]$Format, [string]$FileSystem) {
     if (-not $script:Ef.NeedCache) { $script:Ef.NeedCache = @{} }
     $cv = Test-EfConvert; $eb = Test-EfEveryByte
     $ew = ($Format -in $script:EfEwf); $comp = [string]$script:Ef.Ewf.Compression
-    $k = $Format + '|' + $FileSystem + '|' + $cv + '|' + $eb + '|' + $(if ($ew) { $comp } else { '' })
+    $vr = Get-EfToVariant
+    $k = $Format + '|' + $FileSystem + '|' + $cv + '|' + $eb + '|' + $(if ($ew) { $comp } else { '' }) + '|' + $vr
     if (-not $script:Ef.NeedCache.ContainsKey($k)) {
         $o = $script:Ef.Old; $size = [long]$o.Size
         if ($ew -and $cv -and ($o.EwfFormat -or [string]$o.ImageFormat -eq 'img')) {
@@ -570,7 +587,7 @@ function Get-EfNeed([string]$Format, [string]$FileSystem) {
             else { $w = Get-EffigiImageNeed -Old $o -Format 'img' -FileSystem $FileSystem -EveryByte:$eb }
             $script:Ef.NeedCache[$k] = @{ Bytes = ([long]$w.Bytes + (Get-EffigiEwfNeed -DiskSize $size -DataBytes ([long]$w.Bytes) -Compression $comp)); Exact = $false; Work = [long]$w.Bytes }
         }
-        elseif ($cv) { $script:Ef.NeedCache[$k] = Get-EffigiConvertNeed -Path ([string]$script:Ef.Old.ImageFile) -Format $Format -FileSystem $FileSystem }
+        elseif ($cv) { $script:Ef.NeedCache[$k] = Get-EffigiConvertNeed -Path ([string]$script:Ef.Old.ImageFile) -Format $Format -FileSystem $FileSystem -Variant $vr }
         else { $script:Ef.NeedCache[$k] = Get-EffigiImageNeed -Old $script:Ef.Old -Format $Format -FileSystem $FileSystem -EveryByte:$eb }
     }
     return $script:Ef.NeedCache[$k]
@@ -582,7 +599,7 @@ function Update-EfToImage {
     $o = $script:Ef.Old; $v = $script:Ef.ToVol
     # 1361A: a format only a convert can make goes back to VHDX when the From side is a disk
     if ((Get-EfFormats) -notcontains $script:Ef.ToFormat) {
-        $script:Ef.ToFormat = 'vhdx'
+        $script:Ef.ToFormat = 'vhdx'; $script:Ef.ToVariant = ''
         if ($script:Ef.ToPath) { $script:Ef.ToPath = [IO.Path]::ChangeExtension($script:Ef.ToPath, 'vhdx') }
     }
     if (-not $o -or -not $v) { return }
@@ -644,7 +661,7 @@ function Select-EfImage([string]$Path) {
 function Open-EfOtherImage {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = 'Effigi: the image file to copy from'
-    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
+    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
     if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.FileName }
 }
 
@@ -671,9 +688,10 @@ function Select-EfVolume($Vol) {
     Show-EfAll
 }
 
-function Set-EfFormat([string]$Format) {
-    if ($script:Ef.Step -ne 'pick' -or $script:Ef.ToFormat -eq $Format) { return }
-    $script:Ef.ToFormat = $Format
+function Set-EfFormat([string]$Format, [string]$Variant = '') {
+    # $Variant (2537A): 'esxi' (a VMDK) or 'azure' (a VHD), or '' for the plain format
+    if ($script:Ef.Step -ne 'pick' -or ($script:Ef.ToFormat -eq $Format -and [string]$script:Ef.ToVariant -eq $Variant)) { return }
+    $script:Ef.ToFormat = $Format; $script:Ef.ToVariant = $Variant; $script:Ef.NeedCache = @{}
     if ($script:Ef.ToPath) { $script:Ef.ToPath = [IO.Path]::ChangeExtension($script:Ef.ToPath, (Get-EfExt $Format)) }
     Update-EfToImage; Update-EfResume
     Show-EfAll
@@ -683,6 +701,7 @@ function Set-EfImagePath([string]$Path) {
     # the path box typed in: the band follows at once; the volume cards follow when the box is left
     $script:Ef.ToPath = $Path.Trim(); $script:Ef.ToPathAuto = $false
     $f = Get-EfImageFormat $script:Ef.ToPath; if ($f -and (Get-EfFormats) -contains $f) { $script:Ef.ToFormat = $f }
+    if ($script:Ef.ToVariant -and $f -ne (Get-EfVariantFormat ([string]$script:Ef.ToVariant))) { $script:Ef.ToVariant = '' }
     $o = $script:Ef.Old
     $script:Ef.New = $null
     if ($o -and $script:Ef.ToPath) { try { $script:Ef.New = New-EffigiImageStub -Old $o -Path $script:Ef.ToPath } catch { } }
@@ -784,7 +803,7 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
     if ($Disk.ImageFile) {
         $badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() })
         $ewfK = ([string]$Disk.ImageFormat -in $script:EfEwf)
-        $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($ewfK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($Disk.QemuFormat) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
+        $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($ewfK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($Disk.QemuFormat -or [string]$Disk.ImageFormat -in $script:EfForeign) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
         $title = [IO.Path]::GetFileName([string]$Disk.ImageFile) + '   ' + (Format-EfSize $Disk.Size)
         $noId = $true
         $lines = @('In ' + (Split-Path -Parent ([string]$Disk.ImageFile)))
@@ -870,16 +889,20 @@ function Add-EfImageFileBox($List, [int]$Y, [int]$W) {
     # the six formats (1360A), each with what it opens in; from a disk only .vhdx and .img can be picked (1361A)
     $x = 4; $allowed = @(Get-EfFormats); $cv = Test-EfConvert
     $shown = @($(if ($cv -or ($script:Ef.Old -and -not $script:Ef.Old.ImageFile)) { $script:EfFormats } else { @('vhdx', 'img') }) + $script:EfEwf)
+    # 2537A: after vmdk and vhd, the two special results ("esxi" = a VMDK for ESXi, "azure" = a fixed VHD for Azure), a convert only;
+    # entries are 'format' or 'format|variant'
+    if ($cv) { $shown = @($shown | ForEach-Object { $_; if ($_ -eq 'vmdk') { 'vmdk|esxi' }; if ($_ -eq 'vhd') { 'vhd|azure' } }) }
     foreach ($k in $shown) {
-        $txt = Get-EfFormatText $k
+        $kp = ([string]$k).Split('|'); $kf = $kp[0]; $kv = $(if ($kp.Count -gt 1) { $kp[1] } else { '' })
+        $txt = $(if ($kv -or $kf -eq 'hdd') { Get-EfVariantText $kv $kf } else { Get-EfFormatText $kf })
         $b = New-Object System.Windows.Forms.Button; $b.Text = $txt; $b.Tag = $k; $b.FlatStyle = 'Flat'; $b.Font = $IanitorTheme.UiFont
         $b.Size = New-Object System.Drawing.Size(([System.Windows.Forms.TextRenderer]::MeasureText($txt, $IanitorTheme.UiFont).Width + 18), 28)
         if ($x + $b.Width -gt $W -and $x -gt 4) { $x = 4; $Y += 34 }   # a narrow column: the next one goes under
         $b.Location = New-Object System.Drawing.Point($x, $Y); $x += $b.Width + 6
-        $on = ($script:Ef.ToFormat -eq $k); $can = ($allowed -contains $k)
+        $on = ($script:Ef.ToFormat -eq $kf -and [string](Get-EfToVariant) -eq $kv); $can = ($allowed -contains $kf)
         $b.BackColor = $(if ($on) { $script:EfTeal } else { $IanitorTheme.SlateRise }); $b.ForeColor = $(if ($on) { $IanitorTheme.Slate } elseif ($can) { $IanitorTheme.Text } else { $IanitorTheme.TextOff })
         $b.FlatAppearance.BorderColor = $IanitorTheme.Line; $b.FlatAppearance.MouseOverBackColor = $b.BackColor
-        if ($can) { $b.Cursor = [System.Windows.Forms.Cursors]::Hand; $b.Add_Click({ param($s, $e) Set-EfFormat ([string]$s.Tag) }) } else { $b.Enabled = $false }
+        if ($can) { $b.Cursor = [System.Windows.Forms.Cursors]::Hand; $b.Add_Click({ param($s, $e) $tp = ([string]$s.Tag).Split('|'); Set-EfFormat $tp[0] $(if ($tp.Count -gt 1) { $tp[1] } else { '' }) }) } else { $b.Enabled = $false }
         $List.Controls.Add($b)
     }
     $Y += 34
@@ -1109,6 +1132,11 @@ function Get-EfEwfRows {
     # what happens when an E01 / Ex01 is read or made, in plain words, for the pick band (dim info rows)
     $o = $script:Ef.Old; $rows = @()
     if ($o -and $o.EwfFormat) { $rows += ('The ' + (Get-EfExt $o.EwfFormat) + ' is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room) and checked against the MD5 stored inside it. The working file is deleted when the job has ended; the ' + (Get-EfExt $o.EwfFormat) + ' itself is only read.') }
+    if ((Test-EfConvert) -and $script:Ef.ToMode -eq 'image') {
+        # 2537A: a result Effigi has not tried on the program it is meant for says so
+        $vt = Get-EfVariantText (Get-EfToVariant) (Get-EfToFormat)
+        if ($vt) { $rows += ('Experimental: Effigi makes this file with qemu-img and reads it back, but has not tried it on ' + $(if ((Get-EfToVariant) -eq 'esxi') { 'ESXi' } elseif ((Get-EfToVariant) -eq 'azure') { 'Azure' } else { 'Parallels' }) + '.') }
+    }
     if (Test-EfEwfTo) {
         $x = Get-EfExt (Get-EfToFormat)
         if (Test-EfEwfDirect) { $rows += ('The ' + $x + ' is packed straight from the source, then read back whole and checked. A text report is written beside it.') }
@@ -1549,6 +1577,7 @@ function Start-EfJob {
         # image files (1350-1357): the worker opens them itself (a VHDX is attached for the copy, then detached)
         OldImage = $(if ($o.ImageFile) { [string]$o.ImageFile } else { '' }); NewImage = $(if ($n.IsImageTarget) { [string]$n.ImageFile } else { '' })
         Qemu = (Get-EffigiQemu)   # 1359-1365: converting, and a qcow2/vmdk/vdi written to a disk
+        ToVariant = $(if ($n.IsImageTarget) { Get-EfToVariant } else { '' })   # 2537A: a vmdk for ESXi, a VHD for Azure
     }
     if ($o.ImageFile) { $job.OldNumber = -1 }
     if ($n.IsImageTarget) { $job.NewNumber = -1 }
@@ -1728,6 +1757,22 @@ if ($RenderPng) {
                 Set-EfChoices -1
             } else { Set-EfChoices $NewDisk }
             $rstate = 'pick'
+        } elseif ($rstate -like 'pick-from-*') {
+            # 2536B: the first image of that format in \Effigi images\ as the From image, onto a disk
+            $want = $rstate.Substring('pick-from-'.Length); $script:Ef.FromMode = 'image'
+            $im = @($script:Ef.Images | Where-Object { -not $_.Why -and $_.Format -eq $want })[0]
+            if ($im) { $src = Get-EffigiImageSource -Path $im.Path -NoAttach; if ($src -isnot [string]) { $script:Ef.Old = $src } }
+            Set-EfChoices $NewDisk; $rstate = 'pick'
+        } elseif ($rstate -in @('pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi')) {
+            # 2537A: the first qcow2 converted into a vmdk for ESXi, a fixed VHD for Azure, or a Parallels .hdd
+            $script:Ef.FromMode = 'image'
+            $im = @($script:Ef.Images | Where-Object { -not $_.Why -and $_.Format -eq 'qcow2' })[0]
+            if ($im) { $src = Get-EffigiImageSource -Path $im.Path -NoAttach; if ($src -isnot [string]) { $script:Ef.Old = $src } }
+            $script:Ef.ToMode = 'image'; $script:Ef.NeedCache = @{}
+            switch ($rstate) { 'pick-convert-esxi' { $script:Ef.ToFormat = 'vmdk'; $script:Ef.ToVariant = 'esxi' } 'confirm-convert-esxi' { $script:Ef.ToFormat = 'vmdk'; $script:Ef.ToVariant = 'esxi' } 'pick-convert-azure' { $script:Ef.ToFormat = 'vhd'; $script:Ef.ToVariant = 'azure' } default { $script:Ef.ToFormat = 'hdd'; $script:Ef.ToVariant = '' } }
+            $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
+            Set-EfChoices -1
+            if ($rstate -eq 'confirm-convert-esxi') { $script:Ef.Step = 'confirm'; $rstate = 'none' } else { $rstate = 'pick' }
         } elseif ($rstate -eq 'pick-image-from') {
             $script:Ef.FromMode = 'image'
             $im = @($script:Ef.Images | Where-Object { -not $_.Why })[0]
@@ -1840,7 +1885,7 @@ if ($RenderPng) {
         & $walk $script:Band
         $nd = $script:Ef.ToNeed
         $info = @(('ewf=' + (Get-EfToFormat) + ' | ' + [string]$script:Ef.Ewf.Compression + ' | ' + [string]$script:Ef.Ewf.Segment + ' | need ' + $(if ($nd) { [string]$nd.Bytes + ' work ' + [string]$nd.Work } else { '-' })),
-                  ('formats=' + (@(Get-EfFormats) -join ',')), ('topath=' + [string]$script:Ef.ToPath), ('step=' + [string]$script:Ef.Step),
+                  ('formats=' + (@(Get-EfFormats) -join ',')), ('variant=' + (Get-EfToVariant)), ('rows=' + (@(Get-EfEwfRows) -join ' / ')),('oldformat=' + $(if ($script:Ef.Old) { [string]$script:Ef.Old.ImageFormat } else { '-' })),('topath=' + [string]$script:Ef.ToPath), ('step=' + [string]$script:Ef.Step),
                   ('resume=' + $(if ($script:Ef.Resume) { [string]$script:Ef.Resume.Folder } else { '-' })), ('band=' + ($bandAll.ToArray() -join ' || ')),('old=' + $(if ($script:Ef.Old) { [string]$script:Ef.Old.Number } else { '-' })), ('new=' + $(if ($script:Ef.New -and -not $script:Ef.New.IsImageTarget) { [string]$script:Ef.New.Number } else { '-' })),
                   ('hand=' + $(if ($script:Ef.Hand) { [string]$script:Ef.Hand.State + ' | ' + [string]$script:Ef.Hand.Line } else { '-' })), ('note=' + [string]$script:Ef.Note),
                   ('everybyte=' + [string](Test-EfEveryByte) + ' offered ' + [string](Test-EfEveryByteOffered) + $(if ($script:Ef.Job) { ' job ' + [string]$script:Ef.Job.EveryByte } else { '' })),
