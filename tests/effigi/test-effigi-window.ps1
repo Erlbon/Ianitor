@@ -271,6 +271,29 @@ if ($Pack) {
     Check '9j the job the window wrote carries Pack.Level and PackBin' ($jj -and $jj.Pack.Level -eq 'normal' -and [string]$jj.PackBin)
 } else { Write-Host 'SKIP 9 compressed raw in the window: no -Pack' }
 
+# 10. a Clonezilla image folder in the window (2543A, 9 Dec 2026, experimental): listed from \Effigi images\, picked as the
+# From image, the card and the rows; a partclone image made here (uncompressed, no block checksums) from the published layout
+$czd = Join-Path $w 'vol-e\Effigi images\2026-12-09 Clonezilla sda'
+New-Item -ItemType Directory -Force -Path $czd | Out-Null
+$czfs = New-Object byte[] (4MB); (New-Object Random 5).NextBytes($czfs); [Array]::Clear($czfs, 8192, ($czfs.Length - 8192))
+$czh = New-Object byte[] 110; $cza = [Text.Encoding]::ASCII
+$cza.GetBytes('partclone-image').CopyTo($czh, 0); $cza.GetBytes('0.3.27').CopyTo($czh, 16); $cza.GetBytes('0002').CopyTo($czh, 30); $czh[34] = 0xDE; $czh[35] = 0xC0; $cza.GetBytes('EXT4').CopyTo($czh, 36)
+[BitConverter]::GetBytes([uint64]4MB).CopyTo($czh, 52); [BitConverter]::GetBytes([uint64]1024).CopyTo($czh, 60); [BitConverter]::GetBytes([uint64]2).CopyTo($czh, 68); [BitConverter]::GetBytes([uint64]2).CopyTo($czh, 76)
+[BitConverter]::GetBytes([uint32]4096).CopyTo($czh, 84); [BitConverter]::GetBytes([uint32]18).CopyTo($czh, 88); [BitConverter]::GetBytes([uint16]2).CopyTo($czh, 92); [BitConverter]::GetBytes([uint16]64).CopyTo($czh, 94); $czh[105] = 1
+$czbm = New-Object byte[] 128; $czbm[0] = 3
+[BitConverter]::GetBytes([uint32](-bnot (Get-EfCrc0 $czh 0 106) -band 4294967295)).CopyTo($czh, 106)
+$czms = New-Object IO.MemoryStream; $czms.Write($czh, 0, 110); $czms.Write($czbm, 0, 128)
+$c4 = [BitConverter]::GetBytes([uint32](-bnot (Get-EfCrc0 $czbm 0 128) -band 4294967295)); $czms.Write($c4, 0, 4); $czms.Write($czfs, 0, 8192)
+[IO.File]::WriteAllBytes((Join-Path $czd 'sda1.ext4-ptcl-img'), $czms.ToArray())
+[IO.File]::WriteAllText((Join-Path $czd 'sda-pt.sf'), ("label: dos`nunit: sectors`nsector-size: 512`n`n/dev/sda1 : start= 2048, size= 8192, type=83`n"), (New-Object Text.ASCIIEncoding))
+$czmbr = New-Object byte[] 512; $czmbr[510] = 0x55; $czmbr[511] = 0xAA; [IO.File]::WriteAllBytes((Join-Path $czd 'sda-mbr'), $czmbr)
+$ci = Get-EffigiImageInfo $czd
+Check ('10a the Clonezilla folder reads: ' + $ci.Message + ' ' + $ci.DiskSize) ($ci.Ok -and $ci.DiskSize -eq (10240 * 512))
+$i = Get-Info 'from-clonezilla' @('-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688') 'pick-from-clonezilla'
+Check ('10b the folder as the From image, onto a disk: old=' + $i.old + ' oldformat=' + $i.oldformat) ($i.ok -and $i.old -eq '-2' -and $i.oldformat -eq 'clonezilla' -and $i.rows -match 'rebuilt as a raw disk file' -and $i.rows -match 'Experimental support')
+$i = Get-Info 'from-clonezilla-list' @('-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688') 'pick-image-from'
+Check ('10c the image list names it and has the folder button (' + $i.from + ')') ($i.ok -and $i.from -match 'Clonezilla folder')
+
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)
 exit $script:fails
