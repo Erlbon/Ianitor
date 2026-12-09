@@ -65,6 +65,7 @@ $script:EfFormats = @('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi')
 $script:EfQemuNames = @{ vhdx = 'vhdx'; vhd = 'vpc'; img = 'raw'; qcow2 = 'qcow2'; vmdk = 'vmdk'; vdi = 'vdi' }
 $script:EfForeign = @('qcow2', 'vmdk', 'vdi')
 $script:EfRawAlso = @('raw', 'dd', 'bin', 'iso')   # 1366A: raw images under other endings, read as .img
+$script:EfEwf = @('e01', 'ex01')                   # E01 / Ex01 (Expert Witness): read and written through libewf's programs
 $script:EfQemuPath = ''
 
 # ---------------------------------------------------------------------------
@@ -162,7 +163,9 @@ function Get-EfWords([string]$Reason, [string]$Doing = 'copy') {
 function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
     # native read (GENERIC_READ only, IanitorPartBackup.ps1) of a disk or an image file; a qcow2, vmdk or vdi file
     # through qemu-img (1362C: its bytes on disk are not the disk it holds)
-    if ((Get-EfImageFormat $Target) -in $script:EfForeign) { return (Read-EfQemuBytes $Target $Offset $Count) }
+    $f = Get-EfSourceFormat $Target
+    if ($f -in $script:EfEwf) { return (Read-EfEwfBytes $Target $Offset $Count) }   # an E01: through ewfexport
+    if ($f -in $script:EfForeign) { return (Read-EfQemuBytes $Target $Offset $Count) }
     $s = Open-PbStream -Target $Target
     try { return (Read-PbBytes $s $Offset $Count) } finally { $s.Close() }
 }
@@ -293,7 +296,7 @@ function Add-EfPartitionIds($Disk) {
     $src = $null
     # a qcow2, vmdk or vdi file: the probe reads the file's own bytes, not the disk inside, so what each partition
     # holds is not read (its partitions are copied whole anyway)
-    if ($Disk.QemuFormat) { return }
+    if ($Disk.QemuFormat -or $Disk.EwfFormat) { return }
     if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
     $winParts = @()
     if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
@@ -363,6 +366,7 @@ function Get-EfBaseDisk {
               IsImage = $false; Partitions = @(); DiskGuid = ''; Signature = 0; EntryCount = 0; EntrySize = 0; TableNote = ''
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
               ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = ''
+              EwfFormat = ''; Ewf = $null   # an E01 / Ex01 as the From image: its kind, and what ewfinfo says is inside
               Ata = $null }   # Ata: TEST ONLY, a made-up answer of the drive (a fake disk with "Hpa"); real disks are asked by Get-FgHiddenInfo
 }
 
@@ -449,7 +453,7 @@ function Test-EffigiStillSame {
     param($Disk, [string]$FakeJson = '')
     if ($Disk.IsImage) {
         # a qcow2, vmdk or vdi file is smaller than the disk it holds: there, the file only has to be there
-        if ($Disk.QemuFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
+        if ($Disk.QemuFormat -or $Disk.EwfFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
         if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
         return ''
     }
@@ -1327,13 +1331,15 @@ function Get-EfImageFormat([string]$Path) {
     $e = ''; try { $e = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
     if ($script:EfFormats -contains $e) { return $e }
     if ($script:EfRawAlso -contains $e) { return 'img' }
+    if ($script:EfEwf -contains $e) { return $e }   # the first file of an E01 (.E02 and later are its other parts)
     return ''
 }
 
 function Get-EfFormatText([string]$Format) {
     # what each format opens in, for its button and its card (1360)
     return @{ vhdx = 'VHDX: Windows and Hyper-V'; vhd = 'VHD: old Hyper-V, Azure'; img = '.img: raw, for Linux tools'
-              qcow2 = 'qcow2: QEMU, KVM, Proxmox'; vmdk = 'vmdk: VMware'; vdi = 'vdi: VirtualBox' }[$Format]
+              qcow2 = 'qcow2: QEMU, KVM, Proxmox'; vmdk = 'vmdk: VMware'; vdi = 'vdi: VirtualBox'
+              e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)' }[$Format]
 }
 
 # ---------------------------------------------------------------------------
@@ -1451,7 +1457,18 @@ function Get-EffigiImageInfo {
     $i = @{ Ok = $false; Format = (Get-EfImageFormat $Path); DiskSize = [long]0; SectorSize = 512; FileSize = [long]0; Message = '' }
     if (-not (Test-Path -LiteralPath $Path)) { $i.Message = 'The file is not there.'; return $i }
     $i.FileSize = [long](Get-Item -LiteralPath $Path).Length
-    if ($i.Format -in @('vhd', 'vhdx')) {
+    # by the header, not the ending alone: an E01 under any name is an E01; a file that only ENDS in .E01 is refused
+    $hk = Get-EfHeaderKind $Path
+    if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
+    if ($hk -in $script:EfEwf) { $i.Format = $hk }
+    elseif ($i.Format -in $script:EfEwf) { $i.Message = 'This file ends in .' + $i.Format.ToUpper().Replace('X', 'x') + ' but does not start as an E01 (Expert Witness) file. Effigi cannot use it.'; return $i }
+    if ($i.Format -in $script:EfEwf) {
+        $e = Get-EffigiEwfInfo $Path
+        if (-not $e.Ok) { $i.Message = $e.Message; return $i }
+        $i.DiskSize = [long]$e.DiskSize; $i.SectorSize = [int]$e.SectorSize; $i.Ewf = $e
+        $i.FileSize = [long]0; foreach ($s in @(Get-EffigiEwfSegments $Path)) { $i.FileSize += [long](Get-Item -LiteralPath $s).Length }
+        if ($i.FileSize -le 0) { $i.FileSize = [long](Get-Item -LiteralPath $Path).Length }
+    } elseif ($i.Format -in @('vhd', 'vhdx')) {
         $o = Open-EfVirtualDisk $Path -InfoOnly
         if (-not $o.Ok) { $i.Message = ('Windows cannot open this image: ' + $o.Message); return $i }
         $api = Initialize-EfVirtDisk; $buf = New-EfZeroMem 64
@@ -1520,11 +1537,21 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
-    if (-not (Get-EfImageFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk and .vdi files (and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
+    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .E01 and .Ex01 files (and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
     $h = Get-EfBaseDisk
     $h.Model = [IO.Path]::GetFileNameWithoutExtension($Path); $h.ImageFile = [IO.Path]::GetFullPath($Path); $h.ImageFormat = $info.Format
+    if ($info.Format -in $script:EfEwf) {
+        # an E01 / Ex01: shown and planned from what ewfexport reads out of it; the job unpacks it to a raw working
+        # file first and copies that (2542A's way), every byte
+        $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.SectorSize = $info.SectorSize; $h.PhysSector = $info.SectorSize
+        $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
+        $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        $h.EwfFormat = $info.Format; $h.Ewf = $info.Ewf
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
     if ($info.Format -eq 'img' -or $info.Format -in $script:EfForeign) {
         $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
         $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
@@ -1637,7 +1664,7 @@ function Get-EffigiImagePath {
     # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
     # one of the same disk on the same day gets " (2)", " (3)" ...
     # A convert (1359A): the source file's own name with the new format's ending.
-    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'e01', 'ex01')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
     $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
     if (-not $model) { $model = 'Disk' }
     $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
@@ -1696,21 +1723,32 @@ function Test-EffigiImageTarget {
     # it takes (Get-EffigiImageNeed). -GoingOn: the file is the one a stopped copy left (517A): it is taken again.
     # -AnyFormat: a convert (1359A), whose result may have any of the six formats (1360A); a disk becomes .vhdx or
     # .img only (1361A)
-    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn, [switch]$AnyFormat)
+    # -SegmentBytes: an E01's biggest part (2539B), for the FAT32 rule
+    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn, [switch]$AnyFormat, [long]$SegmentBytes = 0)
     $why = @()
     $fmt = Get-EfImageFormat $Path
     if (-not $Path) { return @('Type where the image file goes.') }
-    # a result has one of the six endings itself (.dd, .raw, .bin, .iso are read, never made: 1366A)
+    # a result has one of the eight endings itself (.dd, .raw, .bin, .iso are read, never made: 1366A)
     $ext = ''; try { $ext = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
-    if ($script:EfFormats -notcontains $ext) { $fmt = '' }
-    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk or .vdi.' }
-    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img')) { $why += 'The file name must end in .vhdx or .img.' }
+    if ($script:EfFormats -notcontains $ext -and $script:EfEwf -notcontains $ext) { $fmt = '' }
+    $isEwf = ($fmt -in $script:EfEwf)
+    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .E01 or .Ex01.' }
+    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01')) { $why += 'The file name must end in .vhdx, .img, .E01 or .Ex01.' }
+    if ($isEwf) {
+        if (-not (Get-EffigiEwfTools).Ok) { $why += $script:EfNoEwf }
+        if (-not (ConvertTo-EfMsysPath $Path)) { $why += 'An E01 must go on a drive with a letter (not a network share).' }
+        if (-not $GoingOn -and @(Get-EffigiEwfSegments $Path).Count -and -not (Test-Path -LiteralPath $Path)) { $why += 'Parts of an E01 with this name are already there. Change the name.' }
+    }
     $v = Get-EffigiVolumeOf -Path $Path -Volumes $Volumes
     if (-not $v) { return @($why + @('This folder is not on a volume Effigi can see. Pick one of the volumes.')) }
     $vn = Get-EfVolumeName $v
     if (-not $Old.ImageFile -and @($v.DiskNumbers) -contains [int]$Old.Number) { $why += ('This volume is on the From disk.') }
     if ($Old.ImageFile -and ([IO.Path]::GetFullPath($Path)).ToLowerInvariant() -eq ([string]$Old.ImageFile).ToLowerInvariant()) { $why += 'This is the From image file itself.' }
-    if ([string]$v.FileSystem -match '^FAT(32)?$') { $why += 'FAT32: a file there can be at most 4 GB.' }   # 1352A
+    # 1352A; an E01 in parts under 4 GB fits on FAT32
+    if ([string]$v.FileSystem -match '^FAT(32)?$') {
+        if (-not $isEwf) { $why += 'FAT32: a file there can be at most 4 GB.' }
+        elseif ($SegmentBytes -le 0 -or $SegmentBytes -ge 4GB) { $why += 'FAT32: a file there can be at most 4 GB. Pick parts of 2 GiB or smaller.' }
+    }
     if ($v.IsReadOnly) { $why += ($vn + ' is write-protected: unlock it first.') }
     if ((Test-Path -LiteralPath $Path) -and -not $GoingOn) { $why += 'A file with this name is already there. Change the name.' }
     if ($Need -gt 0 -and -not $GoingOn -and [long]$v.Free -lt $Need) {
@@ -1972,6 +2010,11 @@ function New-EffigiReportText {
     $L.Add('SECOND READ (compare the copy with the From disk)')
     $L.Add('  ' + $(if ($Ev.Verify) { $Ev.Verify.Message } else { 'not asked for' }))
     $L.Add('')
+    if ($Ev.Ewf) {
+        $L.Add('THE E01 FILE (the copy was packed into it; the raw working copy was deleted afterwards)')
+        foreach ($x in @(Get-EffigiEwfReportLines $Ev.Ewf)) { $L.Add($x) }
+        $L.Add('')
+    }
     $L.Add('TOOLS')
     foreach ($t in @($Ev.ToolLines)) { $L.Add('  ' + $t) }
     $L.Add('')
@@ -2001,6 +2044,246 @@ function Write-EffigiReport {
         } catch { }
     }
     return $main
+}
+
+# ---------------------------------------------------------------------------
+# E01 / Ex01 (Expert Witness, EnCase), 9 Dec 2026: 2531A step 3, 2538A, 2539B. The tools are our own build of libewf
+# 20260924 from source (effigi\source\BUILD-EWF.txt): ewfacquire packs a raw file into an E01, ewfexport unpacks one,
+# ewfverify reads one back, ewfinfo tells what is in one. They are msys programs and take /cygdrive/c/... paths only
+# (libewf reads C:\... as a relative name: tested 9 Dec). An E01 is recognised by its first bytes, never by its
+# ending alone. Tested: the file itself stores MD5 only; SHA-256 is worked out and goes in the report.
+# A disk becomes an E01 by way of a raw working copy (ddrescue as always), which is then packed (Erlend, 9 Dec).
+# An E01 as the From image is unpacked to a raw working file first (2542A's way).
+# ---------------------------------------------------------------------------
+
+$script:EfEwfDir = ''
+$script:EfNoEwf = 'The E01 programs (ewfacquire, ewfexport, ewfverify, ewfinfo) are missing from this stick, so E01 files cannot be used. Make the stick again with the Ianitor builder.'
+$script:EfEwfOneFile = [long]1125899906842624   # "one file": a segment size no disk reaches (1 PiB; tested 9 Dec)
+$script:EfEwfSegments = [ordered]@{ '650 MiB' = [long]681574400; '2 GiB' = [long]2147483648; '4 GiB' = [long]4294967296; 'One file' = $script:EfEwfOneFile }
+
+function Set-EffigiEwf([string]$Dir) { $script:EfEwfDir = $Dir }
+
+function Get-EffigiEwfTools {
+    # where the four E01 programs are: the folder set with Set-EffigiEwf, else beside this file (effigi\, where
+    # ddrescue and msys-2.0.dll are). @{ Ok; Dir; Acquire; Export; Verify; Info }
+    $t = [ordered]@{ Ok = $false; Dir = ''; Acquire = ''; Export = ''; Verify = ''; Info = '' }
+    foreach ($d in @($script:EfEwfDir, (Join-Path $PSScriptRoot 'effigi'), (Join-Path $PSScriptRoot 'effigi\ewf'))) {
+        if (-not $d -or -not (Test-Path -LiteralPath (Join-Path $d 'ewfacquire.exe'))) { continue }
+        $all = $true
+        foreach ($k in @(@('Acquire', 'ewfacquire.exe'), @('Export', 'ewfexport.exe'), @('Verify', 'ewfverify.exe'), @('Info', 'ewfinfo.exe'))) {
+            $p = Join-Path $d $k[1]
+            if (Test-Path -LiteralPath $p) { $t[$k[0]] = (Get-Item -LiteralPath $p).FullName } else { $all = $false }
+        }
+        if ($all) { $t.Ok = $true; $t.Dir = (Get-Item -LiteralPath $d).FullName; break }
+    }
+    return [pscustomobject]$t
+}
+
+function ConvertTo-EfMsysPath([string]$Path) {
+    # C:\a\b -> /cygdrive/c/a/b, the only kind of full path libewf's programs open. '' = no drive letter (a share).
+    $full = ''; try { $full = [IO.Path]::GetFullPath($Path) } catch { return '' }
+    if ($full -notmatch '^([A-Za-z]):\\(.*)$') { return '' }
+    return ('/cygdrive/' + $Matches[1].ToLowerInvariant() + '/' + ($Matches[2] -replace '\\', '/'))
+}
+
+function Get-EfHeaderKind([string]$Path) {
+    # what a file IS by its first eight bytes, whatever its name says: e01 | ex01 | l01 | lx01 | '' (none of these).
+    # (qemu-img calls an E01 "raw" without complaint: FORMATS.md, tested 9 Dec.) Never opens a disk (\\.\...).
+    if (-not $Path -or $Path.StartsWith('\\.\')) { return '' }
+    $b = New-Object byte[] 8; $n = 0
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
+        $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try { $n = $fs.Read($b, 0, 8) } finally { $fs.Close() }
+    } catch { return '' }
+    if ($n -lt 8) { return '' }
+    switch (([BitConverter]::ToString($b)) -replace '-', '') {
+        '455646090D0AFF00' { return 'e01' }
+        '455646320D0A8100' { return 'ex01' }
+        '4C5646090D0AFF00' { return 'l01' }
+        '4C4546320D0A8100' { return 'lx01' }
+    }
+    return ''
+}
+
+function Get-EfSourceFormat([string]$Path) {
+    # the format of a file that is READ: an E01 or Ex01 by its header under any name, else by the name
+    $k = Get-EfHeaderKind $Path
+    if ($k -in $script:EfEwf) { return $k }
+    return (Get-EfImageFormat $Path)
+}
+
+function Get-EfEwfSaid([string]$Text) {
+    # what an E01 program printed, in plain words: the hashes, and the reason when it failed
+    $r = @{ Md5 = ''; Sha256 = ''; StoredMd5 = ''; Why = '' }
+    if ($Text -match 'MD5 hash calculated over data:\s+([0-9a-fA-F]{32})') { $r.Md5 = $Matches[1].ToLowerInvariant() }
+    if ($Text -match 'SHA256 hash calculated over data:\s+([0-9a-fA-F]{64})') { $r.Sha256 = $Matches[1].ToLowerInvariant() }
+    if ($Text -match 'MD5 hash stored in file:\s+([0-9a-fA-F]{32})') { $r.StoredMd5 = $Matches[1].ToLowerInvariant() }
+    if ($Text -match 'missing segment file') { $r.Why = 'a part of this E01 is missing (its files .E01, .E02 and so on must all sit in the same folder)' }
+    elseif ($Text -match 'Sector validation errors') { $r.Why = 'the E01 is damaged: some of its blocks fail their own checksum' }
+    elseif ($Text -match 'invalid filenames|no such file') { $r.Why = 'the file could not be opened' }
+    else {
+        $l = @(($Text -replace "`r", '') -split "`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^(ewf\w+ \d+|Status:|\s)' })
+        if ($l.Count) { $r.Why = ([string]$l[0]).Trim().TrimEnd('.') }
+    }
+    return $r
+}
+
+function Get-EffigiEwfInfo {
+    # what ewfinfo says about an E01 / Ex01: @{ Ok; Message; DiskSize; SectorSize; Md5; FormatText; Compression; Case;
+    # Evidence; Examiner; Description; Notes; Acquired; Software }. NOT proof that every part is there: ewfinfo answers
+    # with parts missing (tested 9 Dec); reading it (ewfexport, ewfverify) is the proof.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $i = @{ Ok = $false; Message = ''; DiskSize = [long]0; SectorSize = 512; Md5 = ''; FormatText = ''; Compression = ''; Case = ''; Evidence = ''
+            Examiner = ''; Description = ''; Notes = ''; Acquired = ''; Software = '' }
+    $t = Get-EffigiEwfTools
+    if (-not $t.Ok) { $i.Message = $script:EfNoEwf; return $i }
+    $mp = ConvertTo-EfMsysPath $Path
+    if (-not $mp) { $i.Message = 'An E01 must be on a drive with a letter (not a network share).'; return $i }
+    $r = Invoke-EfNative $t.Info @($mp)
+    if ($r.Code -ne 0) { $i.Message = ('This E01 cannot be read: ' + (Get-EfEwfSaid $r.Text).Why + '.'); return $i }
+    $map = @{ 'Case number' = 'Case'; 'Evidence number' = 'Evidence'; 'Examiner name' = 'Examiner'; 'Description' = 'Description'; 'Notes' = 'Notes'
+              'Acquisition date' = 'Acquired'; 'Software version used' = 'Software'; 'File format' = 'FormatText'; 'Compression level' = 'Compression'; 'MD5' = 'Md5' }
+    foreach ($ln in $r.Out) {
+        if ($ln -notmatch '^\s+([A-Za-z0-9 ]+?):\s*(.*)$') { continue }
+        $k = $Matches[1].Trim(); $v = $Matches[2].Trim()
+        if ($map.ContainsKey($k)) { $i[$map[$k]] = $v }
+        elseif ($k -eq 'Bytes per sector') { $i.SectorSize = [int]$v }
+        elseif ($k -eq 'Media size' -and $v -match '\((\d+) bytes\)') { $i.DiskSize = [long]$Matches[1] }
+    }
+    $i.Md5 = ([string]$i.Md5).ToLowerInvariant()
+    $i.Ok = ($i.DiskSize -gt 0)
+    if (-not $i.Ok) { $i.Message = 'This E01 holds no disk Effigi can read.' }
+    return $i
+}
+
+function Read-EfEwfBytes([string]$Path, [long]$Offset, [int]$Count) {
+    # bytes of the disk inside an E01 / Ex01, read by ewfexport into a small temporary file
+    $t = Get-EffigiEwfTools; if (-not $t.Ok) { throw $script:EfNoEwf }
+    $base = Join-Path ([IO.Path]::GetTempPath()) ('effigi-ewf-' + [guid]::NewGuid().ToString('N'))
+    try {
+        $r = Invoke-EfNative $t.Export @('-u', '-q', '-f', 'raw', '-o', [string]$Offset, '-B', [string]$Count, '-t', (ConvertTo-EfMsysPath $base), (ConvertTo-EfMsysPath $Path))
+        if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath ($base + '.raw'))) { throw ('The E01 ' + $Path + ' could not be read: ' + (Get-EfEwfSaid $r.Text).Why + '.') }
+        return ,([IO.File]::ReadAllBytes($base + '.raw'))
+    } finally { foreach ($x in @('.raw', '.raw.info')) { if (Test-Path -LiteralPath ($base + $x)) { Remove-Item -LiteralPath ($base + $x) -Force -ErrorAction SilentlyContinue } } }
+}
+
+function Get-EffigiEwfSegments([string]$First) {
+    # every file of one E01 / Ex01: name.E01, .E02 ... (.Ex01, .Ex02 ...), in order. $First need not exist.
+    $dir = Split-Path -Parent $First; $base = [IO.Path]::GetFileNameWithoutExtension($First)
+    # .E01 to .E99, then .EAA to .EZZ (776 parts; beyond that libewf goes on with .FAA, which Effigi does not follow)
+    $rx = $(if ((Get-EfImageFormat $First) -eq 'ex01') { '^\.Ex(\d\d|[A-Z]{2})$' } else { '^\.E(\d\d|(?!XE)[A-Z]{2})$' })
+    if (-not $dir -or -not (Test-Path -LiteralPath $dir)) { return @() }
+    return @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.BaseName -eq $base -and $_.Extension -match $rx } | Sort-Object Name | ForEach-Object { $_.FullName })
+}
+
+function Get-EffigiEwfWorkingPath([string]$First) {
+    # the raw working copy a job fills before it is packed into the E01 at $First (deleted once the E01 is proved)
+    $full = [IO.Path]::GetFullPath($First)
+    return [IO.Path]::Combine([IO.Path]::GetDirectoryName($full), ([IO.Path]::GetFileNameWithoutExtension($full) + '.effigi-working.img'))
+}
+
+function ConvertTo-EfEwfText([string]$s, [int]$Max = 200) {
+    # a text box's words as one ASCII line that is safe inside a quoted argument
+    $x = ((ConvertTo-EfAscii ([string]$s)) -replace '[\r\n\t]+', ' / ' -replace '"', "'").Trim().Trim('/').Trim()
+    if ($x.EndsWith('\')) { $x += ' ' }
+    if ($x.Length -gt $Max) { $x = $x.Substring(0, $Max) }
+    return $x
+}
+
+function Get-EffigiEwfPackArgs {
+    # ewfacquire: a raw file into an E01 (encase6) or Ex01 (encase7-v2). -Opt: @{ Compression none|fast|best;
+    # SegmentBytes; Case; Evidence; Examiner; Description; Notes } (2538A: none required; 2539B). One string, quoted,
+    # for Start-Process: an empty box must still be passed (as ""), or libewf writes its own filler word.
+    param([Parameter(Mandatory = $true)][string]$From, [Parameter(Mandatory = $true)][string]$To, $Opt, [int]$SectorSize = 512)
+    $comp = [string]$Opt.Compression; if ($comp -notin @('none', 'fast', 'best')) { $comp = 'fast' }
+    $seg = [long]0; try { $seg = [long]$Opt.SegmentBytes } catch { }
+    if ($seg -lt 1MB) { $seg = [long]2147483648 }
+    $full = [IO.Path]::GetFullPath($To)
+    $target = [IO.Path]::Combine([IO.Path]::GetDirectoryName($full), [IO.Path]::GetFileNameWithoutExtension($full))
+    $q = { param([string]$v) '"' + $v + '"' }
+    $a = @('-u', '-f', $(if ((Get-EfImageFormat $To) -eq 'ex01') { 'encase7-v2' } else { 'encase6' }), '-c', ('deflate:' + $comp), '-d', 'sha256',
+           '-m', 'fixed', '-M', 'physical', '-P', [string]$SectorSize, '-S', [string]$seg)
+    foreach ($k in @(@('-C', 'Case'), @('-E', 'Evidence'), @('-e', 'Examiner'), @('-D', 'Description'), @('-N', 'Notes'))) {
+        $a += @($k[0], (& $q (ConvertTo-EfEwfText ([string]$Opt.($k[1])) $(if ($k[1] -eq 'Notes') { 1000 } else { 200 }))))
+    }
+    $a += @('-t', (& $q (ConvertTo-EfMsysPath $target)), (& $q (ConvertTo-EfMsysPath $From)))
+    return ($a -join ' ')
+}
+
+function Get-EffigiEwfVerifyArgs([string]$First) { return ('-d sha256 "' + (ConvertTo-EfMsysPath $First) + '"') }
+
+function Get-EffigiEwfUnpackArgs([string]$First, [string]$ToRaw) {
+    # ewfexport: the whole disk inside an E01 into ONE raw file. $ToRaw must end in .raw (ewfexport adds that itself).
+    $base = $ToRaw.Substring(0, $ToRaw.Length - 4)
+    return ('-u -f raw -S ' + $script:EfEwfOneFile + ' -t "' + (ConvertTo-EfMsysPath $base) + '" "' + (ConvertTo-EfMsysPath $First) + '"')
+}
+
+function Start-EffigiEwf {
+    # starts one of the E01 programs hidden; the worker polls it (as for qemu-img). Output to <OutBase>.out.txt / .err.txt
+    param([string]$Exe, [string]$ArgLine, [string]$OutBase)
+    $p = Start-Process -FilePath $Exe -ArgumentList $ArgLine -NoNewWindow -PassThru -RedirectStandardOutput ($OutBase + '.out.txt') -RedirectStandardError ($OutBase + '.err.txt')
+    $null = $p.Handle
+    return $p
+}
+
+function Read-EffigiEwfPct([string]$OutBase) {
+    # the last "Status: at 42%" an E01 program printed, 0..100
+    $t = ''; try { $fs = [IO.File]::Open(($OutBase + '.out.txt'), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { return 0.0 }
+    $m = [regex]::Matches($t, 'Status: at (\d+)%')
+    if (-not $m.Count) { return 0.0 }
+    return [double]$m[$m.Count - 1].Groups[1].Value
+}
+
+function Get-EffigiEwfNeed {
+    # the room an E01 may take, in bytes: without compression the whole disk; with it, at most the data that goes in
+    # (-DataBytes, what the raw copy holds), each plus 1 % and 1 MiB for its tables. An upper bound, never too little.
+    param([long]$DiskSize, [long]$DataBytes = -1, [string]$Compression = 'fast')
+    $d = $DiskSize; if ($Compression -ne 'none' -and $DataBytes -ge 0 -and $DataBytes -lt $DiskSize) { $d = $DataBytes }
+    return [long]($d + [math]::Ceiling($d / 100) + 1MB)
+}
+
+function Get-EfEwfToolLine([string]$Exe) {
+    if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) { return 'not found' }
+    $v = ''; try { $v = ([string](@((Invoke-EfNative $Exe @('-V')).Out | Where-Object { $_ -match '\S' })[0])).Trim() } catch { }
+    return ($v + ', sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash)
+}
+
+function Get-EffigiEwfReportLines {
+    # the E01 part of a report. $R: @{ First; Files; Bytes; Kind e01|ex01; Info (Get-EffigiEwfInfo); Compression;
+    # SegmentBytes; Md5; Sha256; Verified; From; ToolLines }
+    param($R)
+    $L = @()
+    $L += ('  File:           ' + $R.First + $(if (@($R.Files).Count -gt 1) { ' and ' + (@($R.Files).Count - 1) + ' more part(s), to ' + [IO.Path]::GetFileName([string]@($R.Files)[-1]) } else { '' }))
+    $L += ('  Size on disk:   ' + $R.Bytes + ' bytes (' + (Format-EfSize ([double]$R.Bytes)) + ') in ' + @($R.Files).Count + ' file(s)')
+    $L += ('  Format:         ' + $(if ($R.Kind -eq 'ex01') { 'Ex01 (EnCase 7, version 2). EXPERIMENTAL: libewf calls its Ex01 writing work in progress.' } else { 'E01 (EnCase 6)' }))
+    $L += ('  Made from:      ' + $R.From)
+    $L += ('  Compression:    ' + $R.Compression + '; parts of at most ' + $(if ([long]$R.SegmentBytes -ge $script:EfEwfOneFile) { 'any size (one file)' } else { (Format-EfSize ([double]$R.SegmentBytes)) }))
+    $L += ('  Disk inside:    ' + $R.Info.DiskSize + ' bytes, ' + $R.Info.SectorSize + '-byte sectors')
+    $none = '(left empty)'
+    $L += ('  Case number:    ' + $(if ($R.Info.Case) { $R.Info.Case } else { $none }))
+    $L += ('  Evidence number: ' + $(if ($R.Info.Evidence) { $R.Info.Evidence } else { $none }))
+    $L += ('  Examiner:       ' + $(if ($R.Info.Examiner) { $R.Info.Examiner } else { $none }))
+    $L += ('  Description:    ' + $(if ($R.Info.Description) { $R.Info.Description } else { $none }))
+    $L += ('  Notes:          ' + $(if ($R.Info.Notes) { $R.Info.Notes } else { $none }))
+    $L += '  (These five are stored inside the E01, as read back from it.)'
+    $L += ('  MD5, stored inside the E01:  ' + $(if ($R.Info.Md5) { $R.Info.Md5 } else { '(none)' }))
+    $L += ('  SHA-256 of the disk inside:  ' + $R.Sha256 + ' (in this report only: the E01 format as libewf writes it stores MD5 alone)')
+    $L += ('  Checked:        ' + $R.Verified)
+    foreach ($t in @($R.ToolLines)) { $L += ('  Tool:           ' + $t) }
+    return $L
+}
+
+function New-EffigiEwfReportText {
+    # the text report that goes beside every E01 Effigi makes (2538A): what is inside, the hashes, how it was checked
+    param($R, [string]$Started = '', [string]$Ended = '')
+    $L = @('EFFIGI E01 REPORT', '=================', 'Made by Effigi in IanitorPE. This is a plain text file; the numbers are exact.', '')
+    if ($Started) { $L += ('  Started:        ' + $Started) }
+    if ($Ended) { $L += ('  Ended:          ' + $Ended) }
+    $L += @(Get-EffigiEwfReportLines $R)
+    $L += ''
+    $L += 'The E01 tools are libewf 20260924, built from source by the Ianitor project (its author marks the release experimental).'
+    return (ConvertTo-EfAscii ((($L -join "`r`n") + "`r`n")))
 }
 
 # End of IanitorEffigi.ps1 library.
