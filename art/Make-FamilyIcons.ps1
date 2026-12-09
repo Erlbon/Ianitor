@@ -4,10 +4,12 @@
   TestDisk-I = Effigi's amber disc with a magnifier cut in, Recover formatted disk = the disc with a recover arrow.
   Same slate square, amber and gradient as Effigi's icon (Make-EffigiIcon.ps1). Disk Generalmajor has Make-DiskGeneralIcon.ps1,
   the wiper (Viper) draws its own in footgun\ianitor-footgun.ps1 (New-FgLogoBitmap, written by footgun\Make-FootgunIcon.ps1).
+  Disk space (9 Dec 2026, 2480 mockup B/D) = a small treemap: an amber block, a blue one, a lilac one and a grey one,
+  the colours of its map.
   Plain 32-bit icon images at 16, 24, 32, 48 and 64 px. Dev tool, not shipped. ASCII only.
-    powershell -NoProfile -File art\Make-FamilyIcons.ps1 [-Sheet <png>] [-NoIco]
+    powershell -NoProfile -File art\Make-FamilyIcons.ps1 [-Sheet <png>] [-NoIco] [-Only ianitor-diskspace.ico]
 #>
-param([string]$Sheet = '', [switch]$NoIco)
+param([string]$Sheet = '', [switch]$NoIco, [string[]]$Only = @())
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Drawing
 $repo = Split-Path -Parent $PSScriptRoot
@@ -44,6 +46,13 @@ function Draw-Fake([System.Drawing.Graphics]$G) {   # a USB stick, a cross on it
 }
 function Draw-Test([System.Drawing.Graphics]$G) { Disc $G; Magnifier $G $BackC 44 44 17 }
 function Draw-Recover([System.Drawing.Graphics]$G) { Disc $G; Arrow $G $BackC 50 52 20 }
+function Draw-Space([System.Drawing.Graphics]$G) {   # the Disk space map: one big amber block, blue, lilac and grey beside it
+    $G.FillRectangle($dark, 0, 0, 100, 100)
+    RRect $G (Grad $AmT $AmB 8 92) 8 8 50 84 7
+    RRect $G (New-Object System.Drawing.SolidBrush (C 0x9F 0xB7 0xE0)) 62 8 30 46 7
+    RRect $G (New-Object System.Drawing.SolidBrush (C 0xB9 0xA7 0xD6)) 62 58 30 21 6
+    RRect $G (New-Object System.Drawing.SolidBrush (C 0xA5 0xAC 0xBA)) 62 83 30 9 4
+}
 
 function New-Bitmap([scriptblock]$Fn, [int]$Size) {
     $big = 8 * $Size; $b = New-Object System.Drawing.Bitmap $big, $big
@@ -54,7 +63,9 @@ function New-Bitmap([scriptblock]$Fn, [int]$Size) {
     $g2.DrawImage($b, 0, 0, $Size, $Size); $g2.Dispose(); $b.Dispose()
     return $s
 }
-$icons = [ordered]@{ 'ianitor-fakecheck.ico' = ${function:Draw-Fake}; 'ianitor-testdisk.ico' = ${function:Draw-Test}; 'ianitor-unformat.ico' = ${function:Draw-Recover} }
+$icons = [ordered]@{ 'ianitor-fakecheck.ico' = ${function:Draw-Fake}; 'ianitor-testdisk.ico' = ${function:Draw-Test}; 'ianitor-unformat.ico' = ${function:Draw-Recover}
+                     'ianitor-diskspace.ico' = ${function:Draw-Space} }
+if ($Only.Count) { foreach ($k in @($icons.Keys)) { if ($Only -notcontains $k) { $icons.Remove($k) } } }
 
 if ($Sheet) {
     $sh = New-Object System.Drawing.Bitmap 560, 150

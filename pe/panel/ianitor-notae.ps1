@@ -183,7 +183,8 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     if ($letter -eq 'X:' -or $letter -eq $stick) { continue }
     $fs = if ($d.FileSystem) { $d.FileSystem } else { 'no file system' }
     $size = if ($d.Size) { Format-Size $d.Size } else { '' }
-    $disks += (@($letter, $size, $fs, $bl[$letter]) | Where-Object { $_ }) -join '  '
+    $free = if ($d.Size -and $null -ne $d.FreeSpace) { (Format-Size $d.FreeSpace) + ' free' } else { '' }   # 2485A (9 Dec 2026)
+    $disks += (@($letter, $size, $fs, $free, $bl[$letter]) | Where-Object { $_ }) -join '  '
 }
 foreach ($k in $bl.Keys) { if ($bl[$k] -eq 'BitLocker locked' -and -not ($disks -match "^$([regex]::Escape($k))")) { $disks += "$k  BitLocker locked" } }
 if (-not $disks.Count) { $disks = @('not found') }
