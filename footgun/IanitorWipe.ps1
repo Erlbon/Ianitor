@@ -747,6 +747,51 @@ function Get-FgHiddenArea {
     return $res
 }
 
+function Get-FgHiddenInfo {
+    # The ONE hidden-space reading, shared by Viper and Effigi (Effigi evidence basics, 9 Dec 2026; NIST DI-RM-05). It
+    # asks the drive with the read-only identify commands and says what was and was not reached.
+    # $Disk needs Number, Bus and SectorSize; an Ata field already on it (a test disk) is used as it is.
+    # -> @{ Checked; Hpa (bytes); Dco (bytes); NativeSectors; Note }
+    #    Checked = the drive answered, so "no hidden space" can be believed; Note = why it could not be asked.
+    param($Disk)
+    $res = @{ Checked = $false; Hpa = [uint64]0; Dco = [uint64]0; NativeSectors = [uint64]0; Note = '' }
+    $ata = $null
+    if ($Disk.PSObject.Properties['Ata']) { $ata = $Disk.Ata }
+    if (-not $ata) {
+        $isImg = ($Disk.PSObject.Properties['IsImage'] -and $Disk.IsImage) -or ($Disk.PSObject.Properties['ImageFile'] -and $Disk.ImageFile)
+        if ($isImg -or [string]$Disk.Bus -in @('File', 'File Backed Virtual', 'Virtual')) { $res.Note = 'an image file or a virtual disk has no drive to ask'; return $res }
+        $pr = Get-FgProbe $Disk
+        if ($pr.Nvme) { $res.Checked = $true; $res.Note = 'NVMe drive: it has no hidden area of the HPA / DCO kind'; return $res }
+        $ata = $pr.Ata
+        if (-not $ata -or -not $ata.Ok) {
+            $why = ''
+            if ($ata -and $ata.Why) { $why = [string]$ata.Why } elseif ($pr.ProbeNote) { $why = [string]$pr.ProbeNote }
+            $res.Note = 'the drive did not answer the hidden-space questions' + $(if ($why) { ' (' + $why + ')' } else { '' }) + '; many USB boxes do not pass them on'
+            return $res
+        }
+    }
+    if (-not $ata.Ok) { $res.Note = 'the drive did not answer the hidden-space questions'; return $res }
+    $res.Checked = $true
+    $h = Get-FgHiddenArea ([pscustomobject]@{ Ata = $ata; SectorSize = [int]$Disk.SectorSize })
+    $res.Hpa = [uint64]$h.Hpa; $res.Dco = [uint64]$h.Dco; $res.NativeSectors = [uint64]$h.NativeSectors
+    if (-not $ata.HpaSupported -and -not $ata.DcoSupported) { $res.Note = 'the drive says it has no hidden-area feature' }
+    return $res
+}
+
+function Invoke-FgUnhideDisk {
+    # 138B, shared: the volatile unhide of an HPA (the hidden area shows until the PC is switched off; nothing on the
+    # drive is changed for good). -> @{ Ok; Message }
+    param([int]$Number, [uint64]$NativeSectors)
+    $h = $null
+    try {
+        $h = Open-FgDevice -Path ('\\.\PhysicalDrive' + $Number)
+        $ok = Set-FgAtaUnhideHpa -Handle $h -NativeSectors $NativeSectors
+        $h.Dispose(); $h = $null
+        if ($ok) { try { Update-HostStorageCache } catch { } ; return @{ Ok = $true; Message = 'The hidden area is visible until the PC is switched off.' } }
+        return @{ Ok = $false; Message = 'The drive refused to unhide its hidden area.' }
+    } catch { return @{ Ok = $false; Message = ('Could not unhide: ' + $_.Exception.Message) } } finally { if ($h) { $h.Dispose() } }
+}
+
 # ---------------------------------------------------------------------------
 # Engine helpers: the random stream (130B), the sample plan (135A), fast compares
 # ---------------------------------------------------------------------------
