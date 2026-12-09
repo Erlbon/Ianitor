@@ -223,7 +223,9 @@ if (Test-Path -LiteralPath $jLink) {
     (Get-Item -LiteralPath $jLink -Force).Delete()
 }
 Check ($null -eq (Get-TdDiskOfFolder -Folder '\\ianitor-test-host\share\x')) '2437 a network path is not on a disk of this PC ($null)'
-$thrownDn = $false; $dnBad = $null; try { $dnBad = Get-TdDiskOfFolder -Folder 'a<b>:|?' } catch { $thrownDn = $true }
+# a drive letter no volume uses (pwsh 7 does not throw on 'a<b>:|?': it is a relative path on the current drive)
+$freeLetter = ([char[]]'ZYXWVUTSRQPONM' | Where-Object { -not (Test-Path -LiteralPath ([string]$_ + ':\')) } | Select-Object -First 1)
+$thrownDn = $false; $dnBad = $null; try { $dnBad = Get-TdDiskOfFolder -Folder ([string]$freeLetter + ':\no\such\folder') } catch { $thrownDn = $true }
 Check (-not $thrownDn -and $dnBad -eq -1) '2437 a nonsense local path is -1 (unknown), never an error' ([string]$dnBad)
 $srcTd = (Get-Content -LiteralPath (Join-Path $repo 'owntools\ianitor-testdisk.ps1') -Raw) -replace '\s+', ' '
 Check ($srcTd -match 'could not tell which disk that folder is on') '2437 the window refuses a local folder whose disk is unknown'
