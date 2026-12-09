@@ -78,7 +78,7 @@ foreach ($t in $targets) {
             foreach ($n in $r.Notes) { Out-P10 ('2   note (not read): ' + $n) }
         } catch { Test-P10 ('2 the JSON of ' + $t.Name + ' reads') $false $_.Exception.Message }
     }
-    if ($t -eq $first) {
+    if ($t.Letter -eq $first.Letter) {   # (not "$t -eq $first": that compared false in the PE on 9 Dec and skipped this check)
         $after = @()
         foreach ($f in @('SOFTWARE', 'SYSTEM', 'SAM', 'SECURITY', 'DEFAULT')) { $p = Join-Path $t.Root ('Windows\System32\config\' + $f); if (Test-Path -LiteralPath $p) { $i = Get-Item -LiteralPath $p; $after += ($f + ' ' + $i.Length + ' ' + $i.LastWriteTimeUtc.Ticks) } }
         Test-P10 ('3 read only: the registry files of ' + $t.Name + ' are the same after the run (size and time)') ((($before -join '|') -eq ($after -join '|')) -and $before.Count -gt 0) (($before -join '|') + ' -> ' + ($after -join '|'))
@@ -100,6 +100,24 @@ foreach ($t in $targets) {
     }
 }
 Remove-Item Env:\IANITOR_THEME -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue
+
+# 4b. the two plain failures through the real window: exit 10 (the real vigil.exe on a folder that is no Windows) and no vigil.exe
+$noWin = Join-Path $env:TEMP 'p10-no-windows-here'
+New-Item -ItemType Directory -Force -Path $noWin | Out-Null
+foreach ($case in @(@{ N = 'exit10'; Exe = $Exe }, @{ N = 'noexe'; Exe = (Join-Path $env:TEMP 'p10-not-there.exe') })) {
+    $png = $base + '-' + $case.N + '.png'; $o = $base + '-' + $case.N + '.out'
+    $env:IANITOR_VIGIL = $case.Exe; $env:IANITOR_TEST_OFFSCREEN = '1'; $env:IANITOR_THEME = 'dark'
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-STA', '-File', ('"' + $need.window + '"'), '-RenderPng', ('"' + $png + '"'), '-LogDir', ('"' + $logs + '"'), '-Target', ('"' + $noWin + '"'))
+    $p = Start-Process -FilePath $ps -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $o
+    if (-not $p.WaitForExit(300000)) { try { $p.Kill() } catch { } }
+    $txt = $(if (Test-Path -LiteralPath $o) { [IO.File]::ReadAllText($o) } else { '' })
+    foreach ($l in @($txt -split "`r?`n" | Where-Object { $_ -match '^(stage|status|error text|buttons):' })) { Out-P10 ('4b ' + $case.N + ' ' + $l) }
+    if ($case.N -eq 'exit10') { Test-P10 '4b exit 10 is shown plainly (exit code 10 + Vigil''s own message)' ($txt -match 'exit code 10' -and $txt -match 'error text: \S') $txt }
+    else { Test-P10 '4b a missing vigil.exe is shown plainly, Check now greyed' ($txt -match 'vigil\.exe is not here' -and $txt -match 'Check now \(greyed\)') $txt }
+}
+$env:IANITOR_VIGIL = $Exe
+Remove-Item Env:\IANITOR_THEME -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $noWin -Recurse -Force -ErrorAction SilentlyContinue
 
 # 5. the tile
 $menu = Join-Path $Web 'ianitor-menu.ps1'
