@@ -65,8 +65,8 @@ try {
     # 4g. gdu, the engine (2486A): pinned, MIT, its licence beside it
     $gd = @($man | Where-Object { $_.id -eq 'gdu' })[0]
     Check '4g gdu is in the tools file, on by default, MIT' ($gd -and $gd.default -and -not $gd.closed -and [string]$gd.licence -eq 'MIT')
-    Check '4h ... a pinned https download from the gdu release, 64-hex sha256, a size' (([string]$gd.url).StartsWith('https://github.com/dundee/gdu/releases/download/') -and ([string]$gd.sha256 -match '^[0-9a-f]{64}$') -and [int64]$gd.size -gt 0) ([string]$gd.url)
-    Check '4i ... into X:\Program Files\gdu, the release''s own program name' ([string]$gd.unpack -eq 'zip' -and [string]$gd.pe.folder -eq 'gdu' -and [string]$gd.pe.exe -eq 'gdu_windows_amd64.exe')
+    Check '4h ... a pinned https download from Erlbon/gdu''s ianitor release (the $MFT read, --ianitor), 64-hex sha256, a size' (([string]$gd.url).StartsWith('https://github.com/Erlbon/gdu/releases/download/ianitor-') -and ([string]$gd.sha256 -match '^[0-9a-f]{64}$') -and [int64]$gd.size -gt 0) ([string]$gd.url)
+    Check '4i ... the program itself, into X:\Program Files\gdu\gdu.exe (where Get-DspGduExe looks first)' ([string]$gd.unpack -eq 'copy' -and [string]$gd.pe.folder -eq 'gdu' -and [string]$gd.pe.exe -eq 'gdu.exe')
     $lic = Join-Path $repo 'theming\gdu\LICENSE.md'
     Check '4j its MIT licence is in the repo (ASCII) and the build puts it beside gdu (non-fatal)' ((Test-Path -LiteralPath $lic) -and ([IO.File]::ReadAllText($lic) -match 'Permission is hereby granted, free of charge') -and -not @([IO.File]::ReadAllBytes($lic) | Where-Object { $_ -gt 127 }).Count -and $b.Contains("if (`$placed['gdu'])") -and $b.Contains("Join-Path `$src.Theming 'gdu\LICENSE.md'"))
 
