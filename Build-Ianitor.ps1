@@ -830,6 +830,24 @@ try {
             Write-Log ('   Effigi image converter: ' + @($eq.pin.Keys).Count + ' pinned files from ' + $eqFrom + ' to X:\Windows\Web\Ianitor\effigi\qemu, every SHA-256 checked')
         } else { Write-Log '   Effigi image converter (qemu-img): not in this build' }
     } catch { Add-IbNote ('Left out: the image converter for Copy to a new disk (' + $_.Exception.Message + ').') }
+    # Effigi's E01 programs (9 Dec 2026): ewfacquire, ewfexport, ewfverify and ewfinfo, our own build of libewf, exactly
+    # the pinned files (ToolPaths 'effigi-ewf'), into X:\Windows\Web\Ianitor\effigi beside ddrescue (they are MSYS2
+    # programs and share its msys-2.0.dll). Their licences are in the repo's effigi\licenses\libewf, copied above.
+    # Missing or changed: only E01 and Ex01 are left out (Effigi says so when one is picked). NON-FATAL; this step has
+    # not run against a real image yet.
+    try {
+        $ee = Get-IbTool 'effigi-ewf'
+        if ($effigiTools -and $ee -and $tools['effigi-ewf']) {
+            $eeFrom = $tools['effigi-ewf']; $eeTo = Join-Path $web 'effigi'
+            $bad = @(Get-IbPinProblems $eeFrom $ee.pin)
+            if ($bad.Count) { throw ('not the pinned files in ' + $eeFrom + ': ' + ($bad -join '; ')) }
+            if (-not $Plan) {
+                New-Item -ItemType Directory -Force -Path $eeTo | Out-Null
+                foreach ($n in @($ee.pin.Keys)) { Copy-Item -LiteralPath (Join-Path $eeFrom $n) -Destination $eeTo -Force }
+            }
+            Write-Log ('   Effigi E01 programs: ' + @($ee.pin.Keys).Count + ' pinned files from ' + $eeFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
+        } else { Write-Log '   Effigi E01 programs (libewf): not in this build' }
+    } catch { Add-IbNote ('Left out: E01 and Ex01 files in Copy to a new disk (' + $_.Exception.Message + ').') }
     # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
     # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
     # tool keeps the Ianitor doorway.

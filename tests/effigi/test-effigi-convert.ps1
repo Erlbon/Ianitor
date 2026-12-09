@@ -142,7 +142,7 @@ Check ('3c .img on exFAT: the whole disk, ' + $ni.Bytes) ($ni.Bytes -eq $oldSize
 $srcObj = [pscustomobject]@{ Number = -2; ImageFile = $oldImg; Size = $oldSize }
 function Why([string]$p, [long]$need) { return ((@(Test-EffigiImageTarget -Old $srcObj -Path $p -Volumes $vols -Need $need -AnyFormat)) -join ' | ') }
 Check ('4a a qcow2 name is allowed: "' + (Why (Join-Path $imgDir 'ok.qcow2') 1MB) + '"') ((Why (Join-Path $imgDir 'ok.qcow2') 1MB) -eq '')
-$x = Why (Join-Path $imgDir 'bad.iso') 1MB; Check ('4b a wrong name: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk or \.vdi')
+$x = Why (Join-Path $imgDir 'bad.iso') 1MB; Check ('4b a wrong name: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.E01 or \.Ex01')
 $x = Why (Join-Path $imgDir 'made.dd') 1MB; Check ('4f 1366A: a result never ends in .dd: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img')
 $x = Why (Join-Path $VolOf['F'].Root 'x.qcow2') 1MB; Check ('4c FAT32: ' + $x) ($x -match 'FAT32: a file there can be at most 4 GB')
 $x = Why (Join-Path $VolOf['H'].Root 'x.vmdk') 100MB; Check ('4d too little room: ' + $x) ($x -match 'Too little room on H: \(Tiny\)')
@@ -231,7 +231,7 @@ Check ('10 images found: ' + ($names -join ', ')) ($names -contains ('2026-12-04
 # ---- 11 not an image
 $txt = Join-Path $w 'notes.txt'; Set-Content -LiteralPath $txt -Value 'x' -Encoding Ascii
 $x = Get-EffigiImageSource -Path $txt
-Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk and \.vdi files')
+Check ('11 a .txt as From refused: ' + $x) ($x -is [string] -and $x -match 'reads \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.E01 and \.Ex01 files')
 
 # ---- 12 1366A: a .dd from a Linux machine, listed and converted like a .img
 $dd = Join-Path $imgDir 'linux-box.dd'; Copy-Item -LiteralPath $oldImg -Destination $dd
