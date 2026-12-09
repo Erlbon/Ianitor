@@ -5,7 +5,8 @@
   MIT licence; the "Disk space" tile right after Disk Generalmajor (2483A), now our GUI (2480 mockup B/D), and its
   Programs menu entries; Viper's bar text and Notae's disk lines with the free space (2485A); the Disk space GUI's
   reader of gdu's JSON (lean tree, lumps, three layouts), its treemap layout, gdu's command line, and the GUI itself
-  drawn off screen from test files. Disk Generalmajor's Disk content button (2484B) is tested in
+  drawn off screen from test files; the answers 2516-2521 (chains of single folders, Colour by kind, Find, Back, a kind's
+  files, the CSV list), on the engine side and in the GUI. Disk Generalmajor's Disk content button (2484B) is tested in
   tests\diskgeneral\test-diskgeneral.ps1.
   No window on the screen (the GUI runs hidden, -RenderPng, off screen), no download, no disk is read, gdu never runs.
   Writes only in a new folder under the user's temp folder (removed at the end).
@@ -162,6 +163,36 @@ try {
     $r4 = Read-DspJson $cut
     Check '7p a cut-off file (gdu stopped): what was read stays, no error box' ($r4 -and $r4.N -eq 'C:\' -and $r4.K.Count -ge 1)
 
+    # 11. Erlend's answers 2516-2521 (9 Dec 2026), the engine side (IanitorDiskSpace.ps1, no window code: 2522A)
+    $chainT = New-TDir 'E:\' @(
+        (New-TDir 'Games' @((New-TDir 'Steam' @((New-TDir 'steamapps' @((New-TFile 'world.pak' (3 * $GB)), (New-TFile 'model.safetensors' (2 * $GB)), (New-TFile 'README' (5 * $MB)))))))),
+        (New-TDir 'Data' @((New-TFile 'old.iso' (1 * $GB)), (New-TFile 'lib.pdb' (40 * $MB)), (New-TFile 'page.html' (2 * $MB)), (New-TFile 'odd.qqq' (3 * $MB)))))
+    $j5 = Join-Path $work 'chain.json'; Write-GduJson $j5 $chainT $true
+    $r5 = Read-DspJson $j5
+    $games = Get-Kid $r5 'Games'; $apps = Get-Kid (Get-Kid $games 'Steam') 'steamapps'; $data = Get-Kid $r5 'Data'
+    Check '11a 2516A a chain of single folders ends at its last one (Games > Steam > steamapps)' ([object]::ReferenceEquals((Get-DspChainEnd $games), $apps) -and [object]::ReferenceEquals((Get-DspChainEnd $data), $data))
+    Check '11b ... and its block is named by them all' ((Get-DspChainName $games) -eq 'Games \ Steam \ steamapps' -and (Get-DspChainName $data) -eq 'Data') (Get-DspChainName $games)
+    Check '11c ... a folder with small files in it is not passed through (Users holds anna, bob and a lump)' ([object]::ReferenceEquals((Get-DspChainEnd $u), $u))
+    Check '11d the new kinds: AI models, Code, Web, No extension; an unknown one is Other' ((Get-DspKind '.safetensors') -eq 'AI models' -and (Get-DspKind '.pdb') -eq 'Code' -and (Get-DspKind '.html') -eq 'Web' -and (Get-DspKind '') -eq 'No extension' -and (Get-DspKind '.qqq') -eq 'Other')
+    Check '11d2 a long extension is read whole (.safetensors, 11 letters; it was cut at 7 before)' ((Get-DspExt 'm.safetensors') -eq '.safetensors' -and $apps.T.ContainsKey('.safetensors') -and (Get-DspExt 'README') -eq '')
+    $t5 = @(Get-DspTypes $data)
+    Check '11e File types: "Other" shows its extensions like the other kinds' (@($t5 | Where-Object { $_.Text -eq 'Other (.qqq)' }).Count -and @($t5 | Where-Object { $_.Text -eq 'Code (.pdb)' }).Count) (@($t5 | ForEach-Object { $_.Text }) -join ' | ')
+    Check '11f 2517B a block''s main kind: the kind that fills most of it; a file by its own; a lump is Small' ((Get-DspMainKind $apps) -eq 'Programs' -and (Get-DspMainKind $data) -eq 'Disk images' -and (Get-DspMainKind (Get-Kid $apps 'model.safetensors')) -eq 'AI models' -and (Get-DspMainKind @{ IsLump = $true }) -eq 'Small')
+    $f5 = Find-DspNames $r5 'STEAM'
+    $fd = Find-DspNames $r5 'a'
+    Check '11g 2518A Find: any case, folders and files, biggest first' ($f5.Count -eq 2 -and ((@($f5 | ForEach-Object { $_.N }) | Sort-Object) -join ',') -eq 'Steam,steamapps' -and [double]$fd[0].S -eq [double]$games.S -and $fd[$fd.Count - 1].N -eq 'page.html') (@($fd | ForEach-Object { $_.N }) -join ',')
+    Check '11h ... small files are never found (they were only counted): tiny.txt is not' ((Find-DspNames $r1 'tiny').Count -eq 0 -and (Find-DspNames $r1 'film').Count -eq 1)
+    $hl = Get-DspHighlight $f5
+    Check '11i ... the blocks on the way to a hit are marked (Games), the others not (Data)' ($hl.Contains($games) -and $hl.Contains($apps) -and -not $hl.Contains($data))
+    $k5 = Get-DspKindFiles $r1 'Videos'
+    Check '11j 2520A one kind''s files under a folder, biggest first' ($k5.Count -eq 2 -and $k5[0].N -eq 'film {1}.mp4' -and $k5[1].N -eq 'clip.mkv') (@($k5 | ForEach-Object { $_.N }) -join ',')
+    $csv = Format-DspCsv $u
+    $cl = @($csv -split "`r?`n" | Where-Object { $_ })
+    Check '11k 2521A the CSV: a header, semicolons, bytes, share, the path quoted, the kind' ($cl[0] -eq 'size_bytes;share_percent;path;kind' -and $cl[1] -match '^\d+;\d+\.\d\d;"C:\\Users\\anna\\";Folder$' -and @($cl | Where-Object { $_ -match ';"C:\\Users\\bob\\big\.iso";Disk images$' }).Count) ($cl[0..2] -join ' / ')
+    $qT = New-TDir 'Q:\' @((New-TFile 'say "hi".mkv' (2 * $MB)))
+    $j6 = Join-Path $work 'quote.json'; Write-GduJson $j6 $qT $true
+    Check '11m ... a quote in a kept name is doubled in the CSV' ((Format-DspCsv (Read-DspJson $j6)) -match ';"Q:\\say ""hi""\.mkv";Videos')
+
     # 8. the treemap layout (squarified): every block inside, the area shared out by size
     $sz = [double[]]@(6, 6, 4, 3, 2, 2, 1)
     $rs = Get-DspLayout -Sizes $sz -X 10 -Y 20 -W 600 -H 400
@@ -206,7 +237,7 @@ try {
     Check '10c the blocks: the drive''s folders and big files, biggest first, names and sizes' ((Get-Line $o 'blocks') -like 'Users 6.0 GB | pagefile.sys 4.0 GB | Windows 1.5 GB*') (Get-Line $o 'blocks')
     Check '10d the biggest folders'' own folders are drawn inside them' ((Get-Line $o 'inner') -like '*anna*') (Get-Line $o 'inner')
     $bt = Get-Line $o 'buttons'
-    Check '10e the four buttons of mockup B, each with an icon; at the top Up is greyed; without Dossier and WinDirStat theirs are' ($bt -eq 'Up (greyed) | Open in Dossier (greyed) | Save list | Open in WinDirStat (greyed)') $bt
+    Check '10e Back, the four buttons of mockup B, Colour and Find, each with an icon; at the start Back and Up are greyed; without Dossier and WinDirStat theirs are' ($bt -eq 'Back (greyed) | Up (greyed) | Open in Dossier (greyed) | Save list | Open in WinDirStat (greyed) | Colour: folders | Find') $bt
     Check '10f the foot says it only reads' ((Get-Line $o 'foot') -like 'Reads only: nothing in this window can delete.*') (Get-Line $o 'foot')
     Check '10g no error caught' (-not @($o | Where-Object { $_ -like '*Unexpected error*' -or $_ -like '*Exception*' }).Count) ($o -join ' / ')
     $standW = Join-Path $work 'WinDirStat.exe'; [IO.File]::WriteAllText($standW, 'not a program'); $env:IANITOR_WINDIRSTAT = $standW
@@ -214,17 +245,34 @@ try {
     $saved = Join-Path $work 'users list.txt'
     $o = Invoke-Ds @('-FromJson', $j1, '-Open', 'C:\Users', '-RenderPng', (Join-Path $work 'users.png'), '-SaveList', $saved)
     Check '10h -Open C:\Users: the path goes on with Users' ((Get-Line $o 'path') -like 'C: (*) > Users') (Get-Line $o 'path')
-    Check '10i ... Up, Dossier and WinDirStat lit (both found, never started in a test)' ((Get-Line $o 'buttons') -eq 'Up | Open in Dossier | Save list | Open in WinDirStat') (Get-Line $o 'buttons')
+    Check '10i ... Up, Dossier and WinDirStat lit (both found, never started in a test); Back greyed (nowhere before)' ((Get-Line $o 'buttons') -eq 'Back (greyed) | Up | Open in Dossier | Save list | Open in WinDirStat | Colour: folders | Find') (Get-Line $o 'buttons')
     Check '10j ... the lists beside the map' ((Get-Line $o 'biggest') -like 'anna\Videos 5.0 GB | bob\big.iso 1.0 GB*' -and (Get-Line $o 'types') -like 'Videos (.mp4 .mkv) 5.0 GB*') ((Get-Line $o 'biggest') + ' / ' + (Get-Line $o 'types'))
     Check '10k ... Save list wrote the list of Users' ((Test-Path -LiteralPath $saved) -and ([IO.File]::ReadAllText($saved) -match 'C:\\Users\\anna\\Videos\\') -and (Get-Line $o 'foot') -like '*The list is saved:*') (Get-Line $o 'foot')
     $o = Invoke-Ds @('-FromJson', ($j1 + ',' + $j3), '-RenderPng', (Join-Path $work 'two.png'))
     Check '10l two drives: This PC holds both' ((Get-Line $o 'path') -eq 'This PC' -and (Get-Line $o 'blocks') -like 'C: * | D: *') ((Get-Line $o 'path') + ' / ' + (Get-Line $o 'blocks'))
     $o = Invoke-Ds @('-FromJson', $j1, '-Probe', '-Open', 'C:\Users\anna\Videos')
     Check '10m -Probe: no window, the biggest and the kinds as text' (($o -join "`n") -match 'Disk space: C:\\Users\\anna\\Videos, 5\.0 GB' -and ($o -join "`n") -match 'Videos \(\.mp4 \.mkv\)') ($o -join ' / ')
+    # 2516A-2521A in the GUI
+    $o = Invoke-Ds @('-FromJson', $j5, '-RenderPng', (Join-Path $work 'chain.png'))
+    Check '10p 2516A the chain is one block named by them all' ((Get-Line $o 'blocks') -like 'Games \ Steam \ steamapps 5.0 GB | Data *') (Get-Line $o 'blocks')
+    Check '10q ... and the block holds the last folder''s files' ((Get-Line $o 'inner') -like 'world.pak | model.safetensors*') (Get-Line $o 'inner')
+    $o = Invoke-Ds @('-FromJson', $j5, '-Open', 'E:\Games', '-RenderPng', (Join-Path $work 'chain2.png'))
+    Check '10r ... going into the chain lands in its last folder; Up from there goes past the chain to the drive' ((Get-Line $o 'path') -like 'E: (*) > Games > Steam > steamapps' -and (Get-Line $o 'buttons') -like 'Back (greyed) | Up | *') ((Get-Line $o 'path') + ' / ' + (Get-Line $o 'buttons'))
+    $o = Invoke-Ds @('-FromJson', $j5, '-Colour', 'kinds', '-RenderPng', (Join-Path $work 'kinds.png'))
+    Check '10s 2517B Colour: kinds colours each block by its main kind; the button says so' ((Get-Line $o 'colours') -eq 'kinds: Games \ Steam \ steamapps=Programs | Data=Disk images' -and (Get-Line $o 'buttons') -like '*| Colour: kinds | Find') ((Get-Line $o 'colours') + ' / ' + (Get-Line $o 'buttons'))
+    $o = Invoke-Ds @('-FromJson', $j1, '-Find', 'clip', '-RenderPng', (Join-Path $work 'find.png'))
+    Check '10t 2518A Find: the hit listed beside the map with its path from here' ((Get-Line $o 'pick') -like 'Found 1: "clip" in C:: Users\anna\Videos\clip.mkv 2.0 GB') (Get-Line $o 'pick')
+    Check '10u ... the blocks on the way to it marked (Users), the others not' ((Get-Line $o 'marked') -like 'Users*' -and (Get-Line $o 'marked') -notlike '*pagefile*') (Get-Line $o 'marked')
+    $o = Invoke-Ds @('-FromJson', $j1, '-Kind', 'Videos', '-RenderPng', (Join-Path $work 'kind.png'))
+    Check '10v 2520A a kind clicked: its biggest files beside the map' ((Get-Line $o 'pick') -like 'Videos in C:: Users\anna\Videos\film {1}.mp4 3.0 GB | Users\anna\Videos\clip.mkv 2.0 GB') (Get-Line $o 'pick')
+    $savedCsv = Join-Path $work 'users list.csv'
+    $o = Invoke-Ds @('-FromJson', $j1, '-Open', 'C:\Users', '-RenderPng', (Join-Path $work 'csv.png'), '-SaveList', $savedCsv)
+    Check '10w 2521A Save list with a .csv name writes the CSV (with a byte order mark for Excel)' ((Test-Path -LiteralPath $savedCsv) -and ([IO.File]::ReadAllText($savedCsv)).StartsWith('size_bytes;share_percent;path;kind') -and ([IO.File]::ReadAllBytes($savedCsv)[0] -eq 0xEF)) (Get-Line $o 'foot')
+    Check '10x no error caught in these runs' (-not @($o | Where-Object { $_ -like '*Unexpected error*' -or $_ -like '*Exception*' }).Count) ($o -join ' / ')
     $env:IANITOR_WINDIRSTAT = $oldW; $env:IANITOR_DOSSIER = $oldD
     $ds = [IO.File]::ReadAllText((Join-Path $repo 'owntools\ianitor-diskspace.ps1'))
     Check '10n nothing in the GUI deletes, moves or writes on a disk (no Remove-Item outside its own temp folder)' (-not ($ds -match 'Remove-Item -LiteralPath \$(?!script:DsTmp|j\.Out|tmp)') -and -not ($ds -match '\bMove-Item\b|\.Delete\(|DeleteFile'))
-    Check '10o every action has a button: Backspace = Up, Ctrl+S = Save list (keys are shortcuts only)' ($ds.Contains("PerformClick()") -and $ds.Contains("'Back'") -and $ds.Contains("`$e.KeyCode -eq 'S'"))
+    Check '10o every action has a button: Backspace = Back, Alt+Up = Up, Ctrl+S = Save list, Enter = Find (keys are shortcuts only)' ($ds.Contains('$script:DsBack.PerformClick()') -and $ds.Contains('$script:DsUp.PerformClick()') -and $ds.Contains("`$e.KeyCode -eq 'S'") -and $ds.Contains('$script:DsFind = New-DsBarButton'))
 
     # 6. ASCII and parse of the files this part changed
     foreach ($f in @('IanitorBuild.ps1', 'Build-Ianitor.ps1', 'owntools\IanitorDisks.ps1', 'owntools\IanitorDiskCard.ps1', 'footgun\ianitor-footgun.ps1',

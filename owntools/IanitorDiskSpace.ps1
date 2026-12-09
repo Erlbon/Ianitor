@@ -183,9 +183,9 @@ function Step-DspReader {
                 if (-not $top.Given) { $top.S += $d; $top.A += $a; $top.C += $cnt }
                 continue
             }
-            # the file's type (its extension, at most 7 letters after the dot)
+            # the file's type (its extension, at most 12 letters after the dot: '.safetensors' has 11)
             $x = $name.LastIndexOf('.')
-            $e = $(if ($x -le 0 -or $x -ge $name.Length - 1 -or ($name.Length - $x) -gt 8) { '' } else { $name.Substring($x).ToLowerInvariant() })
+            $e = $(if ($x -le 0 -or $x -ge $name.Length - 1 -or ($name.Length - $x) -gt 13) { '' } else { $name.Substring($x).ToLowerInvariant() })
             $tt = $top.T; if ($tt.ContainsKey($e)) { $tt[$e] += $d } else { $tt[$e] = $d }
             if ($d -ge $thr) { $top.K.Add(@{ N = $name; S = $d; A = $a; C = 1.0; D = $false; K = $null; T = $null; P = $top }) }
             else { $top.Lump += $d; $top.LumpCount += 1 }
@@ -332,13 +332,115 @@ $script:DspKinds = [ordered]@{
     'Documents'   = @('.pdf', '.doc', '.docx', '.xls', '.xlsx', '.ppt', '.pptx', '.txt', '.odt', '.rtf', '.epub', '.pst', '.ost', '.msg', '.eml', '.csv')
     'Disk images' = @('.iso', '.vhd', '.vhdx', '.vmdk', '.vdi', '.img', '.wim', '.esd', '.qcow2')
     'Archives'    = @('.zip', '.7z', '.rar', '.cab', '.gz', '.tar', '.xz', '.bz2', '.msi', '.msu', '.appx', '.msix')
-    'Programs'    = @('.exe', '.dll', '.mui', '.ocx', '.drv', '.so', '.pak', '.bin', '.node', '.jar', '.pyd')
+    'Programs'    = @('.exe', '.dll', '.mui', '.ocx', '.drv', '.so', '.pak', '.bin', '.node', '.jar', '.pyd', '.dylib', '.asar', '.rll', '.pri', '.msp')
     'System'      = @('.sys', '.dat', '.log', '.etl', '.evtx', '.db', '.edb', '.mdb', '.sdf', '.tmp', '.cache', '.pf', '.blf', '.regtrans-ms')
+    # (9 Dec 2026: on a real Program Files these were 37 of 87 GB under "Other")
+    'AI models'   = @('.safetensors', '.gguf', '.onnx', '.pt', '.pth', '.ckpt', '.h5', '.tflite', '.npz', '.npy')
+    'Code'        = @('.lib', '.a', '.pdb', '.obj', '.o', '.h', '.hpp', '.c', '.cpp', '.cs', '.py', '.pyc', '.js', '.mjs', '.go', '.java', '.class', '.rs', '.rb', '.php', '.lua', '.ipynb', '.map', '.ps1', '.psm1')
+    'Web'         = @('.html', '.htm', '.css', '.json', '.xml', '.yaml', '.yml', '.svg', '.woff', '.woff2')
+    'Fonts'       = @('.ttf', '.otf', '.ttc', '.fon')
 }
 
 function Get-DspKind([string]$Ext) {
+    # a file's kind from its extension ('.mp4' -> 'Videos'); '' (no dot in the name) -> 'No extension'
+    if ($Ext -eq '') { return 'No extension' }
     foreach ($k in $script:DspKinds.Keys) { if ($script:DspKinds[$k] -contains $Ext) { return $k } }
     return 'Other'
+}
+
+function Get-DspExt([string]$Name) {
+    # a file's extension as the reader takes it: lower case, at most 12 letters after the dot; '' when none
+    $x = $Name.LastIndexOf('.')
+    if ($x -le 0 -or $x -ge $Name.Length - 1 -or ($Name.Length - $x) -gt 13) { return '' }
+    return $Name.Substring($x).ToLowerInvariant()
+}
+
+# ---- 2516A: a chain of folders that each hold only one folder is one block ----
+
+function Get-DspChainEnd($Node) {
+    # the last folder of a chain of single folders (ModelMgr > Plugins > Image: Image); the node itself when it holds
+    # more than one thing, files, or small files
+    $n = $Node
+    while ($n -and $n.D -and $n.K -and $n.K.Count -eq 1 -and $n.K[0].D -and [double]$n.Lump -le 0) { $n = $n.K[0] }
+    return $n
+}
+
+function Get-DspChainName($Node) {
+    # the block's name: 'ModelMgr \ Plugins \ Image' for a chain, else the folder's own name
+    $parts = New-Object System.Collections.Generic.List[string]
+    $parts.Add((Get-DspShowName $Node))
+    $n = $Node
+    while ($n -and $n.D -and $n.K -and $n.K.Count -eq 1 -and $n.K[0].D -and [double]$n.Lump -le 0) { $n = $n.K[0]; $parts.Add((Get-DspShowName $n)) }
+    return ($parts -join ' \ ')
+}
+
+# ---- 2517B: the colour of a block by the kind of file that fills most of it ----
+
+function Get-DspMainKind($Node) {
+    # 'Videos', 'Programs', ...; 'Small' for a lump or a folder whose files were all too small to be named.
+    # Kept on the node (MK): the tree does not change once it is read.
+    if ($Node.IsLump) { return 'Small' }
+    if (-not $Node.D) { return (Get-DspKind (Get-DspExt ([string]$Node.N))) }
+    if ($Node.ContainsKey('MK')) { return $Node.MK }
+    $kinds = @{}
+    $t = Get-DspTypeTotals $Node
+    foreach ($e in $t.Keys) { if ($e -eq '*') { continue }; $k = Get-DspKind $e; if ($kinds.ContainsKey($k)) { $kinds[$k] += $t[$e] } else { $kinds[$k] = $t[$e] } }
+    $best = 'Small'; $bs = 0.0
+    foreach ($k in $kinds.Keys) { if ($kinds[$k] -gt $bs) { $best = $k; $bs = $kinds[$k] } }
+    $Node.MK = $best
+    return $best
+}
+
+# ---- 2518A Find, 2520A the files of one kind ----
+
+function Find-DspNames {
+    # folders and named files under $Node whose name holds $Text (any case), biggest first. Small files were only
+    # counted, never named, so they are not found.
+    param($Node, [string]$Text, [int]$Max = 200)
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $Node -or -not $Text) { return , $out }
+    $todo = New-Object System.Collections.Generic.Stack[object]; $todo.Push($Node)
+    while ($todo.Count) {
+        $n = $todo.Pop()
+        if (-not $n.D) { continue }
+        foreach ($k in $n.K) {
+            if (([string]$k.N).IndexOf($Text, [StringComparison]::OrdinalIgnoreCase) -ge 0) { $out.Add($k) }
+            if ($k.D) { $todo.Push($k) }
+        }
+    }
+    return , (Select-DspBiggestNodes $out $Max)
+}
+
+function Get-DspKindFiles {
+    # the named files of one kind ('Videos', 'Other', 'No extension') under $Node, biggest first
+    param($Node, [string]$Kind, [int]$Max = 200)
+    $out = New-Object System.Collections.Generic.List[object]
+    if (-not $Node) { return , $out }
+    $todo = New-Object System.Collections.Generic.Stack[object]; $todo.Push($Node)
+    while ($todo.Count) {
+        $n = $todo.Pop()
+        if (-not $n.D) { continue }
+        foreach ($k in $n.K) {
+            if ($k.D) { $todo.Push($k) }
+            elseif ((Get-DspKind (Get-DspExt ([string]$k.N))) -eq $Kind) { $out.Add($k) }
+        }
+    }
+    return , (Select-DspBiggestNodes $out $Max)
+}
+
+function Select-DspBiggestNodes($List, [int]$Max) {
+    $a = $List.ToArray()
+    if ($a.Count -gt 1) { $keys = New-Object double[] ($a.Length); for ($i = 0; $i -lt $a.Length; $i++) { $keys[$i] = - [double]$a[$i].S }; [Array]::Sort([Array]$keys, [Array]$a) }
+    $r = New-Object System.Collections.Generic.List[object]
+    foreach ($x in ($a | Select-Object -First $Max)) { $r.Add($x) }
+    return , $r
+}
+
+function Get-DspHighlight($Nodes) {
+    # every node on the way down to the given ones (themselves included): the map puts an amber edge on those blocks
+    $set = New-Object 'System.Collections.Generic.HashSet[object]'
+    foreach ($x in $Nodes) { $n = $x; while ($n -and -not $n.Virtual) { if (-not $set.Add($n)) { break }; $n = $n.P } }
+    return , $set
 }
 
 function Get-DspTypeTotals($Node) {
@@ -393,8 +495,9 @@ function Get-DspTypes {
     }
     $rows = @()
     foreach ($k in $kinds.Keys) {
-        $top2 = @($exts[$k].GetEnumerator() | Where-Object { $_.Key } | Sort-Object Value -Descending | Select-Object -First 2 | ForEach-Object { $_.Key })
-        $txt = $k; if ($top2.Count -and $k -ne 'Other') { $txt += (' (' + ($top2 -join ' ') + ')') }
+        # ("Other" too shows its two biggest: '*' is Erlbon/gdu's sum of the rarest extensions, not one)
+        $top2 = @($exts[$k].GetEnumerator() | Where-Object { $_.Key -and $_.Key -ne '*' } | Sort-Object Value -Descending | Select-Object -First 2 | ForEach-Object { $_.Key })
+        $txt = $k; if ($top2.Count) { $txt += (' (' + ($top2 -join ' ') + ')') }
         $rows += @{ Text = $txt; Size = [double]$kinds[$k]; Kind = $k }
     }
     $rest = [double]$Node.S - $known
@@ -431,6 +534,30 @@ function Format-DspList {
     return $sb.ToString()
 }
 $script:DspListThr = [double]1MB
+
+function Format-DspCsv {
+    # 2521A: the same list for a spreadsheet. Semicolons between the columns (a Norwegian or German Excel splits on
+    # them when the file is opened; an English one asks), size in whole bytes, share in per cent with a point.
+    param($Node, [int]$Max = 50000)
+    $inv = [Globalization.CultureInfo]::InvariantCulture
+    $all = New-Object System.Collections.Generic.List[object]
+    $todo = New-Object System.Collections.Generic.Stack[object]; $todo.Push($Node)
+    while ($todo.Count) {
+        $n = $todo.Pop()
+        foreach ($k in (Get-DspItems $n)) { if ($k.IsLump) { continue }; $all.Add($k); if ($k.D) { $todo.Push($k) } }
+    }
+    $a = (Select-DspBiggestNodes $all $Max).ToArray()
+    $sb = New-Object System.Text.StringBuilder
+    $tot = [double]$Node.S
+    [void]$sb.AppendLine('size_bytes;share_percent;path;kind')
+    foreach ($k in $a) {
+        $share = $(if ($tot -gt 0) { (100.0 * $k.S / $tot).ToString('0.00', $inv) } else { '' })
+        $p = (Get-DspPath $k) + $(if ($k.D) { '\' } else { '' })
+        $kind = $(if ($k.D) { 'Folder' } else { Get-DspKind (Get-DspExt ([string]$k.N)) })
+        [void]$sb.AppendLine(([int64]$k.S).ToString($inv) + ';' + $share + ';"' + $p.Replace('"', '""') + '";' + $kind)
+    }
+    return $sb.ToString()
+}
 
 # ---- gdu ----
 
