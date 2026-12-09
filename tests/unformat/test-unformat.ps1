@@ -62,7 +62,7 @@ foreach ($d in 'D-system', 'A-quick', 'B-quick-write') {
     Check ($zero.Count -eq 0) ($d + ': no 0-byte placeholder files (' + $zero.Count + ')')
     if ($d -ne 'B-quick-write') { Check (@($r.result.failed | Where-Object { $_.path -like '*compressed-notes.txt' -and $_.why -like 'NTFS-compressed*' }).Count -eq 1) ($d + ': the compressed file is named as not recovered') }
     Check (Test-Path -LiteralPath (Join-Path $out 'recovery-report.txt')) ($d + ': report beside the files')
-    $score = (& python -I $Scorer (Join-Path $Source ($d + '-manifest-before.csv')) $out $d 2>&1 | Out-String)
+    $score = (& $Python -I $Scorer (Join-Path $Source ($d + '-manifest-before.csv')) $out $d 2>&1 | Out-String)
     $m = [regex]::Match($score, 'USER FILES \((\d+)\): exact (\d+)\s+name (\d+)\s+content (\d+)\s+damaged (\d+)\s+missing (\d+)')
     if ($m.Success) {
         $ex = [int]$m.Groups[2].Value; $nm = [int]$m.Groups[3].Value
@@ -129,7 +129,7 @@ if (-not $NoWindow) {
     Check ($s -and $s.Scan -and [int]$s.Scan.files -gt 500) ('window scan of D: ' + $(if ($s -and $s.Scan) { $s.Scan.files } else { 'none' }) + ' files')
     Check ($s -and $s.Restore -and [int]$s.Restore.restored -ge 540 -and @($s.Restore.failed).Count -eq 1) ('window restore of D: ' + $(if ($s -and $s.Restore) { [string]$s.Restore.restored + ' restored, ' + @($s.Restore.failed).Count + ' failed' } else { 'none' }))
     if ($s -and $s.Restore) {
-        $score = (& python -I $Scorer (Join-Path $Source 'D-system-manifest-before.csv') ([string]$s.Restore.out) 'window D' 2>&1 | Out-String)
+        $score = (& $Python -I $Scorer (Join-Path $Source 'D-system-manifest-before.csv') ([string]$s.Restore.out) 'window D' 2>&1 | Out-String)
         Check ($score -match 'USER FILES \(60\): exact 59') 'window restore of D scores 59 exact'
     }
     if (-not $NoPhotoRec) {
@@ -139,7 +139,7 @@ if (-not $NoWindow) {
     & $ps @common -RenderPng $png -AutoJob restore -RenderPatient 2 -TargetDir (Join-Path $Work 'window-out-A') | Out-Null
     $s = $null; try { $s = Get-Content -LiteralPath ($png + '.json') -Raw | ConvertFrom-Json } catch { }
     if ($s -and $s.Restore) {
-        $score = (& python -I $Scorer (Join-Path $Source 'A-quick-manifest-before.csv') ([string]$s.Restore.out) 'window A' 2>&1 | Out-String)
+        $score = (& $Python -I $Scorer (Join-Path $Source 'A-quick-manifest-before.csv') ([string]$s.Restore.out) 'window A' 2>&1 | Out-String)
         Check ($score -match 'USER FILES \(60\): exact 0\s+name 59') 'window restore of A scores 59 by name (folders lost)'
     } else { Check $false 'window restore of A' }
 
@@ -216,10 +216,11 @@ if (-not $NoWindow) {
     [IO.File]::WriteAllLines($slow, @('import runpy, sys, time', 'time.sleep(40)', ('runpy.run_path(r"' + $worker + '", run_name="__main__")')))
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
+        $env:IANITOR_TEST_OFFSCREEN = '1'   # the window opens off screen (tests never put a window on the screen)
         $wk = $(if ($Working) { $slow } else { $worker })
         $extra = @(); if ($Working) { $extra = @('-AutoScan') }
         $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-Python', ('"' + $Python + '"'),
-            '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
+            '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ AliveAfterNo = $null; Closed = $false }
         try {
             $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
@@ -230,7 +231,7 @@ if (-not $NoWindow) {
                 if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
             }
             $res.Closed = $p.WaitForExit(40000)
-        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
+        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }
         return $res
     }
     $c = Test-Close '' $false

@@ -850,7 +850,7 @@ def cmd_restore(src, out, state_path, select_path, out_dir, report_path):
 
 
 def write_report(path, src, res):
-    lines = ["Ianitor - Recover formatted disk: restore report",
+    lines = ["Ianitor - Salvage (recover formatted disk): restore report",
              "Saved: " + time.strftime("%Y-%m-%d %H:%M"),
              "Patient: " + src.path + "  (%d MB)" % (src.size >> 20),
              "Restored to: " + res["out"],

@@ -525,7 +525,7 @@ Add-IbSection 'code' 'Developer'
     'their own settings file, so every test round also tests what users get.') 'dim') @()))
 $script:OptBoxes = @{ GiveAway = $cbGive }   # 1358B: filled from the settings like the Developer switches below
 foreach ($o in @(@('NoWifi', 'Build without the Wi-Fi stack (-NoWifi)'), @('Aero', 'Stock Aero look instead of the Ianitor colours (-Aero)'),
-                 @('CairoShell', 'RodaPE as the PE shell, an experiment'),
+                 @('RodaShell', 'RodaPE as the PE shell, an experiment'),
                  # 256: the boot overlay is the developer loop (Run-IanitorVm.ps1 -Override); off in every user build
                  @('DevOverride', 'Let the stick folder \ianitorpe\override replace PE scripts at boot (developer test loop)'),
                  # 1706A: a user build never shows a tile that starts nothing
@@ -666,6 +666,8 @@ function Get-IbMissing {
     # what still stands between the user and a build, in plain words (empty = ready)
     $m = @()
     if (-not $script:FoldersChosen) { $m += 'a work folder (Folders, at the top: Use this folder or Choose folder...)' }
+    # 2456: a work folder DISM cannot use (a share, a stick, an exFAT disk) is caught here, not after the first 20 GB
+    if ($script:FoldersChosen) { $wp = Get-IbWorkFolderProblem ([string]$script:S.WorkDir); if ($wp) { $m += ('a work folder that works: ' + $script:S.WorkDir + ' ' + $wp + ' (Folders, at the top: Choose folder...)') } }
     if (-not $script:F.Admin) { $m += 'administrator rights' }
     if (-not $script:F.Adk.Found) { $m += 'the Windows ADK' }
     if (-not $script:F.Adk.PeFound) { $m += 'the Windows PE add-on' }
@@ -679,7 +681,7 @@ function Get-IbMissing {
         # 251: MakeWinPEMedia erases the letter it is given, so a stick without one is never offered for writing
         if (-not $u.Letter) { $m += ('a drive letter for disk ' + $u.Number + ' (give the stick one in Disk Management, then Look again)') }
         # 252: nothing the build reads or writes may sit on the stick it erases
-        foreach ($p in @(Get-IbStickProblems $script:S ([string]$u.Letter) -WithAdvice)) { $m += $p }
+        foreach ($p in @(Get-IbStickProblems $script:S ([string]$u.Letter) -WithAdvice -DiskNumber ([int]$u.Number))) { $m += $p }
     }
     if ($script:S.Contains('ExtraDrivers') -and $script:S.ExtraDrivers -and -not (Test-Path -LiteralPath ([string]$script:S.ExtraDrivers))) { $m += ('the extra drivers folder (gone: ' + $script:S.ExtraDrivers + ')') }
     foreach ($t in $script:Manifest) {
@@ -974,6 +976,7 @@ function Show-IbPrompt([string]$Title, [string[]]$Lines, [string]$OkText) {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.StartPosition = 'CenterParent'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
+    Set-IanitorOffscreen $dlg   # a test never puts this box on the screen (the dialog is not made by New-IanitorForm)
     $y = 14
     foreach ($ln in $Lines) {
         $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(468, 0)
@@ -1289,6 +1292,8 @@ function Stop-IbRun([string]$Why) {
         Set-IbVerdict ('Finished in ' + $took + $(if ($script:Warned) { ', but some parts did not go in. Open the log for the details.' } else { '.' }) + $out) $(if ($script:Warned) { 'warn' } else { 'good' })
     }
     Write-IbLog ''; Write-IbLog ('End: ' + $lnVerdict.Controls['text'].Text)
+    # 2432: the stick of this run must not stay in the shared settings file (every later save would write it again)
+    if ($script:S.Output -and $script:S.Output.Stick) { $script:S.Output.Stick = $null; if ($script:FoldersChosen) { try { [void](Save-IbRunSettings) } catch { } } }
     if ($script:AfterRun) { $a = $script:AfterRun; $script:AfterRun = $null; & $a }
     Update-IbState
 }

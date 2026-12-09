@@ -156,6 +156,33 @@ $unk = Row $r4 'Some Unknown Tool'
 $inst = Join-Path $tmp 'Setup Tool.exe'; [IO.File]::WriteAllText($inst, 'MZ test')
 Set-IatPicked -Row $unk -File $inst -Args ''
 Check ($unk.manager -eq 'local' -and $unk.id -eq 'installers\Setup Tool.exe' -and $unk.match -eq 'picked' -and $unk.interactive -and $unk.ticked) 'a picked installer: local, picked, interactive without switches, ticked (1381C)'
+# 2442: two picked installers with the same file name from different folders get different names in the hand-off
+$dirA = Join-Path $tmp 'fromA'; $dirB = Join-Path $tmp 'fromB'
+New-Item -ItemType Directory -Path $dirA, $dirB | Out-Null
+[IO.File]::WriteAllText((Join-Path $dirA 'setup.exe'), 'MZ A'); [IO.File]::WriteAllText((Join-Path $dirB 'setup.exe'), 'MZ B')
+$rowA = New-IatRow ([pscustomobject]@{ Name = 'Tool A'; Version = '1'; Publisher = ''; User = $null }) $null $null 'none' '' ''
+$rowB = New-IatRow ([pscustomobject]@{ Name = 'Tool B'; Version = '1'; Publisher = ''; User = $null }) $null $null 'none' '' ''
+Set-IatPicked -Row $rowA -File (Join-Path $dirA 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
+Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
+Check ($rowA.id -eq 'installers\setup.exe' -and $rowB.id -eq 'installers\2-setup.exe') 'two picked setup.exe: the second is installers\2-setup.exe (2442)' ($rowA.id + ' / ' + $rowB.id)
+Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
+Check ($rowB.id -eq 'installers\2-setup.exe') 'picking again for the same row keeps its own name (2442)' $rowB.id
+$svD = Save-IatHandoff -Folder (Join-Path $tmp 'dupe-out') -Base 'dupe' -Handoff ([pscustomobject]@{ x = 1 }) -Rows @($rowA, $rowB) -When $when
+Check ($svD.Ok -and (Get-Content -LiteralPath (Join-Path $svD.Folder 'installers\setup.exe') -Raw) -eq 'MZ A' -and (Get-Content -LiteralPath (Join-Path $svD.Folder 'installers\2-setup.exe') -Raw) -eq 'MZ B') 'both installers are in the hand-off, neither overwritten (2442)' $svD.Problem
+# 2444: a catalogue entry W11PPI switched off is marked, so "Tick all sure" can skip it
+Check ($t4.off -eq $true -and (Row $r4 'Google Chrome').off -eq $false) 'a switched-off catalogue row is marked off (2444)'
+# 2443: "Ask pinget too" keeps the ticks and the picked installers (Copy-AtChoices from the window script)
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $own 'ianitor-apptransfer.ps1') -Name 'Copy-AtChoices')))
+$oldRes = [pscustomobject]@{ Rows = @(
+    [pscustomobject]@{ found = 'Google Chrome'; user = ''; manager = 'winget'; ticked = $false; file = $null }
+    [pscustomobject]@{ found = 'Some Unknown Tool'; user = ''; manager = 'local'; ticked = $true; file = 'C:\x\setup.exe'; args = '/S'; interactive = $false; id = 'installers\setup.exe'; sources = [ordered]@{}; match = 'picked' }) }
+$newRes = [pscustomobject]@{ Rows = @(
+    [pscustomobject]@{ found = 'Google Chrome'; user = ''; manager = 'winget'; ticked = $true; file = $null }
+    [pscustomobject]@{ found = 'Some Unknown Tool'; user = ''; manager = 'winget'; ticked = $false; file = $null; args = ''; interactive = $false; id = 'X.Y'; sources = $null; match = 'likely' }
+    [pscustomobject]@{ found = 'Brand New'; user = ''; manager = 'winget'; ticked = $false; file = $null }) }
+$cc = Copy-AtChoices -Old $oldRes -New $newRes
+$rr = @($cc.Rows)
+Check (-not $rr[0].ticked -and $rr[1].manager -eq 'local' -and $rr[1].id -eq 'installers\setup.exe' -and $rr[1].file -eq 'C:\x\setup.exe' -and $rr[1].ticked -and -not $rr[2].ticked) 'ask pinget again: the hand ticks and the picked installer survive (2443)' ($rr | Out-String)
 $h = ConvertTo-IatHandoff -FromPc 'ERBO2' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -WrittenBy 'IanitorPE App Transfer test'
 Check ((@($h.PSObject.Properties.Name) -join ',') -eq 'format,from_pc,read_on,windows,managed_by,written_by,packages,organisation,not_matched,not_moved,used_on') 'the list''s fields in the spec''s order' ((@($h.PSObject.Properties.Name) -join ','))
 Check ($h.format -eq 1 -and $h.read_on -eq '2026-12-06T23:50:00' -and $null -eq $h.managed_by) 'format 1, read_on, managed_by null'

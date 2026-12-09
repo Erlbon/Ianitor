@@ -448,12 +448,6 @@ $Tools = @{
     # shows only when the build carries RodaFind.exe beside Roda.exe.
     'findfiles'  = @{ Name = 'Find files'; Path = (Join-Path $Pf 'Roda\RodaFind.exe')
                       Desc = 'Search every disk for a file by its name' }
-    'notepad'    = @{ Name = 'Notepad (Dossier)'; Path = (Join-Path $Pf 'Dossier\dossier.exe'); Args = @('edit', (Join-Path $env:SystemDrive 'untitled.txt'))
-                      Desc = 'Write or edit a plain text file' }
-    'cmd'        = @{ Name = 'Command Prompt'; Path = (Join-Path $Sys 'cmd.exe'); Console = $true; Args = @('/k')
-                      Desc = 'Type commands (for experts)' }
-    'powershell' = @{ Name = 'PowerShell'; Path = $PsExe; Console = $true; Args = @('-NoLogo')
-                      Desc = 'Type PowerShell commands (for experts)' }
     'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
                       Desc = 'Windows settings in the registry (for experts)' }
     # 1398A (4 Dec 2026): the tile keeps the name TestDisk and opens our window (ianitor-testdisk.ps1), marked with a
@@ -511,10 +505,8 @@ $Tools = @{
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
-    'browser'    = @{ Name = 'Web browser'; Planned = $true; Desc = 'Browse the web (also signs in to Tailscale)' }
-    'tailscale'  = @{ Name = 'Tailscale'; Planned = $true; Desc = 'Join your private network from anywhere' }
-    # Wi-Fi (1 Dec): the connect panel (open + WPA2-Personal). Beta until a real PC shows the driver binding (gate G);
-    # in the VM (no Wi-Fi) it opens and says there is no adapter.
+    # Wi-Fi, Web browser, Tailscale, Remote desktop, PuTTY and VNC viewer have no tile: Wi-Fi is Roda's top bar item,
+    # the others are Roda's Programs menu (the builder writes that menu itself, Build-Ianitor.ps1).
     # Viper (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
     # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Viper" (the badge cut the long name).
     'footgun'    = (& { $h = New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
@@ -526,11 +518,7 @@ $Tools = @{
     # Effigi, Copy to a new disk (card 504, 860: Data retrieval tab): a failing disk's used space onto a new disk with
     # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
     'effigi'     = (& { $h = New-OwnTool 'Effigi' 'ianitor-effigi.ps1' 'Copy one disk onto another'; $h.Status = 'beta'; $h.Missing = 'test 2b (real read errors) and the timeout test (526A)'; $h })
-    'wifi'       = (& { $h = New-OwnTool 'Wi-Fi' 'ianitor-wifi.ps1' 'Connect to a wireless network'; $h.Status = 'beta'; $h.Missing = 'a real PC with Wi-Fi'; $h })   # Wi-Fi (1 Dec)
-    'rdp'        = @{ Name = 'Remote desktop'; Planned = $true; Desc = "Use another PC's screen (Remote Desktop)" }
-    'putty'      = @{ Name = 'PuTTY'; Planned = $true; Desc = 'Log in to another PC (SSH, for experts)' }
-    'vnc'        = @{ Name = 'VNC viewer'; Planned = $true; Desc = 'See and control another PC (VNC)' }
-    'w11di'      = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
+    'w11di'     = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
     # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
     # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu.
@@ -547,7 +535,8 @@ $Tabs = @(
     # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): three tabs, every tool on ONE tab (1205A). Group titles stand alone,
     # no grey line after them (1203A). Command Prompt + PowerShell are on no tab (42A): desktop and Programs menu.
     # Off the panel for Roda's Programs menu (1176B, 1188): Web browser, Tailscale, Remote desktop, PuTTY, VNC viewer,
-    # Wi-Fi (Roda's top bar has the Wi-Fi item now). Their $Tools entries stay for the Programs menu's sake.
+    # Wi-Fi (Roda's top bar has the Wi-Fi item now), Notepad, Command Prompt, PowerShell. They have no $Tools entry here
+    # (2475): the builder writes the Programs menu itself (Build-Ianitor.ps1), not from this table.
     @{ Name = 'Disks'; Groups = @(
         # 1182B: two headed groups; Viper last in the first (it destroys). 1210A: the fake check is inside Disk Generalmajor.
         @{ Title = 'Check or change the disk'; Sub = ''
@@ -750,8 +739,8 @@ function Update-Rows {
         # Restart Cairo (Erlend, 29 Nov): the panel SURVIVES a Cairo crash (wallpaper + strip stay - seen when mc's SxS
         # failure took Cairo down), so it can bring the desktop back WITHOUT a reboot - and a reboot wipes the in-memory X:.
         # Shown only when Roda is not running, so it appears exactly when the desktop has died.
-        $cairoUp = [bool](Get-Process -Name Roda -ErrorAction SilentlyContinue)
-        if (-not $cairoUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Bring the desktop back without restarting the PC'; Act = 'restart-cairo' } }     # 975A (3 Dec): "desktop"; Erlend 2 Dec had "Shell", never Cairo
+        $rodaUp = [bool](Get-Process -Name Roda -ErrorAction SilentlyContinue)
+        if (-not $rodaUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Bring the desktop back without restarting the PC'; Act = 'restart-roda' } }     # 975A (3 Dec): "desktop"; Erlend 2 Dec had "Shell", never Cairo
         # Dossier and Command prompt moved off the strip to desktop/dock icons (Erlend, 28 Nov): the strip is system
         # actions now (Install, BitLocker/Linux when they apply), the tools are icons. The 'dossier'/'cmd' Act handlers
         # stay for the F8 test items and in case a row is added back.
@@ -765,7 +754,7 @@ function Update-Rows {
                 $rows += @{ Title = 'Dossier DLL probe'; Short = 'DLL probe'; Sub = 'Test: DLL load check + Qt log to the stick'; Act = 'dllprobe' } }
             # restart Cairo on demand even while it runs (testing: reload settings/skin without a reboot); the recovery
             # row above covers the Cairo-is-down case, so only add this when Cairo IS up to avoid a duplicate row.
-            if ($cairoUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Test: restart the desktop while it is running'; Act = 'restart-cairo' } }
+            if ($rodaUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Test: restart the desktop while it is running'; Act = 'restart-roda' } }
         }
         # "always have a button" (Erlend, 30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
         # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
@@ -872,13 +861,13 @@ function Invoke-Act([hashtable]$Entry) {
             if (Start-Thing 'Run checks' (Join-Path $Sys 'cmd.exe') @('/c', 'start', '"Ianitor checks"', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', ('"' + (Join-Path $Sys 'ianitor-check.ps1') + '"')) $home_) { Hide-Panel }
         }
         'dllprobe' { if (Start-Thing 'DLL probe' $ps @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $Sys 'ianitor-dllprobe.ps1'))) { Hide-Panel } }
-        'restart-cairo' {
+        'restart-roda' {
             # a crashed Cairo lingers in memory and blocks a new start (one copy only, VM 28 Nov), so kill it first, then
-            # reuse Start-Cairo (it re-registers the shell proxy, re-applies the work area, and waits for Cairo's window).
-            Write-MenuLog 'Restart Roda: killing any running Roda, then Start-Cairo'
+            # reuse Start-Roda (it re-registers the shell proxy, re-applies the work area, and waits for Roda's window).
+            Write-MenuLog 'Restart Roda: killing any running Roda, then Start-Roda'
             Get-Process -Name Roda -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
             Start-Sleep -Milliseconds 700
-            try { Start-Cairo } catch { Write-MenuLog ('Restart desktop: ' +$_.Exception.Message) }
+            try { Start-Roda } catch { Write-MenuLog ('Restart desktop: ' +$_.Exception.Message) }
         }
         'ask-restart' { $Ui.Confirm = @{ Text = 'Restart now? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, restart'; Act = 'restart' }; $Ui.Sel = $Ui.Rows.Count }
         'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
@@ -1926,7 +1915,7 @@ function Sync-FullScreenWindows {
     } catch { Write-MenuLog ('window check: ' + $_.Exception.Message) }
 }
 
-function Start-Cairo {
+function Start-Roda {
     $exe = Join-Path $env:SystemDrive 'Program Files\Roda\Roda.exe'     # Roda 439A (2 Dec 2026)
     if (Get-Process -Name Roda -ErrorAction SilentlyContinue) { return }
     if (-not (Test-Path $exe)) { Write-MenuLog "no Roda at $exe"; return }
@@ -1984,28 +1973,28 @@ function Start-Cairo {
             Write-MenuLog ('Desktop now: ' + ((Get-ChildItem $dsk -Name) -join ', '))
         }
     } catch { Write-MenuLog ('desktop icons: ' + $_.Exception.Message) }
-    # -CairoShell experiment build: a marker makes us launch Cairo with /Shell=true, so it runs as the PE shell.
+    # -RodaShell experiment build: a marker makes us launch Roda with /Shell=true, so it runs as the PE shell.
     # "Running as shell" = (GetShellWindow()==0 && !NoShell) || Shell; in the VM GetShellWindow() was non-zero, so only
     # the /Shell option forces it. Microsoft.Extensions.Configuration binds it as key=value (Cairo uses /restart=true).
     $cargs = @()
     if (Test-Path (Join-Path $env:SystemRoot 'ianitor-rodashell.flag')) { $cargs = @('/Shell=true'); Write-MenuLog 'Roda: /Shell=true (run as shell)' }
     # crash dump (1 Dec, keyboard list crash): .NET writes a dump with its own createdump.exe when the process dies of
-    # a native fault, to the stick's logs folder. Set for Cairo only (removed again after the start).
-    $script:CairoDumpDir = $null
+    # a native fault, to the stick's logs folder. Set for Roda only (removed again after the start).
+    $script:RodaDumpDir = $null
     if ($hbStick) {
-        $script:CairoDumpDir = Join-Path $hbStick 'ianitorpe\logs'
+        $script:RodaDumpDir = Join-Path $hbStick 'ianitorpe\logs'
         $env:DOTNET_DbgEnableMiniDump = '1'
         $env:DOTNET_DbgMiniDumpType = '2'
-        $env:DOTNET_DbgMiniDumpName = Join-Path $script:CairoDumpDir 'roda-crash-%p.dmp'
+        $env:DOTNET_DbgMiniDumpName = Join-Path $script:RodaDumpDir 'roda-crash-%p.dmp'
         $env:DOTNET_CreateDumpDiagnostics = '1'
     }
     Write-MenuLog 'starting Roda'
-    $script:CairoExitLogged = $false
+    $script:RodaExitLogged = $false
     try {
-        if ($cargs) { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }
-        else { $script:CairoProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
-        $null = $script:CairoProc.Handle   # keep the handle, so ExitCode can be read after it ends
-        Write-MenuLog ('Roda pid {0}; crash dumps to {1}' -f $script:CairoProc.Id, $script:CairoDumpDir)
+        if ($cargs) { $script:RodaProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }
+        else { $script:RodaProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -PassThru }
+        $null = $script:RodaProc.Handle   # keep the handle, so ExitCode can be read after it ends
+        Write-MenuLog ('Roda pid {0}; crash dumps to {1}' -f $script:RodaProc.Id, $script:RodaDumpDir)
     } finally {
         foreach ($n in 'DOTNET_DbgEnableMiniDump', 'DOTNET_DbgMiniDumpType', 'DOTNET_DbgMiniDumpName', 'DOTNET_CreateDumpDiagnostics') {
             Remove-Item ('Env:' + $n) -ErrorAction SilentlyContinue
@@ -2153,18 +2142,18 @@ function Show-Menu {
         if ($InPE -and (-not $Ui.LastWin -or ($now - $Ui.LastWin).TotalMilliseconds -ge 1000)) { $Ui.LastWin = $now; Sync-FullScreenWindows }
         # Cairo's exit code, once, when it ends (1 Dec: the keyboard list ends the process with no managed crash note;
         # the code says what killed it: C0000005 access violation, C00000FD stack overflow, C0000409 / 80131623 fail-fast)
-        if ($script:CairoProc -and -not $script:CairoExitLogged) {
+        if ($script:RodaProc -and -not $script:RodaExitLogged) {
             try {
-                if ($script:CairoProc.HasExited) {
-                    $script:CairoExitLogged = $true
-                    $code = $script:CairoProc.ExitCode
-                    Write-MenuLog ('Roda ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:CairoProc.Id)
-                    if ($script:CairoDumpDir) {
-                        $dumps = @(Get-ChildItem $script:CairoDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
+                if ($script:RodaProc.HasExited) {
+                    $script:RodaExitLogged = $true
+                    $code = $script:RodaProc.ExitCode
+                    Write-MenuLog ('Roda ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:RodaProc.Id)
+                    if ($script:RodaDumpDir) {
+                        $dumps = @(Get-ChildItem $script:RodaDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
                         Write-MenuLog ('Roda crash dumps on the stick: ' + $dumps.Count)
                     }
                 }
-            } catch { Write-MenuLog ('Roda exit check: ' + $_.Exception.Message); $script:CairoExitLogged = $true }
+            } catch { Write-MenuLog ('Roda exit check: ' + $_.Exception.Message); $script:RodaExitLogged = $true }
         }
         # memory, every 30 s: WinPE has no page file, and the VM froze more than once (28 Nov); free RAM and the three
         # biggest processes say whether memory runs out
@@ -2230,7 +2219,7 @@ if ($Boot) {
     if ($zoneByBuilder) { Write-MenuLog 'time zone: kept as the builder set it' } else { Set-ZoneForKeyboard $Ui.Kbd }
     # 1532B: on the light theme the classic frames go light too, before Roda and every program start. NEW, NON-FATAL.
     if ($PanelTheme -eq 'light' -and $InPE) { Set-LightFrameColors }
-    try { Start-Cairo } catch { Write-MenuLog ('Roda: ' +$_.Exception.Message) }
+    try { Start-Roda } catch { Write-MenuLog ('Roda: ' +$_.Exception.Message) }
     while ($true) {
         try { Show-Menu } catch { Write-MenuLog ('panel failed: ' + $_.Exception.Message + ' at ' + $_.InvocationInfo.PositionMessage) }
         $Ui.Form = $null; $Ui.Quit = $false

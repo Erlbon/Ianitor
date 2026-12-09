@@ -318,6 +318,7 @@ def run(args):
         errors += info.get('errors', 0)
         item_errors += info.get('errors', 0)
         skipped.extend(info.get('skipped', []))
+        skipped_keys = set(os.path.normcase(p) for p in skipped)
         for b in info.get('blocked', []):
             blocked.setdefault(b[0], set()).add(b[1])
         if os.path.exists(tsv):
@@ -337,7 +338,8 @@ def run(args):
                     else:
                         m['unknown'] += 1
                     m['files'] += ndel
-                    if len(m['sample']) < 5:
+                    # 2441: a file that was in use and left alone is not an example of what was cleaned
+                    if len(m['sample']) < 5 and key not in skipped_keys:
                         m['sample'].append(path)
         emit({'ev': 'profile_done', 'n': n + 1, 'sid': sid})
     result = {'target': target, 'mode': args['mode'], 'seconds': round(time.time() - t0, 1), 'errors': errors,

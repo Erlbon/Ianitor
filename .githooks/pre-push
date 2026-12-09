@@ -1,11 +1,17 @@
 #!/bin/sh
-# Ianitor pre-push (from Veritas' hooks, 1 Dec 2026): the engine tests must pass before anything is pushed.
+# Ianitor pre-push (from Veritas' hooks, 1 Dec 2026): the quick host tests must pass before anything is pushed (2466).
+# tests/run-all.ps1 runs the builder check and the other quick tests, each as a hidden child of Windows PowerShell 5.1.
 # The tests write only under .check-work/ in this clone (kept out of git).
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/builder/check.ps1 -Work .check-work > .check-work.log 2>&1
+# On the main PC (with the ADK and python) switch the strict mode on once: git config ianitor.requireAll true
+# Then a skipped test or check group (no ADK, no python, no git) fails the push instead of passing silently.
+req=""
+if [ "$(git config --get ianitor.requireAll)" = "true" ]; then req="-RequireAll"; fi
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File tests/run-all.ps1 -Work .check-work $req > .check-work.log 2>&1
 code=$?
 if [ $code -ne 0 ]; then
   tail -n 20 .check-work.log >&2
-  echo "pre-push: tests/builder/check.ps1 failed ($code failure(s)); not pushing" >&2
+  echo "pre-push: tests/run-all.ps1 failed ($code failure(s)); not pushing. Log: .check-work.log, per-test logs in .check-work/" >&2
   exit 1
 fi
+grep -h "skipped" .check-work.log >&2
 exit 0

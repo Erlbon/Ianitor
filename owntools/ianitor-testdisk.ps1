@@ -445,8 +445,8 @@ function Set-TdRunNote([string]$Job) {
     # the note for the TestDisk process that was just started (it goes when that process ends)
     $p = $script:Td.Cur; $d = Get-TdNoteDisk $p; $j = $script:Td.Job
     if (-not $d -or -not $j -or -not $j.Proc) { return }
-    $writes = ($Job -in @('write', 'writedeep', 'mendmbr'))
-    $doing = $(if ($Job -eq 'mendmbr') { 'mending a boot sector on this disk' } elseif ($writes) { Get-IanitorDoingText 'writetable' } else { Get-IanitorDoingText 'search' })
+    $writes = ($Job -in @('write', 'writedeep', 'mendmbr', 'bsfix'))
+    $doing = $(if ($Job -eq 'mendmbr') { 'mending a boot sector on this disk' } elseif ($Job -eq 'bsfix') { 'rebuilding a boot sector on this disk' } elseif ($writes) { Get-IanitorDoingText 'writetable' } else { Get-IanitorDoingText 'search' })
     try { [void](Set-IanitorDiskInUse -Tool 'testdisk' -Doing $doing -Writes $writes -Disk $d -ProcessId ([int]$j.Proc.Id)) } catch { }
 }
 
@@ -646,6 +646,7 @@ function Get-TdCopyDest {
     if (-not $d) { return '' }
     if ($cur.Kind -eq 'disk') {
         $dn = Get-TdDiskOfFolder -Folder $d
+        if ($null -ne $dn -and [int]$dn -lt 0) { $script:Td.Note = 'Nothing was copied: could not tell which disk that folder is on. Pick a folder on a drive with a letter, on another disk or on the stick.'; $script:Td.NoteBad = $true; return '' }
         if ($null -ne $dn -and $dn -eq [int]$cur.Number) { $script:Td.Note = 'Nothing was copied: that folder is on the disk being read. Pick a folder on another disk or on the stick.'; $script:Td.NoteBad = $true; return '' }
     }
     return $d

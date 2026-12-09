@@ -21,7 +21,12 @@ TODAY = datetime.date.today().isoformat()
 
 
 def gh(path):
-    p = subprocess.run(["gh", "api", path], capture_output=True, text=True, encoding="utf-8")
+    try:
+        p = subprocess.run(["gh", "api", path], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    except subprocess.TimeoutExpired:
+        return {"_err": "gh timed out after 60 s"}
+    except OSError as e:
+        return {"_err": "cannot run gh: %s" % e}
     if p.returncode:
         return {"_err": (p.stderr or p.stdout).strip()[:160]}
     try:
@@ -356,6 +361,22 @@ def build(prog, data, changes, warns, prev_date):
     return summary_behind, never
 
 
+def keep_last_good(old, new):
+    """A failed lookup (an 'err' row, or a list that was not fetched) keeps the last good row of the old snapshot, marked
+    'stale' with the new error, so one offline or rate-limited run does not hide the next real change."""
+    for section in ("repos", "reports"):
+        for k, row in list(new.get(section, {}).items()):
+            prev = old.get(section, {}).get(k)
+            if "err" in row and prev and "err" not in prev:
+                kept = dict(prev)
+                kept["stale"] = row["err"]
+                new[section][k] = kept
+    for repo, items in old.get("lists", {}).items():
+        if repo not in new.get("lists", {}):
+            new.setdefault("lists", {})[repo] = items
+    return new
+
+
 def main():
     prog = json.load(open(os.path.join(HERE, "programs.json"), encoding="utf-8"))
     warns = manifest_check(prog)
@@ -364,6 +385,8 @@ def main():
     if "repos" not in old:
         old = {}
     if OFFLINE:
+        if not old:
+            sys.exit("--offline needs an earlier run: %s is missing or has no data. Run once without --offline." % dpath)
         new = old
         changes, prev_date = new.get("changes", []), new.get("prev_date")
     else:
@@ -371,6 +394,7 @@ def main():
             res = list(ex.map(fetch, prog["programs"]))
         new = {"date": TODAY, "repos": {p["repo"] + "|" + p["id"]: r for p, r in zip(prog["programs"], res)},
                "reports": fetch_reports(prog["our_reports"]), "lists": fetch_lists(prog["watch_issue_lists"])}
+        keep_last_good(old, new)
         prev_date = old.get("date")
         changes = diff(old, new, prog) if old else []
         new["changes"], new["prev_date"] = changes, prev_date
@@ -380,7 +404,8 @@ def main():
     behind, never = build(prog, new, changes, warns, prev_date)
     open(os.path.join(OUT, "CHANGES.md"), "w", encoding="utf-8", newline="\n").write(
         "# Changes since %s (run of %s)\n\n%s\n" % (prev_date or "first run", new["date"], "\n".join("- " + c for c in changes) or "- none"))
-    print("rows:", len(prog["programs"]), "| errors:", sum(1 for r in new["repos"].values() if "err" in r))
+    print("rows:", len(prog["programs"]), "| errors:", sum(1 for r in new["repos"].values() if "err" in r),
+          "| kept from the last good run:", sum(1 for r in new["repos"].values() if "stale" in r))
     for w in warns:
         print("WARNING:", w)
     for c in changes:

@@ -110,7 +110,9 @@ function Invoke-AgRun($Rq) {
         $psi.Arguments = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -EncodedCommand ' + $enc
     } else {
         $psi.FileName = Join-Path $env:SystemRoot 'System32\cmd.exe'
-        $psi.Arguments = '/d /c ' + $cmd
+        # 2461: /s with the whole line in one pair of quotes: cmd strips only that outer pair, so a quoted program and
+        # quoted arguments with spaces in their paths keep their own quotes
+        $psi.Arguments = '/d /s /c "' + $cmd + '"'
     }
     $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.RedirectStandardInput = $true
