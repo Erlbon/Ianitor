@@ -198,7 +198,9 @@ Check ($o2 -and $o2.IsImage -and $o2.Where -eq 'image file copy-target.img') 'a 
 Remove-Item -LiteralPath $imgCopy -Force
 Check ($null -eq (Get-TdExactCopy -Patient $pOld -Others @($pOld) -Root $cr)) 'the image file is gone: no line'
 Remove-Item -LiteralPath $fc -Recurse -Force
-Check ((Format-TdMade (Get-Date '2026-12-05 12:26:00') -replace '^on .*', 'on') -in @('today at 12:26', 'on') -and (Format-TdMade (Get-Date).Date.AddHours(9).AddMinutes(5)) -eq 'today at 09:05' -and (Format-TdMade (Get-Date).Date.AddDays(-1).AddHours(9)) -eq 'yesterday at 09:00') 'times in plain words (today, yesterday, a date)'
+# (the call in its own brackets: without them -replace went to Format-TdMade as an argument, and the check passed only
+# on 5 Dec 2026)
+Check (((Format-TdMade (Get-Date '2026-12-05 12:26:00')) -replace '^on .*', 'on') -in @('today at 12:26', 'yesterday at 12:26', 'on') -and (Format-TdMade (Get-Date).Date.AddHours(9).AddMinutes(5)) -eq 'today at 09:05' -and (Format-TdMade (Get-Date).Date.AddDays(-1).AddHours(9)) -eq 'yesterday at 09:00') 'times in plain words (today, yesterday, a date)'
 
 Write-Host 'Stop and show what was found (1555A)'
 $fk = Join-Path $Work 'fake-status.txt'
@@ -625,19 +627,22 @@ if (-not $NoWindow) {
     Check (@($ga.Dropped).Count -eq 0 -and ($ga.Args -join ' ') -match '-Disk 2' -and ($ga.Args -join ' ') -match '-DiskKey k') 'Disk Generalmajor passes the disk to TestDisk-I: nothing dropped' (($ga.Dropped) -join ',')
 
     # closing: idle = closes; working = asks "Stop it and close?", No keeps it, Yes closes (1508)
+    # the off-screen test window has no MainWindowHandle; tests\common\TestWindow.ps1 finds it by title and posts WM_CLOSE,
+    # the same message Effigi's close request sends
+    . (Join-Path $repo 'tests\common\TestWindow.ps1')
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
         $extra = @(); if ($Working) { $extra = @('-AutoSearch') }
         $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-TestDisk', ('"' + $TestDisk + '"'),
-            '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -PassThru
+            '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ Proc = $p; AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until) { $p.Refresh(); if ($p.MainWindowHandle -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ((Find-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void]$p.CloseMainWindow()
+            [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I')
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void]$p.CloseMainWindow() }
+                if (-not $p.HasExited) { [void](Close-IanitorTestWindow $p.Id 'Ianitor - TestDisk-I') }
             }
             $res.Closed = $p.WaitForExit(40000)
         } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
@@ -649,8 +654,8 @@ if (-not $NoWindow) {
     Check ($c.AliveAfterNo -eq $true) 'searching: the first close asks, the answer No keeps the window' ([string]$c.AliveAfterNo)
     Check $c.Closed 'searching: the second close, answered Yes, closes it'
     Start-Sleep -Seconds 2
-    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match 'images with space' })
-    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count)
+    $left = @(Get-CimInstance Win32_Process -Filter "Name='testdisk_win.exe'" | Where-Object { $_.CommandLine -match [regex]::Escape((Join-Path $Work 'win-close')) -or $_.CommandLine -match [regex]::Escape($img) })   # this run's own images only, not another test run's on the same PC
+    Check ($left.Count -eq 0) 'no TestDisk is left running after the close' ([string]$left.Count + ': ' + (($left | ForEach-Object { [string]$_.ProcessId + ' started ' + $_.CreationDate.ToString('HH:mm:ss') + ' ' + $_.CommandLine }) -join ' | '))
     Remove-Item Env:\IANITOR_INUSE_DIR -ErrorAction SilentlyContinue
 }
 
