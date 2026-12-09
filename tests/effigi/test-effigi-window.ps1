@@ -12,7 +12,8 @@
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Old,
       [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin,
-      [string]$Qemu = '')   # qemu-img.exe: with it, the Convert states (1359-1365) are drawn too (a qcow2 made from -Old)
+      [string]$Qemu = '',   # qemu-img.exe: with it, the Convert states (1359-1365) are drawn too (a qcow2 made from -Old)
+      [string]$Ewf = '')    # the folder of ewfacquire, ewfexport, ewfverify, ewfinfo: with it, section 7 (E01 / Ex01)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $win = Join-Path $repo 'owntools\ianitor-effigi.ps1'
@@ -147,6 +148,58 @@ $ol = (Get-Item (Join-Path $w 'old.img')).Length
 $fs = [IO.File]::OpenRead((Join-Path $w 'new.img')); $buf = New-Object byte[] $ol; $nr = 0; while ($nr -lt $ol) { $r = $fs.Read($buf, $nr, $ol - $nr); if ($r -le 0) { break }; $nr += $r }; $fs.Close()
 $nh = [BitConverter]::ToString(([Security.Cryptography.SHA256]::Create()).ComputeHash($buf, 0, $nr)) -replace '-', ''
 Check '6f ... the To disk holds every byte of the From disk' ($nh -eq $oh)
+
+# 7. E01 / Ex01 in the window (2538A 2539B, 9 Dec 2026): the picker, the two E01 pickers, the four boxes beside the
+# notes box, the examiner remembered, a stopped copy found again by its raw working copy and finished through the
+# window, the report button, an .E01 as the From image
+$i = Get-Info 'e01-noprog' @('-OldDisk', '1') 'pick-e01-to'
+Check ('7a without the E01 programs the volumes say why (' + $i.formats + ')') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01' -and $i.to -match 'E01 programs \(ewfacquire, ewfexport, ewfverify, ewfinfo\) are missing')
+if ($Ewf) {
+    $ea = @('-OldDisk', '1', '-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688')
+    [IO.File]::WriteAllText((Join-Path $copies 'effigi-examiner.txt'), 'Kari Nordmann', (New-Object Text.ASCIIEncoding))
+    $i = Get-Info 'e01-pick' $ea 'pick-e01-to'
+    Check ('7b E01 picked for a disk: the format, the two pickers, the room with the working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work [1-9]\d*$' -and $i.topath -clike '*.E01' -and $i.to -match 'button E01: evidence file' -and $i.to -match 'button Ex01: EnCase 7 \(experimental\)' -and $i.to -match 'button Fast' -and $i.to -match 'button 650 MiB' -and $i.to -match 'button One file' -and $i.to -match 'the raw working copy')
+    $i = Get-Info 'e01-confirm' $ea 'confirm-e01'
+    Check ('7c the confirm step: four boxes beside the notes box, the examiner from last time (' + $i.band + ')') ($i.ok -and $i.step -eq 'confirm' -and $i.band -match 'box EwfCase=' -and $i.band -match 'box EwfEvidence=' -and $i.band -match 'box EwfExaminer=Kari Nordmann' -and $i.band -match 'box EwfDescription=' -and $i.band -match 'box NotesBox=' -and $i.band -match 'button Make the E01')
+    $i = Get-Info 'e01-packing' $ea 'packing-e01'
+    Check '7d the packing state draws' ($i.ok -and $i.step -eq 'copying')
+    $i = Get-Info 'e01-done' $ea 'done-e01'
+    Check ('7e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the E01 report')
+    $i = Get-Info 'e01-convert' @('-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-e01'
+    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,e01,ex01')
+
+    # a copy into an E01 that is stopped before the first area (the stop flag is there from the start): the raw working
+    # copy and its copy folder stay
+    $se = Join-Path $w 'vol-e\Effigi images\stopped case.E01'
+    $sp7 = Join-Path $w 'e01-status.json'; $stop7 = Join-Path $w 'e01-stop.flag'; [IO.File]::WriteAllText($stop7, 'stop')
+    $job7 = [ordered]@{ OldNumber = 1; NewNumber = -1; OldIdentity = $o.Identity; NewImage = $se; CopiesRoot = $copies; Fresh = $false
+                        Bin = $Bin; NtfsBin = $NtfsBin; EwfBin = $Ewf; StatusPath = $sp7; StopPath = $stop7; Phase = 'all'; FakeJson = $json5; FakeVolumes = $vjson
+                        Notes = 'stopped on purpose'; Ewf = @{ Compression = 'fast'; SegmentBytes = 2147483648; Case = 'CASE-7' } }
+    $jp7 = Join-Path $w 'e01-job.json'; ($job7 | ConvertTo-Json -Depth 4) | Set-Content -LiteralPath $jp7 -Encoding ASCII
+    & $ps -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'owntools\IanitorEffigiWorker.ps1') -Job $jp7 | Out-Null
+    $st7 = Get-Content -LiteralPath $sp7 -Raw | ConvertFrom-Json
+    $wk = Join-Path $w 'vol-e\Effigi images\stopped case.effigi-working.img'
+    Check ('7g a copy into an E01, stopped: ' + $st7.State + '; the raw working copy is kept, no E01 yet') ($st7.State -eq 'stopped' -and (Test-Path -LiteralPath $wk) -and -not (Test-Path -LiteralPath $se))
+    $i = Get-Info 'e01-resume' $ea 'pick-e01-to'
+    Check ('7h the window proposes the same name again and finds the copy to go on with (' + $i.topath + ' | ' + $i.resume + ')') ($i.ok -and $i.topath -like '*\stopped case.E01' -and $i.resume -eq [string]$st7.Folder -and $i.band -match 'button Start fresh')
+    $png = Join-Path $w 'auto-e01.png'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json5 -FakeVolumes $vjson -OldDisk 1 -Bin $Bin -NtfsBin $NtfsBin -Ewf $Ewf -RenderPng $png -RenderState pick-e01-to -AutoJob | Out-Null
+    $state = @(Get-Content -LiteralPath ($png + '.state.txt') -ErrorAction SilentlyContinue)
+    Check ('7i Go on through the window ends done (' + ($state -join ' / ') + ')') ($state.Count -and $state[0] -eq 'done' -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+    $log7 = ''; try { $log7 = [IO.File]::ReadAllText((Join-Path ([string]$st7.Folder) 'effigi.log')) } catch { }
+    Check '7j ... in the same copy folder, into the same working copy' ($log7 -match 'going on in this folder' -and $log7 -match 'ewfacquire ')
+    Check '7k ... the E01 is there, the working copy is gone, the report sits beside it' ((Test-Path -LiteralPath $se) -and -not (Test-Path -LiteralPath $wk) -and (Test-Path -LiteralPath ($se + '.effigi-e01.txt')))
+    Set-EffigiEwf $Ewf
+    $ei = Get-EffigiEwfInfo $se
+    Check ('7l ... it holds a disk as big as the From disk, and the examiner remembered from last time (' + $ei.Examiner + ')') ($ei.Ok -and [long]$ei.DiskSize -eq $ol -and $ei.Examiner -eq 'Kari Nordmann')
+    $ib = @{}; foreach ($l in @(Get-Content -LiteralPath ($png + '.info.txt') -ErrorAction SilentlyContinue)) { $x = $l.IndexOf('='); if ($x -gt 0) { $ib[$l.Substring(0, $x)] = $l.Substring($x + 1) } }
+    Check ('7m ... and the done screen has the E01 report button (' + $ib.band + ')') ([string]$ib.band -match 'button Open the E01 report')
+    $jw = @(Get-ChildItem -LiteralPath (Join-Path $w 'effigi-window') -Filter 'job-*.json' | Sort-Object LastWriteTime | Select-Object -Last 1)
+    $jj = $null; if ($jw.Count) { $jj = Get-Content -LiteralPath $jw[0].FullName -Raw | ConvertFrom-Json }
+    Check '7n the job the window wrote carries Ewf (compression, part size, the four boxes) and EwfBin' ($jj -and $jj.Ewf.Compression -eq 'fast' -and [long]$jj.Ewf.SegmentBytes -eq 2147483648 -and $jj.Ewf.Examiner -eq 'Kari Nordmann' -and [string]$jj.EwfBin -and $null -ne $jj.Ewf.Case -and $null -ne $jj.Ewf.Evidence -and $null -ne $jj.Ewf.Description)
+    $i = Get-Info 'e01-from' @('-NewDisk', '2', '-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-e01-from'
+    Check ('7o an .E01 from Effigi images as the From image, onto a disk (old=' + $i.old + ')') ($i.ok -and $i.old -eq '-2' -and $i.new -eq '2' -and -not $i.note)
+} else { Write-Host 'SKIP 7b-7o E01 in the window: no -Ewf' }
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)

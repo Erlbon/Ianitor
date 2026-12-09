@@ -11,6 +11,17 @@ that built them, is on every stick made for giving away (the Ianitor
 builder's "Include the GPL source"), in \ianitorpe\effigi\source.
 BUILD.txt there says how to build them again.
 
+libewf 20260924 (LGPL 3 or later; the programs ewfacquire.exe, ewfexport.exe,
+ewfverify.exe and ewfinfo.exe, which read and write E01 and Ex01 images), built
+for Windows by the Ianitor project from the unchanged release, with zlib (zlib
+licence) linked in. Their source, libewf-experimental-20260924.tar.gz, is on
+every stick made for giving away, in \ianitorpe\effigi\ewf-source. The build
+recipe is the libewf section of BUILD.txt in \ianitorpe\effigi\source. Licence
+texts: licenses\libewf\libewf-COPYING.LESSER-LGPLv3.txt (the licence of libewf
+and of these programs), libewf-COPYING-GPLv3.txt (the GPL text the LGPL builds on,
+shipped in libewf's source as COPYING) and zlib-LICENSE.txt. The programs run on
+the same msys-2.0.dll as ddrescue.
+
 The GCC runtime (msys-gcc_s-seh-1.dll, msys-stdc++-6.dll) is GPL 3 with the
 GCC Runtime Library Exception; see GPLv3.txt and
 gcc-runtime-library-exception.txt. sgdisk64.exe also contains popt, the

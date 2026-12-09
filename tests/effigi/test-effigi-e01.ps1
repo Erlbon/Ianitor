@@ -23,6 +23,7 @@
   10  an E01 onto a disk through the worker: the disk gets the same bytes
   11  refusals: FAT32 with parts of 4 GiB, a name already taken, too little room (nothing written)
   12  qcow2 to E01 (only with -Qemu): by way of a raw working file, the same disk inside
+  13  Stop while packing (a 768 MiB file): the half E01 is deleted, the source is kept
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Ewf,
       [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin, [string]$Qemu = '')
@@ -222,6 +223,29 @@ if ($Qemu) {
     $qp = @(Get-EffigiEwfSegments $qe)
     Check '12b the E01 holds the disk; the working file is deleted' ($qp.Count -ge 1 -and (Get-Hash (Export-Raw $qp[0] 'qcow-check')) -eq $diskSha -and (Get-Left $imgDir).Count -eq 0)
 } else { Write-Host 'SKIP 12 qcow2 to E01 (no -Qemu given)' }
+
+# ---- 13 Stop while packing: a raw file big enough that the pack takes seconds (768 MiB of random bytes, best
+# compression). The half E01 is deleted, the source is kept, nothing is left behind.
+$big = Join-Path $imgDir 'big.img'
+$fs = [IO.File]::Create($big); try { $blk = New-Object byte[] 1048576; for ($i = 0; $i -lt 768; $i++) { $rng.NextBytes($blk); $fs.Write($blk, 0, $blk.Length) } } finally { $fs.Close() }
+$be = Join-Path $imgDir 'big.E01'
+$jf = Join-Path $w 'job13.json'
+foreach ($x in @($st, $stop)) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force } }
+[IO.File]::WriteAllText($jf, ((New-Job @{ OldImage = $big; NewImage = $be; Ewf = @{ Compression = 'best'; SegmentBytes = 2147483648 } }) | ConvertTo-Json -Depth 4), (New-Object Text.ASCIIEncoding))
+$p13 = Start-Process -FilePath (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $worker + '"'), '-Job', ('"' + $jf + '"')) -WindowStyle Hidden -PassThru
+$asked = ''; $until = (Get-Date).AddSeconds(300)
+while (-not $p13.HasExited -and (Get-Date) -lt $until) {
+    Start-Sleep -Milliseconds 100
+    if ($asked) { continue }
+    $ph = ''; try { $ph = [string](Get-Content -LiteralPath $st -Raw | ConvertFrom-Json).Phase } catch { }
+    if ($ph -like 'Packing*' -and @(Get-EffigiEwfSegments $be).Count) { [IO.File]::WriteAllText($stop, 'stop'); $asked = $ph }
+}
+if (-not $p13.HasExited) { try { Stop-Process -Id $p13.Id -Force } catch { } }
+$s13 = [pscustomobject]@{ State = 'no status'; Message = '' }; try { $s13 = Get-Content -LiteralPath $st -Raw | ConvertFrom-Json } catch { }
+Check ('13a Stop asked while "' + $asked + '": ' + $s13.State + ' - ' + $s13.Message) ($asked -and $s13.State -eq 'stopped' -and $s13.Message -match 'Stopped while packing')
+Check '13b the half E01 is deleted' (@(Get-EffigiEwfSegments $be).Count -eq 0)
+Check ('13c the source is kept whole; nothing is left behind: ' + ((Get-Left $imgDir) -join ', ')) ((Test-Path -LiteralPath $big) -and (Get-Item -LiteralPath $big).Length -eq 768MB -and (Get-Left $imgDir).Count -eq 0)
+Remove-Item -LiteralPath $big -Force -ErrorAction SilentlyContinue
 
 Write-Host ''
 Write-Host ($(if ($script:fails) { 'FAILED: ' + $script:fails } else { 'ALL PASSED' }))

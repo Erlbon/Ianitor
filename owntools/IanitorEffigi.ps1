@@ -1671,8 +1671,9 @@ function Get-EffigiImagePath {
     $name = $When.ToString('yyyy-MM-dd') + ' ' + $model + $(if ($s.Length -ge 6 -and $Old.SerialOk) { ' ' + $s.Substring($s.Length - 6) } else { '' })
     if ($Old.ImageFile) { $name = [IO.Path]::GetFileNameWithoutExtension([string]$Old.ImageFile) }
     $dir = Join-Path ([string]$Volume.Root) $script:EfImageDir
-    $p = Join-Path $dir ($name + '.' + $Format); $i = 2
-    while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($name + ' (' + $i + ').' + $Format); $i++ }
+    $ext = $(if ($Format -eq 'e01') { 'E01' } elseif ($Format -eq 'ex01') { 'Ex01' } else { $Format })   # as libewf writes them
+    $p = Join-Path $dir ($name + '.' + $ext); $i = 2
+    while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($name + ' (' + $i + ').' + $ext); $i++ }
     return $p
 }
 
@@ -2048,7 +2049,7 @@ function Write-EffigiReport {
 
 # ---------------------------------------------------------------------------
 # E01 / Ex01 (Expert Witness, EnCase), 9 Dec 2026: 2531A step 3, 2538A, 2539B. The tools are our own build of libewf
-# 20260924 from source (effigi\source\BUILD-EWF.txt): ewfacquire packs a raw file into an E01, ewfexport unpacks one,
+# 20260924 from source (effigi\source\BUILD.txt, its libewf section): ewfacquire packs a raw file into an E01, ewfexport unpacks one,
 # ewfverify reads one back, ewfinfo tells what is in one. They are msys programs and take /cygdrive/c/... paths only
 # (libewf reads C:\... as a relative name: tested 9 Dec). An E01 is recognised by its first bytes, never by its
 # ending alone. Tested: the file itself stores MD5 only; SHA-256 is worked out and goes in the report.

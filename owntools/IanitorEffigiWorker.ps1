@@ -775,6 +775,7 @@ try {
     try { Clear-EfInUse } catch { }
     try { [void](Restore-EfReadOnly) } catch { }
     try { Close-EfImages } catch { }
+    try { Remove-EfEwfTemps 'failed' } catch { }   # an E01's unpacked working file and the job's temp folder
     $script:St.State = 'failed'; $script:St.Message = ('The copy stopped with an error: ' + ([string]$_.Exception.Message).TrimEnd('.') + '. Open the log for the details.'); Write-Status -Force
     exit 1
 }
