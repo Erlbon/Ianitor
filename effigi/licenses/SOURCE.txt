@@ -22,6 +22,16 @@ and of these programs), libewf-COPYING-GPLv3.txt (the GPL text the LGPL builds o
 shipped in libewf's source as COPYING) and zlib-LICENSE.txt. The programs run on
 the same msys-2.0.dll as ddrescue.
 
+zstd 1.6.0 (zstd.exe, BSD licence; zstd is dual BSD and GPL 2, carried here
+under BSD) and XZ Utils 5.8.5 (xz.exe, 0BSD, with the MinGW-w64 runtime linked
+in), which read and write .img.zst and read .img.xz images, are the authors' own
+Windows programs, unchanged, from zstd-v1.6.0-win64.zip
+(https://github.com/facebook/zstd/releases/tag/v1.6.0) and
+xz-5.8.5-windows.zip (https://github.com/tukaani-project/xz/releases/tag/v5.8.5).
+They lie in the effigi\pack folder. Licence texts: licenses\pack\zstd-LICENSE.txt,
+xz-COPYING.0BSD.txt, xz-COPYING.txt and xz-COPYING.MinGW-w64-runtime.txt. Their
+source is on those release pages.
+
 The GCC runtime (msys-gcc_s-seh-1.dll, msys-stdc++-6.dll) is GPL 3 with the
 GCC Runtime Library Exception; see GPLv3.txt and
 gcc-runtime-library-exception.txt. sgdisk64.exe also contains popt, the

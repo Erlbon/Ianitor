@@ -142,7 +142,7 @@ Check ('3c .img on exFAT: the whole disk, ' + $ni.Bytes) ($ni.Bytes -eq $oldSize
 $srcObj = [pscustomobject]@{ Number = -2; ImageFile = $oldImg; Size = $oldSize }
 function Why([string]$p, [long]$need) { return ((@(Test-EffigiImageTarget -Old $srcObj -Path $p -Volumes $vols -Need $need -AnyFormat)) -join ' | ') }
 Check ('4a a qcow2 name is allowed: "' + (Why (Join-Path $imgDir 'ok.qcow2') 1MB) + '"') ((Why (Join-Path $imgDir 'ok.qcow2') 1MB) -eq '')
-$x = Why (Join-Path $imgDir 'bad.iso') 1MB; Check ('4b a wrong name: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.hdd, \.E01 or \.Ex01')
+$x = Why (Join-Path $imgDir 'bad.iso') 1MB; Check ('4b a wrong name: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img, \.qcow2, \.vmdk, \.vdi, \.hdd, \.E01, \.Ex01 or \.zst')
 $x = Why (Join-Path $imgDir 'made.dd') 1MB; Check ('4f 1366A: a result never ends in .dd: ' + $x) ($x -match 'must end in \.vhdx, \.vhd, \.img')
 $x = Why (Join-Path $VolOf['F'].Root 'x.qcow2') 1MB; Check ('4c FAT32: ' + $x) ($x -match 'FAT32: a file there can be at most 4 GB')
 $x = Why (Join-Path $VolOf['H'].Root 'x.vmdk') 100MB; Check ('4d too little room: ' + $x) ($x -match 'Too little room on H: \(Tiny\)')

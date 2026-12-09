@@ -119,7 +119,7 @@ $x = Why (Join-Path $VolOf['F'].Root 'Effigi images\a.vhdx'); Check ('2b FAT32 r
 $x = Why (Join-Path $VolOf['G'].Root 'Effigi images\a.vhdx'); Check ('2c a volume on the From disk refused: ' + $x) ($x -eq 'This volume is on the From disk.')
 $x = Why (Join-Path $VolOf['H'].Root 'Effigi images\a.vhdx'); Check ('2d too little room: ' + $x) ($x -eq 'Too little room on H: (Tiny): the image needs about 100 MB, 20 MB is free.')
 $x = Why (Join-Path $VolOf['I'].Root 'Effigi images\a.vhdx'); Check ('2e the Ianitor stick''s volume accepted (1353B) "' + $x + '"') ($x -eq '')
-$x = Why (Join-Path $VolOf['E'].Root 'Effigi images\a.iso'); Check ('2f a wrong file name: ' + $x) ($x -eq 'The file name must end in .vhdx, .img, .E01 or .Ex01.')
+$x = Why (Join-Path $VolOf['E'].Root 'Effigi images\a.iso'); Check ('2f a wrong file name: ' + $x) ($x -eq 'The file name must end in .vhdx, .img, .E01, .Ex01 or .zst.')
 $taken = Join-Path $VolOf['E'].Root 'Effigi images\taken.img'; New-Img $taken 1
 $x = Why $taken; Check ('2g a file already there: ' + $x) ($x -eq 'A file with this name is already there. Change the name.')
 Remove-Item -LiteralPath $taken -Force
