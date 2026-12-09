@@ -138,7 +138,15 @@ function Exit-EfJob([string]$State, [string]$Msg) {
         try { $pk = Invoke-EfEwfPack $Msg } catch { Write-Log ('ERROR while packing: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); $pk.Message = ('The E01 could not be made: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.') }
         $State = $pk.State; $Msg = $pk.Message
     }
+    # a .zst result: the same way (packed, read back whole, checked)
+    if ($State -eq 'done' -and $script:Pk.Dst -and -not $script:Pk.Done) {
+        $script:Pk.Done = $true
+        $pk = @{ State = 'failed'; Message = '' }
+        try { $pk = Invoke-EfZstPack $Msg } catch { Write-Log ('ERROR while packing: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); $pk.Message = ('The zstd file could not be made: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.') }
+        $State = $pk.State; $Msg = $pk.Message
+    }
     Remove-EfEwfTemps $State
+    Remove-EfPackTemps $State
     Clear-EfInUse
     $roWarn = Restore-EfReadOnly
     if ($roWarn) { $Msg = ($Msg.TrimEnd() + ' Warning: ' + $roWarn) }
@@ -371,6 +379,188 @@ function Invoke-EfEwfPack([string]$Msg) {
     return @{ State = 'done'; Message = $m }
 }
 
+# ---------------------------------------------------------------------------
+# Compressed raw: gzip / xz / zstd (2540B step 3; 2541A, 2542A; 9 Dec 2026). A compressed From image is unpacked into a
+# raw working file after the room check (beside it, beside the result, or on the stick), checked against its own
+# checksums and its stated size, used, and deleted when the job has ended. A .zst result: the job runs into a raw
+# working file as for any .img, which is then packed (zstd), read back whole and checked; then the raw file is deleted.
+# Job fields: Pack = @{ Level = fast|normal|best }, PackBin = the folder of zstd.exe and xz.exe (else the stick's).
+# ---------------------------------------------------------------------------
+$script:Pk = @{ Src = ''; SrcTemp = ''; SrcInfo = $null; SrcSha = ''; Dst = ''; DstTemp = ''; PackFrom = ''; IsConvert = $false; Done = $false; Tools = $null; Work = '' }
+
+function Get-EfPackWork {
+    if (-not $script:Pk.Work) {
+        $script:Pk.Work = Join-Path ([IO.Path]::GetTempPath()) ('effigi-pack-job-' + $PID)
+        New-Item -ItemType Directory -Force -Path $script:Pk.Work | Out-Null
+    }
+    return $script:Pk.Work
+}
+
+function Get-EfPackLevel {
+    $l = 'normal'; try { if ($script:Wj.Pack -and [string]$script:Wj.Pack.Level -in @('fast', 'normal', 'best')) { $l = [string]$script:Wj.Pack.Level } } catch { }
+    return $l
+}
+
+function Wait-EfPack($Proc, [string]$Base, [scriptblock]$OnTick) {
+    # polls zstd until it ends or Stop is asked (then kills it). @{ Stopped; Code; Text }
+    $stopped = $false
+    while (-not $Proc.HasExited) {
+        Start-Sleep -Milliseconds 400
+        & $OnTick (Read-EffigiPackPct $Base); Write-Status
+        if (Test-StopAsked) { try { Stop-Process -Id $Proc.Id -Force } catch { }; $stopped = $true; break }
+    }
+    try { $Proc.WaitForExit() } catch { }
+    $code = $null; try { $code = $Proc.ExitCode } catch { }
+    $txt = ''; foreach ($x in @(($Base + '.err.txt'), ($Base + '.out.txt'))) { try { $txt += [IO.File]::ReadAllText($x) + "`n" } catch { } }
+    $why = ((@(($txt -replace "`r", "`n") -split "`n") | Where-Object { $_ -match '\S' -and $_ -notmatch '==>|^\s*Read:|^\*\*\*|%\s+\(' }) | Select-Object -Last 2) -join ' / '
+    return @{ Stopped = $stopped; Code = $code; Text = $txt; Why = $why.Trim() }
+}
+
+function Initialize-EfPackSource {
+    # a gzip / xz / zstd image as the From image: unpacked into a raw working file; the job then runs on that file
+    $o = [string]$script:Wj.OldImage; $n = [string]$script:Wj.NewImage
+    if (-not $o) { return }
+    $kind = Get-EfSourceFormat $o
+    if ($kind -notin $script:EfPacked) { return }
+    if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
+    $word = @{ gz = 'gzip'; xz = 'xz'; zst = 'zstd' }[$kind]
+    $o = [IO.Path]::GetFullPath($o)
+    $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
+    $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
+    $script:St.Phase = ('Checking the ' + $word + ' file'); Write-Status -Force
+    if ([string]$script:Wj.OldIdentity -and [string]$script:Wj.OldIdentity -ne ('image:' + $o.ToLowerInvariant())) { Exit-EfJob 'failed' 'This is not the From image that was picked. Nothing was done.' }
+    $info = Get-EffigiImageInfo $o
+    if (-not $info.Ok) { Exit-EfJob 'failed' ('The From image cannot be read: ' + $info.Message + ' Nothing was done.') }
+    $size = [long]$info.DiskSize
+    $fi = Get-Item -LiteralPath $o
+    $mark = ([string]$size + ' ' + [string]$fi.Length + ' ' + [string]$fi.LastWriteTimeUtc.Ticks)
+    $dirs = @(); foreach ($d in @((Split-Path -Parent $o), $(if ($n) { Split-Path -Parent ([IO.Path]::GetFullPath($n)) } else { '' }), $root)) { if ($d -and $dirs -notcontains $d) { $dirs += $d } }
+    $tmp = ''
+    foreach ($d in $dirs) {
+        $p = Get-EffigiPackUnpackedPath $o $d
+        if ((Test-Path -LiteralPath $p) -and (Test-Path -LiteralPath ($p + '.ok')) -and (Get-Item -LiteralPath $p).Length -eq $size -and ([IO.File]::ReadAllText($p + '.ok')).Trim() -eq $mark) { $tmp = $p; break }
+    }
+    if ($tmp) { Write-Log ($word + ' ' + $o + ': the raw working file of an earlier run is used again, ' + $tmp) }
+    else {
+        # the room check comes first (2542A): the whole disk, as a raw file, plus a little
+        foreach ($d in $dirs) { if (-not (Test-Path -LiteralPath $d)) { try { New-Item -ItemType Directory -Force -Path $d | Out-Null } catch { } }; if ((Get-EfFreeAt $d $vols) -ge ($size + 1MB)) { $tmp = Get-EffigiPackUnpackedPath $o $d; break } }
+        if (-not $tmp) { Exit-EfJob 'failed' ('Too little room. To read a ' + $word + ' image, Effigi first unpacks it into a raw working file of ' + (Format-EfSize $size) + ', and there is no room for that beside the ' + $word + ' file' + $(if ($n) { ', beside the result' } else { '' }) + ' or on the stick. Nothing was written.') }
+        foreach ($x in @($tmp, ($tmp + '.ok'))) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue } }
+        $script:St.Phase = ('Unpacking the ' + $word + ' file'); $script:St.Area = [IO.Path]::GetFileName($o); $script:St.Domain = $size; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+        Write-Log ('unpacking ' + $o + ' (' + $word + ') into ' + $tmp)
+        $r = Invoke-EffigiUnpack -From $o -Kind $kind -To $tmp -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status } -ShouldStop { Test-StopAsked }
+        Write-Log ('  ok ' + $r.Ok + ', ' + $r.Bytes + ' bytes, SHA-256 ' + $r.Sha256 + $(if ($r.Message) { ': ' + $r.Message } else { '' }))
+        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' ('Stopped while unpacking the ' + $word + ' file. The half working file was deleted; nothing else was changed. Press Next to start again.') }
+        if (-not $r.Ok) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The ' + $word + ' file could not be unpacked: ' + $r.Message + '. Nothing else was written.') }
+        if ([long]$r.Bytes -ne $size -or (Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The ' + $word + ' file holds ' + $r.Bytes + ' bytes, but its size was read as ' + $size + '. It is not used. Nothing else was written.') }
+        [IO.File]::WriteAllText(($tmp + '.ok'), $mark, (New-Object Text.ASCIIEncoding))
+        $script:Pk.SrcSha = [string]$r.Sha256
+        Write-Log ($word + ' unpacked into ' + $tmp + ': ' + $size + ' bytes, its own checksums passed, SHA-256 of the disk inside ' + $r.Sha256)
+    }
+    $script:Pk.Src = $o; $script:Pk.SrcTemp = $tmp; $script:Pk.SrcInfo = $info
+    Set-EfJobValue 'OldImage' $tmp; Set-EfJobValue 'OldIdentity' ''
+}
+
+function Initialize-EfPackDest {
+    # a .zst result: the copy goes into a raw working file first (a raw source file is packed as it is)
+    $n = [string]$script:Wj.NewImage
+    if (-not $n -or (Get-EfImageFormat $n) -notin $script:EfPackedTo) { return }
+    if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
+    $t = Get-EffigiPackTools
+    if (-not $t.Zstd) { Exit-EfJob 'failed' ($script:EfNoZstd + ' Nothing was written.') }
+    $script:Pk.Tools = $t
+    Write-Log ('tool zstd.exe ' + $t.Zstd + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $t.Zstd).Hash)
+    $n = [IO.Path]::GetFullPath($n)
+    if (Test-Path -LiteralPath $n) { Exit-EfJob 'failed' 'A file with this name is already there. Change the name. Nothing was written.' }
+    $script:Pk.Dst = $n; $script:Pk.IsConvert = [bool][string]$script:Wj.OldImage
+    $from = [string]$script:Wj.OldImage
+    if ($from -and (Get-EfSourceFormat $from) -eq 'img') { $script:Pk.PackFrom = [IO.Path]::GetFullPath($from) }   # a raw file is packed as it is
+    else {
+        $script:Pk.DstTemp = Get-EffigiPackWorkingPath $n; $script:Pk.PackFrom = $script:Pk.DstTemp
+        Set-EfJobValue 'NewImage' $script:Pk.DstTemp; Set-EfJobValue 'NewIdentity' ''
+        Write-Log ('zstd result ' + $n + ': the copy goes into the raw working file ' + $script:Pk.DstTemp + ' first, which is then packed')
+    }
+}
+
+function Remove-EfPackTemps([string]$State) {
+    # the unpacked working file of a compressed source: deleted once the job has a result; kept for Go on after a stop
+    $e = $script:Pk
+    if ($e.SrcTemp -and $State -in @('done', 'failed')) { foreach ($x in @($e.SrcTemp, ($e.SrcTemp + '.ok'))) { if (Test-Path -LiteralPath $x) { Remove-EfHalfFile $x } } }
+    if ($e.Work -and (Test-Path -LiteralPath $e.Work)) {
+        if ($script:St.Folder -and (Test-Path -LiteralPath ([string]$script:St.Folder))) { foreach ($f in @(Get-ChildItem -LiteralPath $e.Work -File -ErrorAction SilentlyContinue)) { try { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path ([string]$script:St.Folder) $f.Name) -Force } catch { } } }
+        try { Remove-Item -LiteralPath $e.Work -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
+function Invoke-EfZstPack([string]$Msg) {
+    # the finished raw copy into the .zst, then the .zst read back whole. @{ State; Message }
+    $e = $script:Pk; $t = $e.Tools; $dst = $e.Dst; $from = $e.PackFrom; $level = Get-EfPackLevel
+    if ($e.IsConvert -and $e.DstTemp) { $Msg = 'Converted into a raw working file and compared with the source.' }
+    $work = Get-EfPackWork
+    Close-EfImages
+    if (-not (Test-Path -LiteralPath $from)) { return @{ State = 'failed'; Message = ('The raw copy to pack is not there: ' + $from + '.') } }
+    $size = [long](Get-Item -LiteralPath $from).Length
+    $steps = @($script:St.Steps)
+    $clean = { if (Test-Path -LiteralPath $dst) { Remove-EfHalfFile $dst } }
+    $drop = { if ($e.IsConvert -and $e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) { Remove-EfHalfFile $e.DstTemp } }
+    $again = $(if ($e.IsConvert) { 'Press Next to start again.' } else { 'The raw working copy is kept (' + $e.DstTemp + '): pick the same From disk and the same file name again and press Next, and Effigi packs it without copying the disk again.' })
+    $dir = Split-Path -Parent $dst; if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $prog = { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status }
+
+    # ---- pack
+    $script:St.Phase = 'Packing into zstd'; $script:St.Area = [IO.Path]::GetFileName($dst); $script:St.Domain = $size; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $line = Get-EffigiPackArgs -From $from -To $dst -Level $level
+    Write-Log ('zstd ' + $line)
+    $base = Join-Path $work 'zstd-pack'
+    $r = Wait-EfPack (Start-EffigiPack $t.Zstd $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
+    Write-Log ('  exit ' + $r.Code + $(if ($r.Code -ne 0) { ': ' + $r.Why } else { '' }))
+    if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The half zstd file was deleted. ' + $again) } }
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $dst)) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The zstd file could not be made: ' + $r.Why + '. The half file was deleted. ' + $again) } }
+    $bytes = [long](Get-Item -LiteralPath $dst).Length
+    $steps += @{ Step = 'Packed into zstd'; Ok = $true; Message = ((Format-EfSize ([double]$bytes)) + ', level ' + $level) }
+
+    # ---- read back: the raw file's SHA-256, then the SHA-256 of what the .zst unpacks to (zstd also checks its own checksum)
+    $script:St.Phase = 'Reading the raw copy to check the zstd file'; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $rawHash = Get-EffigiFileSha256 -Path $from -OnProgress $prog -ShouldStop { Test-StopAsked }
+    if ($rawHash.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while checking. The zstd file was not proved, so it was deleted. ' + $again) } }
+    $script:St.Phase = 'Checking the zstd file'; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $back = Invoke-EffigiUnpack -From $dst -Kind 'zst' -OnProgress $prog -ShouldStop { Test-StopAsked }
+    Write-Log ('  raw SHA-256 ' + $rawHash.Sha256 + '; the zstd file unpacks to ' + $back.Bytes + ' bytes, SHA-256 ' + $back.Sha256 + $(if (-not $back.Ok) { ': ' + $back.Message } else { '' }))
+    if ($back.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while checking. The zstd file was not proved, so it was deleted. ' + $again) } }
+    $bad = ''
+    if (-not $rawHash.Ok) { $bad = ('the raw copy could not be read for its hash: ' + $rawHash.Message) }
+    elseif (-not $back.Ok) { $bad = ('reading it back failed: ' + $back.Message) }
+    elseif ([long]$back.Bytes -ne $size) { $bad = ('it unpacks to ' + $back.Bytes + ' bytes, but ' + $size + ' went in') }
+    elseif ($back.Sha256 -ne $rawHash.Sha256) { $bad = ('it holds SHA-256 ' + $back.Sha256 + ', but ' + $rawHash.Sha256 + ' went in') }
+    elseif ($script:Ev.Hashes -and $script:Ev.Hashes.Ok -and ([long]$script:Ev.Hashes.Bytes -eq $size) -and ([string]$script:Ev.Hashes.Sha256).ToLowerInvariant() -ne $back.Sha256) { $bad = ('it holds SHA-256 ' + $back.Sha256 + ', but the copy''s own hash is ' + $script:Ev.Hashes.Sha256) }
+    if ($bad) {
+        $script:St.Steps = @($steps + @(@{ Step = 'Checked the zstd file'; Ok = $false; Message = $bad }))
+        return @{ State = 'failed'; Message = ('The zstd file is not right: ' + $bad + '. Do not use it. It was kept at ' + $dst + ' so it can be looked at' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
+    }
+    $steps += @{ Step = 'Checked the zstd file'; Ok = $true; Message = ('read back whole: it unpacks to ' + $size + ' bytes with SHA-256 ' + $back.Sha256 + ', the same as what went in') }
+    if ($e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) {
+        Remove-EfHalfFile $e.DstTemp
+        foreach ($x in @(($e.DstTemp + '.effigi-report.txt'))) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue } }
+        $steps += @{ Step = 'Raw working copy'; Ok = (-not (Test-Path -LiteralPath $e.DstTemp)); Message = $(if (Test-Path -LiteralPath $e.DstTemp) { 'could NOT be deleted: ' + $e.DstTemp } else { 'deleted' }) }
+    }
+    $rep = @{ File = $dst; Bytes = $bytes; Level = $level; Sha256 = $back.Sha256; Size = $size
+              From = $(if ($e.Src) { $e.Src } elseif ($script:Ev.Old -and -not $script:Ev.OldImage) { 'disk ' + $script:Ev.Old.Number + ' ' + $script:Ev.Old.Model + ' ' + $script:Ev.Old.Serial + ', by way of a raw working copy' } else { [string]$script:Wj.OldImage })
+              Verified = ('read back whole: the zstd file unpacks to the same bytes, SHA-256 ' + $back.Sha256 + ', equal to that of the raw data that went in' + $(if ($script:Ev.Hashes -and $script:Ev.Hashes.Ok) { ' and to the hash of the copy' } else { '' }) + '; zstd''s own checksum passed.')
+              ToolLines = @((Get-EfPackToolLine $t.Zstd)) }
+    $script:Ev.NewImage = $dst; $script:St.Image = $dst
+    try {
+        $txt = New-EffigiPackReportText -R $rep -Started ([string]$script:Ev.Started) -Ended (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+        $enc = New-Object Text.ASCIIEncoding
+        [IO.File]::WriteAllText(($dst + '.effigi-zstd.txt'), $txt, $enc)
+        if ($work) { [IO.File]::WriteAllText((Join-Path $work 'effigi-zstd-report.txt'), $txt, $enc) }
+        $script:St.PackReport = ($dst + '.effigi-zstd.txt')
+        Write-Log ('zstd report: ' + $dst + '.effigi-zstd.txt')
+    } catch { Write-Log ('zstd report NOT written: ' + $_.Exception.Message) }
+    $script:St.Steps = @($steps); $script:St.Pct = 100; $script:St.Rescued = $size
+    $m = ($(if ($Msg) { $Msg.TrimEnd() + ' ' } else { '' }) + 'Packed into zstd (' + (Format-EfSize ([double]$bytes)) + ') and read back: it holds the same disk. SHA-256 of the disk inside: ' + $back.Sha256 + '. The report is beside the file.')
+    return @{ State = 'done'; Message = $m }
+}
+
 function Invoke-EfConvertJob {
     # 1359A: both columns on Image file = a convert by qemu-img, the whole image into another format (1360A).
     # The source is only read and kept (1364A); the result is compared with it, byte for byte (1365A); Stop deletes
@@ -383,7 +573,7 @@ function Invoke-EfConvertJob {
     New-Item -ItemType Directory -Force -Path $folder | Out-Null
     $script:LogFile = Join-Path $folder 'effigi.log'; $script:St.Folder = $folder
     Write-Log ('START convert ' + $from + ' -> ' + $to)
-    $direct = [bool]($script:Ewf.Dst -and -not $script:Ewf.DstTemp)   # a raw file straight into an E01: no qemu-img
+    $direct = [bool](($script:Ewf.Dst -and -not $script:Ewf.DstTemp) -or ($script:Pk.Dst -and -not $script:Pk.DstTemp))   # a raw file straight into an E01 or .zst: no qemu-img
     $q = Get-EffigiQemu
     if (-not $q -and -not $direct) { Exit-EfJob 'failed' ($script:EfNoQemu + ' Nothing was written.') }
     if ($q) { Write-Log ('tool qemu-img ' + $q + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $q).Hash) }
@@ -398,6 +588,11 @@ function Invoke-EfConvertJob {
         # the E01 itself, on top of the raw working file (when there is one)
         $eo = Get-EfEwfOpt
         $need.Bytes = [long]$need.Bytes + (Get-EffigiEwfNeed -DiskSize ([long]$info.DiskSize) -DataBytes $(if ($direct) { [long]-1 } else { [long]$need.Bytes }) -Compression $eo.Compression)
+        $need.Exact = $false
+    }
+    if ($script:Pk.Dst) {
+        # the .zst itself, on top of the raw working file (when there is one)
+        $need.Bytes = [long]$need.Bytes + (Get-EffigiPackNeed -DiskSize ([long]$info.DiskSize) -DataBytes $(if ($direct) { [long]-1 } else { [long]$need.Bytes }))
         $need.Exact = $false
     }
     Write-Log ('source: ' + $info.Format + ', a disk of ' + $info.DiskSize + ' bytes; the result (' + $tf + ') needs ' + $need.Bytes + ' bytes' + $(if ($vol) { ', ' + $vol.Free + ' free on ' + (Get-EfVolumeName $vol) } else { '' }))
@@ -511,7 +706,10 @@ function Update-Progress($Plan, [string]$Map) {
 
 try {
     if ([string]$script:Wj.Qemu) { Set-EffigiQemu ([string]$script:Wj.Qemu) }
+    Initialize-EfPackSource   # a gzip / xz / zstd image as the From image is unpacked into a raw working file
     Initialize-EfEwfJob   # an E01 as the From image is unpacked; an E01 as the result gets its raw working file
+    Initialize-EfPackDest   # a .zst as the result gets its raw working file (a raw source is packed as it is)
+    if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
     if ([string]$script:Wj.OldImage -and [string]$script:Wj.NewImage) { Invoke-EfConvertJob }   # ends the job
     $fake = [string]$script:Wj.FakeJson
     $tools = Get-EffigiTools -Bin ([string]$script:Wj.Bin) -NtfsBin ([string]$script:Wj.NtfsBin)
@@ -633,6 +831,7 @@ try {
         $need = Get-EffigiImageNeed -Old $old -Plan $plan -Format $new.ImageFormat -FileSystem $(if ($vol) { [string]$vol.FileSystem } else { '' })
         # an E01 result: room for the E01 itself on top of the raw working copy, until the E01 is proved
         if ($script:Ewf.Dst) { $need.Bytes = [long]$need.Bytes + (Get-EffigiEwfNeed -DiskSize ([long]$old.Size) -DataBytes ([long]$need.Bytes) -Compression (Get-EfEwfOpt).Compression) }
+        if ($script:Pk.Dst) { $need.Bytes = [long]$need.Bytes + (Get-EffigiPackNeed -DiskSize ([long]$old.Size) -DataBytes ([long]$need.Bytes)) }
         Write-Log ('image ' + $new.ImageFile + ': needs ' + $need.Bytes + ' bytes' + $(if ($vol) { ', ' + $vol.Free + ' free on ' + (Get-EfVolumeName $vol) } else { '' }) + $(if ($goingOn) { ', going on in the file there' } else { '' }))
         $why = @(Test-EffigiImageTarget -Old $old -Path $new.ImageFile -Volumes $vols -Need $need.Bytes -GoingOn:$goingOn)
         if ($why.Count) { Exit-EfJob 'failed' (($why -join ' ') + ' Nothing was written.') }
