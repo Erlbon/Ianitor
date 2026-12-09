@@ -55,6 +55,17 @@ try {
     $r = Resolve-IqOriginal $o7 ($tmpBase + '\')
     Test-It 'a record with a relative path: not moved, rebuilt on the new root' (-not $r.Moved -and $r.Path -eq (Join-Path $tmpBase 'Users\x\ok.exe')) $r.Path
 
+    # 2439: the Windows' letter is the same (E:), only the OTHER disk's letter changed: it was F:, volume DATA is G: now,
+    # and F: is another volume (OTHER) or nothing: that is "moved", never put onto whatever F: is today
+    $script:Vols['F'] = '\\?\Volume{OTHER}\'
+    $o8 = [pscustomobject]@{ OriginalPath = 'F:\Data\a.doc'; RelPath = ''; RootAtMove = 'E:\'; OrigVolumeId = '\\?\Volume{DATA}\'; RootVolumeId = '\\?\Volume{WIN}\' }
+    $r = Resolve-IqOriginal $o8 'E:\'
+    Test-It 'same Windows letter, the other disk''s letter now holds another volume: moved, found on G:' ($r.Moved -and $r.OldLetter -eq 'F' -and $r.NewLetter -eq 'G' -and $r.SameFolderPath -eq 'G:\Data\a.doc') ($r | Out-String)
+    $o9 = [pscustomobject]@{ OriginalPath = 'F:\Data\a.doc'; RelPath = ''; RootAtMove = 'E:\'; OrigVolumeId = '\\?\Volume{OTHER}\'; RootVolumeId = '\\?\Volume{WIN}\' }
+    $r = Resolve-IqOriginal $o9 'E:\'
+    Test-It 'same Windows letter, the other disk still has its letter: not moved' (-not $r.Moved -and $r.Path -eq 'F:\Data\a.doc') ($r | Out-String)
+    $script:Vols.Remove('F')
+
     'B. new records carry the identity'
     $t = Join-Path $tmpBase 'target'; New-Item -ItemType Directory -Force -Path (Join-Path $t 'Users\x') | Out-Null
     $f = Join-Path $t 'Users\x\evil.exe'; 'bad' | Out-File -LiteralPath $f -Encoding ascii

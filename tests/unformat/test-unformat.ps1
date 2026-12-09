@@ -62,7 +62,7 @@ foreach ($d in 'D-system', 'A-quick', 'B-quick-write') {
     Check ($zero.Count -eq 0) ($d + ': no 0-byte placeholder files (' + $zero.Count + ')')
     if ($d -ne 'B-quick-write') { Check (@($r.result.failed | Where-Object { $_.path -like '*compressed-notes.txt' -and $_.why -like 'NTFS-compressed*' }).Count -eq 1) ($d + ': the compressed file is named as not recovered') }
     Check (Test-Path -LiteralPath (Join-Path $out 'recovery-report.txt')) ($d + ': report beside the files')
-    $score = (& python -I $Scorer (Join-Path $Source ($d + '-manifest-before.csv')) $out $d 2>&1 | Out-String)
+    $score = (& $Python -I $Scorer (Join-Path $Source ($d + '-manifest-before.csv')) $out $d 2>&1 | Out-String)
     $m = [regex]::Match($score, 'USER FILES \((\d+)\): exact (\d+)\s+name (\d+)\s+content (\d+)\s+damaged (\d+)\s+missing (\d+)')
     if ($m.Success) {
         $ex = [int]$m.Groups[2].Value; $nm = [int]$m.Groups[3].Value
@@ -129,7 +129,7 @@ if (-not $NoWindow) {
     Check ($s -and $s.Scan -and [int]$s.Scan.files -gt 500) ('window scan of D: ' + $(if ($s -and $s.Scan) { $s.Scan.files } else { 'none' }) + ' files')
     Check ($s -and $s.Restore -and [int]$s.Restore.restored -ge 540 -and @($s.Restore.failed).Count -eq 1) ('window restore of D: ' + $(if ($s -and $s.Restore) { [string]$s.Restore.restored + ' restored, ' + @($s.Restore.failed).Count + ' failed' } else { 'none' }))
     if ($s -and $s.Restore) {
-        $score = (& python -I $Scorer (Join-Path $Source 'D-system-manifest-before.csv') ([string]$s.Restore.out) 'window D' 2>&1 | Out-String)
+        $score = (& $Python -I $Scorer (Join-Path $Source 'D-system-manifest-before.csv') ([string]$s.Restore.out) 'window D' 2>&1 | Out-String)
         Check ($score -match 'USER FILES \(60\): exact 59') 'window restore of D scores 59 exact'
     }
     if (-not $NoPhotoRec) {
@@ -139,7 +139,7 @@ if (-not $NoWindow) {
     & $ps @common -RenderPng $png -AutoJob restore -RenderPatient 2 -TargetDir (Join-Path $Work 'window-out-A') | Out-Null
     $s = $null; try { $s = Get-Content -LiteralPath ($png + '.json') -Raw | ConvertFrom-Json } catch { }
     if ($s -and $s.Restore) {
-        $score = (& python -I $Scorer (Join-Path $Source 'A-quick-manifest-before.csv') ([string]$s.Restore.out) 'window A' 2>&1 | Out-String)
+        $score = (& $Python -I $Scorer (Join-Path $Source 'A-quick-manifest-before.csv') ([string]$s.Restore.out) 'window A' 2>&1 | Out-String)
         Check ($score -match 'USER FILES \(60\): exact 0\s+name 59') 'window restore of A scores 59 by name (folders lost)'
     } else { Check $false 'window restore of A' }
 
@@ -214,52 +214,27 @@ if (-not $NoWindow) {
     # a slow stand-in for the worker (waits 40 s, then is the worker), so the scan is surely still running at the close
     $slow = Join-Path $Work 'slow-worker.py'
     [IO.File]::WriteAllLines($slow, @('import runpy, sys, time', 'time.sleep(40)', ('runpy.run_path(r"' + $worker + '", run_name="__main__")')))
-    # The window in test mode is off screen and out of the taskbar (Set-IanitorOffscreen). ShowInTaskbar = $false gives
-    # the form a hidden owner, and Process.MainWindowHandle skips owned windows, so it stays 0 and CloseMainWindow() asks
-    # nothing (these three checks failed from 4 Dec 2026 on). Find the form among the process's own top-level windows
-    # by its title instead, and post it WM_CLOSE: the same message CloseMainWindow (Effigi's close request) sends.
-    if (-not ('IanitorTest.UfWin' -as [type])) {
-        Add-Type -Namespace IanitorTest -Name UfWin -MemberDefinition @'
-public delegate bool EnumProc(System.IntPtr h, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc f, System.IntPtr l);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(System.IntPtr h, out uint pid);
-[System.Runtime.InteropServices.DllImport("user32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder s, int n);
-[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool PostMessage(System.IntPtr h, uint m, System.IntPtr w, System.IntPtr l);
-public static System.IntPtr Find(int pid, string titleStart) {
-    System.IntPtr hit = System.IntPtr.Zero;
-    EnumWindows(delegate (System.IntPtr h, System.IntPtr l) {
-        uint id; GetWindowThreadProcessId(h, out id);
-        if (id != (uint)pid) { return true; }
-        System.Text.StringBuilder sb = new System.Text.StringBuilder(256); GetWindowText(h, sb, 256);
-        if (sb.ToString().StartsWith(titleStart, System.StringComparison.Ordinal)) { hit = h; return false; }
-        return true;
-    }, System.IntPtr.Zero);
-    return hit;
-}
-'@
-    }
-    function Close-UfTestWindow($P) {
-        $h = [IanitorTest.UfWin]::Find($P.Id, 'Ianitor - Salvage')
-        if ($h -eq [IntPtr]::Zero) { return $false }
-        return [IanitorTest.UfWin]::PostMessage($h, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero)   # WM_CLOSE
-    }
+    # the off-screen test window has no MainWindowHandle; tests\common\TestWindow.ps1 finds it by title and posts WM_CLOSE,
+    # the same message Effigi's close request sends
+    . (Join-Path $repo 'tests\common\TestWindow.ps1')
     function Test-Close([string]$Answers, [bool]$Working) {
         $env:IANITOR_TEST_CLOSEANSWERS = $Answers
+        $env:IANITOR_TEST_OFFSCREEN = '1'   # the window opens off screen (tests never put a window on the screen)
         $wk = $(if ($Working) { $slow } else { $worker })
         $extra = @(); if ($Working) { $extra = @('-AutoScan') }
         $p = Start-Process -FilePath $ps -ArgumentList (@('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $window + '"'), '-Images', ('"' + $json + '"'), '-Python', ('"' + $Python + '"'),
             '-Worker', ('"' + $wk + '"'), '-WorkDir', ('"' + (Join-Path $Work 'win-close') + '"'), '-Disk', '1') + $extra) -WindowStyle Hidden -PassThru
         $res = [ordered]@{ AliveAfterNo = $null; Closed = $false }
         try {
-            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ([IanitorTest.UfWin]::Find($p.Id, 'Ianitor - Salvage') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
+            $until = (Get-Date).AddSeconds(60); while ((Get-Date) -lt $until -and -not $p.HasExited) { if ((Find-IanitorTestWindow $p.Id 'Ianitor - Salvage') -ne [IntPtr]::Zero) { break }; Start-Sleep -Milliseconds 200 }
             if ($Working) { Start-Sleep -Seconds 3 }
-            [void](Close-UfTestWindow $p)
+            [void](Close-IanitorTestWindow $p.Id 'Ianitor - Salvage')
             if ($Working) {
                 Start-Sleep -Seconds 3; $res.AliveAfterNo = -not $p.HasExited
-                if (-not $p.HasExited) { [void](Close-UfTestWindow $p) }
+                if (-not $p.HasExited) { [void](Close-IanitorTestWindow $p.Id 'Ianitor - Salvage') }
             }
             $res.Closed = $p.WaitForExit(40000)
-        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue }
+        } finally { if (-not $p.HasExited) { try { $p.Kill() } catch { } }; Remove-Item Env:\IANITOR_TEST_CLOSEANSWERS -ErrorAction SilentlyContinue; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue }
         return $res
     }
     $c = Test-Close '' $false

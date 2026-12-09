@@ -24,6 +24,14 @@ for the tool windows.
 | text-dim | `#8A93A3` | comments, muted, line numbers |
 | good / info / bad | `#7FB98A` / `#6AB0C4` / `#D9776B` | status |
 
+### Ianitor Light
+
+A tool window follows the theme picked in Roda Settings. With "Ianitor Light" it uses the `colors_light` set of
+`palette\ianitor-palette.json` (same token names and roles, read once when the window opens): window `#FFFFFF`,
+panels `#EEF0F5`, cards `#F5F6FA`, borders `#D9DDE7`, text `#1D2330`, muted text `#636B7D`, and a darker gold
+accent `#8A6410` (the amber `#E8A33D` is too pale on white). Anything else gives the dark palette above.
+`IANITOR_THEME=light|dark` overrides the pick.
+
 Font: **Calibri** for the window chrome and all tool windows. Code and editor areas use a monospace font (Consolas
 if present, else the app default); never force Calibri on code.
 
@@ -38,7 +46,7 @@ if present, else the app default); never force Calibri on code.
 
 ## Own tools
 
-The tools Ianitor makes itself (Minidump reader, Disks, Hardware and the rest) use the palette directly. The list is
+The tools Ianitor makes itself (Minidump reader, Disk Generalmajor, Hardware and the rest) use the palette directly. The list is
 in `..\owntools\README.md`. `rebuild-plan.md` has the background on which tools Ianitor builds itself and why.
 
 ## Where the build uses these files

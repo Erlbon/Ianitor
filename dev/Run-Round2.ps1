@@ -5,26 +5,26 @@
 # overrides, the engine takes Ianitor's own parts from this repo). -Legacy builds with the old Build-TestPe.ps1
 # (Dev.LegacyBuilder in the settings).
 # Logs: engine <WorkDir>\logs\ianitor-build-*.log, VM <Dev.VmRoot>\run.log.
-# -CairoShell: experiment build where Cairo runs as the PE shell. -NoWifi: build without the WLAN stack. -Aero: stock look.
+# -RodaShell: experiment build where Roda runs as the PE shell. -NoWifi: build without the WLAN stack. -Aero: stock look.
 # -Iso: the engine also makes IanitorPE.iso (off by default in a VM round: the VM boots the stick, not the ISO).
-param([switch]$CairoShell, [switch]$Aero, [switch]$NoWifi, [switch]$Legacy, [switch]$Iso)
+param([switch]$RodaShell, [switch]$Aero, [switch]$NoWifi, [switch]$Legacy, [switch]$Iso)
 . (Join-Path $PSScriptRoot 'IanitorDev.ps1')
 $started = Get-Date
 Write-Host ('== round started {0} (engine {1})' -f $started.ToString('HH:mm:ss'), $IdEngine)
-if ($CairoShell) { Write-Host '== (experiment: Cairo as the PE shell)' -ForegroundColor Cyan }
+if ($RodaShell) { Write-Host '== (experiment: Roda as the PE shell)' -ForegroundColor Cyan }
 $ok = $false
 if ($Legacy) {
     Write-Host '== 1/3 build the PE (legacy Build-TestPe.ps1)'
     $lb = [string]$IdDev.LegacyBuilder
     & $lb -Clean
-    & $lb -NoPause -CairoShell:$CairoShell -Aero:$Aero -NoWifi:$NoWifi
+    & $lb -NoPause -CairoShell:$RodaShell -Aero:$Aero -NoWifi:$NoWifi
     $log = Join-Path $IdWork 'adkpe-build.log'
     $ok = (Select-String -Path $log -Pattern 'Done:' -Quiet) -and -not ((Get-Content $log -Tail 1) -match 'FAILED')
 } else {
     Write-Host '== 1/3 build the PE (Ianitor builder engine)'
     # the round's own copy of the dev settings, with this round's switches; the dev file itself is not changed
     $s = Get-Content -LiteralPath $IdSettingsPath -Raw | ConvertFrom-Json
-    $s.Options.NoWifi = [bool]$NoWifi; $s.Options.Aero = [bool]$Aero; $s.Options.CairoShell = [bool]$CairoShell
+    $s.Options.NoWifi = [bool]$NoWifi; $s.Options.Aero = [bool]$Aero; $s.Options.RodaShell = [bool]$RodaShell
     # 256: a VM round is a developer build: the boot overlay is baked in, so Run-IanitorVm.ps1 -Override works
     $s.Options | Add-Member -NotePropertyName DevOverride -NotePropertyValue $true -Force
     # 1838A/1840A: and the test agent on COM1, so Invoke-IanitorAgent.ps1 can talk to the PE (Run-IanitorVm.ps1 puts COM1 on a pipe)

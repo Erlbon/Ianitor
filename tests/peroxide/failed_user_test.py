@@ -29,7 +29,10 @@ def main():
             return subprocess.CompletedProcess(cmd, 3, '', 'Traceback: something broke\n')
         with open(tsv, 'w', encoding='utf-8') as f:
             f.write('system.tmp\t1000\t1\tDelete\t' + env['USERPROFILE'] + '\\AppData\\Local\\Temp\\a.tmp\n')
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({'blocked': [], 'errors': 2, 'ran': []}) + '\n', '')
+            # 2441: a file in use is left alone: it counts 0, and must not become a sample of what was cleaned
+            f.write('system.tmp\t0\t0\tDelete\t' + env['USERPROFILE'] + '\\AppData\\Local\\Temp\\locked.tmp\n')
+        skipped = [env['USERPROFILE'] + '\\AppData\\Local\\Temp\\locked.tmp']
+        return subprocess.CompletedProcess(cmd, 0, json.dumps({'blocked': [], 'errors': 2, 'ran': [], 'skipped': skipped}) + '\n', '')
 
     px.subprocess.run = fake_run
     fails = 0
@@ -55,6 +58,9 @@ def main():
         ('item errors counted apart', res.get('item_errors') == 2),
         ('errors is still the sum', res.get('errors') == 3),
         ('the good user is in the total', res.get('total_bytes') == 1000),
+        ('the skipped file is listed', len(res.get('skipped_locked', [])) == 1),
+        ('the skipped file is not a sample', not any('locked.tmp' in s for s in res['options']['system.tmp']['sample'])),
+        ('the cleaned file is a sample', any('a.tmp' in s for s in res['options']['system.tmp']['sample'])),
     ]
     for what, ok in checks:
         print(('PASS  ' if ok else 'FAIL  ') + what)

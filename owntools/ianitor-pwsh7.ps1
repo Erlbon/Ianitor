@@ -71,17 +71,24 @@ if ($Find) {
     return
 }
 
-if (-not $RenderPng) {
+# 2459: a pwsh.exe that is found but will not start (half-copied, blocked) must not end in nothing: the launcher runs
+# hidden, so the "not here" window says it, with the reason
+$why = ''
+if (-not $RenderPng -or $Root) {
     $exe = Find-Pwsh7Exe
-    if ($exe) { Start-Pwsh7 $exe; return }
+    if ($exe) {
+        try { Start-Pwsh7 $exe; return }
+        catch { $why = 'PowerShell 7 was found (' + $exe + ') but would not start: ' + $_.Exception.Message }
+    }
 }
+if ($RenderPng -and $why) { 'start failed: ' + $why }
 
 # ---- not found: say where it should be, with a button to look again
 $form = New-IanitorForm -Title 'Ianitor - PowerShell 7' -Width 560 -Height 250
-$head = New-IanitorHeader -Text 'PowerShell 7 is not here'
+$head = New-IanitorHeader -Text $(if ($why) { 'PowerShell 7 did not start' } else { 'PowerShell 7 is not here' })
 $head.Location = New-Object System.Drawing.Point(22, 16); $form.Controls.Add($head)
-$msg = New-IanitorLabel -Text ('PowerShell 7 lives on the IanitorPE stick, in the folder \ianitorpe\pwsh7. ' +
-    'Put the stick in and press Look again. If the stick has no such folder, make it again in the builder with ' +
+$msg = New-IanitorLabel -Text ($(if ($why) { $why + ' ' } else { '' }) + 'PowerShell 7 lives on the IanitorPE stick, in the folder \ianitorpe\pwsh7. ' +
+    'Put the stick in and press Look again. If the stick has no such folder, or the file is damaged, make it again in the builder with ' +
     'PowerShell 7 ticked. The usual PowerShell (5.1) is in the menu either way.')
 $msg.MaximumSize = New-Object System.Drawing.Size(510, 0); $msg.Location = New-Object System.Drawing.Point(24, 64)
 $form.Controls.Add($msg)
@@ -96,7 +103,10 @@ foreach ($b in @(@('again', 'Look again', 'drive', 140, 24), @('close', 'Close',
 $close.Add_Click({ $form.Close() })
 $again.Add_Click({
     $exe = Find-Pwsh7Exe
-    if ($exe) { Start-Pwsh7 $exe; $form.Close() }
+    if ($exe) {
+        try { Start-Pwsh7 $exe; $form.Close() }
+        catch { $msg.Text = 'PowerShell 7 was found (' + $exe + ') but would not start: ' + $_.Exception.Message }
+    }
     else { $msg.Text = 'Still not found: no drive has \ianitorpe\pwsh7\pwsh.exe. Put the stick in and press Look again.' }
 })
 $form.AcceptButton = $again; $form.CancelButton = $close

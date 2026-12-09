@@ -70,7 +70,7 @@ if ($mn) {
     $ml | Where-Object { $_ -match ' keyboard: | time zone: ' } | ForEach-Object { Info $_ }
     # panel logs before 2 Dec 2026 say Cairo, later ones Roda
     $starts = @($ml | Where-Object { $_ -match 'starting (Cairo|Roda)' }).Count
-    $restarts = @($ml | Where-Object { $_ -match 'Restart (Cairo|shell)' }).Count
+    $restarts = @($ml | Where-Object { $_ -match 'Restart (Cairo|Roda|desktop|shell)' }).Count
     Info ('Roda started ' + $starts + ' time(s), ' + $restarts + ' by the Restart button')
     $ended = @($ml | Where-Object { $_ -match '(Cairo|Roda) ended' })
     if ($ended.Count) { foreach ($e in $ended) { Bad $e } } else { Ok 'Roda never ended by itself' }

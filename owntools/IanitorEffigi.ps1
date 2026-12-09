@@ -419,7 +419,11 @@ function Test-EffigiNewDisk {
     param($Old, $New)
     $why = @()
     $why += @($New.Refuse)
-    if ($New.Identity -eq $Old.Identity -or $New.Target -eq $Old.Target -or ($New.Number -eq $Old.Number -and $New.IsImage -eq $Old.IsImage)) { $why += 'This is the From disk.' }
+    # 2451: an identity made of model, size and layout is not proof of the same disk (a resumed copy has already written the
+    # From disk's layout onto the To disk): for those compare the unique id (and the number/target below) instead
+    $sameId = ([string]$New.Identity -eq [string]$Old.Identity)
+    if ($sameId -and ([string]$New.Identity).Contains('|layout:')) { $sameId = ([string]$New.UniqueId -ne '' -and [string]$New.UniqueId -eq [string]$Old.UniqueId) }
+    if ($sameId -or $New.Target -eq $Old.Target -or ($New.Number -eq $Old.Number -and $New.IsImage -eq $Old.IsImage)) { $why += 'This is the From disk.' }
     if ([long]$New.Size -lt [long]$Old.Size) { $why += ('Too small: ' + (Format-EfSize $New.Size) + ', the From disk is ' + (Format-EfSize $Old.Size) + '. The To disk must be at least as big.') }
     if ([int]$New.SectorSize -ne [int]$Old.SectorSize) { $why += ('The two disks use different sector sizes (' + $New.SectorSize + '-byte against ' + $Old.SectorSize + '-byte), so the copy cannot be started.') }
     if ($New.IsReadOnly) { $why += 'It is write-protected: unlock it first.' }
@@ -1134,9 +1138,29 @@ function Move-EfOldBcd {
     } catch { return ('the old boot list could not be moved: ' + $_.Exception.Message) }
 }
 
+function Restore-EfOldBcd {
+    # 2436: bcdboot did not work: the old boot list (BCD and its logs) goes back from <copy folder>\bcd-old, so the copy
+    # keeps the boot list it had. Returns a note for the log.
+    param([string]$SystemRoot, [string]$Firmware, [string]$Folder)
+    $rel = $(if ($Firmware -eq 'UEFI') { 'EFI\Microsoft\Boot' } else { 'Boot' })
+    $dir = Join-Path $SystemRoot $rel
+    $from = Join-Path $Folder 'bcd-old'
+    try {
+        $files = @(Get-ChildItem -LiteralPath $from -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -eq 'BCD' -or $_.Name -like 'BCD.LOG*' })
+        if (-not $files.Count) { return ('no old boot list in ' + $from + ' to put back') }
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        foreach ($f in $files) {
+            $t = Join-Path $dir $f.Name
+            if (Test-Path -LiteralPath $t) { (Get-Item -LiteralPath $t -Force).Attributes = 'Normal' }
+            Copy-Item -LiteralPath $f.FullName -Destination $t -Force
+        }
+        return ('bcdboot failed, so the old boot list (' + (@($files | ForEach-Object { $_.Name }) -join ', ') + ') was put back in ' + $dir)
+    } catch { return ('bcdboot failed and the old boot list could not be put back: ' + $_.Exception.Message + ' (it is saved in ' + $from + ')') }
+}
+
 function Invoke-EfBcdboot {
     param($Old, $New, $Plan, [string]$Folder, [scriptblock]$Add)
-    $wl = ''; $sl = ''; $added = @()
+    $wl = ''; $sl = ''; $added = @(); $mv = ''; $fw = ''
     try {
         $parts = @(Get-Partition -DiskNumber $New.Number)
         $wp = @($parts | Where-Object { [long]$_.Offset -eq [long]$Plan.Windows.Offset })[0]
@@ -1163,8 +1187,16 @@ function Invoke-EfBcdboot {
         $mv = Move-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder
         $exe = Join-Path $env:SystemRoot 'System32\bcdboot.exe'
         $x = Invoke-EfNative $exe @(($wl + ':\Windows'), '/s', ($sl + ':'), '/f', $fw, '/c')
-        & $Add 'Start files written' ($x.Code -eq 0) $(if ($x.Code -eq 0) { 'done' } else { 'failed (open the log for details)' }) ($mv + '; bcdboot ' + $wl + ':\Windows /s ' + $sl + ': /f ' + $fw + ' /c: exit ' + $x.Code + ' ' + (($x.Out | Select-Object -Last 1) -join ''))
-    } catch { & $Add 'Start files written' $false 'failed (open the log for details)' $_.Exception.Message }
+        $back = ''
+        # 2436: bcdboot failed: the copy must not be left with no boot list, so the old one goes back
+        if ($x.Code -ne 0) { $back = '; ' + (Restore-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder) }
+        $failTxt = $(if ($back -like '*was put back in*') { 'failed (the copy''s old boot list was put back; open the log for details)' } else { 'failed (open the log for details)' })
+        & $Add 'Start files written' ($x.Code -eq 0) $(if ($x.Code -eq 0) { 'done' } else { $failTxt }) ($mv + '; bcdboot ' + $wl + ':\Windows /s ' + $sl + ': /f ' + $fw + ' /c: exit ' + $x.Code + ' ' + (($x.Out | Select-Object -Last 1) -join '') + $back)
+    } catch {
+        $back = ''
+        if ($mv -and $mv -like 'old boot list*' -and $sl) { $back = ' ' + (Restore-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder) }
+        & $Add 'Start files written' $false 'failed (open the log for details)' ($_.Exception.Message + $back)
+    }
     finally {
         foreach ($a in $added) { [void](Invoke-EfDiskpart @(('select disk ' + $New.Number), ('select partition ' + $a.Part), ('remove letter=' + $a.Letter)) $Folder) }
     }

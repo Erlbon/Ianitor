@@ -242,7 +242,7 @@
     },
     {
       "id": "pwsh7",
-      "name": "PowerShell 7.7 (a test beside 5.1; nothing uses it yet)",
+      "name": "PowerShell 7.7",
       "licence": "MIT",
       "closed": false,
       "default": false,
