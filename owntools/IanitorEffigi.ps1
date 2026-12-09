@@ -61,9 +61,16 @@ $script:EfGptRec = 'DE94BBA4-06D1-4D40-A16A-BFD50179D6AC'
 $script:EfGptData = 'EBD0A0A2-B9E5-4433-87C0-68B6B72699C7'
 $script:EfGptLdm = @('5808C8AA-7E8F-42E0-85D2-E1E90434CFB3', 'AF9B60A0-1431-4F62-BC68-3311714A69AD')
 # image formats (1360A: all six); qemu-img's names for them; the ones Windows cannot open by itself (1362C)
-$script:EfFormats = @('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi')
-$script:EfQemuNames = @{ vhdx = 'vhdx'; vhd = 'vpc'; img = 'raw'; qcow2 = 'qcow2'; vmdk = 'vmdk'; vdi = 'vdi' }
-$script:EfForeign = @('qcow2', 'vmdk', 'vdi')
+$script:EfFormats = @('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd')   # the formats a result can have (hdd = Parallels)
+# 2536B: read only, "experimental support": Apple .dmg, QED, qcow v1, bochs, cloop (qemu-img reads them; none is written)
+$script:EfExtra = @('dmg', 'qed', 'qcow', 'bochs', 'cloop')
+$script:EfQemuNames = @{ vhdx = 'vhdx'; vhd = 'vpc'; img = 'raw'; qcow2 = 'qcow2'; vmdk = 'vmdk'; vdi = 'vdi'; hdd = 'parallels'; dmg = 'dmg'; qed = 'qed'; qcow = 'qcow'; bochs = 'bochs'; cloop = 'cloop' }
+$script:EfForeign = @('qcow2', 'vmdk', 'vdi', 'hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop')
+# formats of a file that are known by their first bytes too, and that are refused when the name says one and the bytes another
+$script:EfByHeader = @('hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop')
+# 2537A: two results that have the ending of a format already listed but are made in one special way. Variant key = what the
+# window's button and the job carry; Base = the format (and ending) it is made as.
+$script:EfVariants = @{ esxi = 'vmdk'; azure = 'vhd' }
 $script:EfRawAlso = @('raw', 'dd', 'bin', 'iso')   # 1366A: raw images under other endings, read as .img
 $script:EfEwf = @('e01', 'ex01')                   # E01 / Ex01 (Expert Witness): read and written through libewf's programs
 $script:EfQemuPath = ''
@@ -1329,7 +1336,9 @@ function Get-EfImageFormat([string]$Path) {
     # 1366A: .raw, .dd, .bin and .iso are raw images under other endings: read as img (sources only; a result
     # keeps one of the six endings, Test-EffigiImageTarget)
     $e = ''; try { $e = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
+    if ($e -eq 'hds') { return 'hdd' }   # the data file inside a Parallels bundle
     if ($script:EfFormats -contains $e) { return $e }
+    if ($script:EfExtra -contains $e) { return $e }
     if ($script:EfRawAlso -contains $e) { return 'img' }
     if ($script:EfEwf -contains $e) { return $e }   # the first file of an E01 (.E02 and later are its other parts)
     return ''
@@ -1339,7 +1348,39 @@ function Get-EfFormatText([string]$Format) {
     # what each format opens in, for its button and its card (1360)
     return @{ vhdx = 'VHDX: Windows and Hyper-V'; vhd = 'VHD: old Hyper-V, Azure'; img = '.img: raw, for Linux tools'
               qcow2 = 'qcow2: QEMU, KVM, Proxmox'; vmdk = 'vmdk: VMware'; vdi = 'vdi: VirtualBox'
-              e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)' }[$Format]
+              e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)'
+              hdd = 'Parallels .hdd'; dmg = 'dmg: Apple disk image (experimental support)'; qed = 'QED: old QEMU (experimental support)'
+              qcow = 'qcow v1: old QEMU (experimental support)'; bochs = 'bochs: Bochs emulator (experimental support)'
+              cloop = 'cloop: compressed Linux image (experimental support)' }[$Format]
+}
+
+function Get-EfVariantText([string]$Variant, [string]$Format) {
+    # 2537A: the button text of a result made in one special way, and the plain label of a result Effigi has not
+    # tried on the program it is meant for. '' = this one is not labelled.
+    if ($Variant -eq 'esxi') { return 'vmdk for ESXi (streamOptimized): not tried on ESXi' }
+    if ($Variant -eq 'azure') { return 'VHD fixed for Azure: not tried on Azure' }
+    if ($Format -eq 'hdd') { return 'Parallels .hdd: not tried in Parallels' }
+    return ''
+}
+
+function Get-EfVariantFormat([string]$Variant) { if ($Variant -and $script:EfVariants.ContainsKey($Variant)) { return [string]$script:EfVariants[$Variant] }; return '' }
+
+function Get-EfVmdkParts([string]$Path) {
+    # a VMDK that is a small text file (a descriptor) names its data files: a split VMDK is a descriptor plus parts
+    # (-s001.vmdk ..., or -flat.vmdk). @{ Descriptor; Parts = @(full paths); Missing = @(names not there) }
+    $r = @{ Descriptor = $false; Parts = @(); Missing = @() }
+    try {
+        $fi = Get-Item -LiteralPath $Path; if ($fi.Length -gt 65536 -or $fi.Length -lt 20) { return $r }
+        $t = [IO.File]::ReadAllText($Path, [Text.Encoding]::ASCII)
+        if ($t -notmatch '^# Disk DescriptorFile') { return $r }
+        $r.Descriptor = $true
+        $dir = Split-Path -Parent $fi.FullName
+        foreach ($m in [regex]::Matches($t, '(?m)^\s*(?:RW|RDONLY|NOACCESS)\s+\d+\s+\w+\s+"([^"]+)"')) {
+            $n = $m.Groups[1].Value; $p = Join-Path $dir (Split-Path -Leaf $n)
+            if (Test-Path -LiteralPath $p) { $r.Parts += $p } else { $r.Missing += (Split-Path -Leaf $n) }
+        }
+    } catch { }
+    return $r
 }
 
 # ---------------------------------------------------------------------------
@@ -1374,7 +1415,7 @@ function Read-EfQemuBytes([string]$Path, [long]$Offset, [int]$Count) {
     $q = Get-EffigiQemu; if (-not $q) { throw $script:EfNoQemu }
     $tmp = Join-Path ([IO.Path]::GetTempPath()) ('effigi-read-' + [guid]::NewGuid().ToString('N') + '.bin')
     try {
-        $r = Invoke-EfNative $q @('convert', '-q', '--image-opts', (Get-EfQemuRange $Path (Get-EfImageFormat $Path) $Offset $Count), '-O', 'raw', $tmp)
+        $r = Invoke-EfNative $q @('convert', '-q', '--image-opts', (Get-EfQemuRange $Path (Get-EfSourceFormat $Path) $Offset $Count), '-O', 'raw', $tmp)
         if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $tmp)) { throw ('qemu-img could not read ' + $Path + ': ' + $r.Text) }
         return ,([IO.File]::ReadAllBytes($tmp))
     } finally { if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue } }
@@ -1392,10 +1433,14 @@ function Get-EffigiConvertNeed {
     # 1363A: the room a converted file takes, in bytes. qcow2: qemu-img measure (exact). The others: the data in the
     # source (qemu-img map) plus a margin for the format's own tables. A .img: the data (sparse on NTFS); on a volume
     # that is not NTFS, the whole disk. @{ Bytes; Exact }
-    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Format, [string]$FileSystem = 'NTFS')
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Format, [string]$FileSystem = 'NTFS', [string]$Variant = '')
     $info = Get-EffigiImageInfo $Path
     $size = [long]$info.DiskSize
     if ($Format -eq 'img' -and $FileSystem -ne 'NTFS') { return @{ Bytes = $size; Exact = $true } }
+    # a fixed VHD (Azure) and a Parallels .hdd hold the whole disk (they are not sparse): the disk, plus the footer or
+    # the header and a whole-megabyte round-up (tested: 8 MiB became 8,389,120 and 9,437,184 bytes)
+    if ($Variant -eq 'azure') { return @{ Bytes = [long]($size + 1MB); Exact = $true } }
+    if ($Format -eq 'hdd') { return @{ Bytes = [long]([math]::Ceiling($size / 1MB) * 1MB + 2MB); Exact = $true } }
     $sf = Get-EfQemuFormat $info.Format
     if ($Format -eq 'qcow2') {
         $m = Get-EfQemuJson @('measure', '--output=json', '-f', $sf, '-O', 'qcow2', $Path)
@@ -1412,10 +1457,13 @@ function Get-EffigiConvertNeed {
 
 function Get-EffigiConvertArgs {
     # qemu-img convert, a whole image into another format (-p: percent on stdout; -r: TEST ONLY rate cap)
-    param([string]$From, [string]$To, [string]$Rate = '')
-    $a = @('convert', '-p', '-f', (Get-EfQemuFormat (Get-EfImageFormat $From)), '-O', (Get-EfQemuFormat (Get-EfImageFormat $To)))
+    # -Variant (2537A): 'esxi' = a VMDK made as streamOptimized (the kind an OVF/ESXi import takes); 'azure' = a VHD made
+    # FIXED (Azure takes no dynamic VHD)
+    param([string]$From, [string]$To, [string]$Rate = '', [string]$Variant = '')
+    $a = @('convert', '-p', '-f', (Get-EfQemuFormat (Get-EfSourceFormat $From)), '-O', (Get-EfQemuFormat (Get-EfImageFormat $To)))
     # a VHD: exactly the disk's size (without force_size qemu-img rounds it up to whole cylinders, 4 Dec test)
-    if ((Get-EfImageFormat $To) -eq 'vhd') { $a += @('-o', 'force_size=on') }
+    if ((Get-EfImageFormat $To) -eq 'vhd') { $a += @('-o', $(if ($Variant -eq 'azure') { 'subformat=fixed,force_size=on' } else { 'force_size=on' })) }
+    elseif ($Variant -eq 'esxi' -and (Get-EfImageFormat $To) -eq 'vmdk') { $a += @('-o', 'subformat=streamOptimized') }
     if ($Rate) { $a += @('-r', $Rate) }
     return @($a + @($From, $To))
 }
@@ -1460,7 +1508,12 @@ function Get-EffigiImageInfo {
     # by the header, not the ending alone: an E01 under any name is an E01; a file that only ENDS in .E01 is refused
     $hk = Get-EfHeaderKind $Path
     if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
-    if ($hk -in $script:EfEwf) { $i.Format = $hk }
+    if ($hk -eq 'dmg-encrypted') { $i.Format = 'dmg'; $i.Message = 'This Apple disk image is encrypted. Effigi cannot read it: open it on a Mac (or decrypt it) first.'; return $i }
+    if ($hk -in $script:EfEwf -or $hk -in $script:EfByHeader) { $i.Format = $hk }
+    elseif ($i.Format -in $script:EfByHeader) {
+        $nm = @{ hdd = 'a Parallels disk'; dmg = 'an Apple disk image (.dmg: its last 512 bytes must start with "koly")'; qed = 'a QED image'; qcow = 'a qcow v1 image'; bochs = 'a bochs image'; cloop = 'a cloop image' }[$i.Format]
+        $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of ' + $nm + '. Effigi cannot use it.'; return $i
+    }
     elseif ($i.Format -in $script:EfEwf) { $i.Message = 'This file ends in .' + $i.Format.ToUpper().Replace('X', 'x') + ' but does not start as an E01 (Expert Witness) file. Effigi cannot use it.'; return $i }
     if ($i.Format -in $script:EfEwf) {
         $e = Get-EffigiEwfInfo $Path
@@ -1479,7 +1532,13 @@ function Get-EffigiImageInfo {
             $i.DiskSize = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 8); $i.SectorSize = [Runtime.InteropServices.Marshal]::ReadInt32($buf, 28)
         } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf); [void]$api::CloseHandle($o.Handle) }
     } elseif ($i.Format -in $script:EfForeign) {
-        # qcow2, vmdk, vdi: qemu-img says how big the disk inside is
+        # qcow2, vmdk, vdi, Parallels, dmg, QED, qcow v1, bochs, cloop: qemu-img says how big the disk inside is
+        if ($i.Format -eq 'vmdk') {
+            # a split VMDK: a descriptor and its parts, which must all be there; the file size counts them all
+            $vp = Get-EfVmdkParts $Path
+            if ($vp.Missing.Count) { $i.Message = 'A part of this VMDK is missing (' + ($vp.Missing -join ', ') + '): the descriptor and all its parts must sit in the same folder.'; return $i }
+            if ($vp.Parts.Count) { $i.Parts = @($vp.Parts); foreach ($pp in $vp.Parts) { $i.FileSize += [long](Get-Item -LiteralPath $pp).Length } }
+        }
         $j = Get-EfQemuJson @('info', '--output=json', '-f', (Get-EfQemuFormat $i.Format), $Path)
         if ($j -is [string]) { $i.Message = ('This image cannot be read: ' + $j); return $i }
         $i.DiskSize = [long]$j.'virtual-size'
@@ -1537,7 +1596,7 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
-    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .E01 and .Ex01 files (and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
+    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files (and, as experimental support, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
     $h = Get-EfBaseDisk
@@ -1664,7 +1723,7 @@ function Get-EffigiImagePath {
     # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
     # one of the same disk on the same day gets " (2)", " (3)" ...
     # A convert (1359A): the source file's own name with the new format's ending.
-    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'e01', 'ex01')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd', 'e01', 'ex01')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
     $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
     if (-not $model) { $model = 'Disk' }
     $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
@@ -1725,7 +1784,8 @@ function Test-EffigiImageTarget {
     # -AnyFormat: a convert (1359A), whose result may have any of the six formats (1360A); a disk becomes .vhdx or
     # .img only (1361A)
     # -SegmentBytes: an E01's biggest part (2539B), for the FAT32 rule
-    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn, [switch]$AnyFormat, [long]$SegmentBytes = 0)
+    # -Variant (2537A): 'esxi' needs a .vmdk name and 'azure' a .vhd name
+    param($Old, [string]$Path, $Volumes, [long]$Need = 0, [switch]$GoingOn, [switch]$AnyFormat, [long]$SegmentBytes = 0, [string]$Variant = '')
     $why = @()
     $fmt = Get-EfImageFormat $Path
     if (-not $Path) { return @('Type where the image file goes.') }
@@ -1733,7 +1793,11 @@ function Test-EffigiImageTarget {
     $ext = ''; try { $ext = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
     if ($script:EfFormats -notcontains $ext -and $script:EfEwf -notcontains $ext) { $fmt = '' }
     $isEwf = ($fmt -in $script:EfEwf)
-    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .E01 or .Ex01.' }
+    if ($Variant) {
+        if (-not $script:EfVariants.ContainsKey($Variant)) { $why += 'Effigi does not know the kind of file "' + $Variant + '".' }
+        elseif ($fmt -and $fmt -ne (Get-EfVariantFormat $Variant)) { $why += ('A ' + (Get-EfVariantText $Variant '').Split(':')[0] + ' file must end in .' + (Get-EfVariantFormat $Variant) + '.') }
+    }
+    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .E01 or .Ex01.' }
     elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01')) { $why += 'The file name must end in .vhdx, .img, .E01 or .Ex01.' }
     if ($isEwf) {
         if (-not (Get-EffigiEwfTools).Ok) { $why += $script:EfNoEwf }
@@ -1761,6 +1825,13 @@ function Test-EffigiImageTarget {
     return $why
 }
 
+function Test-EfVmdkPartName($File) {
+    # a data file of a split VMDK (name-s001.vmdk, name-f001.vmdk, name-flat.vmdk) whose descriptor (name.vmdk) is beside
+    # it: the list shows the descriptor only
+    if ($File.Name -notmatch '^(.+)-(s\d{3}|f\d{3}|flat)\.vmdk$') { return $false }
+    return [bool](Test-Path -LiteralPath (Join-Path $File.DirectoryName ($Matches[1] + '.vmdk')))
+}
+
 function Find-EffigiImages {
     # 1356A: the images in \Effigi images\ on every volume -> @( @{ Path; Name; Volume; Format; DiskSize; FileSize; Why } )
     # Why = '' when it can be read, else the reason.
@@ -1769,7 +1840,7 @@ function Find-EffigiImages {
     foreach ($v in @($Volumes)) {
         $dir = Join-Path ([string]$v.Root) $script:EfImageDir
         if (-not (Test-Path -LiteralPath $dir)) { continue }
-        foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { (Get-EfImageFormat $_.Name) } | Sort-Object Name -Descending)) {
+        foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { (Get-EfImageFormat $_.Name) -and -not (Test-EfVmdkPartName $_) } | Sort-Object Name -Descending)) {
             $i = Get-EffigiImageInfo $f.FullName
             $out += [pscustomobject]@{ Path = $f.FullName; Name = $f.BaseName; Volume = $v; Format = $i.Format; DiskSize = $i.DiskSize; FileSize = $i.FileSize; Why = $(if ($i.Ok) { '' } else { $i.Message }) }
         }
@@ -2091,26 +2162,46 @@ function Get-EfHeaderKind([string]$Path) {
     # what a file IS by its first eight bytes, whatever its name says: e01 | ex01 | l01 | lx01 | '' (none of these).
     # (qemu-img calls an E01 "raw" without complaint: FORMATS.md, tested 9 Dec.) Never opens a disk (\\.\...).
     if (-not $Path -or $Path.StartsWith('\\.\')) { return '' }
-    $b = New-Object byte[] 8; $n = 0
+    # 2536B: also Parallels (hdd), QED, qcow v1, bochs and cloop by their first bytes, and an Apple .dmg by its trailer
+    # (the last 512 bytes start with "koly"); an encrypted dmg is 'dmg-encrypted'. A qcow2 file is NOT looked at here.
+    $b = New-Object byte[] 512; $n = 0; $tail = $null
     try {
         if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return '' }
         $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
-        try { $n = $fs.Read($b, 0, 8) } finally { $fs.Close() }
+        try {
+            $n = $fs.Read($b, 0, 512)
+            if ($fs.Length -ge 1024) { $tail = New-Object byte[] 512; [void]$fs.Seek(-512, 'End'); if ($fs.Read($tail, 0, 512) -ne 512) { $tail = $null } }
+        } finally { $fs.Close() }
     } catch { return '' }
     if ($n -lt 8) { return '' }
-    switch (([BitConverter]::ToString($b)) -replace '-', '') {
+    $a = [Text.Encoding]::ASCII
+    switch (([BitConverter]::ToString($b, 0, 8)) -replace '-', '') {
         '455646090D0AFF00' { return 'e01' }
         '455646320D0A8100' { return 'ex01' }
         '4C5646090D0AFF00' { return 'l01' }
         '4C4546320D0A8100' { return 'lx01' }
     }
+    if ($n -ge 16) {
+        $h16 = $a.GetString($b, 0, 16)
+        if ($h16 -ceq 'WithoutFreeSpace' -or $h16 -ceq 'WithouFreSpacExt') { return 'hdd' }
+    }
+    if ($b[0] -eq 0x51 -and $b[1] -eq 0x45 -and $b[2] -eq 0x44 -and $b[3] -eq 0) { return 'qed' }
+    if ($b[0] -eq 0x51 -and $b[1] -eq 0x46 -and $b[2] -eq 0x49 -and $b[3] -eq 0xFB -and $b[4] -eq 0 -and $b[5] -eq 0 -and $b[6] -eq 0 -and $b[7] -eq 1) { return 'qcow' }   # version 1 (qcow2 is 2 or 3)
+    if ($n -ge 64 -and $a.GetString($b, 0, 22) -ceq 'Bochs Virtual HD Image') { return 'bochs' }
+    if ($n -ge 80 -and $a.GetString($b, 0, 37) -ceq ('#!/bin/sh' + "`n" + '#V2.0 Format' + "`n" + 'modprobe cloop')) { return 'cloop' }
+    if ($tail -and $a.GetString($tail, 0, 4) -ceq 'koly') {
+        if ($a.GetString($b, 0, 8) -ceq 'encrcdsa') { return 'dmg-encrypted' }
+        return 'dmg'
+    }
     return ''
 }
 
 function Get-EfSourceFormat([string]$Path) {
-    # the format of a file that is READ: an E01 or Ex01 by its header under any name, else by the name
+    # the format of a file that is READ: an E01, Ex01, Parallels, dmg, QED, qcow v1, bochs or cloop by its bytes under
+    # any name, else by the name. An encrypted dmg is kept as 'dmg' (Get-EffigiImageInfo says why it cannot be read).
     $k = Get-EfHeaderKind $Path
-    if ($k -in $script:EfEwf) { return $k }
+    if ($k -in $script:EfEwf -or $k -in $script:EfByHeader) { return $k }
+    if ($k -eq 'dmg-encrypted') { return 'dmg' }
     return (Get-EfImageFormat $Path)
 }
 
