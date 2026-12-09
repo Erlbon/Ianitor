@@ -39,6 +39,7 @@
         amber, other data lavender: 1504), free space labelled 'free 12.0 GB' in dim text; pieces under 50 px have no
         label (the tooltip names them: Get-IanitorStripTipAt <ctl> <disk> <x>)
   Get-IanitorPartColor <part>, Get-IanitorPartText <part>, Get-IanitorSegmentText <segment>, Get-IanitorCardIdLine <disk>
+  Get-IanitorFreeText <part>  '31.2 GB free' from the partition's FreeSpace, '' without it (2485A)
         partitions in Effigi's shape (Kind, IsNtfs, Fs, Name) or in Viper's / Disk Generalmajor's (Type, FileSystem,
         Label, Letter) both work. Disk Generalmajor's own map takes its fills from Get-IanitorPartColor.
   Add-IanitorDiskList -List <Panel> -Width <px> -Items <@{ Disk; Why }[]> -NewCard <scriptblock> [-Y <px>]
@@ -121,8 +122,17 @@ function Get-IanitorSegmentText($Seg, [scriptblock]$PartText = $null) {
     return (Get-IanitorPartText $Seg.Part)
 }
 
+function Get-IanitorFreeText($Part) {
+    # 2485A (9 Dec 2026): how much of a partition's file system is free, '31.2 GB free'; '' when the tool did not read
+    # it (FreeSpace missing: a partition with no file system Windows can read, or a tool that reads raw sectors)
+    $f = Get-IanitorDiskProp $Part 'FreeSpace'
+    if ($null -eq $f -or [string]$f -eq '') { return '' }
+    return ((Format-IanitorDiskSize ([double]$f)) + ' free')
+}
+
 function Get-IanitorPartText($Part) {
     $size = Format-IanitorDiskSize ([double](Get-IanitorDiskProp $Part 'Size'))
+    $fr = Get-IanitorFreeText $Part; if ($fr) { $size += (', ' + $fr) }   # 2485A
     $kind = [string](Get-IanitorDiskProp $Part 'Kind')
     if ($kind) {
         # Effigi's shape

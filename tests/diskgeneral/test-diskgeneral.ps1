@@ -28,6 +28,9 @@ Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
 $oldEnv = $env:IANITOR_INUSE_DIR
 $env:IANITOR_INUSE_DIR = Join-Path $Work 'inuse'   # never the user's real notes folder
+# 2484B: the Disk space GUI is not found here (the hub counts below are without it), unless a case names one
+$oldDsp = $env:IANITOR_DISKSPACE
+$env:IANITOR_DISKSPACE = Join-Path $Work 'no-diskspace.ps1'
 
 $GB = 1073741824; $MB = 1048576
 function New-TestDisk([int]$N, [string]$Name, [string]$Bus, [string]$Uid, [object[]]$Parts = @(), [double]$Size = 0) {
@@ -70,28 +73,56 @@ Check '1m no refusal says "cannot be wiped from here" or "No media" any more (15
 # ---------------------------------------------------------------------------
 $all = { param($t) $true }
 $h = @(Get-DmHubTools -Disk $usb -Finder $finder -Has $all)
-Check '2a a USB stick: five buttons in the row''s order, Wipe last' ((@($h | ForEach-Object { $_.Tool }) -join ',') -eq 'effigi,fakecheck,testdisk,unformat,footgun') (@($h | ForEach-Object { $_.Tool }) -join ',')
-Check '2b their texts' ((@($h | ForEach-Object { $_.Text }) -join '|') -eq 'Copy to a new disk...|Fake drive check...|Find lost partitions...|Recover formatted disk...|Wipe this disk...')
+Check '2a a USB stick: six buttons in the row''s order, Disk content first (2484B), Wipe last' ((@($h | ForEach-Object { $_.Tool }) -join ',') -eq 'diskspace,effigi,fakecheck,testdisk,unformat,footgun') (@($h | ForEach-Object { $_.Tool }) -join ',')
+Check '2b their texts' ((@($h | ForEach-Object { $_.Text }) -join '|') -eq 'Disk content...|Copy to a new disk...|Fake drive check...|Find lost partitions...|Recover formatted disk...|Wipe this disk...')
 Check '2c each has an icon' (@($h | Where-Object { -not $_.Icon }).Count -eq 0)
 $h = @(Get-DmHubTools -Disk $ssd -Finder $finder -Has $all)
-Check '2d a SATA disk: no fake check' (-not @($h | Where-Object { $_.Tool -eq 'fakecheck' }).Count -and $h.Count -eq 4)
+Check '2d a SATA disk: no fake check' (-not @($h | Where-Object { $_.Tool -eq 'fakecheck' }).Count -and $h.Count -eq 5)
 Check '2e the wipe on the system disk carries its refusal and the one-line words' ((@($h | Where-Object { $_.Tool -eq 'footgun' })[0].Why) -like 'This is the disk the running Windows*' -and (@($h | Where-Object { $_.Tool -eq 'footgun' })[0].Line) -eq 'Disk 0 cannot be wiped. It is the disk the running Windows started from.') (@($h | Where-Object { $_.Tool -eq 'footgun' })[0].Line)
 $h = @(Get-DmHubTools -Disk $usb -Finder $finder -Has { param($t) $t -ne 'unformat' })
-Check '2f a tool not on this stick gets no button' (-not @($h | Where-Object { $_.Tool -eq 'unformat' }).Count -and $h.Count -eq 4)
+Check '2f a tool not on this stick gets no button' (-not @($h | Where-Object { $_.Tool -eq 'unformat' }).Count -and $h.Count -eq 5)
 $h = @(Get-DmHubTools -Disk $usb -Finder $finder)
-Check '2g in the repo every hub tool is found' ($h.Count -eq 5) (@($h | ForEach-Object { $_.Tool }) -join ',')
+Check '2g in the repo every hub tool is found (Disk space named away: no Disk content button)' ($h.Count -eq 5 -and -not @($h | Where-Object { $_.Tool -eq 'diskspace' }).Count) (@($h | ForEach-Object { $_.Tool }) -join ',')
+$env:IANITOR_DISKSPACE = ''
+$h = @(Get-DmHubTools -Disk $usb -Finder $finder)
+Check '2g2 ... and without that, the repo''s ianitor-diskspace.ps1 beside IanitorDisks.ps1 is found: Disk content first' ((Get-DmDiskSpaceScript) -eq (Join-Path $repo 'owntools\ianitor-diskspace.ps1') -and $h.Count -eq 6 -and $h[0].Tool -eq 'diskspace') (Get-DmDiskSpaceScript)
+$env:IANITOR_DISKSPACE = Join-Path $Work 'no-diskspace.ps1'
 Check '2h the status after opening a tool that takes -Disk' ((Get-DmHubOpenText -Tool 'effigi' -Number 2) -eq 'Effigi is open with disk 2 chosen. Disk Generalmajor reads the disks again when it closes.')
 Check '2i ... and one that does not take it yet (the status depends on what was DROPPED)' ((Get-DmHubOpenText -Tool 'unformat' -Number 2 -Dropped @('Disk', 'DiskKey', 'From')) -like 'Salvage (recover formatted disk) is open: choose disk 2 there.*')
 Check '2i2 ... a tool that takes -Disk but not -DiskKey yet still opens with the disk chosen' ((Get-DmHubOpenText -Tool 'testdisk' -Number 2 -Dropped @('DiskKey', 'From', 'FromPid')) -like 'TestDisk-I is open with disk 2 chosen.*')
 Check '2i3 ... and after part 3 (nothing dropped)' ((Get-DmHubOpenText -Tool 'unformat' -Number 2 -Dropped @()) -like 'Salvage (recover formatted disk) is open with disk 2 chosen.*')
 $h = @(Get-DmHubTools -Disk $null -Has $all)
-Check '2j with no disk: all five, each greyed "Choose a disk first" (1515)' ($h.Count -eq 5 -and @($h | Where-Object { $_.Why -eq 'Choose a disk first' }).Count -eq 5 -and $h[4].Tool -eq 'footgun') (@($h | ForEach-Object { $_.Why }) -join ',')
+Check '2j with no disk: all six, each greyed "Choose a disk first" (1515)' ($h.Count -eq 6 -and @($h | Where-Object { $_.Why -eq 'Choose a disk first' }).Count -eq 6 -and $h[5].Tool -eq 'footgun') (@($h | ForEach-Object { $_.Why }) -join ',')
 $h = @(Get-DmHubTools -Disk $stick -Finder $finder -Has $all)
 Check '2k on the stick: copy, fake check and wipe greyed with their own refusal line; find and recover lit' ((@($h | Where-Object { $_.Why } | ForEach-Object { $_.Tool }) -join ',') -eq 'effigi,fakecheck,footgun' -and (@($h | Where-Object { $_.Tool -eq 'effigi' })[0].Line) -eq 'Disk 1 cannot be copied. It is the IanitorPE stick.' -and (@($h | Where-Object { $_.Tool -eq 'fakecheck' })[0].Line) -eq 'Disk 1 cannot be tested. It is the IanitorPE stick.') (@($h | ForEach-Object { $_.Line }) -join ' / ')
 $offWhy = 'This is the IanitorPE stick: Ianitor writes its logs and certificates there.'
 Check '2l the stick: Take offline, Set read-only, New partition and Initialise greyed (1514)' ((@('offline', 'readonly', 'newpart', 'init' | ForEach-Object { Get-DmDiskActionWhy -Disk $stick -Action $_ -Finder $finder }) | Where-Object { $_ -eq $offWhy }).Count -eq 4)
 Check '2m ... Restore partition table stays lit on the stick, so do Bring online and Clear read-only' ((Get-DmDiskActionWhy -Disk $stick -Action 'restore' -Finder $finder) -eq '' -and (Get-DmDiskActionWhy -Disk $stick -Action 'online' -Finder $finder) -eq '' -and (Get-DmDiskActionWhy -Disk $stick -Action 'clearro' -Finder $finder) -eq '')
 Check '2n another disk: all lit' ((Get-DmDiskActionWhy -Disk $usb -Action 'offline' -Finder $finder) -eq '' -and (Get-DmDiskActionWhy -Disk $usb -Action 'newpart' -Finder $finder) -eq '')
+
+# 2484B (9 Dec 2026): Disk content (the Disk space GUI) on the clicked partition, else every lettered partition of the disk
+$two = New-TestDisk 4 'Two parts (test)' 'SATA' 'U4' @($pF, $pH, [pscustomobject]@{ Number = 3; Letter = ''; Offset = (32 * $GB); Size = 100 * $MB })
+$noLetters = New-TestDisk 5 'No letters (test)' 'SATA' 'U5' @([pscustomobject]@{ Number = 1; Letter = ''; Offset = $MB; Size = 30 * $GB })
+Check '2o Disk content, nothing clicked: every partition with a letter, as roots' ((@(Get-DmDiskContentTargets -Disk $two) -join ' ') -eq 'F:\ H:\') (@(Get-DmDiskContentTargets -Disk $two) -join ' ')
+Check '2p ... partition 2 clicked: only H:' ((@(Get-DmDiskContentTargets -Disk $two -PartNumber 2) -join ' ') -eq 'H:\')
+Check '2q ... a clicked partition with no letter: the whole disk again' ((@(Get-DmDiskContentTargets -Disk $two -PartNumber 3) -join ' ') -eq 'F:\ H:\')
+Check '2r ... a disk with no letter at all: nothing, and the button is greyed with what to do' (-not @(Get-DmDiskContentTargets -Disk $noLetters).Count -and (Get-DmHubWhy -Disk $noLetters -Tool 'diskspace' -Finder $finder) -eq 'No partition on this disk has a drive letter. Click one and press Assign letter first.')
+Check '2s ... it only reads: lit on the stick and on the system disk, greyed on an empty card reader' ((Get-DmHubWhy -Disk $stick -Tool 'diskspace' -Finder $finder) -eq '' -and (Get-DmHubWhy -Disk $ssd -Tool 'diskspace' -Finder $finder) -eq '' -and (Get-DmHubWhy -Disk $reader -Tool 'diskspace' -Finder $finder) -eq 'There is no card or disk in this drive.')
+Check '2t the status says what it shows and that it only reads' ((Get-DmDiskContentText -Number 4 -Roots @('F:\', 'H:\')) -eq 'Disk space is open on F: and H: (disk 4). It only reads: nothing there deletes.' -and (Get-DmDiskContentText -Number 0 -Roots @('C:\')) -like 'Disk space is open on C: (disk 0).*') (Get-DmDiskContentText -Number 4 -Roots @('F:\', 'H:\'))
+Check '2t2 ... the GUI gets the letters as one -Drive argument' ((@(Get-DmDiskContentArgs @('F:\', 'H:\')) -join ' ') -eq '-Drive F:,H:') (@(Get-DmDiskContentArgs @('F:\', 'H:\')) -join ' ')
+Check '2u Disk space not here (IANITOR_DISKSPACE names no file): no button, and Get-DmDiskSpaceScript says so' ((Get-DmDiskSpaceScript) -eq '' -and -not @(Get-DmHubTools -Disk $usb -Finder $finder | Where-Object { $_.Tool -eq 'diskspace' }).Count)
+$standIn = Join-Path $Work 'ianitor-diskspace.ps1'; [IO.File]::WriteAllText($standIn, '# a stand-in, never started')
+$env:IANITOR_DISKSPACE = $standIn
+Check '2v ... Disk space here: the button comes first' ((Get-DmDiskSpaceScript) -eq $standIn -and @(Get-DmHubTools -Disk $usb -Finder $finder)[0].Tool -eq 'diskspace')
+$env:IANITOR_DISKSPACE = Join-Path $Work 'no-diskspace.ps1'
+$code = [IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorDisks.ps1'))
+Check '2w Start-DmHubTool sends diskspace to Start-DmDiskContent, which takes the clicked partition only on this disk' ($code -match "if \(\`$Tool -eq 'diskspace'\) \{ Start-DmDiskContent \`$Disk; return \}" -and $code -match '\[int\]\$script:DmSelDisk -eq \[int\]\$Disk\.Number\) \{ \$script:DmSelPart \}')
+
+# 2485A: how much is free, in the report and on the shared bar text
+Check '2x free text from FreeSpace; none without it' ((Get-IanitorFreeText ([pscustomobject]@{ FreeSpace = [uint64](12 * $GB) })) -eq ((Format-IanitorDiskSize (12 * $GB)) + ' free') -and (Get-IanitorFreeText $pF) -eq '' -and (Get-IanitorFreeText ([pscustomobject]@{ FreeSpace = $null })) -eq '')
+$pFree = [pscustomobject]@{ Number = 1; Letter = 'C'; Offset = $MB; Size = [uint64](400 * $GB); Type = 'Basic'; FileSystem = 'NTFS'; Label = 'Windows'; FreeSpace = [uint64](31 * $GB); IsActive = $false; Id = $null; Foreign = $false }
+$rep = Format-DiskReport @([pscustomobject]@{ Number = 0; Name = 'SSD (test)'; Size = [uint64](500 * $GB); Style = 'GPT'; Health = 'Healthy'; IsOffline = $false; IsReadOnly = $false; Partitions = @($pFree); Id = $null })
+Check '2y the report names the free space of a partition' ($rep -match ('Part 1  C:  .*\(' + [regex]::Escape((Format-IanitorDiskSize (31 * $GB))) + ' free\)')) (($rep -split "`n") | Where-Object { $_ -match 'Part 1' })
 
 # ---------------------------------------------------------------------------
 # 3. the hand-off (1425A 1427A 1501): what Start-IanitorDiskTool passes
@@ -372,6 +403,7 @@ try {
 } finally {
     try { Stop-Process -Id $other.Id -Force -ErrorAction Stop } catch { }
     $env:IANITOR_INUSE_DIR = $oldEnv
+    $env:IANITOR_DISKSPACE = $oldDsp
     $script:DmFake = $null; $script:DmChkExe = $null
 }
 

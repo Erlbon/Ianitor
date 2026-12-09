@@ -756,6 +756,16 @@ function Read-IbManifest([string]$Path) {
     return @(foreach ($t in $j.tools) { ConvertTo-IbOrdered $t })
 }
 
+function Get-IbPeFrom($Tool, [string]$Dir) {
+    # 2480A (9 Dec 2026): the folder of a tool that goes into the PE: pe.from names a subfolder of the download (WinDirStat's
+    # 7z holds x64, x86 and arm64; only x64 goes in). A local folder without that subfolder is used as it is.
+    if ($Tool -and $Tool.pe -and $Tool.pe.from) {
+        $sub = Join-Path $Dir ([string]$Tool.pe.from)
+        if (Test-Path -LiteralPath $sub) { return $sub }
+    }
+    return $Dir
+}
+
 function Test-IbGiveAway($Settings) {
     # 1358B: "Include the GPL source (for a stick you give away)"; an older settings file without it = off
     return [bool]($Settings -and $Settings.Options -and $Settings.Options.GiveAway)
