@@ -178,6 +178,9 @@ Check '5a the ID line (Effigi''s words)' ((Get-IanitorCardIdLine $efDisk) -eq 'G
 Check '5b the ID line without a usable serial' ((Get-IanitorCardIdLine $fgDisk) -like 'sig 00000000, 512-byte sectors, no usable serial') (Get-IanitorCardIdLine $fgDisk)
 Check '5c partition text, Effigi''s shape' ((Get-IanitorPartText $efDisk.Partitions[1]) -eq ('Data NTFS  ' + (Format-IanitorDiskSize 150MB))) (Get-IanitorPartText $efDisk.Partitions[1])
 Check '5d partition text, Viper''s shape' ((Get-IanitorPartText $fgDisk.Partitions[0]) -eq ('F: PHOTOS exFAT  ' + (Format-IanitorDiskSize 30GB))) (Get-IanitorPartText $fgDisk.Partitions[0])
+# 2485A (9 Dec 2026): a partition whose file system was read says how much is free
+$fgFree = [pscustomobject]@{ Number = 1; Letter = 'F'; Size = [uint64]30GB; Offset = [uint64]1MB; Type = 'IFS'; FileSystem = 'exFAT'; Label = 'PHOTOS'; FreeSpace = [uint64]12GB }
+Check '5d2 ... with FreeSpace: "<size>, <free> free"' ((Get-IanitorPartText $fgFree) -eq ('F: PHOTOS exFAT  ' + (Format-IanitorDiskSize 30GB) + ', ' + (Format-IanitorDiskSize 12GB) + ' free')) (Get-IanitorPartText $fgFree)
 $script:StripCalls = 0; $script:Clicked = $null
 $btn = New-IanitorButton -Text 'Wipe this disk...' -Width 140 -Height 30
 $card = New-IanitorDiskCard -Disk $efDisk -Width 640 -Lines @('A line of the tool''s own') -Warn @('In use: TestDisk-I is searching this disk (since 14:02). You can go on; both will be slower.') `

@@ -612,9 +612,10 @@ function Get-FgDisks {
         $skipHive = ($NoHive -or $d.IsBoot -or $d.IsSystem)
         foreach ($p in $parts) {
             $letter = ''; if ($p.DriveLetter -and [int][char]$p.DriveLetter -ne 0) { $letter = [string]$p.DriveLetter; $letters += $letter }
-            $fs = ''; $label = ''
-            try { $v = $p | Get-Volume -ErrorAction Stop; if ($v) { $fs = [string]@($v)[0].FileSystem; $label = [string]@($v)[0].FileSystemLabel } } catch { }
-            $pOut += [pscustomobject]@{ Number = [int]$p.PartitionNumber; Letter = $letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = $fs; Label = $label }
+            $fs = ''; $label = ''; $free = $null
+            try { $v = $p | Get-Volume -ErrorAction Stop; if ($v) { $fs = [string]@($v)[0].FileSystem; $label = [string]@($v)[0].FileSystemLabel; if ($fs) { $free = @($v)[0].SizeRemaining } } } catch { }
+            # 2485A: FreeSpace = what the file system has free (the card says "31.2 GB free"); $null without a file system
+            $pOut += [pscustomobject]@{ Number = [int]$p.PartitionNumber; Letter = $letter; Size = [uint64]$p.Size; Offset = [uint64]$p.Offset; Type = [string]$p.Type; FileSystem = $fs; Label = $label; FreeSpace = $free }
             if ($letter -and $letter -ne 'X' -and $haveWinOn) {
                 # 1502: the shared reading (IanitorDiskShared.ps1), cached per disk, partition and letter (289: a reg load
                 # per Windows on every refresh froze the window and a running wipe's progress)

@@ -526,7 +526,8 @@ function Get-FgStripText($P) {
     # a partition's words on the card's bar: letter, the file system (or what the probe found, 535B) and the size
     $t = @(); if ($P.Letter) { $t += ($P.Letter + ':') }
     $nm = Get-FgPartName $P; if ($nm) { $t += $nm }
-    return ((($t -join ' ').Trim()) + '  ' + (Format-FgDiskSize $P.Size))
+    $fr = ''; if (Get-Command Get-IanitorFreeText -ErrorAction SilentlyContinue) { $fr = Get-IanitorFreeText $P; if ($fr) { $fr = ', ' + $fr } }   # 2485A
+    return ((($t -join ' ').Trim()) + '  ' + (Format-FgDiskSize $P.Size) + $fr)
 }
 
 function Set-FgBack($Ctl, $Color) {
