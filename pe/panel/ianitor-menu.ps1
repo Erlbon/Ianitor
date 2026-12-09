@@ -508,6 +508,8 @@ $Tools = @{
     'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, the old Windows folder and crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    # Vigil (2506-2515, 9 Dec 2026): our window over vigil.exe (Spoke-Vigil); read only. Beside the Startup doctor, which stays its own tool (2514A).
+    'vigil'      = (& { $h = New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors'; $h.Status = 'beta'; $h.Missing = 'a VM round on a real Windows'; $h })
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
     # Wi-Fi, Web browser, Tailscale, Remote desktop, PuTTY and VNC viewer have no tile: Wi-Fi is Roda's top bar item,
     # the others are Roda's Programs menu (the builder writes that menu itself, Build-Ianitor.ps1).
@@ -551,7 +553,7 @@ $Tabs = @(
     # 1172, 1174A, 1183A, 1185A, 1189A: Windows, two groups. Registry Editor stays ("it has a purpose").
     @{ Name = 'Windows'; Groups = @(
         @{ Title = 'Make it start and clean it'; Sub = ''
-           Tools = @('bootfix', 'winrepair', 'startupdoc', 'virusscan', 'peroxide', 'samreset', 'regedit', 'minidump', 'logs') },
+           Tools = @('bootfix', 'winrepair', 'startupdoc', 'vigil', 'virusscan', 'peroxide', 'samreset', 'regedit', 'minidump', 'logs') },
         @{ Title = 'Put it on again'; Sub = ''
            Tools = @('record', 'apptransfer', 'install', 'w11di') }) },
     # 1186A: Hardware (Sensors when a build has no Hardware tool) and Memory test; 1204: Erlend's own line
