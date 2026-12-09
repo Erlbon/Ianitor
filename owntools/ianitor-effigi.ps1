@@ -41,6 +41,13 @@
   file). Render states pick-e01-to, confirm-e01, packing-e01, done-e01, pick-convert-e01, and pick-e01-from (needs an
   .E01 in \Effigi images\ of a test volume).
 
+  Compressed raw images (step 3 of the format work, 2540B 2541A 2542A, 9 Dec 2026): .img.gz, .img.xz and .img.zst (known
+  by their first bytes) can be the From image: the job unpacks them into a raw working file after the room check, checks
+  them as it unpacks, uses the file and deletes it. A .img.zst can be the result, for a disk and for a convert: a raw
+  working copy, packed by zstd (level picker: Fast, Normal, Smallest), read back whole and checked, working copy
+  deleted, a text report beside it. -Pack: the folder of zstd.exe and xz.exe (default: effigi\ beside this file).
+  Render states pick-zst-to, confirm-zst, packing-zst, done-zst, pick-convert-zst, pick-from-<gz|xz|zst>.
+
   qemu-img's formats (step 2 of the format work, 2536B 2537A, 9 Dec 2026): as the From image, Parallels .hdd (and .hds),
   Apple .dmg, a split VMDK (its descriptor; the parts must sit beside it), and, as "experimental support", QED, qcow v1,
   bochs and cloop; each is known by its first bytes (a .dmg by its last 512), not by its ending. As a convert's result,
@@ -78,10 +85,13 @@ param(
                  'pick-everybyte', 'confirm-everybyte', 'copying-everybyte', 'done-everybyte',
                  'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01',
                  'pick-from-hdd', 'pick-from-dmg', 'pick-from-qed', 'pick-from-qcow', 'pick-from-bochs', 'pick-from-cloop', 'pick-from-vmdk',
-                 'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi')]
+                 'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi',
+                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
     [string]$Qemu = '',
+    # the folder of zstd.exe and xz.exe (default: effigi\ beside this file)
+    [string]$Pack = '',
     # the folder of the four E01 programs (default: effigi\ beside this file, where ddrescue is)
     [string]$Ewf = '',
     [int]$TestWidth = 0,
@@ -118,6 +128,8 @@ $script:EfToolsBin = $Bin; $script:EfToolsNtfs = $NtfsBin
 if ($Qemu) { Set-EffigiQemu ((Resolve-Path -LiteralPath $Qemu).Path) }
 $script:EfEwfBin = ''
 if ($Ewf) { $script:EfEwfBin = (Resolve-Path -LiteralPath $Ewf).Path; Set-EffigiEwf $script:EfEwfBin }
+$script:EfPackBin = ''
+if ($Pack) { $script:EfPackBin = (Resolve-Path -LiteralPath $Pack).Path; Set-EffigiPack $script:EfPackBin }
 if (-not $script:EfToolsBin -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'effigi\ddrescue.exe'))) { $script:EfToolsBin = Join-Path $PSScriptRoot 'effigi' }
 
 # ---------------------------------------------------------------------------
@@ -259,6 +271,8 @@ $script:Ef = @{ Disks = @(); Old = $null; New = $null; Step = 'pick'; Resume = $
                 Verify = $false; Notes = ''; Hidden = @{}; Unhidden = @{}
                 # 2538A 2539B: an E01 result's two pickers and four boxes (Segment = a key of $script:EfEwfSegments)
                 Ewf = @{ Compression = 'fast'; Segment = '2 GiB'; Case = ''; Evidence = ''; Examiner = ''; Description = '' }; ExaminerRead = $false
+                # 2541A: a .zst result's one picker, its level (a key of $script:EfPackLevels)
+                Pack = @{ Level = 'normal' }
                 # 1425A: opened with a disk, the From column shows only that one until "Change disk..." is pressed
                 FromFolded = ($OldDisk -ge 0)
                 # 1500 1501: what the hand-off came to (Resolve-IanitorHandOff); read once, at the first look
@@ -473,13 +487,14 @@ function Test-EfConvert {
 function Get-EfFormats {
     # the formats the To image can have: all six for a convert (1360A), .vhdx and .img for a disk (1361A); E01 and
     # Ex01 for both (9 Dec 2026)
-    if (Test-EfConvert) { return @($script:EfFormats + $script:EfEwf) }
-    return @(@('vhdx', 'img') + $script:EfEwf)
+    if (Test-EfConvert) { return @($script:EfFormats + $script:EfEwf + $script:EfPackedTo) }
+    return @(@('vhdx', 'img') + $script:EfEwf + $script:EfPackedTo)
 }
 
 function Get-EfExt([string]$Format) {
-    # the ending a format's file gets (libewf writes .E01 and .Ex01 itself, in these letters)
+    # the ending a format's file gets (libewf writes .E01 and .Ex01 itself, in these letters); a zstd file is "the zstd file" in a sentence
     if ($Format -eq 'e01') { return 'E01' }; if ($Format -eq 'ex01') { return 'Ex01' }
+    if ($Format -eq 'zst') { return 'zstd file' }
     return $Format
 }
 
@@ -499,6 +514,23 @@ function Get-EfToVariant {
 
 function Test-EfEwfTo { return [bool]((Get-EfToFormat) -in $script:EfEwf) }
 
+# 2541A: a .zst result goes the E01 way (a raw working copy, packed, read back whole, working copy deleted)
+function Test-EfPackTo { return [bool]((Get-EfToFormat) -in $script:EfPackedTo) }
+function Test-EfWorkTo { return [bool]((Test-EfEwfTo) -or (Test-EfPackTo)) }
+
+function Test-EfPackDirect {
+    # a convert into a .zst whose source is a raw image or an E01: packed as it is, no qemu-img and no working copy
+    # (an E01 and a gzip / xz / zstd source are unpacked into a raw file by the job first)
+    $o = $script:Ef.Old
+    return [bool]((Test-EfConvert) -and (Test-EfPackTo) -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img'))
+}
+
+function Set-EfPackLevel([string]$Level) {
+    if ($script:Ef.Step -ne 'pick' -or [string]$script:Ef.Pack.Level -eq $Level) { return }
+    $script:Ef.Pack.Level = $Level
+    Show-EfAll
+}
+
 function Get-EfEwfSegBytes {
     # 2539B: the picked part size in bytes
     $b = $script:EfEwfSegments[[string]$script:Ef.Ewf.Segment]
@@ -509,29 +541,32 @@ function Get-EfEwfSegBytes {
 function Test-EfEwfDirect {
     # a convert into an E01 whose source is a raw image or an E01: packed as it is, no qemu-img and no working copy
     $o = $script:Ef.Old
-    return [bool]((Test-EfConvert) -and (Test-EfEwfTo) -and ($o.EwfFormat -or [string]$o.ImageFormat -eq 'img'))
+    return [bool]((Test-EfConvert) -and (Test-EfEwfTo) -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img'))
 }
 
 function Get-EfResumeNew {
-    # what a copy folder is paired with on the To side: the To object itself, or, for an E01 result, the raw working
-    # copy beside it (Get-EffigiEwfWorkingPath; the worker copies into that and packs it afterwards)
+    # what a copy folder is paired with on the To side: the To object itself, or, for an E01 or .zst result, the raw working
+    # copy beside it (Get-EffigiEwfWorkingPath / Get-EffigiPackWorkingPath; the worker copies into that and packs it afterwards)
     $n = $script:Ef.New
     if ($n -and $n.IsImageTarget -and $script:Ef.Old -and (Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfEwf) {
         try { return (New-EffigiImageStub -Old $script:Ef.Old -Path (Get-EffigiEwfWorkingPath ([string]$n.ImageFile))) } catch { }
+    }
+    if ($n -and $n.IsImageTarget -and $script:Ef.Old -and (Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfPackedTo) {
+        try { return (New-EffigiImageStub -Old $script:Ef.Old -Path (Get-EffigiPackWorkingPath ([string]$n.ImageFile))) } catch { }
     }
     return $n
 }
 
 function Get-EfEwfLeftover($Old, $Vol, [string]$Format) {
-    # the E01 name of a stopped copy of this From disk on this volume (its raw working copy is still there and has a
-    # copy folder), so the same name is proposed again and the copy goes on; '' = none
+    # the E01 (or .zst) name of a stopped copy of this From disk on this volume (its raw working copy is still there and
+    # has a copy folder), so the same name is proposed again and the copy goes on; '' = none
     try {
         $dir = Join-Path ([string]$Vol.Root) $script:EfImageDir
         if (-not (Test-Path -LiteralPath $dir)) { return '' }
         $mode = $(if (Test-EfEveryByte) { 'every-byte' } else { 'used' })
         foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Filter '*.effigi-working.img' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-            $e = Join-Path $dir ($f.Name.Substring(0, $f.Name.Length - '.effigi-working.img'.Length) + '.' + (Get-EfExt $Format))
-            if (@(Get-EffigiEwfSegments $e).Count) { continue }
+            $e = Join-Path $dir ($f.Name.Substring(0, $f.Name.Length - '.effigi-working.img'.Length) + '.' + $(if ($Format -eq 'zst') { 'img.zst' } else { (Get-EfExt $Format) }))
+            if ($Format -eq 'zst') { if (Test-Path -LiteralPath $e) { continue } } elseif (@(Get-EffigiEwfSegments $e).Count) { continue }
             if (Find-EffigiCopyFolder -Root (Get-EfRoot) -Old $Old -New (New-EffigiImageStub -Old $Old -Path $f.FullName) -Mode $mode) { return $e }
         }
     } catch { }
@@ -577,10 +612,17 @@ function Get-EfNeed([string]$Format, [string]$FileSystem) {
     $cv = Test-EfConvert; $eb = Test-EfEveryByte
     $ew = ($Format -in $script:EfEwf); $comp = [string]$script:Ef.Ewf.Compression
     $vr = Get-EfToVariant
+    $pk = ($Format -in $script:EfPackedTo)
     $k = $Format + '|' + $FileSystem + '|' + $cv + '|' + $eb + '|' + $(if ($ew) { $comp } else { '' }) + '|' + $vr
     if (-not $script:Ef.NeedCache.ContainsKey($k)) {
         $o = $script:Ef.Old; $size = [long]$o.Size
-        if ($ew -and $cv -and ($o.EwfFormat -or [string]$o.ImageFormat -eq 'img')) {
+        if ($pk -and $cv -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img')) {
+            $script:Ef.NeedCache[$k] = @{ Bytes = (Get-EffigiPackNeed -DiskSize $size); Exact = $false; Work = [long]0 }
+        } elseif ($pk) {
+            if ($cv) { $w = Get-EffigiConvertNeed -Path ([string]$o.ImageFile) -Format 'img' -FileSystem $FileSystem }
+            else { $w = Get-EffigiImageNeed -Old $o -Format 'img' -FileSystem $FileSystem -EveryByte:$eb }
+            $script:Ef.NeedCache[$k] = @{ Bytes = ([long]$w.Bytes + (Get-EffigiPackNeed -DiskSize $size -DataBytes ([long]$w.Bytes))); Exact = $false; Work = [long]$w.Bytes }
+        } elseif ($ew -and $cv -and ($o.EwfFormat -or [string]$o.ImageFormat -eq 'img')) {
             $script:Ef.NeedCache[$k] = @{ Bytes = (Get-EffigiEwfNeed -DiskSize $size -Compression $comp); Exact = $false; Work = [long]0 }
         } elseif ($ew) {
             if ($cv) { $w = Get-EffigiConvertNeed -Path ([string]$o.ImageFile) -Format 'img' -FileSystem $FileSystem }
@@ -605,7 +647,7 @@ function Update-EfToImage {
     if (-not $o -or -not $v) { return }
     if (-not $script:Ef.ToPath -or $script:Ef.ToPathAuto) {
         # an E01 whose copy was stopped: its own name again, so the copy goes on in its raw working copy
-        $left = ''; if ($script:Ef.ToFormat -in $script:EfEwf -and -not (Test-EfConvert)) { $left = Get-EfEwfLeftover $o $v $script:Ef.ToFormat }
+        $left = ''; if (($script:Ef.ToFormat -in $script:EfEwf -or $script:Ef.ToFormat -in $script:EfPackedTo) -and -not (Test-EfConvert)) { $left = Get-EfEwfLeftover $o $v $script:Ef.ToFormat }
         $script:Ef.ToPath = $(if ($left) { $left } else { Get-EffigiImagePath -Old $o -Volume $v -Format $script:Ef.ToFormat }); $script:Ef.ToPathAuto = $true
     }
     $script:Ef.ToNeed = Get-EfNeed $script:Ef.ToFormat ([string]$v.FileSystem)
@@ -661,7 +703,7 @@ function Select-EfImage([string]$Path) {
 function Open-EfOtherImage {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = 'Effigi: the image file to copy from'
-    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
+    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
     if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.FileName }
 }
 
@@ -803,7 +845,8 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
     if ($Disk.ImageFile) {
         $badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() })
         $ewfK = ([string]$Disk.ImageFormat -in $script:EfEwf)
-        $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($ewfK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($Disk.QemuFormat -or [string]$Disk.ImageFormat -in $script:EfForeign) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
+        $pkK = ([string]$Disk.ImageFormat -in $script:EfPacked)
+        $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($pkK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($ewfK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($Disk.QemuFormat -or [string]$Disk.ImageFormat -in $script:EfForeign) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
         $title = [IO.Path]::GetFileName([string]$Disk.ImageFile) + '   ' + (Format-EfSize $Disk.Size)
         $noId = $true
         $lines = @('In ' + (Split-Path -Parent ([string]$Disk.ImageFile)))
@@ -812,6 +855,8 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
         elseif ($cvT) { $lines += 'A new file, made when the convert starts.' }
         elseif ($Disk.IsImageTarget -and $ewfK -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'The copy goes into a raw working copy first, which is then packed into this file and checked.' }
         elseif ($Disk.IsImageTarget -and $ewfK) { $lines += $(if (Test-Path -LiteralPath (Get-EffigiEwfWorkingPath ([string]$Disk.ImageFile))) { 'The raw working copy a stopped copy left is there: the copy goes on in it, then it is packed into this file.' } else { 'A new file, made from a raw working copy when the copy is done.' }) }
+        elseif ($Disk.IsImageTarget -and $pkK -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'The copy goes into a raw working copy first, which is then packed into this file and checked.' }
+        elseif ($Disk.IsImageTarget -and $pkK) { $lines += $(if (Test-Path -LiteralPath (Get-EffigiPackWorkingPath ([string]$Disk.ImageFile))) { 'The raw working copy a stopped copy left is there: the copy goes on in it, then it is packed into this file.' } else { 'A new file, made from a raw working copy when the copy is done.' }) }
         elseif ($Disk.IsImageTarget -and $script:Ef.Step -notin @('pick', 'confirm', 'countdown')) { $lines += 'The copy is written into this file.' }
         elseif ($Disk.IsImageTarget) { $lines += $(if (Test-Path -LiteralPath $Disk.ImageFile) { 'The file a stopped copy left: the copy goes on in it.' } else { 'A new file, made when the copy starts.' }) }
         else { $lines += ('A disk of ' + (Format-EfSize $Disk.Size) + ', ' + $Disk.SectorSize + '-byte sectors' + $(if (@($Disk.Partitions).Count) { ', ' + (Get-EfDiskId $Disk).Short } else { '' })) }
@@ -821,6 +866,8 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
             $lines += $(if ($in.Count) { 'Inside: ' + ($in -join ', ') + '.' } else { 'Inside: no case number, evidence number or examiner.' })
             $lines += $(if ([string]$Disk.Ewf.Md5) { 'MD5 stored inside: ' + [string]$Disk.Ewf.Md5 } else { 'No MD5 is stored inside.' })
         }
+        # a gzip / xz / zstd image as the From image: the disk inside is shown, the file is unpacked by the job
+        if ($Disk.PackedFormat -and -not $Disk.IsImageTarget) { $lines += ('Compressed file of ' + (Format-EfSize ([double](Get-Item -LiteralPath ([string]$Disk.ImageFile)).Length)) + '; the disk inside is ' + (Format-EfSize $Disk.Size) + '.') }
     } elseif (-not $off) {
         $np = @($Disk.Partitions).Count
         if ($Disk.TableNote) { $lines += $Disk.TableNote }
@@ -888,7 +935,7 @@ function Add-EfImageFileBox($List, [int]$Y, [int]$W) {
     $List.Controls.Add($tb); $Y = $tb.Bottom + 6
     # the six formats (1360A), each with what it opens in; from a disk only .vhdx and .img can be picked (1361A)
     $x = 4; $allowed = @(Get-EfFormats); $cv = Test-EfConvert
-    $shown = @($(if ($cv -or ($script:Ef.Old -and -not $script:Ef.Old.ImageFile)) { $script:EfFormats } else { @('vhdx', 'img') }) + $script:EfEwf)
+    $shown = @($(if ($cv -or ($script:Ef.Old -and -not $script:Ef.Old.ImageFile)) { $script:EfFormats } else { @('vhdx', 'img') }) + $script:EfEwf + $script:EfPackedTo)
     # 2537A: after vmdk and vhd, the two special results ("esxi" = a VMDK for ESXi, "azure" = a fixed VHD for Azure), a convert only;
     # entries are 'format' or 'format|variant'
     if ($cv) { $shown = @($shown | ForEach-Object { $_; if ($_ -eq 'vmdk') { 'vmdk|esxi' }; if ($_ -eq 'vhd') { 'vhd|azure' } }) }
@@ -934,8 +981,26 @@ function Add-EfImageFileBox($List, [int]$Y, [int]$W) {
             $xl.ForeColor = $IanitorTheme.Warn; $xl.AutoSize = $true; $xl.MaximumSize = New-Object System.Drawing.Size(($W - 8), 0); $xl.Location = New-Object System.Drawing.Point(4, $Y); $List.Controls.Add($xl); $Y = $xl.Bottom + 6
         }
     }
+    $pkt = ($script:Ef.ToFormat -in $script:EfPackedTo)
+    if ($pkt) {
+        # 2541A: a .zst result's one picker, its level (zstd 1, 3 and 19; all cores)
+        $pl = New-IanitorLabel -Text 'Compression:' -Dim; $pl.AutoSize = $true; $pl.Location = New-Object System.Drawing.Point(4, ($Y + 5)); $List.Controls.Add($pl)
+        $x = [Math]::Max(118, $pl.Right + 6)
+        foreach ($op in @(@('fast', 'Fast'), @('normal', 'Normal'), @('best', 'Smallest (slow)'))) {
+            $b = New-Object System.Windows.Forms.Button; $b.Text = $op[1]; $b.Tag = [string]$op[0]; $b.FlatStyle = 'Flat'; $b.Font = $IanitorTheme.UiFont
+            $b.Size = New-Object System.Drawing.Size(([System.Windows.Forms.TextRenderer]::MeasureText($op[1], $IanitorTheme.UiFont).Width + 18), 28)
+            if ($x + $b.Width -gt $W -and $x -gt 118) { $x = 118; $Y += 34 }
+            $b.Location = New-Object System.Drawing.Point($x, $Y); $x += $b.Width + 6
+            $on = ([string]$script:Ef.Pack.Level -eq $op[0])
+            $b.BackColor = $(if ($on) { $script:EfTeal } else { $IanitorTheme.SlateRise }); $b.ForeColor = $(if ($on) { $IanitorTheme.Slate } else { $IanitorTheme.Text })
+            $b.FlatAppearance.BorderColor = $IanitorTheme.Line; $b.FlatAppearance.MouseOverBackColor = $b.BackColor; $b.Cursor = [System.Windows.Forms.Cursors]::Hand
+            $b.Add_Click({ param($s, $e) Set-EfPackLevel ([string]$s.Tag) })
+            $List.Controls.Add($b)
+        }
+        $Y += 34
+    }
     $nd = $script:Ef.ToNeed
-    $txt = $(if ($nd -and $ew) { 'Needs up to ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free): ' + $(if ([long]$nd.Work -gt 0) { 'the raw working copy (' + (Format-EfSize $nd.Work) + ') and the ' + (Get-EfExt $script:Ef.ToFormat) + ' made from it. The working copy is deleted once the ' + (Get-EfExt $script:Ef.ToFormat) + ' is checked.' } else { 'the ' + (Get-EfExt $script:Ef.ToFormat) + ' itself. With compression it usually takes less.' }) }
+    $txt = $(if ($nd -and ($ew -or $pkt)) { 'Needs up to ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free): ' + $(if ([long]$nd.Work -gt 0) { 'the raw working copy (' + (Format-EfSize $nd.Work) + ') and the ' + (Get-EfExt $script:Ef.ToFormat) + ' made from it. The working copy is deleted once the ' + (Get-EfExt $script:Ef.ToFormat) + ' is checked.' } else { 'the ' + (Get-EfExt $script:Ef.ToFormat) + ' itself. With compression it usually takes less.' }) }
              elseif ($nd -and $cv) { 'Needs about ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free)' + $(if ($nd.Exact) { '.' } else { ': the data in the source and room for the format''s own tables.' }) }
              elseif ($nd) { 'Needs about ' + (Format-EfSize $nd.Bytes) + ' on ' + (Get-EfVolumeName $script:Ef.ToVol) + ' (' + (Format-EfSize $script:Ef.ToVol.Free) + ' free). The copy checks it again once it has read what is used.' } else { 'Pick the From disk first: the room the image needs is then shown here.' })
     $nl = New-IanitorLabel -Text $txt -Dim; $nl.AutoSize = $true; $nl.MaximumSize = New-Object System.Drawing.Size(($W - 8), 0); $nl.Location = New-Object System.Drawing.Point(4, $Y)
@@ -1121,7 +1186,7 @@ function Get-EfPlanPreview {
     $i = 0
     foreach ($p in $order) {
         $i++
-        $what = $(if ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
+        $what = $(if ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($o.PackedFormat) { 'copied whole, from the unpacked ' + ([string]$o.PackedFormat) + ' file' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
         if ($moves -and $p.Index -eq $last.Index) { $what += ', to the end of the To disk' }
         $rows += ([string]$i + '. ' + (Get-EfPartLabel $p) + ', ' + (Format-EfSize $p.Size) + ': ' + $what)
     }
@@ -1132,6 +1197,7 @@ function Get-EfEwfRows {
     # what happens when an E01 / Ex01 is read or made, in plain words, for the pick band (dim info rows)
     $o = $script:Ef.Old; $rows = @()
     if ($o -and $o.EwfFormat) { $rows += ('The ' + (Get-EfExt $o.EwfFormat) + ' is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room) and checked against the MD5 stored inside it. The working file is deleted when the job has ended; the ' + (Get-EfExt $o.EwfFormat) + ' itself is only read.') }
+    if ($o -and $o.PackedFormat) { $rows += ('The ' + ([string]$o.PackedFormat) + ' file is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room), and its own checksums are checked as it is unpacked. The working file is deleted when the job has ended; the compressed file itself is only read.') }
     if ((Test-EfConvert) -and $script:Ef.ToMode -eq 'image') {
         # 2537A: a result Effigi has not tried on the program it is meant for says so
         $vt = Get-EfVariantText (Get-EfToVariant) (Get-EfToFormat)
@@ -1142,6 +1208,11 @@ function Get-EfEwfRows {
         if (Test-EfEwfDirect) { $rows += ('The ' + $x + ' is packed straight from the source, then read back whole and checked. A text report is written beside it.') }
         else { $rows += ('The ' + $(if (Test-EfConvert) { 'convert' } else { 'copy' }) + ' goes into a raw working copy first. That is packed into the ' + $x + ', the ' + $x + ' is read back whole and checked, and only then is the working copy deleted. A text report is written beside the ' + $x + '.') }
         if (-not (Test-EfConvert) -and -not (Test-EfEveryByte)) { $rows += ('Only the used space is copied, so the ' + $x + ' holds zeros where the disk is empty and its hash is not the disk''s own. For an evidence copy, tick Copy every byte.') }
+    }
+    if (Test-EfPackTo) {
+        if (Test-EfPackDirect) { $rows += 'The zstd file is packed straight from the source (a compressed source is unpacked into a raw working file first), then read back whole and checked. A text report is written beside it.' }
+        else { $rows += ('The ' + $(if (Test-EfConvert) { 'convert' } else { 'copy' }) + ' goes into a raw working copy first. That is packed into the zstd file, the zstd file is read back whole and checked, and only then is the working copy deleted. A text report is written beside the zstd file.') }
+        if (-not (Test-EfConvert) -and -not (Test-EfEveryByte)) { $rows += 'Only the used space is copied, so the zstd file holds zeros where the disk is empty and its hash is not the disk''s own. For an evidence copy, tick Copy every byte.' }
     }
     return $rows
 }
@@ -1241,13 +1312,13 @@ function Show-EfBand {
                 if ($cv -and $n -and -not @(Get-EfPairWhy).Count) {
                     # 1359A: a convert, in the same screen
                     $tf = Get-EfImageFormat $n.ImageFile
-                    if (Test-EfEwfDirect) {
+                    if ((Test-EfEwfDirect) -or (Test-EfPackDirect)) {
                         $c.Controls.Add((New-EfRow -Icon '' -Text ('1. ' + [IO.Path]::GetFileName([string]$o.ImageFile) + ' (' + ([string]$o.ImageFormat).ToUpper() + ', a disk of ' + (Format-EfSize $o.Size) + ') is packed into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + ').') -Width $W))
                         $c.Controls.Add((New-EfRow -Icon '' -Text '2. The result is read back whole: every block against its checksum, and its hash against the hash of what went in.' -Width $W))
                     } else {
-                        $c.Controls.Add((New-EfRow -Icon '' -Text ('1. qemu-img converts ' + [IO.Path]::GetFileName([string]$o.ImageFile) + ' (' + ([string]$o.ImageFormat).ToUpper() + ', a disk of ' + (Format-EfSize $o.Size) + ') into ' + $(if ($tf -in $script:EfEwf) { 'a raw working copy' } else { [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + ')' }) + '.') -Width $W))
+                        $c.Controls.Add((New-EfRow -Icon '' -Text ('1. qemu-img converts ' + [IO.Path]::GetFileName([string]$o.ImageFile) + ' (' + ([string]$o.ImageFormat).ToUpper() + ', a disk of ' + (Format-EfSize $o.Size) + ') into ' + $(if ($tf -in $script:EfEwf -or $tf -in $script:EfPackedTo) { 'a raw working copy' } else { [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + ')' }) + '.') -Width $W))
                         $c.Controls.Add((New-EfRow -Icon '' -Text '2. The two files are compared, byte for byte: the result must hold the same disk as the source. This takes about as long as the convert.' -Width $W))
-                        if ($tf -in $script:EfEwf) { $c.Controls.Add((New-EfRow -Icon '' -Text ('3. The working copy is packed into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + '), which is read back whole and checked.') -Width $W)) }
+                        if ($tf -in $script:EfEwf -or $tf -in $script:EfPackedTo) { $c.Controls.Add((New-EfRow -Icon '' -Text ('3. The working copy is packed into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + ' (' + (Get-EfFormatText $tf) + '), which is read back whole and checked.') -Width $W)) }
                     }
                     foreach ($er in @(Get-EfEwfRows)) { $c.Controls.Add((New-EfRow -Icon 'info' -Text $er -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                     $c.Controls.Add((New-EfRow -Icon 'info' -Text 'The source file is only read and is kept. Nothing inside the disk is changed: the result keeps its disk IDs and partitions.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
@@ -1308,11 +1379,18 @@ function Show-EfBand {
                     $t = $(if ($going) { 'The copy goes on in the raw working copy ' + $wp + ', which is then packed into ' + $n.ImageFile + ' and checked.' } elseif (Test-EfEwfDirect) { 'The ' + $x + ' file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ', then read back and checked. Nothing else on that volume is changed.' } else { 'The ' + $x + ' file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ': first a raw working copy, which is packed into the ' + $x + ', checked and then deleted. Nothing else on that volume is changed.' })
                     $t += (' Compression: ' + [string]$script:Ef.Ewf.Compression + '; parts of at most: ' + $(if ([string]$script:Ef.Ewf.Segment -eq 'One file') { 'any size (one file)' } else { [string]$script:Ef.Ewf.Segment }) + '.')
                 }
+                if (Test-EfPackTo) {
+                    # a zstd file: what is made, by way of what, and the room for both (the worker checks it again)
+                    $wp = Get-EffigiPackWorkingPath ([string]$n.ImageFile)
+                    $room = $(if ($script:Ef.ToNeed) { ', up to ' + (Format-EfSize $script:Ef.ToNeed.Bytes) + $(if ([long]$script:Ef.ToNeed.Work -gt 0) { ' while the raw working copy is there too' } else { '' }) } else { '' })
+                    $t = $(if ($going) { 'The copy goes on in the raw working copy ' + $wp + ', which is then packed into ' + $n.ImageFile + ' and checked.' } elseif (Test-EfPackDirect) { 'The zstd file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ', then read back and checked. Nothing else on that volume is changed.' } else { 'The zstd file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ': first a raw working copy, which is packed into the zstd file, checked and then deleted. Nothing else on that volume is changed.' })
+                    $t += (' Compression: ' + $(if ($script:Ef.Pack.Level -eq 'best') { 'smallest (slow)' } else { [string]$script:Ef.Pack.Level }) + '.')
+                }
                 if (Test-EfEveryByte) { $t += ' Every byte of the From disk goes into it (for TestDisk), and nothing in it is changed afterwards.' }
                 $c.Controls.Add((New-EfRow -Icon 'info' -Text ($t + ' ' + (Get-EfName $o).Substring(0, 1).ToUpper() + (Get-EfName $o).Substring(1) + ' itself is only read.') -Width $W))
                 Add-EfNotesBox $c $W
                 $br = New-EfButtonRow
-                $go = New-EfButton $(if ($cv) { 'Convert' } elseif ($going) { 'Go on with the image' } elseif (Test-EfEwfTo) { 'Make the ' + (Get-EfExt (Get-EfToFormat)) } else { 'Make the image' }) 'go' -Primary
+                $go = New-EfButton $(if ($cv) { 'Convert' } elseif ($going) { 'Go on with the image' } elseif (Test-EfWorkTo) { 'Make the ' + (Get-EfExt (Get-EfToFormat)) } else { 'Make the image' }) 'go' -Primary
                 $go.Add_Click({ $script:Ef.Count = 10; $script:Ef.Step = 'countdown'; Show-EfAll; $script:CountTimer.Start() })
                 $bk = New-EfButton 'Back' 'back'; $bk.Add_Click({ $script:Ef.Step = 'pick'; Show-EfAll })
                 $br.Controls.Add($go); $br.Controls.Add($bk); $c.Controls.Add($br)
@@ -1396,9 +1474,9 @@ function Show-EfBand {
                 }
                 $folder = $(if ($s -and $s.Folder) { [string]$s.Folder } else { '' })
                 # an E01 is there only once it is packed and checked (done); until then the raw working copy is what is kept
-                $ewT = [bool]($n -and $n.IsImageTarget -and (Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfEwf)
+                $ewT = [bool]($n -and $n.IsImageTarget -and ((Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfEwf -or (Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfPackedTo))
                 if ($ewT -and $step -eq 'done') { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('Saved as: ' + $(if ($s -and $s.Image) { [string]$s.Image } else { [string]$n.ImageFile })) -Width $W)) }
-                elseif ($ewT) { $wp = Get-EffigiEwfWorkingPath ([string]$n.ImageFile); if (Test-Path -LiteralPath $wp) { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('The raw working copy is kept: ' + $wp + '. Go on finishes it and packs it into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + '.') -Width $W)) } }
+                elseif ($ewT) { $wp = $(if ((Get-EfImageFormat ([string]$n.ImageFile)) -in $script:EfPackedTo) { Get-EffigiPackWorkingPath ([string]$n.ImageFile) } else { Get-EffigiEwfWorkingPath ([string]$n.ImageFile) }); if (Test-Path -LiteralPath $wp) { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('The raw working copy is kept: ' + $wp + '. Go on finishes it and packs it into ' + [IO.Path]::GetFileName([string]$n.ImageFile) + '.') -Width $W)) } }
                 elseif ($n -and $n.IsImageTarget -and $step -ne 'failed') { $c.Controls.Add((New-EfRow -Icon 'disk' -Text ('Saved as: ' + $n.ImageFile) -Width $W)) }
                 if ($folder) { $c.Controls.Add((New-EfRow -Icon 'folder' -Text ($(if ($cv) { 'Log folder: ' } else { 'Copy folder (progress, log, partition table backups): ' }) + $folder) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W)) }
                 $br = New-EfButtonRow
@@ -1412,6 +1490,8 @@ function Show-EfBand {
                 if ($s -and $s.Report -and (Test-Path -LiteralPath ([string]$s.Report))) { $b = New-EfButton 'Open the report' 'log'; $b.Tag = [string]$s.Report; $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 # 2538A: the text report that sits beside every E01 Effigi makes
                 if ($s -and $s.E01Report -and (Test-Path -LiteralPath ([string]$s.E01Report))) { $b = New-EfButton ('Open the ' + $(if ([string]$s.E01Report -match '\.Ex01\.effigi') { 'Ex01' } else { 'E01' }) + ' report') 'log'; $b.Tag = [string]$s.E01Report; $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
+                # 2541A: the text report that sits beside every zstd file Effigi makes
+                if ($s -and $s.PackReport -and (Test-Path -LiteralPath ([string]$s.PackReport))) { $b = New-EfButton 'Open the zstd report' 'log'; $b.Tag = [string]$s.PackReport; $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-areas.txt'))) { $b = New-EfButton 'Unread areas' 'log'; $b.Tag = (Join-Path $folder 'unreadable-areas.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'unreadable-files.txt'))) { $b = New-EfButton 'Files hit by unreadable parts' 'log'; $b.Tag = (Join-Path $folder 'unreadable-files.txt'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
                 if ($folder -and (Test-Path -LiteralPath (Join-Path $folder 'effigi.log'))) { $b = New-EfButton 'Open the log' 'log'; $b.Tag = (Join-Path $folder 'effigi.log'); $b.Add_Click({ param($snd, $ev) Open-EfFile $snd.Tag }); $br.Controls.Add($b) }
@@ -1540,7 +1620,7 @@ function Update-EfLive {
     $t = $ph; if ($area) { $t += (': ' + $area) }; if ($dom -gt 0) { $t += ('  (' + $pct + '%)') }
     Set-EfRowText $lv.Main $t
     # the E01 steps (the worker's phases): unpacking a From E01, packing the result, reading it back
-    $ewWord = $(if ($ph -like 'Unpacking*') { ' unpacked' } elseif ($ph -like 'Packing*') { ' packed' } elseif ($ph -like 'Checking the E*') { ' read back and checked' } else { '' })
+    $ewWord = $(if ($ph -like 'Unpacking*') { ' unpacked' } elseif ($ph -like 'Packing*') { ' packed' } elseif ($ph -like 'Checking the E*' -or $ph -like 'Checking the zstd*' -or $ph -like 'Reading the raw copy to check*') { ' read back and checked' } else { '' })
     if ($s -and $dom -gt 0 -and $ewWord) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $ewWord) }
     elseif ($s -and $dom -gt 0 -and $lv.Convert) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' compared' } else { ' converted' })) }
     elseif ($s -and $dom -gt 0 -and $script:Ef.Old -and $script:Ef.Old.QemuFormat) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' written; now comparing each area' } else { ' written' })) }
@@ -1589,6 +1669,9 @@ function Start-EfJob {
         Save-EfExaminer
     }
     if ($script:EfEwfBin) { $job.EwfBin = [string]$script:EfEwfBin }
+    # 2541A: a .zst result's level; where zstd.exe and xz.exe are (a gzip / xz / zstd From image needs them too)
+    if (Test-EfPackTo) { $job.Pack = [ordered]@{ Level = [string]$script:Ef.Pack.Level } }
+    if ($script:EfPackBin) { $job.PackBin = [string]$script:EfPackBin }
     # the window's read-only attach is let go: the worker attaches the image itself
     Clear-EfWinImages
     $jp = Join-Path $script:Work ('job-' + $stamp + '.json')
@@ -1746,6 +1829,21 @@ if ($RenderPng) {
             $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
             Set-EfChoices -1
             $rstate = @{ 'pick-e01-to' = 'pick'; 'confirm-e01' = 'confirm'; 'packing-e01' = 'packing-e01'; 'done-e01' = 'done-e01' }[$rstate]
+        } elseif ($rstate -in @('pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst')) {
+            # 2541A: a .zst as the result of a disk copy: the To column on Image file, zstd picked, the first usable volume
+            $script:Ef.ToMode = 'image'; $script:Ef.ToFormat = 'zst'; $script:Ef.NeedCache = @{}
+            $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
+            Set-EfChoices -1
+            $rstate = @{ 'pick-zst-to' = 'pick'; 'confirm-zst' = 'confirm'; 'packing-zst' = 'packing-zst'; 'done-zst' = 'done-zst' }[$rstate]
+        } elseif ($rstate -eq 'pick-convert-zst') {
+            # the first raw image packed into a .zst
+            $script:Ef.FromMode = 'image'
+            $im = @($script:Ef.Images | Where-Object { -not $_.Why -and $_.Format -eq 'img' })[0]
+            if ($im) { $src = Get-EffigiImageSource -Path $im.Path -NoAttach; if ($src -isnot [string]) { $script:Ef.Old = $src } }
+            $script:Ef.ToMode = 'image'; $script:Ef.ToFormat = 'zst'; $script:Ef.NeedCache = @{}
+            $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
+            Set-EfChoices -1
+            $rstate = 'pick'
         } elseif ($rstate -in @('pick-e01-from', 'pick-convert-e01')) {
             # an .E01 in \Effigi images\ as the From image, onto a disk; or the first raw image packed into an E01
             $script:Ef.FromMode = 'image'; $want = $(if ($rstate -eq 'pick-e01-from') { 'e01' } else { 'img' })
@@ -1850,6 +1948,19 @@ if ($RenderPng) {
                                   @{ Step = 'Raw working copy'; Ok = $true; Message = 'deleted' })
                     $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. Packed into E01 (1 file(s), 61 MB) and read back: it holds the same disk. MD5 inside the file: 5d41402abc4b2a76b9719d911017c592. The SHA-256 is in the report beside it.'); Folder = $folder; Steps = $e01Steps; Image = [string]$script:Ef.New.ImageFile; E01Report = $rp }
                 }
+                'packing-zst' {
+                    $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'copying'; $script:Ef.JobStart = (Get-Date).AddSeconds(-340)
+                    $script:Ef.Status = [pscustomobject]@{ Phase = 'Packing into zstd'; Area = [IO.Path]::GetFileName([string]$script:Ef.New.ImageFile); Pct = 37; Rescued = [long]($o.Size * 0.37); Bad = 0; Domain = [long]$o.Size; Updated = (Get-Date).ToString('o') }
+                }
+                'done-zst' {
+                    $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'
+                    $rp = Join-Path $script:Work 'render-zstd-report.txt'; [IO.File]::WriteAllText($rp, 'EFFIGI ZSTD REPORT (test render)')
+                    $zSteps = @(@{ Step = 'Partition table check'; Ok = $true; Message = 'no problems found' }, @{ Step = 'Damaged files'; Ok = $true; Message = 'Every byte that was to be copied was read.' },
+                                @{ Step = 'Packed into zstd'; Ok = $true; Message = '61 MB, level normal' },
+                                @{ Step = 'Checked the zstd file'; Ok = $true; Message = 'read back whole: it unpacks to the same bytes, SHA-256 9f2c...41ab, the same as what went in' },
+                                @{ Step = 'Raw working copy'; Ok = $true; Message = 'deleted' })
+                    $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. Packed into zstd (61 MB) and read back: it holds the same disk. SHA-256 of the disk inside: 9f2c...41ab. The report is beside the file.'); Folder = $folder; Steps = $zSteps; Image = [string]$script:Ef.New.ImageFile; PackReport = $rp }
+                }
                 'resume' { $script:Ef.Resume = @{ Folder = $folder; Made = (Get-Date).AddHours(-3); Pct = 43; Rescued = [long]($tot * 0.43); Bad = [long]65536; Done = $false } }
                 'confirm' { $cc = Get-EfConfirmCode $script:Ef.New; $script:Ef.Code = $cc.Code; $script:Ef.CodeFromSerial = $cc.FromSerial; $script:Ef.Typed = $cc.Code.Substring(0, 3); $script:Ef.Step = 'confirm' }
                 'countdown' { $script:Ef.Count = 7; $script:Ef.Step = 'countdown' }
@@ -1885,6 +1996,7 @@ if ($RenderPng) {
         & $walk $script:Band
         $nd = $script:Ef.ToNeed
         $info = @(('ewf=' + (Get-EfToFormat) + ' | ' + [string]$script:Ef.Ewf.Compression + ' | ' + [string]$script:Ef.Ewf.Segment + ' | need ' + $(if ($nd) { [string]$nd.Bytes + ' work ' + [string]$nd.Work } else { '-' })),
+                  ('pack=' + [string](Test-EfPackTo) + ' | ' + [string]$script:Ef.Pack.Level + ' | direct ' + [string](Test-EfPackDirect)),
                   ('formats=' + (@(Get-EfFormats) -join ',')), ('variant=' + (Get-EfToVariant)), ('rows=' + (@(Get-EfEwfRows) -join ' / ')),('oldformat=' + $(if ($script:Ef.Old) { [string]$script:Ef.Old.ImageFormat } else { '-' })),('topath=' + [string]$script:Ef.ToPath), ('step=' + [string]$script:Ef.Step),
                   ('resume=' + $(if ($script:Ef.Resume) { [string]$script:Ef.Resume.Folder } else { '-' })), ('band=' + ($bandAll.ToArray() -join ' || ')),('old=' + $(if ($script:Ef.Old) { [string]$script:Ef.Old.Number } else { '-' })), ('new=' + $(if ($script:Ef.New -and -not $script:Ef.New.IsImageTarget) { [string]$script:Ef.New.Number } else { '-' })),
                   ('hand=' + $(if ($script:Ef.Hand) { [string]$script:Ef.Hand.State + ' | ' + [string]$script:Ef.Hand.Line } else { '-' })), ('note=' + [string]$script:Ef.Note),

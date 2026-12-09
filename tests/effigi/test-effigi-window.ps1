@@ -13,7 +13,8 @@
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Old,
       [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin,
       [string]$Qemu = '',   # qemu-img.exe: with it, the Convert states (1359-1365) are drawn too (a qcow2 made from -Old)
-      [string]$Ewf = '')    # the folder of ewfacquire, ewfexport, ewfverify, ewfinfo: with it, section 7 (E01 / Ex01)
+      [string]$Ewf = '',    # the folder of ewfacquire, ewfexport, ewfverify, ewfinfo: with it, section 7 (E01 / Ex01)
+      [string]$Pack = '')   # the folder of zstd.exe and xz.exe: with it, section 9 (compressed raw)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $win = Join-Path $repo 'owntools\ianitor-effigi.ps1'
@@ -153,7 +154,7 @@ Check '6f ... the To disk holds every byte of the From disk' ($nh -eq $oh)
 # notes box, the examiner remembered, a stopped copy found again by its raw working copy and finished through the
 # window, the report button, an .E01 as the From image
 $i = Get-Info 'e01-noprog' @('-OldDisk', '1') 'pick-e01-to'
-Check ('7a without the E01 programs the volumes say why (' + $i.formats + ')') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01' -and $i.to -match 'E01 programs \(ewfacquire, ewfexport, ewfverify, ewfinfo\) are missing')
+Check ('7a without the E01 programs the volumes say why (' + $i.formats + ')') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst' -and $i.to -match 'E01 programs \(ewfacquire, ewfexport, ewfverify, ewfinfo\) are missing')
 if ($Ewf) {
     $ea = @('-OldDisk', '1', '-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688')
     [IO.File]::WriteAllText((Join-Path $copies 'effigi-examiner.txt'), 'Kari Nordmann', (New-Object Text.ASCIIEncoding))
@@ -166,7 +167,7 @@ if ($Ewf) {
     $i = Get-Info 'e01-done' $ea 'done-e01'
     Check ('7e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the E01 report')
     $i = Get-Info 'e01-convert' @('-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-e01'
-    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,hdd,e01,ex01')
+    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,hdd,e01,ex01,zst')
 
     # a copy into an E01 that is stopped before the first area (the stop flag is there from the start): the raw working
     # copy and its copy folder stay
@@ -225,8 +226,50 @@ if ($Qemu) {
     $i = Get-Info 'conv-plain' $cvw 'pick-convert'
     Check ('8e a plain convert: no special kind, and the buttons for them are there (' + $i.variant + ')') ($i.ok -and $i.variant -eq '' -and $i.to -match 'button vmdk for ESXi' -and $i.to -match 'button VHD fixed for Azure' -and $i.to -match 'button vmdk: VMware')
     $i = Get-Info 'pick-disk' @('-Qemu', $Qemu, '-OldDisk', '1') 'pick-image-to'
-    Check ('8f a disk copy offers only .vhdx and .img, E01 and Ex01 (' + $i.formats + '; no ESXi or Azure button)') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01' -and $i.to -notmatch 'for ESXi' -and $i.to -notmatch 'for Azure')
+    Check ('8f a disk copy offers only .vhdx and .img, E01, Ex01 and zstd (' + $i.formats + '; no ESXi or Azure button)') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst' -and $i.to -notmatch 'for ESXi' -and $i.to -notmatch 'for Azure')
 } else { Write-Host 'SKIP 8 qemu-img formats in the window: no -Qemu' }
+
+# 9. compressed raw in the window (2540B step 3, 2541A, 9 Dec 2026): .img.gz / .img.xz / .img.zst as the From image,
+# a .img.zst as the result (the level picker, the room with the working copy, the confirm text, the report button),
+# and a real copy into a .zst through the window
+if ($Pack) {
+    $imd = Join-Path $w 'vol-e\Effigi images'
+    $rawSrc = Join-Path $w 'old.img'
+    $gzp = Join-Path $imd 'packed-vm.img.gz'; $in = [IO.File]::OpenRead($rawSrc); $o = [IO.File]::Create($gzp); $g = New-Object IO.Compression.GZipStream($o, [IO.Compression.CompressionMode]::Compress); try { $in.CopyTo($g) } finally { $g.Close(); $in.Close() }
+    & (Join-Path $Pack 'zstd.exe') -q -f $rawSrc -o (Join-Path $imd 'packed-vm.img.zst')
+    $xzp = Join-Path $imd 'packed-vm.img.xz'
+    $px = New-Object Diagnostics.ProcessStartInfo; $px.FileName = (Join-Path $Pack 'xz.exe'); $px.Arguments = ('-k -f -T0 -c "' + $rawSrc + '"'); $px.UseShellExecute = $false; $px.RedirectStandardOutput = $true; $px.CreateNoWindow = $true
+    $pp = [Diagnostics.Process]::Start($px); $xo = [IO.File]::Create($xzp); $pp.StandardOutput.BaseStream.CopyTo($xo); $xo.Close(); $pp.WaitForExit()
+    $pw = @('-Pack', $Pack, '-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688')
+    foreach ($c in @('gz', 'xz', 'zst')) {
+        $i = Get-Info ('from-' + $c) $pw ('pick-from-' + $c)
+        Check ('9a ' + $c + ' as the From image, onto a disk: old=' + $i.old + ' oldformat=' + $i.oldformat) ($i.ok -and $i.old -eq '-2' -and $i.new -eq '2' -and $i.oldformat -eq $c -and $i.rows -match 'first unpacked into a raw working file')
+    }
+    $pz = @('-Pack', $Pack, '-OldDisk', '1', '-TestWidth', '1008', '-TestHeight', '688')
+    $i = Get-Info 'zst-pick' $pz 'pick-zst-to'
+    Check ('9b zstd picked for a disk: the format, the level picker, the room with the working copy (' + $i.pack + ')') ($i.ok -and $i.pack -match '^True \| normal \| direct False$' -and $i.topath -clike '*.img.zst' -and $i.to -match 'button zstd: compressed raw image' -and $i.to -match 'button Fast' -and $i.to -match 'button Normal' -and $i.to -match 'button Smallest' -and $i.to -match 'the raw working copy')
+    $i = Get-Info 'zst-confirm' $pz 'confirm-zst'
+    Check ('9c the confirm step says what is made and by way of what (' + $i.band + ')') ($i.ok -and $i.step -eq 'confirm' -and $i.band -match 'button Make the zstd file')
+    $i = Get-Info 'zst-packing' $pz 'packing-zst'
+    Check '9d the packing state draws' ($i.ok -and $i.step -eq 'copying')
+    $i = Get-Info 'zst-done' $pz 'done-zst'
+    Check ('9e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the zstd report')
+    $i = Get-Info 'zst-convert' @('-Pack', $Pack, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-zst'
+    Check ('9f a raw image into a .zst: a convert with no working copy (' + $i.pack + ')') ($i.ok -and $i.pack -match '^True \| normal \| direct True$' -and $i.formats -match ',zst$')
+    $i = Get-Info 'zst-nopack' @('-OldDisk', '1') 'pick-zst-to'
+    Check ('9g without zstd.exe the volumes say why (' + $i.to + ')') ($i.ok -and $i.to -match 'zstd\.exe is missing')
+    # a real copy into a .zst through the window (the examiner and the E01 boxes are not involved)
+    $zout = Join-Path $w 'vol-e\Effigi images\auto-copy.img.zst'
+    $png = Join-Path $w 'auto-zst.png'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -FakeVolumes $vjson -OldDisk 1 -Bin $Bin -NtfsBin $NtfsBin -Pack $Pack -RenderPng $png -RenderState pick-zst-to -AutoJob | Out-Null
+    $state = @(Get-Content -LiteralPath ($png + '.state.txt') -ErrorAction SilentlyContinue)
+    Check ('9h a real copy into a .zst through the window ends done (' + ($state -join ' / ') + ')') ($state.Count -and $state[0] -eq 'done' -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+    $made = @(Get-ChildItem -LiteralPath (Join-Path $w 'vol-e\Effigi images') -Filter '*.img.zst' | Where-Object { $_.Name -notlike 'packed-vm*' })
+    Check ('9i ... the .zst is there with its report, and no working copy is left (' + (($made | ForEach-Object { $_.Name }) -join ', ') + ')') ($made.Count -eq 1 -and (Test-Path -LiteralPath ($made[0].FullName + '.effigi-zstd.txt')) -and @(Get-ChildItem -LiteralPath (Join-Path $w 'vol-e\Effigi images') -Filter '*effigi-working*').Count -eq 0)
+    $jw = @(Get-ChildItem -LiteralPath (Join-Path $w 'effigi-window') -Filter 'job-*.json' | Sort-Object LastWriteTime | Select-Object -Last 1)
+    $jj = $null; if ($jw.Count) { $jj = Get-Content -LiteralPath $jw[0].FullName -Raw | ConvertFrom-Json }
+    Check '9j the job the window wrote carries Pack.Level and PackBin' ($jj -and $jj.Pack.Level -eq 'normal' -and [string]$jj.PackBin)
+} else { Write-Host 'SKIP 9 compressed raw in the window: no -Pack' }
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)
