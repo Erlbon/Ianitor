@@ -295,7 +295,7 @@ try {
             $there = Test-Path -LiteralPath $d
             Write-Log ('   ' + $t.name + ': ' + $d + $(if ($Plan -and -not $there) { '   <- not there yet' } else { '' }))
             # 273: a local folder that is there but lacks the tool's program is found now, not at step 7
-            if ($Plan -and $there -and $t.pe -and $t.pe.exe -and $t.pe.folder -ne 'system32' -and -not (Test-Path -LiteralPath (Join-Path $d $t.pe.exe))) { Add-IbNote ($t.name + ' is incomplete: ' + $t.pe.exe + ' was not found in ' + $d + '. Check that you unpacked the whole download.') }
+            if ($Plan -and $there -and $t.pe -and $t.pe.exe -and $t.pe.folder -ne 'system32' -and -not (Test-Path -LiteralPath (Join-Path (Get-IbPeFrom $t $d) $t.pe.exe))) { Add-IbNote ($t.name + ' is incomplete: ' + $t.pe.exe + ' was not found in ' + $d + '. Check that you unpacked the whole download.') }
         }
         elseif ($t.required) { throw ($t.name + ' has no download and no local folder was chosen. Tick another source or choose a folder.') }
         else { Write-Log ('   ' + $t.name + ': not in this build') }
@@ -447,8 +447,9 @@ try {
             foreach ($f in @('7z.exe', '7z.dll')) { if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $tools[$id] $f) -Destination $sys32 -Force } }
             Write-Log ('   ' + $t.name + ': 7z.exe + 7z.dll to System32')
         } else {
-            Copy-IbTree $tools[$id] (Join-Path $pf $t.pe.folder) @()
-            if (-not $Plan -and -not (Test-Path -LiteralPath (Join-Path (Join-Path $pf $t.pe.folder) $t.pe.exe))) { throw ($t.name + ': ' + $t.pe.exe + ' is not at the top of ' + $tools[$id]) }
+            $from = Get-IbPeFrom $t $tools[$id]   # 2480A: pe.from = one subfolder of the download (WinDirStat's x64)
+            Copy-IbTree $from (Join-Path $pf $t.pe.folder) @()
+            if (-not $Plan -and -not (Test-Path -LiteralPath (Join-Path (Join-Path $pf $t.pe.folder) $t.pe.exe))) { throw ($t.name + ': ' + $t.pe.exe + ' is not at the top of ' + $from) }
             Write-Log ('   ' + $t.name + ' -> X:\Program Files\' + $t.pe.folder)
         }
         $placed[$id] = $true
@@ -666,6 +667,24 @@ try {
             } catch { Write-Log ('   CrystalDiskInfo theme Ianitor NOT made (Dark stays): ' + $_.Exception.Message) }
         }
     }
+    # 2480A (9 Dec 2026): WinDirStat's settings beside it. An INI there makes it portable (settings in that file, never the
+    # registry); it holds dark mode, no elevation prompt (the PE runs as administrator) and every delete question on.
+    # NON-FATAL: without the file WinDirStat runs with its own defaults (which ask before deleting too).
+    if ($placed['windirstat']) {
+        $wdsIni = Join-Path $src.Theming 'windirstat\WinDirStat.ini'
+        if (Test-Path -LiteralPath $wdsIni) {
+            if (-not $Plan) { try { Copy-Item -LiteralPath $wdsIni -Destination (Join-Path $pf 'WinDirStat') -Force } catch { Add-IbNote ('WinDirStat settings NOT COPIED: ' + $_.Exception.Message) } }
+            Write-Log '   WinDirStat: WinDirStat.ini (portable, dark, every delete question on)'
+        } else { Add-IbNote ('WinDirStat settings were not found (' + $wdsIni + '); it runs with its own defaults.') }
+    }
+    # 2486A (9 Dec 2026): gdu's release zip holds the program only; its MIT licence goes beside it. NON-FATAL.
+    if ($placed['gdu']) {
+        $gduLic = Join-Path $src.Theming 'gdu\LICENSE.md'
+        if (Test-Path -LiteralPath $gduLic) {
+            if (-not $Plan) { try { Copy-Item -LiteralPath $gduLic -Destination (Join-Path $pf 'gdu') -Force } catch { Add-IbNote ('gdu licence NOT COPIED: ' + $_.Exception.Message) } }
+            Write-Log '   gdu: LICENSE.md (MIT) beside it'
+        } else { Add-IbNote ('Missing: gdu''s licence (' + $gduLic + '). Add it before you give this stick to someone.') }
+    }
 
     Step $false 'Adding the desktop, the own tools and the menus'
     $prof = Join-Path $sys32 'config\systemprofile'
@@ -740,7 +759,8 @@ try {
                      'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
                      'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Salvage (recover formatted disk) (1439A)
                      'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1',   # Effigi, Copy to a new disk (504)
-                     'ianitor-apptransfer.ps1', 'IanitorAppTransfer.ps1')) {   # App Transfer, the programs list for W11PPI (1185A)
+                     'ianitor-apptransfer.ps1', 'IanitorAppTransfer.ps1',   # App Transfer, the programs list for W11PPI (1185A)
+                     'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1')) {   # Disk space, our map over gdu (2480 mockup B/D, 2486A)
         try {
             $p = Join-Path $src.OwnTools $f
             [void](Test-IbScript $p)
@@ -830,7 +850,11 @@ try {
         effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
         # App Transfer (1185A): window + engine. 2446: it loads the offline hives through IanitorCommon (reg load), never IanitorHive.ps1
         apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'])
+        # Disk space (2480 mockup B/D, 2483A): window + engine; it reads with gdu, WinDirStat one button away, so at
+        # least one of the two must be in this build
+        diskspace = [bool]($newIn['ianitor-diskspace.ps1'] -and $newIn['IanitorDiskSpace.ps1'] -and ($placed['gdu'] -or $placed['windirstat']))
     }
+    if (-not $newTool.diskspace -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-diskspace.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.apptransfer -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-apptransfer.ps1') -Force -ErrorAction SilentlyContinue }
     # TestDisk-I (1398A): our window drives the unchanged TestDisk, so it needs TestDisk itself and the table backup helper;
     # without our window the panel and the menu keep the bare TestDisk console
@@ -951,6 +975,9 @@ try {
         # 225A: Disk Generalmajor and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
         # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk Generalmajor.
         'Disks: Check or change the disk' = @((Own 'Disk Generalmajor' 'ianitor-disks-hardware.ps1'),
+                               # 2483A: Disk space after Disk Generalmajor, as on the panel; WinDirStat beside it (its button there)
+                               $(if ($newTool.diskspace) { (Own 'Disk space' 'ianitor-diskspace.ps1') }),
+                               (Prog 'windirstat' 'WinDirStat' ''),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                # 1210A/1211A: no Fake drive check entry; Disk Generalmajor opens it from a USB/SD disk
                                # 6 Dec 2026, Erlend "a": Partition Expert is gone; Disk Generalmajor does its jobs

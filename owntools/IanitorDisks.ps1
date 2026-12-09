@@ -148,7 +148,7 @@ function Get-DmFakeModel([string]$Path) {
             $pOut += [pscustomobject]@{
                 Number = [int]$p.Number; Letter = [string]$p.Letter; Offset = [uint64]$p.Offset; Size = [uint64]$p.Size
                 Type = [string]$p.Type; IsActive = [bool]$p.IsActive; FileSystem = [string]$p.FileSystem; Label = [string]$p.Label
-                FreeSpace = $null; GptType = [string]$p.GptType; MbrType = $p.MbrType; Id = $pinfo.Id; Foreign = $pinfo.Foreign
+                FreeSpace = $(if ($p.PSObject.Properties['FreeSpace']) { $p.FreeSpace } else { $null }); GptType = [string]$p.GptType; MbrType = $p.MbrType; Id = $pinfo.Id; Foreign = $pinfo.Foreign
             }
         }
         $wid = $null
@@ -224,6 +224,7 @@ function Format-DiskReport {
             $act = ''; if ($p.IsActive) { $act = ' active' }
             $lv = Get-DmIdLabel $p; $lab = ''; if ($lv) { $lab = ' "' + $lv + '"' }
             $fs = Get-DmFsText $p
+            $fr = Get-IanitorFreeText $p; if ($fr) { $act += ('  (' + $fr + ')') }   # 2485A
             [void]$sb.AppendLine(('   Part {0}  {1}  {2}  {3}{4}{5}' -f $p.Number, $lt, (Format-IanitorDiskSize $p.Size), $fs, $lab, $act))
             if ($p.Foreign -and $p.Id) { [void]$sb.AppendLine('      ' + (Get-IanitorIdInfoLine $p.Id)) }
             if ($p.Id -and $p.Id.Uuid) { [void]$sb.AppendLine('      UUID ' + $p.Id.Uuid) }
@@ -297,6 +298,10 @@ $script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinIsPe); Viper 
 $script:DmHubList = @(
     # the order of the hub row; Text = the button, Icon = New-DmHubIcon's kind, Doing = Get-IanitorRefusalLine's verb.
     # Wipe is last, in red (1517: the tool that destroys, as the tile group puts Viper last).
+    # 2484B (9 Dec 2026): "Disk content" (Erlend's name) opens the Disk space GUI (ianitor-diskspace.ps1, 2480 mockup
+    # B/D) on the partition clicked on the map, or on every partition of the disk that has a letter; first, because it
+    # only looks. Not one of the disk suite's -Disk tools: Get-DmDiskSpaceScript finds it, Start-DmDiskContent starts it.
+    @{ Tool = 'diskspace'; Text = 'Disk content...'; Icon = 'space'; Doing = 'use' },
     @{ Tool = 'effigi'; Text = 'Copy to a new disk...'; Icon = 'copy'; Doing = 'copy' },
     @{ Tool = 'fakecheck'; Text = 'Fake drive check...'; Icon = 'check'; Doing = 'test' },
     @{ Tool = 'testdisk'; Text = 'Find lost partitions...'; Icon = 'find'; Doing = 'search' },
@@ -304,6 +309,56 @@ $script:DmHubList = @(
     @{ Tool = 'footgun'; Text = 'Wipe this disk...'; Icon = 'wipe'; Doing = 'wipe' }
 )
 $script:DmStickLogsWhy = 'This is the IanitorPE stick: Ianitor writes its logs and certificates there.'   # 1514
+$script:DmNoLetterWhy = 'No partition on this disk has a drive letter. Click one and press Assign letter first.'   # 2484B
+
+function Get-DmDiskSpaceScript {
+    # 2484B: the Disk space GUI ('' = not here): ianitor-diskspace.ps1 beside this file (X:\Windows\Web\Ianitor in the
+    # PE, owntools in the repo). IANITOR_DISKSPACE names another file (tests: one that is there, or one that is not).
+    $e = [string]$env:IANITOR_DISKSPACE
+    $p = $(if ($e) { $e } else { Join-Path $PSScriptRoot 'ianitor-diskspace.ps1' })
+    if (Test-Path -LiteralPath $p) { return $p }
+    return ''
+}
+
+function Get-DmDiskContentTargets {
+    # 2484B: what "Disk content" shows: the partition clicked on the map when it has a letter, else every partition of
+    # the disk that has one. The roots: 'C:\'.
+    param($Disk, $PartNumber = $null)
+    if (-not $Disk) { return @() }
+    $parts = @(@($Disk.Partitions) | Where-Object { $_ -and ([string]$_.Letter) -match '^[A-Za-z]' })
+    if ($null -ne $PartNumber) {
+        $one = @($parts | Where-Object { [int]$_.Number -eq [int]$PartNumber })
+        if ($one.Count) { $parts = $one }
+    }
+    return @($parts | ForEach-Object { ([string]$_.Letter).Substring(0, 1).ToUpper() + ':\' })
+}
+
+function Get-DmDiskContentText {
+    # the status line once Disk space is open (it only reads; WinDirStat, one button away there, can delete)
+    param([int]$Number, [string[]]$Roots)
+    $l = @($Roots | ForEach-Object { $_.TrimEnd('\') })
+    $what = $(if ($l.Count -le 1) { [string]$l[0] } else { (@($l[0..($l.Count - 2)]) -join ', ') + ' and ' + $l[-1] })
+    return ('Disk space is open on ' + $what + ' (disk ' + $Number + '). It only reads: nothing there deletes.')
+}
+
+function Get-DmDiskContentArgs([string[]]$Roots) {
+    # the GUI's -Drive: the letters, comma-separated ('F:,H:'): one argument, no backslash before a quote
+    return @('-Drive', (@($Roots | ForEach-Object { $_.TrimEnd('\') }) -join ','))
+}
+
+function Start-DmDiskContent($Disk) {
+    # 2484B: Disk space on the clicked partition (when it is on this disk) or on every lettered partition of the disk
+    $part = $(if ($null -ne $script:DmSelDisk -and [int]$script:DmSelDisk -eq [int]$Disk.Number) { $script:DmSelPart } else { $null })
+    $roots = @(Get-DmDiskContentTargets -Disk $Disk -PartNumber $part)
+    if (-not $roots.Count) { Set-DmStatus $script:DmNoLetterWhy -Bad; return }
+    if ($script:DmFake) { Set-DmStatus ('Test disks: Disk space is not opened (it would show ' + ($roots -join ' ') + ').'); return }
+    $s = Get-DmDiskSpaceScript
+    if (-not $s) { Set-DmStatus 'Disk space is not on this stick.' -Bad; return }
+    try {
+        [void](Start-IanitorWinScript -Script $s -Arguments (Get-DmDiskContentArgs $roots))
+        Set-DmStatus (Get-DmDiskContentText -Number ([int]$Disk.Number) -Roots $roots) -Good
+    } catch { Set-DmStatus ('Disk space did not start: ' + $_.Exception.Message) -Bad }
+}
 
 function Get-DmInUseWriteText($Disk) {
     # 1426A: '' = no other tool is using this disk; else the shared words for a WRITING tool: 'In use: Effigi is copying
@@ -368,6 +423,11 @@ function Get-DmHubWhy {
             if ($noMedia) { return (Get-IanitorWhy -Reason nomedia) }
             return (Get-DmInUseWriteText $Disk)
         }
+        'diskspace' {
+            # 2484B: it only reads, so never greyed for the stick or a disk in use; it needs a drive letter to look at
+            if ($noMedia) { return (Get-IanitorWhy -Reason nomedia) }
+            if (-not @(Get-DmDiskContentTargets -Disk $Disk).Count) { return $script:DmNoLetterWhy }
+        }
         'effigi' {
             if ($where) { return (Get-IanitorStickWhy $where) }   # 1513: Effigi refuses the stick as the From disk
             if ($noMedia) { return (Get-IanitorWhy -Reason nomedia) }
@@ -393,7 +453,7 @@ function Get-DmHubTools {
     param($Disk = $null, $Finder = $null, [bool]$IsPe = $true, [scriptblock]$Has = $null)
     $out = @()
     foreach ($h in $script:DmHubList) {
-        $there = $(if ($Has) { [bool](& $Has $h.Tool) } else { [bool](Get-IanitorDiskToolScript $h.Tool) })
+        $there = $(if ($Has) { [bool](& $Has $h.Tool) } elseif ($h.Tool -eq 'diskspace') { [bool](Get-DmDiskSpaceScript) } else { [bool](Get-IanitorDiskToolScript $h.Tool) })
         if (-not $there) { continue }
         if ($null -eq $Disk) { $out += @{ Tool = $h.Tool; Text = $h.Text; Icon = $h.Icon; Why = 'Choose a disk first'; Line = '' }; continue }
         if ($h.Tool -eq 'fakecheck' -and @('USB', 'SD', 'MMC') -notcontains [string]$Disk.BusType) { continue }
@@ -886,6 +946,7 @@ $script:DmSig = ''; $script:DmTick = 0; $script:DmFoldTo = -1; $script:DmWatchPe
 function Start-DmHubTool([string]$Tool, $Disk) {
     # 1425A: the tool opens with this disk chosen (Start-IanitorDiskTool; -From disk-general gives Effigi its "Back to
     # Disk Generalmajor" button and our PID); its Process is kept so its end is noticed (1428A)
+    if ($Tool -eq 'diskspace') { Start-DmDiskContent $Disk; return }   # 2484B: Disk space takes drive letters, not a disk
     $nm = Get-IanitorDiskToolName $Tool
     if ($script:DmFake) { Set-DmStatus ('Test disks: ' + $nm + ' is not opened (it would get disk ' + $Disk.Number + ').'); return }
     try {
@@ -945,6 +1006,8 @@ function New-DmHubIcon {
             $g.FillPolygon($br, [System.Drawing.PointF[]]@((New-Object System.Drawing.PointF(0.5, 4)), (New-Object System.Drawing.PointF(5.5, 4.5)), (New-Object System.Drawing.PointF(2.5, 9))))
         }
         'wipe' { $g.DrawRectangle($pen, 1.5, 4.5, 13, 8); $g.DrawLine($pen, 3, 14.5, 13, 2.5) }
+        # 2484B: Disk content = a small treemap (one big block, three smaller ones)
+        'space' { $g.DrawRectangle($pen, 1.5, 1.5, 13, 13); $g.DrawLine($pen, 8.5, 1.5, 8.5, 14.5); $g.DrawLine($pen, 8.5, 7.5, 14.5, 7.5); $g.DrawLine($pen, 11.5, 7.5, 11.5, 14.5) }
         # 1517: an icon on every button of the bar (the disk's own actions too)
         'power' { $g.DrawArc($pen, 2.5, 3, 11, 11, -50, 280); $g.DrawLine($pen, 8, 1.5, 8, 7.5) }
         'lock' { $g.DrawRectangle($pen, 3.5, 7.5, 9, 6.5); $g.DrawArc($pen, 5, 2, 6, 7, 180, 180) }
@@ -996,6 +1059,7 @@ function New-DmDiskMap {
             if (-not $nm) { $nm = $p.Type }
             if ($nm) { $lab = ($lab + ' ' + $nm).Trim() }
             if (-not $lab) { $lab = 'partition ' + $p.Number }
+            $fr = Get-IanitorFreeText $p; if ($fr) { $lab += (', ' + $fr) }   # 2485A: 'C: Windows, 31.2 GB free'
             $role = ''; if ($p.Foreign) { $role = $p.Id.Role }
             $segs += [pscustomobject]@{ Free = $false; Offset = $p.Offset; Size = $p.Size; Num = $p.Number; Label = $lab; Role = $role; Part = $p }
             $cursor = [uint64]$p.Offset + [uint64]$p.Size
@@ -1305,6 +1369,7 @@ function Update-DmSelection {
         $fs = Get-DmFsText $p
         $lv = Get-DmIdLabel $p; $lab = ''; if ($lv) { $lab = ' "' + $lv + '"' }
         $act = ''; if ($p.IsActive) { $act = '  active' }
+        $fr = Get-IanitorFreeText $p; if ($fr) { $act += ('  (' + $fr + ')') }   # 2485A
         $script:DmDetail.Text = ('Disk {0}, partition {1} ({2}):  {3}  {4}  {5}{6}{7}' -f $d.Number, $p.Number, $model, $lt, (Format-IanitorDiskSize $p.Size), $fs, $lab, $act)
         if ($p.Foreign) { Set-DmInfo $p.Id } elseif ($p.Id -and $p.Id.Uuid) { Set-DmInfo $p.Id -UuidOnly }
         Add-DmGroupHeading 'This partition'

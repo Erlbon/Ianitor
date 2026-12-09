@@ -468,6 +468,10 @@ $Tools = @{
                         @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\photorec_win.exe'); Console = $true
                            Desc = 'Dig photos and documents out of a damaged disk or card' }
                     })
+    # 2480 (mockup B/D) 2483A 2486A (9 Dec 2026): the "Disk space" tile, after Disk Generalmajor: our map over gdu, with
+    # WinDirStat one button away inside it. A separate tool for now (Erlend: "we can probably fold this in to another app
+    # afterwards"). Beta until a VM round has run it.
+    'diskspace'  = (& { $h = New-OwnTool 'Disk space' 'ianitor-diskspace.ps1' 'What fills a disk: a map of every folder and file'; $h.Status = 'beta'; $h.Missing = 'a VM round'; $h })
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
                       Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
@@ -540,7 +544,7 @@ $Tabs = @(
     @{ Name = 'Disks'; Groups = @(
         # 1182B: two headed groups; Viper last in the first (it destroys). 1210A: the fake check is inside Disk Generalmajor.
         @{ Title = 'Check or change the disk'; Sub = ''
-           Tools = @('diskshw', 'cdi', 'testdisk', 'footgun') },
+           Tools = @('diskshw', 'diskspace', 'cdi', 'testdisk', 'footgun') },
         # 1182B, 1175, 1187A: the files group (Dossier and Find files here; no separate Files tab)
         @{ Title = 'Get the files off it'; Sub = ''
            Tools = @('bitlocker', 'dossier', 'findfiles', 'effigi', 'unformat', 'photorec', 'pluteus') }) },
