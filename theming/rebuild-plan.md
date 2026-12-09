@@ -22,7 +22,7 @@ sensors: LibreHardwareMonitorLib (MPL-2.0)" etc.). "Reuse openly and visibly, ne
 | **CrystalDiskInfo** chrome | MIT but bespoke MFC skin; Std Edition can't take arbitrary colours | **reuse its SMART engine** in our panel (preferred) / rebuild from source (lower value) | 33C |
 | **LibreHardwareMonitor** default UI | "not pleasing"; cluttered | **own front end** on LibreHardwareMonitorLib | 28A / 33C |
 | **diskpart** GUI wish | diskpart is CLOSED - can't take its code | **own disk GUI on the Windows Storage API** | 29 Nov follow-up |
-| DMDE | closed freeware, no source | **keep** (accepted exception, 29C) - not themed | 29C |
+| DMDE | closed freeware, no source | **removed** (gone from the build since 5975454; it was the accepted exception, 29C) | 29C, then 5975454 |
 | Macrorit Partition Expert | closed freeware, no source | **removed** 6 Dec 2026 (Erlend "a"): no download, and Disk Generalmajor does its jobs | 29C, then 6 Dec |
 
 ---

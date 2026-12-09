@@ -158,6 +158,12 @@ function Resolve-IqOriginal($o, [string]$TargetRoot) {
         # a new record for a file outside the Windows (Scan a folder on another disk): kept as it was, unless this
         # Windows' own letter changed since, when the other disk's letter may have changed too
         $moved = (-not $then.Substring(0, 1).Equals($root.Substring(0, 1), [StringComparison]::OrdinalIgnoreCase))
+        # 2439: the other disk's letter may have changed with the Windows' letter unchanged: the volume that has the
+        # file's old letter now must still be the volume the record names, else it counts as moved
+        if (-not $moved -and $orig.Length -ge 2 -and $orig[1] -eq ':' -and [string]$o.OrigVolumeId) {
+            $curVol = Get-IqVolumeId $orig
+            if ($curVol -and $curVol -ne [string]$o.OrigVolumeId) { $moved = $true }
+        }
     } else {
         # an older record (before 2 Dec 2026) with only the full path: trusted only when it lies under this root
         $moved = (-not $orig.StartsWith($root, [StringComparison]::OrdinalIgnoreCase))

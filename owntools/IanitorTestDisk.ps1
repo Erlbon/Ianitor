@@ -376,11 +376,15 @@ function Get-TdExactCopy {
             if (-not (Test-Path -LiteralPath $c.Target -PathType Leaf)) { continue }
             return @{ Made = $c.Made; Bad = $c.Bad; Target = [string]$c.Target; IsImage = $true; Where = ('image file ' + [System.IO.Path]::GetFileName([string]$c.Target)) }
         }
+        # 2438: when more than one disk looks like the copy (same model and size, no serial), offer none
+        $match = New-Object System.Collections.Generic.List[object]
         foreach ($o in @($Others)) {
             if (($o.Kind -ne 'disk' -and -not [string]$o.Serial) -or [int]$o.Number -eq [int]$Patient.Number -or @($o.Refuse).Count) { continue }   # (a test image with a serial stands in for a disk)
-            if ((Get-EfIdentity (& $idOf $o) -NoLayout) -eq [string]$c.Target) {
-                return @{ Made = $c.Made; Bad = $c.Bad; Target = $o; IsImage = $false; Where = ('Disk ' + $o.Number) }
-            }
+            if ((Get-EfIdentity (& $idOf $o) -NoLayout) -eq [string]$c.Target) { $match.Add($o) }
+        }
+        if ($match.Count -gt 1) { return $null }
+        if ($match.Count -eq 1) {
+            return @{ Made = $c.Made; Bad = $c.Bad; Target = $match[0]; IsImage = $false; Where = ('Disk ' + $match[0].Number) }
         }
     }
     return $null
@@ -679,6 +683,11 @@ function Repair-TdMft {
             $why = $(if ($r.Text) { $r.Text.TrimEnd('.') } else { 'TestDisk did not say it fixed anything' })
             return @{ Ok = $false; Message = ('The MFT was not mended: ' + $why + '. The old MFT and mirror are saved in ' + $SaveDir + '.') }
         }
+        # 2435: the repair that ran must be the one that was shown (fix-mirror = the MFT is trusted = "MFT mirror fixed")
+        $shown = $(switch ([string]$Plan.Kind) { 'fix-mirror' { 'fixed-mirror' } 'fix-mft' { 'fixed-mft' } default { '' } })
+        if ($shown -and $r.Kind -ne $shown) {
+            return @{ Ok = $false; Message = ('TestDisk made a different repair than the one shown; the old MFT and mirror are saved in ' + $SaveDir + '.') }
+        }
     } catch {
         $m = 'The MFT could not be mended: ' + $_.Exception.Message + '.'
         if ($ran) { $m += ' TestDisk may have written; the old MFT and mirror are saved in ' + $SaveDir + '.' } else { $m += ' Nothing was written.' }
@@ -782,15 +791,40 @@ function Read-TdCopyLog {
 }
 
 function Get-TdDiskOfFolder {
-    # 1557B: the disk number a folder lives on ($null when unknown: a network path, an image's folder). A copy never goes to
-    # the disk being read.
+    # 1557B: the disk number a folder lives on. $null = not a local drive (a network path): not on a disk of this PC.
+    # -1 = a local path whose disk could not be told (2437: the caller refuses). Junctions and links are followed, and a
+    # volume mounted in a folder is found through the partitions' access paths. A copy never goes to the disk being read.
     param([string]$Folder)
     try {
-        $root = [System.IO.Path]::GetPathRoot([System.IO.Path]::GetFullPath($Folder))
-        if ($root -notmatch '^([A-Za-z]):\\$') { return $null }
-        $p = Get-Partition -DriveLetter $Matches[1] -ErrorAction Stop
-        return [int]@($p)[0].DiskNumber
-    } catch { return $null }
+        $full = [System.IO.Path]::GetFullPath($Folder)
+        if ($full -match '^\\\\') { return $null }
+        if ($full -notmatch '^[A-Za-z]:\\') { return -1 }
+        # follow a junction or symbolic link in the path (the real folder decides the disk)
+        for ($i = 0; $i -lt 10; $i++) {
+            $moved = $false; $cur = $full.TrimEnd('\')
+            while ($cur -match '^[A-Za-z]:\\.') {
+                $it = Get-Item -LiteralPath $cur -Force -ErrorAction SilentlyContinue
+                if ($it -and $it.LinkType -and $it.Target) {
+                    $t = [string]@($it.Target)[0]
+                    if ($t -notmatch '^[A-Za-z]:\\') { $t = Join-Path (Split-Path $cur -Parent) $t }
+                    $rest = $full.Substring($cur.Length)
+                    $full = [System.IO.Path]::GetFullPath($t.TrimEnd('\') + $rest); $moved = $true; break
+                }
+                $cur = Split-Path $cur -Parent
+            }
+            if (-not $moved) { break }
+        }
+        if ($full -match '^\\\\') { return $null }
+        # the longest access path (a drive letter or a mount-point folder) the folder is under
+        $best = $null; $bestDisk = -1
+        foreach ($p in @(Get-Partition -ErrorAction Stop)) {
+            foreach ($ap in @($p.AccessPaths)) {
+                if ($ap -notmatch '^[A-Za-z]:\\') { continue }
+                if (($full.TrimEnd('\') + '\').StartsWith($ap, [System.StringComparison]::OrdinalIgnoreCase) -and ((-not $best) -or $ap.Length -gt $best.Length)) { $best = $ap; $bestDisk = [int]$p.DiskNumber }
+            }
+        }
+        return $bestDisk
+    } catch { return -1 }
 }
 
 function Save-TdBootSectors {
