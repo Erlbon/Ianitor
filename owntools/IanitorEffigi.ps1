@@ -73,6 +73,10 @@ $script:EfByHeader = @('hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop')
 $script:EfVariants = @{ esxi = 'vmdk'; azure = 'vhd' }
 $script:EfRawAlso = @('raw', 'dd', 'bin', 'iso')   # 1366A: raw images under other endings, read as .img
 $script:EfEwf = @('e01', 'ex01')                   # E01 / Ex01 (Expert Witness): read and written through libewf's programs
+# 2540B step 3, 2541A: compressed raw images. Read (gzip, xz, zstd; unpacked to a temporary raw file first, 2542A); only
+# zstd is written (as a result).
+$script:EfPacked = @('gz', 'xz', 'zst')
+$script:EfPackedTo = @('zst')
 $script:EfQemuPath = ''
 
 # ---------------------------------------------------------------------------
@@ -172,6 +176,7 @@ function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
     # through qemu-img (1362C: its bytes on disk are not the disk it holds)
     $f = Get-EfSourceFormat $Target
     if ($f -in $script:EfEwf) { return (Read-EfEwfBytes $Target $Offset $Count) }   # an E01: through ewfexport
+    if ($f -in $script:EfPacked) { return (Read-EfPackedBytes $Target $Offset $Count) }   # gzip, xz, zstd: unpacked as far as needed
     if ($f -in $script:EfForeign) { return (Read-EfQemuBytes $Target $Offset $Count) }
     $s = Open-PbStream -Target $Target
     try { return (Read-PbBytes $s $Offset $Count) } finally { $s.Close() }
@@ -303,7 +308,7 @@ function Add-EfPartitionIds($Disk) {
     $src = $null
     # a qcow2, vmdk or vdi file: the probe reads the file's own bytes, not the disk inside, so what each partition
     # holds is not read (its partitions are copied whole anyway)
-    if ($Disk.QemuFormat -or $Disk.EwfFormat) { return }
+    if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat) { return }
     if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
     $winParts = @()
     if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
@@ -374,6 +379,7 @@ function Get-EfBaseDisk {
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
               ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = ''
               EwfFormat = ''; Ewf = $null   # an E01 / Ex01 as the From image: its kind, and what ewfinfo says is inside
+              PackedFormat = ''; PackedExact = $true   # a gzip, xz or zstd raw image as the From image (unpacked by the job); PackedExact = its size is certain
               Ata = $null }   # Ata: TEST ONLY, a made-up answer of the drive (a fake disk with "Hpa"); real disks are asked by Get-FgHiddenInfo
 }
 
@@ -460,7 +466,7 @@ function Test-EffigiStillSame {
     param($Disk, [string]$FakeJson = '')
     if ($Disk.IsImage) {
         # a qcow2, vmdk or vdi file is smaller than the disk it holds: there, the file only has to be there
-        if ($Disk.QemuFormat -or $Disk.EwfFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
+        if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
         if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
         return ''
     }
@@ -1341,6 +1347,7 @@ function Get-EfImageFormat([string]$Path) {
     if ($script:EfExtra -contains $e) { return $e }
     if ($script:EfRawAlso -contains $e) { return 'img' }
     if ($script:EfEwf -contains $e) { return $e }   # the first file of an E01 (.E02 and later are its other parts)
+    if ($script:EfPacked -contains $e) { return $e }   # .img.gz, .img.xz, .img.zst (the bytes decide, Get-EfSourceFormat)
     return ''
 }
 
@@ -1351,7 +1358,8 @@ function Get-EfFormatText([string]$Format) {
               e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)'
               hdd = 'Parallels .hdd'; dmg = 'dmg: Apple disk image (experimental support)'; qed = 'QED: old QEMU (experimental support)'
               qcow = 'qcow v1: old QEMU (experimental support)'; bochs = 'bochs: Bochs emulator (experimental support)'
-              cloop = 'cloop: compressed Linux image (experimental support)' }[$Format]
+              cloop = 'cloop: compressed Linux image (experimental support)'
+              gz = 'gzip: compressed raw image (.img.gz)'; xz = 'xz: compressed raw image (.img.xz)'; zst = 'zstd: compressed raw image (.img.zst)' }[$Format]
 }
 
 function Get-EfVariantText([string]$Variant, [string]$Format) {
@@ -1509,13 +1517,18 @@ function Get-EffigiImageInfo {
     $hk = Get-EfHeaderKind $Path
     if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
     if ($hk -eq 'dmg-encrypted') { $i.Format = 'dmg'; $i.Message = 'This Apple disk image is encrypted. Effigi cannot read it: open it on a Mac (or decrypt it) first.'; return $i }
-    if ($hk -in $script:EfEwf -or $hk -in $script:EfByHeader) { $i.Format = $hk }
+    if ($hk -in $script:EfEwf -or $hk -in $script:EfByHeader -or $hk -in $script:EfPacked) { $i.Format = $hk }
+    elseif ($i.Format -in $script:EfPacked) { $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of a ' + $i.Format + ' file (' + (Get-EfPackedMagicText $i.Format) + '). Effigi cannot use it.'; return $i }
     elseif ($i.Format -in $script:EfByHeader) {
         $nm = @{ hdd = 'a Parallels disk'; dmg = 'an Apple disk image (.dmg: its last 512 bytes must start with "koly")'; qed = 'a QED image'; qcow = 'a qcow v1 image'; bochs = 'a bochs image'; cloop = 'a cloop image' }[$i.Format]
         $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of ' + $nm + '. Effigi cannot use it.'; return $i
     }
     elseif ($i.Format -in $script:EfEwf) { $i.Message = 'This file ends in .' + $i.Format.ToUpper().Replace('X', 'x') + ' but does not start as an E01 (Expert Witness) file. Effigi cannot use it.'; return $i }
-    if ($i.Format -in $script:EfEwf) {
+    if ($i.Format -in $script:EfPacked) {
+        $pi = Get-EffigiPackedInfo $Path $i.Format
+        if (-not $pi.Ok) { $i.Message = $pi.Message; return $i }
+        $i.DiskSize = [long]$pi.DiskSize; $i.Exact = [bool]$pi.Exact
+    } elseif ($i.Format -in $script:EfEwf) {
         $e = Get-EffigiEwfInfo $Path
         if (-not $e.Ok) { $i.Message = $e.Message; return $i }
         $i.DiskSize = [long]$e.DiskSize; $i.SectorSize = [int]$e.SectorSize; $i.Ewf = $e
@@ -1596,7 +1609,7 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
-    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files (and, as experimental support, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
+    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
     $h = Get-EfBaseDisk
@@ -1608,6 +1621,15 @@ function Get-EffigiImageSource {
         $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
         $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
         $h.EwfFormat = $info.Format; $h.Ewf = $info.Ewf
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
+    if ($info.Format -in $script:EfPacked) {
+        # a gzip / xz / zstd raw image: shown and planned from the size of the disk inside it; the job unpacks it to a
+        # temporary raw file first (after the room check) and copies that, every byte (2542A)
+        $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
+        $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        $h.PackedFormat = $info.Format; $h.PackedExact = [bool]$info.Exact
         $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
         return $d
     }
@@ -1723,14 +1745,15 @@ function Get-EffigiImagePath {
     # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
     # one of the same disk on the same day gets " (2)", " (3)" ...
     # A convert (1359A): the source file's own name with the new format's ending.
-    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd', 'e01', 'ex01')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd', 'e01', 'ex01', 'zst')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
     $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
     if (-not $model) { $model = 'Disk' }
     $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
     $name = $When.ToString('yyyy-MM-dd') + ' ' + $model + $(if ($s.Length -ge 6 -and $Old.SerialOk) { ' ' + $s.Substring($s.Length - 6) } else { '' })
     if ($Old.ImageFile) { $name = [IO.Path]::GetFileNameWithoutExtension([string]$Old.ImageFile) }
+    if ($Old.PackedFormat -and $name -match '(?i)\.img$') { $name = $name.Substring(0, $name.Length - 4) }   # disk.img.gz -> disk
     $dir = Join-Path ([string]$Volume.Root) $script:EfImageDir
-    $ext = $(if ($Format -eq 'e01') { 'E01' } elseif ($Format -eq 'ex01') { 'Ex01' } else { $Format })   # as libewf writes them
+    $ext = $(if ($Format -eq 'e01') { 'E01' } elseif ($Format -eq 'ex01') { 'Ex01' } elseif ($Format -eq 'zst') { 'img.zst' } else { $Format })   # as libewf writes them; a zstd file is name.img.zst
     $p = Join-Path $dir ($name + '.' + $ext); $i = 2
     while (Test-Path -LiteralPath $p) { $p = Join-Path $dir ($name + ' (' + $i + ').' + $ext); $i++ }
     return $p
@@ -1789,16 +1812,21 @@ function Test-EffigiImageTarget {
     $why = @()
     $fmt = Get-EfImageFormat $Path
     if (-not $Path) { return @('Type where the image file goes.') }
-    # a result has one of the eight endings itself (.dd, .raw, .bin, .iso are read, never made: 1366A)
+    # a result has one of the eight endings itself (.dd, .raw, .bin, .iso are read, never made: 1366A); .zst (2541A) is
+    # the one compressed ending that is written (.gz and .xz are only read)
     $ext = ''; try { $ext = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
-    if ($script:EfFormats -notcontains $ext -and $script:EfEwf -notcontains $ext) { $fmt = '' }
+    if ($script:EfFormats -notcontains $ext -and $script:EfEwf -notcontains $ext -and $script:EfPackedTo -notcontains $ext) { $fmt = '' }
     $isEwf = ($fmt -in $script:EfEwf)
+    $isPack = ($fmt -in $script:EfPackedTo)
     if ($Variant) {
         if (-not $script:EfVariants.ContainsKey($Variant)) { $why += 'Effigi does not know the kind of file "' + $Variant + '".' }
         elseif ($fmt -and $fmt -ne (Get-EfVariantFormat $Variant)) { $why += ('A ' + (Get-EfVariantText $Variant '').Split(':')[0] + ' file must end in .' + (Get-EfVariantFormat $Variant) + '.') }
     }
-    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .E01 or .Ex01.' }
-    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01')) { $why += 'The file name must end in .vhdx, .img, .E01 or .Ex01.' }
+    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .E01, .Ex01 or .zst.' }
+    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01', 'zst')) { $why += 'The file name must end in .vhdx, .img, .E01, .Ex01 or .zst.' }
+    if ($isPack) {
+        if (-not (Get-EffigiPackTools).Zstd) { $why += $script:EfNoZstd }
+    }
     if ($isEwf) {
         if (-not (Get-EffigiEwfTools).Ok) { $why += $script:EfNoEwf }
         if (-not (ConvertTo-EfMsysPath $Path)) { $why += 'An E01 must go on a drive with a letter (not a network share).' }
@@ -2174,6 +2202,10 @@ function Get-EfHeaderKind([string]$Path) {
         } finally { $fs.Close() }
     } catch { return '' }
     if ($n -lt 8) { return '' }
+    # 2541A: gzip (1F 8B 08), xz (FD 37 7A 58 5A 00) and zstd (28 B5 2F FD) by their first bytes, under any name
+    if ($b[0] -eq 0x1F -and $b[1] -eq 0x8B -and $b[2] -eq 0x08) { return 'gz' }
+    if ($b[0] -eq 0xFD -and $b[1] -eq 0x37 -and $b[2] -eq 0x7A -and $b[3] -eq 0x58 -and $b[4] -eq 0x5A -and $b[5] -eq 0) { return 'xz' }
+    if ($b[0] -eq 0x28 -and $b[1] -eq 0xB5 -and $b[2] -eq 0x2F -and $b[3] -eq 0xFD) { return 'zst' }
     $a = [Text.Encoding]::ASCII
     switch (([BitConverter]::ToString($b, 0, 8)) -replace '-', '') {
         '455646090D0AFF00' { return 'e01' }
@@ -2200,7 +2232,7 @@ function Get-EfSourceFormat([string]$Path) {
     # the format of a file that is READ: an E01, Ex01, Parallels, dmg, QED, qcow v1, bochs or cloop by its bytes under
     # any name, else by the name. An encrypted dmg is kept as 'dmg' (Get-EffigiImageInfo says why it cannot be read).
     $k = Get-EfHeaderKind $Path
-    if ($k -in $script:EfEwf -or $k -in $script:EfByHeader) { return $k }
+    if ($k -in $script:EfEwf -or $k -in $script:EfByHeader -or $k -in $script:EfPacked) { return $k }
     if ($k -eq 'dmg-encrypted') { return 'dmg' }
     return (Get-EfImageFormat $Path)
 }
@@ -2375,6 +2407,329 @@ function New-EffigiEwfReportText {
     $L += @(Get-EffigiEwfReportLines $R)
     $L += ''
     $L += 'The E01 tools are libewf 20260924, built from source by the Ianitor project (its author marks the release experimental).'
+    return (ConvertTo-EfAscii ((($L -join "`r`n") + "`r`n")))
+}
+
+# ---------------------------------------------------------------------------
+# Compressed raw images (2540B step 3; 2541A, 2542A; 9 Dec 2026)
+# Read: gzip (.NET's GZipStream, no program), xz and zstd (xz.exe / zstd.exe, run hidden, their stdout read as a
+# stream). Known by their first bytes, not by the ending alone. A compressed From image is unpacked into a temporary
+# raw file by the worker (after the room check), checked, used and deleted. Written: zstd only, as a result: the disk
+# goes into a raw file as for any .img, which is then packed (zstd -T0), read back whole (the decompressed bytes
+# hashed and compared with the raw file's hash) and the raw working file is deleted (the E01 way).
+# No C# (the PE has no compiler for Add-Type): plain .NET calls; an all-zero 1 MiB chunk is skipped with two Linq
+# calls instead of a byte loop.
+# ---------------------------------------------------------------------------
+
+$script:EfPackDir = ''
+$script:EfNoZstd = 'zstd.exe is missing from this stick, so .zst files cannot be read or made. Make the stick again with the Ianitor builder.'
+$script:EfNoXz = 'xz.exe is missing from this stick, so .xz files cannot be read. Make the stick again with the Ianitor builder.'
+$script:EfPackLevels = [ordered]@{ fast = 1; normal = 3; best = 19 }   # the zstd level behind each button
+$script:EfPackSizeCache = @{}
+
+function Set-EffigiPack([string]$Dir) { $script:EfPackDir = $Dir }
+
+function Get-EffigiPackTools {
+    # where zstd.exe and xz.exe are: the folder set with Set-EffigiPack, else beside this file (effigi\, effigi\pack).
+    # '' = not there. (gzip needs no program.)
+    $t = [ordered]@{ Dir = ''; Zstd = ''; Xz = '' }
+    foreach ($d in @($script:EfPackDir, (Join-Path $PSScriptRoot 'effigi'), (Join-Path $PSScriptRoot 'effigi\pack'))) {
+        if (-not $d) { continue }
+        foreach ($k in @(@('Zstd', 'zstd.exe'), @('Xz', 'xz.exe'))) {
+            if ($t[$k[0]]) { continue }
+            $p = Join-Path $d $k[1]
+            if (Test-Path -LiteralPath $p) { $t[$k[0]] = (Get-Item -LiteralPath $p).FullName; if (-not $t.Dir) { $t.Dir = (Get-Item -LiteralPath $d).FullName } }
+        }
+    }
+    return [pscustomobject]$t
+}
+
+function Get-EfPackedMagicText([string]$Kind) {
+    return @{ gz = 'a gzip file starts with the bytes 1F 8B 08'; xz = 'an xz file starts with FD 37 7A 58 5A 00'; zst = 'a zstd file starts with 28 B5 2F FD' }[$Kind]
+}
+
+function Open-EfPackedStream {
+    # the decompressed bytes of a gzip / xz / zstd file as a stream: @{ Stream; File; Proc }. Throws the reason.
+    param([string]$Path, [string]$Kind)
+    if ($Kind -eq 'gz') {
+        $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try { $gz = New-Object IO.Compression.GZipStream($fs, [IO.Compression.CompressionMode]::Decompress) } catch { $fs.Close(); throw }
+        return @{ Stream = $gz; File = $fs; Proc = $null }
+    }
+    $t = Get-EffigiPackTools
+    $exe = $(if ($Kind -eq 'zst') { $t.Zstd } else { $t.Xz })
+    if (-not $exe) { throw $(if ($Kind -eq 'zst') { $script:EfNoZstd } else { $script:EfNoXz }) }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe
+    $psi.Arguments = $(if ($Kind -eq 'zst') { '-d -c -q --long=31 -- "' + $Path + '"' } else { '-d -c -q -- "' + $Path + '"' })
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $p = [Diagnostics.Process]::Start($psi)
+    return @{ Stream = $p.StandardOutput.BaseStream; File = $null; Proc = $p }
+}
+
+function Close-EfPackedStream {
+    # closes what Open-EfPackedStream opened. -Abort: the reading stopped early (the program is ended). @{ Code; Err }
+    param($S, [switch]$Abort)
+    $r = @{ Code = 0; Err = '' }
+    try { $S.Stream.Close() } catch { }
+    if ($S.File) { try { $S.File.Close() } catch { } }
+    if ($S.Proc) {
+        $p = $S.Proc
+        try { if (-not $p.HasExited) { if ($Abort) { $p.Kill() } else { [void]$p.WaitForExit(5000); if (-not $p.HasExited) { $p.Kill() } } } } catch { }
+        try { $p.WaitForExit() } catch { }
+        try { $r.Code = $p.ExitCode } catch { }
+        try { $r.Err = ([string]$p.StandardError.ReadToEnd()).Trim() } catch { }
+        try { $p.Dispose() } catch { }
+    }
+    return $r
+}
+
+function Read-EfPackedBytes([string]$Path, [long]$Offset, [int]$Count) {
+    # bytes of the disk inside a gzip / xz / zstd file, from its start: the stream is read as far as needed and then
+    # ended. Far into a big image this would mean unpacking it all, so it is refused beyond 512 MiB.
+    $kind = Get-EfSourceFormat $Path
+    if ($Offset + $Count -gt 536870912) { throw 'That part of a compressed image is too far in to read without unpacking it.' }
+    $s = Open-EfPackedStream $Path $kind
+    try {
+        $skip = $Offset; $tmp = New-Object byte[] 1048576
+        while ($skip -gt 0) { $r = $s.Stream.Read($tmp, 0, [int][math]::Min($skip, $tmp.Length)); if ($r -le 0) { return ,(New-Object byte[] 0) }; $skip -= $r }
+        $out = New-Object byte[] $Count; $n = 0
+        while ($n -lt $Count) { $r = $s.Stream.Read($out, $n, $Count - $n); if ($r -le 0) { break }; $n += $r }
+        if ($n -lt $Count) { $c = New-Object byte[] $n; [Array]::Copy($out, $c, $n); $out = $c }
+        return ,$out
+    } finally { [void](Close-EfPackedStream $s -Abort) }
+}
+
+function New-EfUnpack {
+    # a reading pass over a stream: into a file ($Dst, all-zero 1 MiB chunks left as holes) and/or its SHA-256
+    param($Src, $Dst = $null, [bool]$Hash = $true)
+    return @{ Src = $Src; Dst = $Dst; Sha = $(if ($Hash) { [Security.Cryptography.SHA256]::Create() } else { $null })
+              Buf = (New-Object byte[] 1048576); Longs = (New-Object long[] 131072); Done = [long]0; Pending = [long]0; Eof = $false }
+}
+
+function Step-EfUnpack($U, [long]$Max) {
+    # reads about $Max more bytes (1 MiB at a time); $U.Done counts the bytes read so far
+    $start = [long]$U.Done
+    while (-not $U.Eof -and ([long]$U.Done - $start) -lt $Max) {
+        $n = 0
+        while ($n -lt $U.Buf.Length) { $r = $U.Src.Read($U.Buf, $n, $U.Buf.Length - $n); if ($r -le 0) { $U.Eof = $true; break }; $n += $r }
+        if ($n -eq 0) { break }
+        if ($U.Sha) { [void]$U.Sha.TransformBlock($U.Buf, 0, $n, $null, 0) }
+        if ($U.Dst) {
+            $zero = $false
+            if ($n -eq $U.Buf.Length) {
+                [Buffer]::BlockCopy($U.Buf, 0, $U.Longs, 0, $n)
+                $zero = (([Linq.Enumerable]::Max([long[]]$U.Longs) -eq 0) -and ([Linq.Enumerable]::Min([long[]]$U.Longs) -eq 0))
+            }
+            if ($zero) { $U.Pending = [long]$U.Pending + $n }
+            else {
+                if ([long]$U.Pending -gt 0) { [void]$U.Dst.Seek([long]$U.Pending, [IO.SeekOrigin]::Current); $U.Pending = [long]0 }
+                $U.Dst.Write($U.Buf, 0, $n)
+            }
+        }
+        $U.Done = [long]$U.Done + $n
+    }
+}
+
+function Complete-EfUnpack($U) {
+    # the end of a pass: the file gets its length; returns the SHA-256 ('' when no hash was asked for)
+    $h = ''
+    if ($U.Sha) { [void]$U.Sha.TransformFinalBlock((New-Object byte[] 0), 0, 0); $h = ([BitConverter]::ToString($U.Sha.Hash) -replace '-', '').ToLowerInvariant() }
+    if ($U.Dst) { $U.Dst.SetLength([long]$U.Done); $U.Dst.Flush() }
+    return $h
+}
+
+function Invoke-EfStreamPass {
+    # runs a pass to its end: -OnProgress gets the bytes read so far; -ShouldStop true = stop (returns $false)
+    param($U, [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    while (-not $U.Eof) {
+        Step-EfUnpack $U 33554432
+        if ($OnProgress) { & $OnProgress ([long]$U.Done) }
+        if ($ShouldStop -and (& $ShouldStop)) { return $false }
+    }
+    return $true
+}
+
+function Get-EfPackReason([string]$Kind, $Closed, [string]$Fallback) {
+    $e = ([string]$Closed.Err); if ($e.Length -gt 200) { $e = $e.Substring(0, 200) }
+    if ($e) { return $e }
+    return $Fallback
+}
+
+function Invoke-EffigiUnpack {
+    # a gzip / xz / zstd file unpacked into a raw file (-To; '' = nothing written, only counted and hashed). The pass
+    # checks the file's own checksums (gzip CRC, xz CRC/SHA, zstd XXH64). @{ Ok; Stopped; Bytes; Sha256; Message }.
+    # The half file is NOT deleted here (the caller knows what to do with it).
+    param([Parameter(Mandatory = $true)][string]$From, [string]$Kind = '', [string]$To = '', [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Bytes = [long]0; Sha256 = ''; Message = '' }
+    if (-not $Kind) { $Kind = Get-EfSourceFormat $From }
+    $s = $null; $dst = $null; $u = $null; $closed = $null
+    try {
+        if ($To) {
+            [IO.File]::WriteAllBytes($To, (New-Object byte[] 0))
+            try { [void](Set-EfSparse $To) } catch { }   # NTFS: the holes take no room
+            $dst = [IO.File]::Open($To, 'Open', 'ReadWrite', 'Read')
+        }
+        $s = Open-EfPackedStream $From $Kind
+        $u = New-EfUnpack $s.Stream $dst $true
+        $done = Invoke-EfStreamPass $u $OnProgress $ShouldStop
+        if (-not $done) { $r.Stopped = $true; $r.Bytes = [long]$u.Done; return $r }
+        $r.Sha256 = Complete-EfUnpack $u; $r.Bytes = [long]$u.Done
+        $closed = Close-EfPackedStream $s; $s = $null
+        if ([int]$closed.Code -ne 0) { $r.Message = ('the file is damaged or is not a valid ' + $Kind + ' file (' + (Get-EfPackReason $Kind $closed 'the program stopped with an error') + ')'); return $r }
+        $r.Ok = $true
+    } catch {
+        $m = [string]$_.Exception.Message
+        if ($s -and $s.Proc) { $closed = Close-EfPackedStream $s -Abort; $s = $null; if ($closed.Err) { $m = $closed.Err } }
+        $r.Message = ('the file is damaged or cannot be unpacked (' + $m.TrimEnd('.') + ')')
+    } finally {
+        if ($s) { [void](Close-EfPackedStream $s -Abort) }
+        if ($dst) { try { $dst.Close() } catch { } }
+    }
+    return $r
+}
+
+function Get-EffigiFileSha256 {
+    # SHA-256 of a whole file, read once. @{ Ok; Stopped; Sha256; Bytes; Message }
+    param([Parameter(Mandatory = $true)][string]$Path, [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Sha256 = ''; Bytes = [long]0; Message = '' }
+    $fs = $null
+    try {
+        $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        $u = New-EfUnpack $fs $null $true
+        if (-not (Invoke-EfStreamPass $u $OnProgress $ShouldStop)) { $r.Stopped = $true; $r.Bytes = [long]$u.Done; return $r }
+        $r.Sha256 = Complete-EfUnpack $u; $r.Bytes = [long]$u.Done; $r.Ok = $true
+    } catch { $r.Message = [string]$_.Exception.Message } finally { if ($fs) { $fs.Close() } }
+    return $r
+}
+
+function Get-EfPackedSize {
+    # how big the disk inside a compressed file is. xz and zstd store it (read with their own listing); gzip stores
+    # it mod 4 GiB (exact when no larger size is possible); else the file is read through once. Cached by file.
+    # @{ Ok; Size; Exact; Message }
+    param([string]$Path, [string]$Kind)
+    $fi = Get-Item -LiteralPath $Path
+    $key = $fi.FullName.ToLowerInvariant() + '|' + $fi.Length + '|' + $fi.LastWriteTimeUtc.Ticks + '|' + $Kind
+    if ($script:EfPackSizeCache.ContainsKey($key)) { return $script:EfPackSizeCache[$key] }
+    $r = @{ Ok = $false; Size = [long]0; Exact = $false; Message = '' }
+    $t = Get-EffigiPackTools
+    if ($Kind -eq 'xz') {
+        $o = Invoke-EfNative $t.Xz @('--robot', '--list', $Path)
+        if ($o.Code -eq 0) { foreach ($ln in $o.Out) { $f = ([string]$ln) -split "`t"; if ($f[0] -eq 'totals' -and $f.Count -ge 5 -and $f[4] -match '^\d+$' -and [long]$f[4] -gt 0) { $r.Size = [long]$f[4]; $r.Exact = $true; $r.Ok = $true } } }
+    } elseif ($Kind -eq 'zst') {
+        $o = Invoke-EfNative $t.Zstd @('-lv', $Path)
+        if ($o.Code -eq 0 -and $o.Text -match 'Decompressed Size:[^\(]*\((\d+) B\)' -and [long]$Matches[1] -gt 0) { $r.Size = [long]$Matches[1]; $r.Exact = $true; $r.Ok = $true }
+    } else {
+        $isize = [long]0
+        try {
+            $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+            try { if ($fs.Length -ge 22) { $b = New-Object byte[] 4; [void]$fs.Seek(-4, [IO.SeekOrigin]::End); [void]$fs.Read($b, 0, 4); $isize = [long][BitConverter]::ToUInt32($b, 0) } } finally { $fs.Close() }
+        } catch { }
+        # deflate cannot make more than about 1032 bytes from one: when the next possible size (isize + 4 GiB) is more than that, isize is the size
+        if ($isize -gt 0 -and ($isize + 4294967296) -gt ([double]$fi.Length * 1032)) { $r.Size = $isize; $r.Exact = $true; $r.Ok = $true }
+    }
+    if (-not $r.Ok) {
+        # the size is not stored (or not certain): read the file through once
+        $c = Invoke-EffigiUnpack -From $Path -Kind $Kind
+        if (-not $c.Ok) { $r.Message = ('This compressed file cannot be read: ' + $c.Message + '.'); return $r }
+        $r.Size = [long]$c.Bytes; $r.Exact = $true; $r.Ok = ($r.Size -gt 0)
+        if (-not $r.Ok) { $r.Message = 'This compressed file holds nothing.'; return $r }
+    }
+    $script:EfPackSizeCache[$key] = $r
+    return $r
+}
+
+function Get-EffigiPackedInfo {
+    # what a gzip / xz / zstd raw image holds: @{ Ok; Message; DiskSize; Exact }. An archive (tar) is refused.
+    param([Parameter(Mandatory = $true)][string]$Path, [Parameter(Mandatory = $true)][string]$Kind)
+    $r = @{ Ok = $false; Message = ''; DiskSize = [long]0; Exact = $false }
+    $tarMsg = 'This is a compressed archive (tar), not a compressed disk image. Effigi cannot use it.'
+    if ([IO.Path]::GetFileName($Path) -match '(?i)\.(tar|tgz|txz|tzst|tbz2?)(\.(gz|xz|zst))?$') { $r.Message = $tarMsg; return $r }
+    $t = Get-EffigiPackTools
+    if ($Kind -eq 'zst' -and -not $t.Zstd) { $r.Message = $script:EfNoZstd; return $r }
+    if ($Kind -eq 'xz' -and -not $t.Xz) { $r.Message = $script:EfNoXz; return $r }
+    $head = $null
+    try { $head = Read-EfPackedBytes $Path 0 512 } catch { $r.Message = ('This compressed file cannot be read: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.'); return $r }
+    if ($head.Length -lt 512) { $r.Message = 'This compressed file holds less than one sector: it is not a disk image.'; return $r }
+    if ([Text.Encoding]::ASCII.GetString($head, 257, 5) -ceq 'ustar') { $r.Message = $tarMsg; return $r }
+    $z = Get-EfPackedSize $Path $Kind
+    if (-not $z.Ok) { $r.Message = $z.Message; return $r }
+    if ($z.Size % 512 -ne 0) { $r.Message = ('The disk inside is ' + $z.Size + ' bytes, which is not a whole number of 512-byte sectors. It is not a disk image Effigi can use.'); return $r }
+    $r.DiskSize = [long]$z.Size; $r.Exact = [bool]$z.Exact; $r.Ok = $true
+    return $r
+}
+
+function Get-EffigiPackWorkingPath([string]$Zst) {
+    # the raw working file a job fills before it is packed into the .zst at $Zst: name.img.zst -> name.effigi-working.img
+    $full = [IO.Path]::GetFullPath($Zst)
+    $base = [IO.Path]::GetFileNameWithoutExtension($full)
+    if ($base -match '(?i)\.img$') { $base = $base.Substring(0, $base.Length - 4) }
+    return [IO.Path]::Combine([IO.Path]::GetDirectoryName($full), ($base + '.effigi-working.img'))
+}
+
+function Get-EffigiPackUnpackedPath([string]$Packed, [string]$Dir) {
+    # where a compressed From image is unpacked to: name.effigi-unpacked.raw
+    $base = [IO.Path]::GetFileNameWithoutExtension($Packed)
+    if ($base -match '(?i)\.img$') { $base = $base.Substring(0, $base.Length - 4) }
+    return (Join-Path $Dir ($base + '.effigi-unpacked.raw'))
+}
+
+function Get-EffigiPackArgs {
+    # zstd: a raw file into a .zst. All cores (-T0), the picked level; --progress makes it print its percent to stderr
+    # even when that is not a console; the file's own XXH64 checksum is on (zstd's default). One string for Start-Process.
+    param([Parameter(Mandatory = $true)][string]$From, [Parameter(Mandatory = $true)][string]$To, [string]$Level = 'normal')
+    $n = $script:EfPackLevels[$Level]; if (-not $n) { $n = 3 }
+    # -o goes before "--": after "--" zstd takes every word as an input file name. -f: never stop to ask on stdin
+    # (zstd asks before it overwrites a file, and a hidden zstd that asks waits for ever); the worker has already
+    # checked that the result name is free, so the only file -f can overwrite is our own half file.
+    return ('--progress -f -T0 -' + $n + ' -o "' + $To + '" -- "' + $From + '"')
+}
+
+function Start-EffigiPack {
+    # starts zstd hidden, output to <OutBase>.out.txt / .err.txt; the worker polls it
+    param([string]$Exe, [string]$ArgLine, [string]$OutBase)
+    $p = Start-Process -FilePath $Exe -ArgumentList $ArgLine -NoNewWindow -PassThru -RedirectStandardOutput ($OutBase + '.out.txt') -RedirectStandardError ($OutBase + '.err.txt')
+    $null = $p.Handle
+    return $p
+}
+
+function Read-EffigiPackPct([string]$OutBase) {
+    # the last "==> 42%" zstd printed, 0..100
+    $t = ''; try { $fs = [IO.File]::Open(($OutBase + '.err.txt'), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { return 0.0 }
+    $m = [regex]::Matches($t, '==>\s*(\d+)%')
+    if (-not $m.Count) { return 0.0 }
+    return [double]$m[$m.Count - 1].Groups[1].Value
+}
+
+function Get-EffigiPackNeed {
+    # the room a .zst may take, in bytes: at most the data that goes in (zstd stores what it cannot shrink, plus a
+    # little), plus 1 % and 1 MiB. An upper bound, never too little.
+    param([long]$DiskSize, [long]$DataBytes = -1)
+    $d = $DiskSize; if ($DataBytes -ge 0 -and $DataBytes -lt $DiskSize) { $d = $DataBytes }
+    return [long]($d + [math]::Ceiling($d / 100) + 1MB)
+}
+
+function Get-EfPackToolLine([string]$Exe) {
+    if (-not $Exe -or -not (Test-Path -LiteralPath $Exe)) { return 'not found' }
+    $v = ''; try { $v = ([string](@((Invoke-EfNative $Exe @('-V')).Out | Where-Object { $_ -match '\S' })[0])).Trim() } catch { }
+    return ($v + ', sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $Exe).Hash)
+}
+
+function New-EffigiPackReportText {
+    # the text report beside every .zst Effigi makes. $R: @{ File; Bytes; From; Level; Sha256; Size; Verified; ToolLines }
+    param($R, [string]$Started = '', [string]$Ended = '')
+    $L = @('EFFIGI ZSTD REPORT', '==================', 'Made by Effigi in IanitorPE. This is a plain text file; the numbers are exact.', '')
+    if ($Started) { $L += ('  Started:        ' + $Started) }
+    if ($Ended) { $L += ('  Ended:          ' + $Ended) }
+    $L += ('  File:           ' + $R.File)
+    $L += ('  Size on disk:   ' + $R.Bytes + ' bytes (' + (Format-EfSize ([double]$R.Bytes)) + ')')
+    $L += '  Format:         zstd (a compressed raw disk image; unpack it with zstd -d to get the raw .img)'
+    $L += ('  Made from:      ' + $R.From)
+    $L += ('  Level:          ' + $R.Level + ' (zstd level ' + $script:EfPackLevels[[string]$R.Level] + ', all cores)')
+    $L += ('  Disk inside:    ' + $R.Size + ' bytes')
+    $L += ('  SHA-256 of the disk inside:  ' + $R.Sha256)
+    $L += ('  Checked:        ' + $R.Verified)
+    foreach ($t in @($R.ToolLines)) { $L += ('  Tool:           ' + $t) }
     return (ConvertTo-EfAscii ((($L -join "`r`n") + "`r`n")))
 }
 
