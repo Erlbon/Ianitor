@@ -320,6 +320,26 @@ $src = Get-Content -LiteralPath (Join-Path $repo 'owntools\IanitorEffigi.ps1') -
 Check '9k bcdboot is run with /c, after the old list is moved' ($src -match "Move-EfOldBcd -SystemRoot[^\r\n]*\r?\n[^\r\n]*\r?\n[^\r\n]*'/f', \`$fw, '/c'")
 Check '9l the start-files step has a row when the disk is not switched on' ($src -match "elseif \(\`$Plan\.Windows\) \{ & \`$add 'Start files written' \`$false 'not done: the disk is not switched on' \}")
 
+# 9m (2436) bcdboot failed: the old boot list is put back from the copy folder
+$sysR = Join-Path $run 'sys-restore'; $bdR = Join-Path $sysR 'EFI\Microsoft\Boot'; $cfR = Join-Path $run 'copyf-restore'
+New-Item -ItemType Directory -Force -Path $bdR, $cfR | Out-Null
+foreach ($n in 'BCD', 'BCD.LOG1', 'bootmgfw.efi') { [IO.File]::WriteAllText((Join-Path $bdR $n), ('old' + $n)) }
+[void](Move-EfOldBcd -SystemRoot ($sysR + '\') -Firmware 'UEFI' -Folder $cfR)
+$goneR = -not (Test-Path -LiteralPath (Join-Path $bdR 'BCD'))
+$noteR = Restore-EfOldBcd -SystemRoot ($sysR + '\') -Firmware 'UEFI' -Folder $cfR
+Check ('9m the old boot list is back after a failed bcdboot (' + $noteR + ')') ($goneR -and ([IO.File]::ReadAllText((Join-Path $bdR 'BCD')) -eq 'oldBCD') -and (Test-Path -LiteralPath (Join-Path $bdR 'BCD.LOG1')) -and ($noteR -like '*was put back in*'))
+$srcB = $src -replace '\s+', ' '
+Check '9n a non-zero bcdboot exit puts the old list back' ($srcB -match 'if \(\$x\.Code -ne 0\) \{ \$back = .{0,20}Restore-EfOldBcd')
+
+# 9o (2451) "This is the From disk": a layout identity is not proof; the unique id is
+$fOld = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 107374182400; Partitions = $pOld; Number = 1; Target = '\\.\PhysicalDrive1'; UniqueId = 'AAA'; IsImage = $false; SectorSize = 512; Refuse = @(); IsReadOnly = $false; IsPeHost = $true; ImageFile = ''; Bus = 'SAS' }
+$fOld | Add-Member Identity (Get-EfIdentity $fOld)
+$fTwin = [pscustomobject]@{ Model = 'Msft Virtual Disk'; Serial = ''; Size = 107374182400; Partitions = $pOld; Number = 2; Target = '\\.\PhysicalDrive2'; UniqueId = 'BBB'; IsImage = $false; SectorSize = 512; Refuse = @(); IsReadOnly = $false; IsPeHost = $true; ImageFile = ''; Bus = 'SAS' }
+$fTwin | Add-Member Identity (Get-EfIdentity $fTwin)
+Check '9o a twin disk with the same layout (a resumed copy) is not "the From disk"' (@(Test-EffigiNewDisk -Old $fOld -New $fTwin) -notcontains 'This is the From disk.')
+$fSame = $fOld.PSObject.Copy()
+Check '9p the From disk itself is still refused' (@(Test-EffigiNewDisk -Old $fOld -New $fSame) -contains 'This is the From disk.')
+
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $run)
 exit $script:fails

@@ -38,13 +38,35 @@ $ErrorActionPreference = 'Stop'
 $ErrorActionPreference = 'Stop'
 $AtUnloadText = 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.'
 
+function Get-AtLogPath {
+    # 2448: this tool's log, ianitor-apptransfer-<date>.txt: on the stick's ianitorpe\logs, in test mode in TEMP
+    if ($script:AtLogFile) { return $script:AtLogFile }
+    $dir = ''
+    if (-not (Test-IanitorOffscreen)) { try { $st0 = Find-IanitorStick; if ($st0) { $dir = Join-Path ($st0 + '\') 'ianitorpe\logs' } } catch { } }
+    if (-not $dir) { $dir = [System.IO.Path]::GetTempPath() }
+    try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = [System.IO.Path]::GetTempPath() }
+    $script:AtLogFile = Join-Path $dir ('ianitor-apptransfer-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
+    return $script:AtLogFile
+}
+
+function Write-AtLog([string]$Text) {
+    # one line in the tool's log; never throws
+    try { [System.IO.File]::AppendAllText((Get-AtLogPath), (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $Text + "`r`n") } catch { }
+}
+
 function Read-AtOfflineName([string]$SystemHive) {
     # the old PC's computer name from its SYSTEM hive (in the PE the running name is the PE's own MININT-...)
     if (-not (Test-Path -LiteralPath $SystemHive)) { return $null }
     $m = 'IANITOR_ATS'; $n = $null
     try { Mount-IanitorHive -Name $m -File $SystemHive } catch { return $null }
     try {
-        foreach ($cs in @('ControlSet001', 'ControlSet002')) {
+        # 2449: the set in use (SYSTEM\Select\Current) first, then 001, 002
+        $sets = @()
+        $selK = "HKLM:\$m\Select"
+        if (Test-Path -LiteralPath $selK) {
+            try { $cur = [int](Get-ItemProperty -LiteralPath $selK -ErrorAction Stop).Current; if ($cur -gt 0) { $sets += ('ControlSet{0:D3}' -f $cur) } } catch { }
+        }
+        foreach ($cs in @($sets + @('ControlSet001', 'ControlSet002') | Select-Object -Unique)) {
             $k = "HKLM:\$m\$cs\Control\ComputerName\ComputerName"
             if (Test-Path -LiteralPath $k) { $n = [string](Get-ItemProperty -LiteralPath $k -ErrorAction Stop).ComputerName; if ($n) { break } }
         }
@@ -82,24 +104,38 @@ function Get-AtSource {
         return $s
     }
     $s.Live = $false
-    $winDir = Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $hivePath))   # <drive>\Windows
-    $s.ReadFrom = 'Windows on ' + (Split-Path -Qualifier $hivePath)
+    try { $hivePath = [System.IO.Path]::GetFullPath($hivePath) } catch { }
+    # 2450: the Users folder is taken only when the file really sits in <drive>\Windows\System32\config
+    $usersRoot = $null
+    if ($hivePath -match '(?i)^(?<root>.+?)\\Windows\\System32\\config\\SOFTWARE$') { $usersRoot = $Matches['root'].TrimEnd('\') + '\Users' }
+    $s.ReadFrom = 'Windows on ' + $(try { Split-Path -Qualifier $hivePath } catch { $hivePath })
     if (-not (Test-Path -LiteralPath $hivePath)) { $s.Problem = 'The registry file is not there: ' + $hivePath; return $s }
     $m = 'IANITOR_AT'
-    try { Mount-IanitorHive -Name $m -File $hivePath } catch { $s.Problem = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'; return $s }
+    $badMsg = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'
+    try { Mount-IanitorHive -Name $m -File $hivePath } catch { Write-AtLog ('Mount of ' + $hivePath + ' failed: ' + $_.Exception.Message); $s.Problem = $badMsg + ' (The real message is in ' + (Get-AtLogPath) + '.)'; return $s }
     try {
         $s.Programs = @(Get-IatInstalledPrograms -Root "HKLM:\$m")
         try { $s.Appx = @(Get-IatAppxPrograms -Root "HKLM:\$m") } catch { }
         $s.Windows = Get-IatWindowsName -Root "HKLM:\$m"
         $s.ManagedBy = Get-IatManagedBy -Root "HKLM:\$m"
         try { $s.Org = Get-IatOrgRecords -Root "HKLM:\$m" } catch { }
-    } catch { $s.Problem = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?' }
+    } catch { Write-AtLog ('Reading ' + $hivePath + ' failed: ' + $_.Exception.Message); $s.Problem = $badMsg + ' (The real message is in ' + (Get-AtLogPath) + '.)' }
     $ok = $false; try { $ok = Dismount-IanitorHive $m } catch { }
-    if (-not $ok) { $script:AtWarn = $AtUnloadText; return $s }
+    # 2445: the old PC's name is read before any return, so the hand-off never carries the PE's own MININT-... name
     $n = Read-AtOfflineName (Join-Path (Split-Path -Parent $hivePath) 'SYSTEM')
     $s.Pc = $(if ($n) { $n } else { 'PC' })
-    # programs installed for one user only sit in that user's NTUSER.DAT (1374A): each opened read-only in turn
-    $users = Join-Path (Split-Path -Parent $winDir) 'Users'
+    if (-not $ok) {
+        $script:AtWarn = $AtUnloadText
+        $s.UserNote = 'The lists of programs installed for one user only were not read (the registry file would not close).'
+        return $s
+    }
+    if ($s.Problem) { return $s }
+    if (-not $usersRoot) {
+        $s.UserNote = 'The lists of programs installed for one user only were not read: this file is not in a Windows folder (Windows\System32\config), so its users are not known.'
+        return $s
+    }
+    # programs installed for one user only sit in that user's NTUSER.DAT (1374A): each loaded (reg load) in turn
+    $users = $usersRoot
     $skipped = @()
     if (Test-Path -LiteralPath $users) {
         foreach ($u in @(Get-ChildItem -LiteralPath $users -Directory -ErrorAction SilentlyContinue)) {
@@ -107,8 +143,8 @@ function Get-AtSource {
             $nt = Join-Path $u.FullName 'NTUSER.DAT'
             if (-not (Test-Path -LiteralPath $nt)) { continue }
             $um = 'IANITOR_ATU'
-            try { Mount-IanitorHive -Name $um -File $nt } catch { $skipped += $u.Name; continue }
-            try { $s.Programs += @(Get-IatInstalledPrograms -Root "HKLM:\$um\Software" -User $u.Name) } catch { $skipped += $u.Name }
+            try { Mount-IanitorHive -Name $um -File $nt } catch { Write-AtLog ('Mount of ' + $nt + ' failed: ' + $_.Exception.Message); $skipped += $u.Name; continue }
+            try { $s.Programs += @(Get-IatInstalledPrograms -Root "HKLM:\$um\Software" -User $u.Name) } catch { Write-AtLog ('Reading ' + $nt + ' failed: ' + $_.Exception.Message); $skipped += $u.Name }
             $ok = $false; try { $ok = Dismount-IanitorHive $um } catch { }
             if (-not $ok) { $script:AtWarn = $AtUnloadText; break }
         }
@@ -137,6 +173,25 @@ function Get-AtMatches {
     $r | Add-Member -NotePropertyName TableMissing -NotePropertyValue (-not $table) -Force
     $r | Add-Member -NotePropertyName PingetAsked -NotePropertyValue ([bool]$map.Count) -Force
     return $r
+}
+
+function Copy-AtChoices {
+    # 2443: "Ask pinget too" builds a new result; the ticks changed by hand and the installers picked so far are
+    # carried over to the new rows, matched by program (found name + user)
+    param($Old, $New)
+    $by = @{}
+    foreach ($o in @($Old.Rows)) { $by[([string]$o.found).ToLowerInvariant() + '|' + [string]$o.user] = $o }
+    foreach ($r in @($New.Rows)) {
+        $k = ([string]$r.found).ToLowerInvariant() + '|' + [string]$r.user
+        if (-not $by.ContainsKey($k)) { continue }
+        $o = $by[$k]
+        if ($o.file) {
+            foreach ($f in @('file', 'args', 'interactive', 'manager', 'id', 'sources', 'match', 'ticked')) { $r.$f = $o.$f }
+        } elseif ($o.manager -and $r.manager) {
+            $r.ticked = [bool]$o.ticked
+        }
+    }
+    return $New
 }
 
 function Save-AtHandoff {
@@ -314,7 +369,7 @@ $y = $sum.Bottom + 10
 # buttons on the list: every action has a button
 $bAll = New-IanitorButton -Text 'Tick all sure' -Width 120 -Height 28
 $bAll.Location = New-Object System.Drawing.Point(20, $y)
-$bAll.Add_Click({ foreach ($r in @($st.Res.Rows)) { if ($r.manager) { $r.ticked = ($r.match -eq 'sure' -or $r.match -eq 'picked') } }; & $fill }.GetNewClosure())
+$bAll.Add_Click({ foreach ($r in @($st.Res.Rows)) { if ($r.manager -and -not $r.off) { $r.ticked = ($r.match -eq 'sure' -or $r.match -eq 'picked') } }; & $fill }.GetNewClosure())
 $bNone = New-IanitorButton -Text 'Untick all' -Width 100 -Height 28
 $bNone.Location = New-Object System.Drawing.Point(150, $y)
 $bNone.Add_Click({ foreach ($r in @($st.Res.Rows)) { $r.ticked = $false }; & $fill }.GetNewClosure())
@@ -350,7 +405,7 @@ $bPick.Add_Click({
         $dlg.Title = 'The installer for ' + $r.name
         $dlg.Filter = 'Installers (*.exe;*.msi)|*.exe;*.msi|All files (*.*)|*.*'
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            Set-IatPicked -Row $r -File $dlg.FileName -Args $swBox.Text
+            Set-IatPicked -Row $r -File $dlg.FileName -Args $swBox.Text -Rows @($st.Res.Rows)
             & $fill
             $status.ForeColor = $IanitorTheme.TextDim; $status.Text = $r.name + ': ' + $dlg.FileName + ' is copied into the list''s folder when you save.'
         }
@@ -368,7 +423,7 @@ if ($pgExe) {
     $askPg.Add_Click({
         $this.Enabled = $false; $this.Text = 'Asking pinget...'
         [System.Windows.Forms.Application]::DoEvents()
-        $st.Res = Get-AtMatches -Src $src -PingetExe $pgExe
+        $st.Res = Copy-AtChoices -Old $st.Res -New (Get-AtMatches -Src $src -PingetExe $pgExe)
         & $fill
         $this.Text = 'pinget asked'
     }.GetNewClosure())
@@ -411,7 +466,7 @@ $status.Location = New-Object System.Drawing.Point(22, ($y + 38))
 $page.Controls.Add($status)
 if ($src.Problem) { foreach ($b in @($bFolder, $bStick)) { if ($b) { $b.Enabled = $false } } }
 
-$credit = New-IanitorCredit -Text 'Reads the programs list of Windows (the Uninstall keys and the app-package store); changes nothing on this PC. The list is plain text (format 1 of W11PPI''s App Transfer).'
+$credit = New-IanitorCredit -Text 'Reads the programs list of Windows (the Uninstall keys and the app-package store); saves nothing on the old disk. The old Windows'' registry files are loaded to be read (Windows may tidy a file that was not shut down cleanly). The list is plain text (format 1 of W11PPI''s App Transfer).'
 $credit.MaximumSize = New-Object System.Drawing.Size(($W - 44), 0)
 $credit.Location = New-Object System.Drawing.Point(22, ($y + 92))
 $page.Controls.Add($credit)

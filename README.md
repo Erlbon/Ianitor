@@ -6,8 +6,6 @@ start. You make IanitorPE yourself, on your own Windows PC, with the builder in 
 
 Webpage: [erlbon.github.io/ianitor](https://erlbon.github.io/ianitor/)
 
-![The IanitorPE desktop with the IanitorPE menu open](art/screenshots/desktop-menu.png)
-
 ## The parts of Ianitor
 
 - **IanitorPE**: the rescue stick (Windows PE with a desktop, a menu sorted by problem, and the tools below).
@@ -16,9 +14,9 @@ Webpage: [erlbon.github.io/ianitor](https://erlbon.github.io/ianitor/)
   Viper (disk wiper), Salvage (recover a formatted disk), Effigi (copy a failing disk to a new one),
   TestDisk-I and PhotoRec-I (our patched builds of TestDisk and PhotoRec, with their own windows),
   PEroxide dejunker (built on BleachBit), Boot repair, Windows repair, Startup doctor, Account unlock, Hardware,
-  Minidump reader and Licence transfer.
-- **RodaPE**: the desktop. It is the IanitorPE build of [Roda](https://github.com/Erlbon/Roda), our fork of the Cairo
-  desktop.
+  Minidump reader, Licence transfer and App Transfer.
+- **RodaPE**: the desktop. It is the IanitorPE build of [Roda](https://github.com/Erlbon/Roda), our fork of an
+  open-source desktop (credited below).
 
 Where we change other people's open-source tools, we send the fixes back to their makers.
 
@@ -29,7 +27,7 @@ The IanitorPE menu has three tabs, sorted by the problem you have:
 - **Disks**: check or change a disk (Disk Generalmajor, CrystalDiskInfo, TestDisk-I, Viper) and get the
   files off it (Unlock BitLocker, Dossier, Find files, Effigi, Salvage, PhotoRec-I).
 - **Windows**: make it start and clean it (Boot repair, Windows repair, Startup doctor, Virus scan, PEroxide dejunker,
-  Account unlock, Registry Editor, Minidump reader, Logs) and put it on again (Licence transfer, Install Windows).
+  Account unlock, Registry Editor, Minidump reader, Logs) and put it on again (Licence transfer, App Transfer, Install Windows).
 - **Hardware**: Hardware (sensors and parts) and Memory test.
 
 Every tool is open source, or at least free. A closed freeware tool is off until you tick it in the builder.

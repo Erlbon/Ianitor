@@ -16,15 +16,35 @@ function Check([bool]$Pass, [string]$Name, [string]$Detail = '') {
 # ---------------------------------------------------------------------------------------------------------------------
 # Part 1: every window script has the catch
 # ---------------------------------------------------------------------------------------------------------------------
+# 2469: a FIXED list. A window script that is missing from the folder fails; a new owntools\ianitor-*.ps1 that is
+# not on the list fails too (add it here, or say it is not a window).
+$windowFiles = @(
+    'owntools\ianitor-aboutpe.ps1', 'owntools\ianitor-accountunlock.ps1', 'owntools\ianitor-apptransfer.ps1',
+    'owntools\ianitor-bootfix.ps1', 'owntools\ianitor-changelog.ps1', 'owntools\ianitor-contact.ps1',
+    'owntools\ianitor-diskman.ps1', 'owntools\ianitor-disks-hardware.ps1', 'owntools\ianitor-docs.ps1',
+    'owntools\ianitor-effigi.ps1', 'owntools\ianitor-fakecheck.ps1', 'owntools\ianitor-hardware.ps1',
+    'owntools\ianitor-health.ps1', 'owntools\ianitor-keyfinder.ps1', 'owntools\ianitor-logs.ps1',
+    'owntools\ianitor-minidump.ps1', 'owntools\ianitor-peroxide.ps1', 'owntools\ianitor-photorec.ps1',
+    'owntools\ianitor-pwsh7.ps1', 'owntools\ianitor-sensors.ps1', 'owntools\ianitor-startupdoctor.ps1',
+    'owntools\ianitor-testdisk.ps1', 'owntools\ianitor-unformat.ps1', 'owntools\ianitor-virusscan.ps1',
+    'owntools\ianitor-wifi.ps1', 'owntools\ianitor-winrepair.ps1',
+    'footgun\ianitor-footgun.ps1', 'ianitor-builder.ps1', 'pe\panel\ianitor-menu.ps1'
+)
+$notWindows = @()   # owntools\ianitor-*.ps1 files that are not windows: none today
+$onList = @($windowFiles | ForEach-Object { ($_ -replace '/', '\').ToLowerInvariant() }) + @($notWindows)
+foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $repo 'owntools') -Filter 'ianitor-*.ps1')) {
+    Check ($onList -contains ('owntools\' + $f.Name.ToLowerInvariant())) ('on the window list (or listed as not a window): ' + $f.Name) 'add it to $windowFiles in this test'
+}
 $windows = @()
-$windows += @(Get-ChildItem -LiteralPath (Join-Path $repo 'owntools') -Filter 'ianitor-*.ps1' | Where-Object {
-    [System.IO.File]::ReadAllText($_.FullName) -match '(?m)^\[void\]\$(form|script:HwForm)\.ShowDialog\(\)' })
-foreach ($rel in @('footgun\ianitor-footgun.ps1', 'ianitor-builder.ps1', 'pe\panel\ianitor-menu.ps1')) { $windows += Get-Item -LiteralPath (Join-Path $repo $rel) }
-Check ($windows.Count -ge 20) ('found the window scripts (' + $windows.Count + ')')
+foreach ($rel in $windowFiles) {
+    $p = Join-Path $repo $rel
+    Check (Test-Path -LiteralPath $p) ('window script exists: ' + $rel)
+    if (Test-Path -LiteralPath $p) { $windows += Get-Item -LiteralPath $p }
+}
+Check ($windows.Count -eq $windowFiles.Count) ('all ' + $windowFiles.Count + ' window scripts found (' + $windows.Count + ')')
 foreach ($w in $windows) {
     $t = [System.IO.File]::ReadAllText($w.FullName)
     Check ($t -match 'Register-IanitorErrorCatch\s+-Tool|add_ThreadException') ('catch registered: ' + $w.Name)
-    Check ($t -match 'SetUnhandledExceptionMode' -or $t -match 'IanitorCommon\.ps1') ('catch mode set: ' + $w.Name)
 }
 $common = [System.IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorCommon.ps1'))
 Check ($common -match 'SetUnhandledExceptionMode\(\[System\.Windows\.Forms\.UnhandledExceptionMode\]::CatchException\)') 'IanitorCommon.ps1 sets the catch mode when it loads'
@@ -51,6 +71,37 @@ $cases = @(
     @{ Tool = 'footgun'; File = 'footgun\ianitor-footgun.ps1'; More = @('-FakeDisks', ('"' + (Join-Path $repo 'tests\footgun\fake-disks.json') + '"')); Shown = 'own' }
 )
 try {
+    # 2468: the builder's and Windows repair's test switches turn on test mode, and in test mode the error log goes to
+    # the TEMP folder, never to a plugged-in stick. A tiny made-up tool script with one switch per run.
+    $tm = Join-Path $tmp 'testmode'; [void](New-Item -ItemType Directory -Path $tm)
+    $tmScript = Join-Path $tm 'probe.ps1'
+    $fakeStick = Join-Path $tm 'fakestick'   # stands in for the plugged-in stick: a folder in the test's own temp folder
+    $tmLines = @(
+        'param([switch]$TestTool, [switch]$AutoBuild, [switch]$TestFacts, [switch]$AutoRun, [switch]$RenderPng, [switch]$RenderAll)',
+        ('. "' + (Join-Path $repo 'owntools\IanitorTheme.ps1') + '"'),
+        ('. "' + (Join-Path $repo 'owntools\IanitorCommon.ps1') + '"'),
+        ('function Find-IanitorStick { return "' + $fakeStick + '" }'),
+        'Register-IanitorErrorCatch -Tool probe',
+        '"offscreen=" + (Test-IanitorOffscreen)',
+        '"log=" + (Get-IanitorErrorLog)'
+    )
+    [System.IO.File]::WriteAllLines($tmScript, $tmLines)
+    $savedOff = $env:IANITOR_TEST_OFFSCREEN; Remove-Item Env:\IANITOR_TEST_OFFSCREEN -ErrorAction SilentlyContinue   # the probe decides on its own
+    foreach ($sw in @('TestTool', 'AutoBuild', 'TestFacts', 'AutoRun', 'RenderAll', '')) {
+        $o = Join-Path $tm ('out-' + $(if ($sw) { $sw } else { 'none' }) + '.txt')
+        $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $tmScript + '"')) + $(if ($sw) { @('-' + $sw) } else { @() })
+        $p = Start-Process -FilePath $ps -ArgumentList $a -WindowStyle Hidden -PassThru -RedirectStandardOutput $o
+        [void]$p.WaitForExit(60000); if (-not $p.HasExited) { try { $p.Kill() } catch { } }
+        $ot = $(if (Test-Path -LiteralPath $o) { [System.IO.File]::ReadAllText($o) } else { '' })
+        if ($sw) {
+            Check ($ot -match 'offscreen=True') ('test mode is on with -' + $sw) $ot
+            Check ($ot -match 'log=' -and $ot -notmatch [regex]::Escape('log=' + $fakeStick)) ('-' + $sw + ': the error log is not written to the stick') $ot
+        } else {
+            Check ($ot -match 'offscreen=False') 'test mode is off with no test switch' $ot
+            Check ($ot -match [regex]::Escape('log=' + $fakeStick + '\ianitorpe\logs\')) 'real use: the error log goes to the stick' $ot
+        }
+    }
+    if ($null -ne $savedOff) { $env:IANITOR_TEST_OFFSCREEN = $savedOff }
     foreach ($c in $cases) {
         $dir = Join-Path $tmp $c.Tool; [void](New-Item -ItemType Directory -Path $dir)
         $png = Join-Path $dir ($c.Tool + '.png')

@@ -16,7 +16,9 @@
 
   -Pipe <name> picks another pipe (default <Dev.VmName>-com1 from dev\ianitor-dev-settings.json, else ianitor-test-com1).
   -Raw prints the answer line as it came. Without -Raw: the result as JSON; read and screen write the bytes to -Out and
-  print where. Exit code 0 = ok, 1 = the agent answered an error, 2 = no answer.
+  print where. Exit code 0 = ok, 1 = the agent answered an error, 2 = no answer, 3 = the command timed out (run),
+  4 = the file was cut (read could not fetch the rest). For -Op run the exit code is the command's own exit code
+  (so a command that itself exits 1, 2, 3 or 4 is ambiguous: read the printed result). read fetches a long file whole.
   Other VM programs (1843C) need only their own way to put COM1 on a host pipe; this script stays the same. ASCII only.
 #>
 param([ValidateSet('ping', 'run', 'read', 'windows', 'screen', 'roda', 'wait')][string]$Op = 'ping',
@@ -124,14 +126,51 @@ switch ($Op) {
 $answer = Send-IaRequest $rq $TimeoutSec
 if ($script:IaAgain) { Write-Host ('(' + $script:IaAgain + ' piece(s) asked for again: the cable lost or damaged them)') }
 if (-not $answer) { Write-Host ('no answer from the agent on \\.\pipe\' + $Pipe + ' within ' + $TimeoutSec + ' s'); exit 2 }
-if ($Raw) { $answer; exit $(if (($answer | ConvertFrom-Json).ok) { 0 } else { 1 }) }
+# 2462: the exit code says what happened to the command: run exits with the command's own code (3 when it timed out),
+# read fetches the rest of a long file while the agent says "more" (exit 4 if it cannot get the rest)
+function Get-IaRunExit($Result) {
+    if ($Op -ne 'run') { return 0 }
+    if ($Result.timedOut) { return 3 }
+    if ($null -eq $Result.exitCode) { return 3 }
+    return [int]$Result.exitCode
+}
+if ($Raw) {
+    $answer
+    $jr = $answer | ConvertFrom-Json
+    if (-not $jr.ok) { exit 1 }
+    exit (Get-IaRunExit $jr.result)
+}
 $j = $answer | ConvertFrom-Json
 if (-not $j.ok) { Write-Host ('agent: ' + $j.error); exit 1 }
 $res = $j.result
+$readExit = 0
+if ($Op -eq 'read') {
+    $ms = New-Object IO.MemoryStream
+    $first = [Convert]::FromBase64String([string]$res.base64)
+    $ms.Write($first, 0, $first.Length)
+    $more = [bool]$res.more
+    while ($more) {
+        $rq2 = @{ id = (Get-Random -Minimum 1 -Maximum 2000000000); op = 'read'; path = $Path; offset = $ms.Length }
+        $a2 = $null
+        try { $a2 = Send-IaRequest $rq2 $TimeoutSec } catch { }
+        $j2 = $null
+        if ($a2) { try { $j2 = $a2 | ConvertFrom-Json } catch { } }
+        if (-not $j2 -or -not $j2.ok -or -not [int]$j2.result.length) {
+            Write-Host ('read stopped at ' + $ms.Length + ' of ' + $res.size + ' bytes: the rest could not be fetched')
+            $readExit = 4; break
+        }
+        $part = [Convert]::FromBase64String([string]$j2.result.base64)
+        $ms.Write($part, 0, $part.Length)
+        $more = [bool]$j2.result.more
+    }
+    $res.base64 = [Convert]::ToBase64String($ms.ToArray())
+    $res.length = $ms.Length
+    $res.more = ($readExit -ne 0)
+}
 if ($Op -in 'read', 'screen') {
     $data = [Convert]::FromBase64String([string]$res.base64)
     if (-not $Out) {
-        if ($Op -eq 'read') { [Text.Encoding]::UTF8.GetString($data); exit 0 }
+        if ($Op -eq 'read') { [Text.Encoding]::UTF8.GetString($data); exit $readExit }
         throw '-Op screen needs -Out <file>'
     }
     $full = [IO.Path]::GetFullPath($Out)
@@ -142,4 +181,5 @@ if ($Op -in 'read', 'screen') {
     $res | Add-Member -NotePropertyName savedTo -NotePropertyValue $full
 }
 $res | ConvertTo-Json -Depth 6
-exit 0
+if ($Op -eq 'read') { exit $readExit }
+exit (Get-IaRunExit $res)

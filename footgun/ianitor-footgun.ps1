@@ -921,6 +921,7 @@ function Show-FgAsk {
     $dlg = New-Object System.Windows.Forms.Form
     $dlg.Text = $Title; $dlg.StartPosition = 'CenterParent'; $dlg.FormBorderStyle = 'FixedDialog'; $dlg.MaximizeBox = $false; $dlg.MinimizeBox = $false
     $dlg.BackColor = $IanitorTheme.Slate; $dlg.ForeColor = $IanitorTheme.Text; $dlg.Font = $IanitorTheme.UiFont; Set-IanitorIcon $dlg
+    Set-IanitorOffscreen $dlg
     $y = 16
     foreach ($ln in $Lines) {
         $l = New-IanitorLabel -Text $ln; $l.MaximumSize = New-Object System.Drawing.Size(440, 0); $l.Location = New-Object System.Drawing.Point(18, $y)
