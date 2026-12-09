@@ -1239,7 +1239,13 @@ function Update-UfStatus {
     $j = $script:Uf.Job
     if (-not $j) { $script:Timer.Stop(); return }
     $s = $null
-    if (Test-Path -LiteralPath $j.Status) { try { $s = Get-Content -LiteralPath $j.Status -Raw | ConvertFrom-Json } catch { } }
+    # read with share Delete too, so the worker's os.replace of the status file never fails while it is open here (5 Dec 2026)
+    if (Test-Path -LiteralPath $j.Status) {
+        try {
+            $fs = New-Object System.IO.FileStream($j.Status, [IO.FileMode]::Open, [IO.FileAccess]::Read, ([IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete))
+            try { $sr = New-Object System.IO.StreamReader($fs, [Text.Encoding]::UTF8); $s = $sr.ReadToEnd() | ConvertFrom-Json } finally { $fs.Dispose() }
+        } catch { $s = $null }
+    }
     if ($s) { $script:Uf.Status = $s }
     $gone = $false; try { $gone = $j.Proc.HasExited } catch { $gone = $true }
     if ((-not $s -or $s.state -eq 'running') -and -not $gone) { Show-UfView; return }
