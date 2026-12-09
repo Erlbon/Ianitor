@@ -777,7 +777,7 @@ try {
     Check 'agent: run (cmd)' ($r.Code -eq 0 -and ($r.Out | ConvertFrom-Json).stdout -match 'agent-run-ok' -and ($r.Out | ConvertFrom-Json).exitCode -eq 0) $r.Out
     $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = 'Write-Output (6 * 7); exit 3' }
     $j = $r.Out | ConvertFrom-Json
-    Check 'agent: run (PowerShell), exit code and no progress noise' ($r.Code -eq 0 -and $j.stdout.Trim() -eq '42' -and $j.exitCode -eq 3 -and -not $j.stderr) $r.Out
+    Check 'agent: run (PowerShell), exit code and no progress noise' ($r.Code -eq 3 -and $j.stdout.Trim() -eq '42' -and $j.exitCode -eq 3 -and -not $j.stderr) $r.Out
     # a long answer: every third piece is damaged on the first send (-TestDamage 3), so the host end must ask again
     $r = & $ag @{ Op = 'run'; Shell = 'powershell'; Command = '1..400 | ForEach-Object { ''L'' + $_.ToString(''D5'') + ''abcdefghijklmnopqrstuvwxyz'' }' }
     $lines = @((($r.Out | ConvertFrom-Json).stdout -split "`r`n") | Where-Object { $_ })
