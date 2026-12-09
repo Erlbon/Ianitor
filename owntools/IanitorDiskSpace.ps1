@@ -121,7 +121,7 @@ function Step-DspReader {
             if ($j -lt 0) { $R.Head += $line; continue }
             $R.Head += $line.Substring(0, $j); $R.InHead = $false; $pos = $j
             $h = $R.Head; $ha = $h.IndexOf('{'); $hb = $h.LastIndexOf('}')
-            if ($ha -ge 0 -and $hb -gt $ha) { try { $R.Meta = ($h.Substring($ha, $hb - $ha + 1) | ConvertFrom-Json) } catch { } }
+            if ($ha -ge 0 -and $hb -gt $ha) { $R.Meta = ConvertFrom-DspMeta $h.Substring($ha, $hb - $ha + 1) }
         }
         $len = $line.Length
         while ($pos -lt $len) {
@@ -353,6 +353,25 @@ function Get-DspTypeTotals($Node) {
     return $t
 }
 
+function ConvertFrom-DspMeta([string]$Text) {
+    # gdu's meta object. Erlbon/gdu's "ianitor_types" (ext -> [dsize, count], "" for no dot, "*" for the rest) is read
+    # here into a hashtable ext -> dsize: Windows PowerShell 5.1's ConvertFrom-Json throws on the "" key.
+    $types = $null
+    $m = [regex]::Match($Text, '"ianitor_types"\s*:\s*\{([^{}]*)\}')
+    if ($m.Success) {
+        $types = @{}
+        foreach ($x in [regex]::Matches($m.Groups[1].Value, '"((?:[^"\\]|\\.)*)"\s*:\s*\[\s*(\d+)')) {
+            $types[$x.Groups[1].Value.ToLowerInvariant()] = [double]$x.Groups[2].Value
+        }
+        $Text = $Text.Remove($m.Index, $m.Length).Replace(',,', ',').Replace('{,', '{').Replace(',}', '}')
+    }
+    $meta = $null
+    try { $meta = ($Text | ConvertFrom-Json) } catch { }
+    if (-not $meta) { $meta = New-Object PSObject }
+    if ($types) { $meta | Add-Member -NotePropertyName 'ianitor_types' -NotePropertyValue $types -Force }
+    return $meta
+}
+
 function Get-DspTypes {
     # "File types": kinds of file, biggest first, with the two biggest extensions of each: 'Videos (.mp4 .mkv)'.
     # Erlbon/gdu's lean JSON lumps small files before they are read: the drive's own totals then come from its meta
@@ -362,7 +381,7 @@ function Get-DspTypes {
     $isRoot = ($Node -and $Node.P -and $Node.P.Virtual) -or ($Node -and -not $Node.P)
     if ($isRoot -and $Meta -and $Meta.PSObject.Properties['ianitor_types']) {
         $t = @{}
-        foreach ($p in $Meta.ianitor_types.PSObject.Properties) { $v = @($p.Value); $t[[string]$p.Name] = [double]$v[0] }
+        foreach ($e in $Meta.ianitor_types.Keys) { $t[$e] = [double]$Meta.ianitor_types[$e] }
     }
     $kinds = @{}; $exts = @{}
     $known = 0.0
