@@ -166,7 +166,7 @@ if ($Ewf) {
     $i = Get-Info 'e01-done' $ea 'done-e01'
     Check ('7e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the E01 report')
     $i = Get-Info 'e01-convert' @('-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-e01'
-    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,e01,ex01')
+    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,hdd,e01,ex01')
 
     # a copy into an E01 that is stopped before the first area (the stop flag is there from the start): the raw working
     # copy and its copy folder stay
@@ -200,6 +200,33 @@ if ($Ewf) {
     $i = Get-Info 'e01-from' @('-NewDisk', '2', '-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-e01-from'
     Check ('7o an .E01 from Effigi images as the From image, onto a disk (old=' + $i.old + ')') ($i.ok -and $i.old -eq '-2' -and $i.new -eq '2' -and -not $i.note)
 } else { Write-Host 'SKIP 7b-7o E01 in the window: no -Ewf' }
+
+# 8. qemu-img's formats in the window (2536B 2537A, 9 Dec 2026): images of those formats as the From image, and the
+# three new results (a vmdk for ESXi, a fixed VHD for Azure, a Parallels .hdd) with their "not tried" labels. Made last,
+# so the images the sections above pick (the first usable one) stay the same.
+if ($Qemu) {
+    $imd = Join-Path $w 'vol-e\Effigi images'
+    $mkq = @{ 'parallels-vm.hdd' = @('parallels', @()); 'old-qemu.qed' = @('qed', @()); 'old-qemu.qcow' = @('qcow', @()); 'split-vm.vmdk' = @('vmdk', @('-o', 'subformat=twoGbMaxExtentSparse')) }
+    foreach ($n in $mkq.Keys) { & $Qemu convert -f raw -O $mkq[$n][0] @($mkq[$n][1]) (Join-Path $w 'old.img') (Join-Path $imd $n) 2>&1 | Out-Null }
+    $sizeText = $null
+    foreach ($c in @(@('hdd', 'Parallels .hdd'), @('qed', 'QED: old QEMU \(experimental support\)'), @('qcow', 'qcow v1: old QEMU \(experimental support\)'), @('vmdk', 'vmdk: VMware'))) {
+        $i = Get-Info ('from-' + $c[0]) @('-Qemu', $Qemu, '-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688') ('pick-from-' + $c[0])
+        Check ('8a ' + $c[0] + ' as the From image, onto a disk: old=' + $i.old + ' oldformat=' + $i.oldformat) ($i.ok -and $i.old -eq '-2' -and $i.new -eq '2' -and $i.oldformat -eq $c[0])
+    }
+    $cvw = @('-Qemu', $Qemu, '-TestWidth', '1008', '-TestHeight', '688')
+    $i = Get-Info 'conv-esxi' $cvw 'pick-convert-esxi'
+    Check ('8b a convert into a VMDK for ESXi: button, label, path, variant (' + $i.variant + ' ' + $i.topath + ')') ($i.ok -and $i.variant -eq 'esxi' -and $i.topath -clike '*.vmdk' -and $i.to -match 'button vmdk for ESXi \(streamOptimized\): not tried on ESXi')
+    $i = Get-Info 'conv-esxi-confirm' $cvw 'confirm-convert-esxi'
+    Check ('8b2 the confirm step says the ESXi file was not tried on ESXi (' + $i.step + ')') ($i.ok -and $i.step -eq 'confirm' -and $i.band -match 'button Convert' -and $i.rows -match 'has not tried it on ESXi')
+    $i = Get-Info 'conv-azure' $cvw 'pick-convert-azure'
+    Check ('8c a convert into a fixed VHD for Azure (' + $i.variant + ' ' + $i.topath + ')') ($i.ok -and $i.variant -eq 'azure' -and $i.topath -clike '*.vhd' -and $i.to -match 'button VHD fixed for Azure: not tried on Azure')
+    $i = Get-Info 'conv-hdd' $cvw 'pick-convert-hdd'
+    Check ('8d a convert into a Parallels .hdd (' + $i.topath + ' | ' + $i.formats + ')') ($i.ok -and $i.variant -eq '' -and $i.topath -clike '*.hdd' -and $i.to -match 'button Parallels \.hdd: not tried in Parallels' -and $i.formats -match 'hdd')
+    $i = Get-Info 'conv-plain' $cvw 'pick-convert'
+    Check ('8e a plain convert: no special kind, and the buttons for them are there (' + $i.variant + ')') ($i.ok -and $i.variant -eq '' -and $i.to -match 'button vmdk for ESXi' -and $i.to -match 'button VHD fixed for Azure' -and $i.to -match 'button vmdk: VMware')
+    $i = Get-Info 'pick-disk' @('-Qemu', $Qemu, '-OldDisk', '1') 'pick-image-to'
+    Check ('8f a disk copy offers only .vhdx and .img, E01 and Ex01 (' + $i.formats + '; no ESXi or Azure button)') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01' -and $i.to -notmatch 'for ESXi' -and $i.to -notmatch 'for Azure')
+} else { Write-Host 'SKIP 8 qemu-img formats in the window: no -Qemu' }
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)
