@@ -93,7 +93,7 @@ function Get-SdLogDir {
     if ($LogDir) { return $LogDir }
     $s = Find-SdStick
     if ($s) { return "$s\ianitorpe\logs" }
-    return 'X:\'
+    return ($env:SystemDrive + '\')   # 2611A
 }
 
 # ---------------------------------------------------------------- state ----------------------------------------------

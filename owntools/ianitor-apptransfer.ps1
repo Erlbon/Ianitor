@@ -81,7 +81,7 @@ function Get-AtSource {
     # Returns @{ Programs; Appx; Windows; ManagedBy; Pc; ReadFrom; Live; UserNote; Problem; Others }
     $s = [pscustomobject]@{ Programs = @(); Appx = @(); Windows = $null; ManagedBy = $null; Pc = $env:COMPUTERNAME; ReadFrom = 'This Windows (running)'
                             Live = $true; UserNote = ''; Problem = ''; Others = @(); Org = $null }
-    $inPe = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+    $inPe = Test-IanitorLive   # 2607A2: WinPE or a LiberNT live CD (IanitorCommon.ps1)
     $hivePath = $Hive
     if (-not $hivePath -and $inPe) {
         $found = @()

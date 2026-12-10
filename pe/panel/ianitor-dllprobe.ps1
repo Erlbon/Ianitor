@@ -15,7 +15,7 @@ foreach ($d in (@($drives | Where-Object { $_.Name -notlike 'C*' }) + @($drives 
         if ([System.IO.File]::Exists($d.Name + 'ianitorpe\stick.id') -or [System.IO.File]::Exists($d.Name + 'w11ppi\stick.id')) { $stick = $l + ':'; break }
     } catch { }
 }
-$logDir = if ($stick) { "$stick\ianitor-test" } else { 'X:\' }
+$logDir = if ($stick) { "$stick\ianitor-test" } else { $env:SystemDrive + '\' }
 New-Item -ItemType Directory -Force -Path $logDir | Out-Null
 $log = Join-Path $logDir 'dllprobe.txt'
 function Write-Probe([string]$t) { Add-Content -Path $log -Value $t; Write-Host $t }

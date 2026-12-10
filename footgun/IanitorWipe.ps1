@@ -58,8 +58,11 @@ function Format-FgDuration {
 }
 
 function Test-FgIsPe {
-    # WinPE has HKLM\SYSTEM\CurrentControlSet\Control\MiniNT
-    return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')
+    # 2607A2: the shared live-system test (WinPE, or a LiberNT live CD), Test-IanitorWinLiveSystem in
+    # IanitorDiskShared.ps1. This file loads that one from beside itself at the top (1421A), so the wipe worker still
+    # loads only IanitorWipe.ps1. Without the shared file: NOT live (fails closed: the wipe keeps to virtual disks).
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) { return $false }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
 }
 
 function Get-FgStickLetters {
@@ -92,7 +95,7 @@ function Get-FgLogDir {
     if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) { try { $s = Find-IanitorStick } catch { } }
     if (-not $s) { $ls = @(Get-FgStickLetters); if ($ls.Count) { $s = $ls[0] + ':' } }
     if ($s) { return ($s + '\ianitorpe\logs') }
-    return 'X:\'
+    return ($env:SystemDrive + '\')   # 2611A: the system drive (X: in WinPE and on a LiberNT live CD)
 }
 
 function Get-FgLayoutKey {
@@ -522,15 +525,19 @@ function Read-FgComputerName {
     $hive = $Letter + ':\Windows\System32\config\SYSTEM'
     $key = 'HKLM\IanitorFG' + $Letter
     $name = ''; $loaded = $false
+    # 2603A: RegLoadKeyW where reg.exe has no load (IanitorRegLoad.ps1, loaded through IanitorDiskShared.ps1)
+    $api = [bool](Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue)
     try {
-        $null = & reg.exe load $key $hive 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            $loaded = $true
+        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive).Ok }
+        else { $null = & reg.exe load $key $hive 2>&1; $loaded = ($LASTEXITCODE -eq 0) }
+        if ($loaded) {
             $out = & reg.exe query ($key + '\ControlSet001\Control\ComputerName\ComputerName') /v ComputerName 2>&1 | Out-String
             $m = [regex]::Match($out, 'ComputerName\s+REG_SZ\s+(\S.*)')
             if ($m.Success) { $name = $m.Groups[1].Value.Trim() }
         }
-    } catch { } finally { if ($loaded) { $null = & reg.exe unload $key 2>&1 } }
+    } catch { } finally {
+        if ($loaded) { if ($api) { [void](Invoke-IanitorRegUnload -Key $key) } else { $null = & reg.exe unload $key 2>&1 } }
+    }
     return $name
 }
 

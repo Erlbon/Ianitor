@@ -93,7 +93,7 @@ if (Test-Path -LiteralPath $script:PrLib) { . $script:PrLib } else { $script:PrL
 $script:Test = [bool]$Images
 if ($Images) { $Images = (Resolve-Path -LiteralPath $Images).Path }
 $script:IsPe = Test-FgIsPe
-if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-unformat' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-unformat' }) }
+if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { Join-Path $env:SystemRoot 'Temp\ianitor-unformat' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-unformat' }) }
 $script:Work = $WorkDir
 if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
 $script:Inv = [System.Globalization.CultureInfo]::InvariantCulture

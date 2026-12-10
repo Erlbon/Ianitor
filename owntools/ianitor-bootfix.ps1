@@ -63,7 +63,7 @@ $Sys = Join-Path $env:SystemRoot 'System32'
 $LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $LogName = 'ianitor-bootfix-' + $LogStamp + '.txt'
 $LogFile = Join-Path $env:SystemDrive $LogName
-if (-not (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')) { $LogFile = Join-Path $env:TEMP $LogName }
+if (-not (Test-IanitorLive)) { $LogFile = Join-Path $env:TEMP $LogName }   # 2607A2: WinPE or a LiberNT live CD
 $st0 = Find-IanitorStick
 if ($st0) {
     try { New-Item -ItemType Directory -Force -Path "$st0\ianitorpe\logs" | Out-Null; $LogFile = "$st0\ianitorpe\logs\$LogName" } catch { }
@@ -340,7 +340,7 @@ function Get-BfChkdskWords($V, [string]$Letter) {
 function Start-BfChkdsk($i) {
     if ($script:BfChk) { Write-FixLog 'check disk: one is already running, wait for it to finish'; return $false }
     $letter = $i.Letter.TrimEnd(':')
-    Write-FixLog ('> chkdsk ' + $letter + ': /f /x   (runs inside this window, no separate console)')
+    Write-FixLog ('> chkdsk ' + $letter + ': /f /x   (runs inside this window, no separate console; /f alone if this chkdsk does not know /x)')
     if ($DryRun) { Write-FixLog '  (dry run: not started)'; return $true }
     if (-not (Get-Command Start-IanitorChkdsk -ErrorAction SilentlyContinue)) { Write-FixLog 'check disk: IanitorChkdsk.ps1 is not in this build, so chkdsk cannot be run here'; return $false }
     $dir = Split-Path -Parent $LogFile
@@ -583,6 +583,9 @@ if ($Installs.Count -eq 0) {
             $msg = "Repair the file system on $($it.Letter)?`r`n`r`n" +
                    "Windows' check tool (chkdsk) will fix errors on the disk. It may move damaged files into a folder named FOUND.000. If the disk is failing, copy your files off first.`r`n`r`n" +
                    'It can take hours, and must not be stopped. Its progress shows in this window; leave it open until it says it is done.'
+            # 2602B: LiberNT's chkdsk deletes a damaged file instead of repairing it: say so first
+            if (-not $DryRun -and (Get-Command Test-IanitorChkdskDeletesFiles -ErrorAction SilentlyContinue) -and (Test-IanitorChkdskDeletesFiles)) {
+                $msg = (Get-IanitorChkdskDeleteWarning) + "`r`n`r`n" + $msg }
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'check disk: cancelled'; return }
             # chkdsk /f writes to the Windows drive itself

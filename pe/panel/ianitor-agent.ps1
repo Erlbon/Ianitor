@@ -33,7 +33,18 @@ param([switch]$Child, [string]$Port = 'COM1', [string]$Device = 'ACPI\PNP0501\1'
 $PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
 $ErrorActionPreference = 'Continue'
 $AgentVersion = '1'
-if (-not $Log) { $Log = $(if (Test-Path -LiteralPath 'X:\') { 'X:\ianitor-agent.log' } else { Join-Path $env:TEMP 'ianitor-agent.log' }) }
+# 2611A: the log goes on the system drive of a live system, else in the temp folder (was: X:\ when there is an X:)
+function Test-AgLive {
+    # 2607A2: THE live-system test (WinPE or a LiberNT live CD), the one small shared file this script loads
+    # (IanitorLive.ps1: Windows\Web\Ianitor on the stick, owntools\ in the repo); without it, not live (fails closed)
+    foreach ($lv in @((Join-Path $env:SystemRoot 'Web\Ianitor\IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
+        if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
+        try { . $lv } catch { }
+    }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
+$AgLive = Test-AgLive
+if (-not $Log) { $Log = $(if ($AgLive) { Join-Path $env:SystemDrive 'ianitor-agent.log' } else { Join-Path $env:TEMP 'ianitor-agent.log' }) }
 
 # winpeshl's line runs this in its console and waits: hand over to a hidden copy and return at once
 if (-not $Child) {
@@ -326,7 +337,7 @@ function Invoke-AgRequest([string]$Line, $Parsed) {
         $id = $rq.id
         $op = [string]$rq.op
         $res = switch ($op) {
-            'ping'    { [ordered]@{ agent = 'ianitor-agent'; version = $AgentVersion; computer = $env:COMPUTERNAME; pe = (Test-Path -LiteralPath 'X:\Windows\System32\winpeshl.ini')
+            'ping'    { [ordered]@{ agent = 'ianitor-agent'; version = $AgentVersion; computer = $env:COMPUTERNAME; pe = $AgLive
                                     time = (Get-Date -Format 's'); port = $(if ($PipeName) { 'pipe:' + $PipeName } else { $Port }); pid = $PID } }
             'run'     { Invoke-AgRun $rq }
             'read'    { Invoke-AgRead $rq }

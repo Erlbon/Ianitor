@@ -44,7 +44,13 @@ param(
     [ValidateSet('left', 'right', 'bottom')][string]$Place = 'bottom'
 )
 $ErrorActionPreference = 'Stop'
-$InPE = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1: on the stick in Windows\Web\Ianitor, in the
+# repo in owntools\. $InPE keeps its name; it means "live system" now. Fails closed: without the file, not live.
+foreach ($lv in @((Join-Path $env:SystemRoot 'Web\Ianitor\IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
+    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
+    try { . $lv } catch { }
+}
+$InPE = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
 $Sys = Join-Path $env:SystemRoot 'System32'
 # 1706A: the planned tiles show only in a developer build (Build-Ianitor.ps1 leaves this flag when ShowPlanned is on)
 $ShowPlanned = [bool]$TestShowPlanned -or (Test-Path -LiteralPath (Join-Path $Sys 'ianitor-showplanned.flag'))
@@ -580,7 +586,7 @@ $Keyboards = @(
 function Set-ZoneForKeyboard([string]$Code) {
     $k = @($Keyboards | Where-Object { $_.Code -eq $Code })[0]
     if (-not $k -or -not $k.Tz) { Write-MenuLog "time zone: left as is for keyboard $Code"; return }
-    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would run Set-TimeZone -Id '$($k.Tz)'"; return }
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in a live system: would run Set-TimeZone -Id '$($k.Tz)'"; return }
     # The PC's clock chip holds LOCAL time and WinPE read it in the old zone at boot. Changing the zone alone keeps that
     # wrong UTC and shifts the shown clock (30 Nov VM: 01:44 became 10:44). So keep the local time as read: change the
     # zone, then set the local clock back to what it showed. Skip when the zone is already right.
@@ -616,9 +622,18 @@ function Get-StickKeyboard {
 }
 function Set-Keyboard([string]$Code) {
     Write-MenuLog "keyboard: $Code ($(Get-KeyboardName $Code))"
-    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would run wpeutil SetKeyboardLayout $Code"; $Ui.Kbd = $Code; return $true }
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in a live system: would set the keyboard layout $Code"; $Ui.Kbd = $Code; return $true }
+    if (-not (Test-Path -LiteralPath (Join-Path $Sys 'wpeutil.exe'))) {
+        # 2607A2 rule (no PE assumption): a live system without WinPE's wpeutil (LiberNT) - the Windows call that sets the
+        # default layout for the programs started after it, plus this panel's own switch. Untried on LiberNT (no keyboard
+        # check in the VM yet); a failure is shown and logged.
+        $hkl = Set-ProcessKeyboard $Code
+        if (Set-DefaultKeyboard $hkl) { $Ui.Kbd = $Code; return $true }
+        $Ui.Message = 'Could not set the keyboard on this system (no wpeutil, and the Windows call failed).'
+        return $false
+    }
     $out = & (Join-Path $Sys 'wpeutil.exe') SetKeyboardLayout $Code 2>&1 | Out-String
-    if ($LASTEXITCODE -eq 0) { $Ui.Kbd = $Code; Set-ProcessKeyboard $Code; return $true }
+    if ($LASTEXITCODE -eq 0) { $Ui.Kbd = $Code; [void](Set-ProcessKeyboard $Code); return $true }
     Write-MenuLog ("wpeutil SetKeyboardLayout $Code failed: " + $out.Trim())
     $Ui.Message = 'Could not set the keyboard: ' + $out.Trim()
     return $false
@@ -642,7 +657,23 @@ function Set-ProcessKeyboard([string]$Code) {
         }
         $hkl = [IntPtr]$Ui.LoadKl.Invoke($null, @([string]$klid, [uint32]0x103))
         Write-MenuLog ('keyboard: this panel now uses ' + $klid + ' (HKL ' + $hkl.ToInt64().ToString('X8') + ')')
+        return $hkl
     } catch { Write-MenuLog ('keyboard: could not switch the panel itself: ' + $_.Exception.Message) }
+    return [IntPtr]::Zero
+}
+function Set-DefaultKeyboard([IntPtr]$Hkl) {
+    # 2607A2, a live system without wpeutil: user32!SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG 0x5A, 0, &hkl,
+    # SPIF_UPDATEINIFILE 1 | SPIF_SENDCHANGE 2): the default layout for programs started after this. -> $true / $false
+    if ($Hkl -eq [IntPtr]::Zero) { return $false }
+    $mem = [IntPtr]::Zero
+    try {
+        $mem = [Runtime.InteropServices.Marshal]::AllocHGlobal([IntPtr]::Size)
+        [Runtime.InteropServices.Marshal]::WriteIntPtr($mem, $Hkl)
+        $ok = [bool]((Get-SpiMethod).Invoke($null, @([uint32]0x5A, [uint32]0, $mem, [uint32]3)))
+        Write-MenuLog ('keyboard: default layout for new programs set: ' + $ok)
+        return $ok
+    } catch { Write-MenuLog ('keyboard: the default layout could not be set: ' + $_.Exception.Message); return $false }
+    finally { if ($mem -ne [IntPtr]::Zero) { [Runtime.InteropServices.Marshal]::FreeHGlobal($mem) } }
 }
 function Save-StickKeyboard([string]$Code) {
     $st = Find-Stick
@@ -690,17 +721,32 @@ function Start-Thing([string]$What, [string]$File, [string[]]$ArgList = @(), [st
     }
 }
 
+function Get-PowerCommand([string]$How, [string]$SysDir = $Sys) {
+    # 2607A2 rule (Erlend 10 Dec 2026: no PE assumption): WinPE's own wpeutil where it exists, else Windows' shutdown.exe
+    # (LiberNT has shutdown.exe and no wpeutil, measured on its live CD). -> @(exe, args...) or $null when neither is there.
+    $wpe = Join-Path $SysDir 'wpeutil.exe'
+    if (Test-Path -LiteralPath $wpe) { return , @($wpe, $(if ($How -eq 'shutdown') { 'shutdown' } else { 'reboot' })) }
+    $sd = Join-Path $SysDir 'shutdown.exe'
+    if (Test-Path -LiteralPath $sd) { return , @($sd, $(if ($How -eq 'shutdown') { '/s' } else { '/r' }), '/t', '0') }
+    return $null
+}
+function Invoke-PowerCommand([string]$How) {
+    $c = Get-PowerCommand $How
+    if (-not $c) { $Ui.Message = 'This system has neither wpeutil nor shutdown.exe: use the power button of the PC.'; Write-MenuLog $Ui.Message; return }
+    Write-MenuLog ('power: ' + ($c -join ' '))
+    & $c[0] @($c | Select-Object -Skip 1)
+}
 function Invoke-Power([string]$What) {
     Write-MenuLog "power: $What"
-    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in WinPE: would $What"; return }
+    if ($DryRun -or -not $InPE) { Write-Host "DRYRUN/not in a live system: would $What"; return }
     switch ($What) {
-        'restart'  { & (Join-Path $Sys 'wpeutil.exe') reboot }
-        'shutdown' { & (Join-Path $Sys 'wpeutil.exe') shutdown }
+        'restart'  { Invoke-PowerCommand 'restart' }
+        'shutdown' { Invoke-PowerCommand 'shutdown' }
         'linux' {
             $a = @(); if ($Ui.Linux.Store) { $a += '/store', $Ui.Linux.Store }
             $out = & (Join-Path $Sys 'bcdedit.exe') @a /bootsequence $Ui.Linux.Guid 2>&1 | Out-String
             Write-MenuLog "bcdedit /bootsequence $($Ui.Linux.Guid): $out"
-            if ($LASTEXITCODE -eq 0) { & (Join-Path $Sys 'wpeutil.exe') reboot } else { $Ui.Message = 'Could not set the Linux entry: ' + $out.Trim() }
+            if ($LASTEXITCODE -eq 0) { Invoke-PowerCommand 'restart' } else { $Ui.Message = 'Could not set the Linux entry: ' + $out.Trim() }
         }
         'memtest' {
             # one-time boot into Windows Memory Diagnostic from the STICK's boot menu (the firmware boots the stick again
@@ -725,7 +771,7 @@ function Invoke-Power([string]$What) {
             $out = & $bcd /store $store /bootsequence '{memdiag}' 2>&1 | Out-String
             $ok = ($LASTEXITCODE -eq 0)
             Write-MenuLog ("memtest: store $store; " + (($log + $out) -join ' ').Trim())
-            if ($ok) { & (Join-Path $Sys 'wpeutil.exe') reboot } else { $Ui.Message = 'Could not set the memory test: ' + $out.Trim() }
+            if ($ok) { Invoke-PowerCommand 'restart' } else { $Ui.Message = 'Could not set the memory test: ' + $out.Trim() }
         }
     }
 }

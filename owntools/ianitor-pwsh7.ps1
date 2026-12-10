@@ -58,7 +58,7 @@ function Start-Pwsh7([string]$Exe) {
     $env:PSModulePath = $null
     $env:POWERSHELL_TELEMETRY_OPTOUT = '1'
     $env:POWERSHELL_UPDATECHECK = 'Off'
-    $wd = $(if (Test-Path -LiteralPath 'X:\') { 'X:\' } else { Split-Path -Parent $Exe })
+    $wd = $(if (Test-IanitorLive) { $env:SystemDrive + '\' } else { Split-Path -Parent $Exe })   # 2611A 2607A2: a live system's drive
     Start-Process -FilePath $Exe -ArgumentList '-NoLogo' -WorkingDirectory $wd
 }
 
