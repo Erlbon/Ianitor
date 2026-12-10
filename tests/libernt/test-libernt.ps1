@@ -176,10 +176,10 @@ try {
     Check (-not (Test-IrlNoSuchCommand 'ERROR: The process cannot access the file because it is being used by another process.')) 'a real reg load error is not taken for a missing command'
     $env:IANITOR_REGLOAD_API = '1'
     $r = Invoke-IanitorRegLoad -Key 'HKLM\IanitorLnTest' -File (Join-Path $tmp 'no-such-hive')
-    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -like 'The registry file is not there: *') 'a missing hive file: refused before RegLoadKeyW (LiberNT''s says yes to it)' $r.Text
+    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -like 'The registry file is not there: *') 'a missing hive file: refused before RegLoadKeyW (which would make a new, empty hive)' $r.Text
     Check (-not (Test-Path 'HKLM:\IanitorLnTest')) 'nothing was loaded'
     $r = Invoke-IanitorRegUnload -Key 'HKLM\IanitorLnTest'
-    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -eq 'HKLM\IanitorLnTest is not loaded.') 'a key that is not loaded: not unloaded, says so (LiberNT''s RegUnLoadKeyW says yes to it)' $r.Text
+    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -eq 'HKLM\IanitorLnTest is not loaded.') 'a key that is not loaded: not unloaded, says so in plain words' $r.Text
     $env:IANITOR_REGLOAD_API = ''
     Check ($cm -match 'function Mount-IanitorHive[\s\S]{0,700}Invoke-IanitorRegLoad' -and $cm -match 'function Dismount-IanitorHive[\s\S]{0,900}Invoke-IanitorRegUnload') 'Mount-/Dismount-IanitorHive use it (Startup doctor, App Transfer, Key finder, Peroxide, Windows repair)'
     Check ($ds -match 'function Read-IanitorWinComputerName[\s\S]{0,900}Invoke-IanitorRegLoad' -and $wipe -match 'function Read-FgComputerName[\s\S]{0,900}Invoke-IanitorRegLoad') 'the two computer-name readers use it'

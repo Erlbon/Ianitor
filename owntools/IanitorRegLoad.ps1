@@ -112,9 +112,9 @@ function Invoke-IanitorRegLoad {
     }
     $k = Split-IrlKey $Key
     if (-not $k) { return @{ Ok = $false; Text = ('Ianitor can only load a hive under HKLM or HKU, not ' + $Key); Way = 'api' } }
-    # LiberNT's RegLoadKeyW answers 0 (success) for a hive file that is NOT there, and an empty key appears (measured
-    # 10 Dec 2026 on its amd64 live CD; what Windows does here was not measured). Ianitor never wants a new, empty hive
-    # made, so the file is checked here, and a key of the same name that is there already is refused.
+    # Loading a hive file that is NOT there succeeds and makes a new, empty hive file and key: Windows 11's reg load
+    # and LiberNT's RegLoadKeyW both do this (measured 10 Dec 2026). Ianitor never wants a new, empty hive made, so
+    # the file is checked here, and a key of the same name that is there already is refused.
     if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Ok = $false; Text = ('The registry file is not there: ' + $File); Way = 'api' } }
     if (Test-IrlKeyThere $k) { return @{ Ok = $false; Text = ($Key + ' is in use already; nothing was loaded over it.'); Way = 'api' } }
     try {
@@ -137,7 +137,8 @@ function Invoke-IanitorRegUnload {
     }
     $k = Split-IrlKey $Key
     if (-not $k) { return @{ Ok = $false; Text = ('Ianitor can only unload a hive under HKLM or HKU, not ' + $Key); Way = 'api' } }
-    # LiberNT's RegUnLoadKeyW answers 0 for a key that is not loaded (measured 10 Dec 2026): Ianitor looks itself
+    # RegUnLoadKeyW refuses a key that is not loaded with error 87, "The parameter is incorrect", on Windows 11 and
+    # LiberNT alike (measured 10 Dec 2026): Ianitor looks first, so it can say what is wrong in plain words
     if (-not (Test-IrlKeyThere $k)) { return @{ Ok = $false; Text = ($Key + ' is not loaded.'); Way = 'api' } }
     try {
         $api = Initialize-IrlNative
