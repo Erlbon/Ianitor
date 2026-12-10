@@ -151,6 +151,7 @@ function Exit-EfJob([string]$State, [string]$Msg) {
     $roWarn = Restore-EfReadOnly
     if ($roWarn) { $Msg = ($Msg.TrimEnd() + ' Warning: ' + $roWarn) }
     Close-EfImages
+    Remove-EfMrTemps $State   # after the VHDX is detached
     # 1511: a tool still open beside Effigi (Disk Generalmajor) is told that the To disk may have changed, so it reads the
     # disks again (Get-IanitorDisksChanged); NON-FATAL
     if ([int]$script:Wj.NewNumber -ge 0 -and -not [string]$script:Wj.FakeJson -and (Get-Command Set-IanitorDisksChanged -ErrorAction SilentlyContinue)) { try { Set-IanitorDisksChanged -Tool 'effigi' -Number ([int]$script:Wj.NewNumber) } catch { } }
@@ -505,6 +506,111 @@ function Initialize-EfCzSource {
     Set-EfJobValue 'OldImage' $tmp; Set-EfJobValue 'OldIdentity' ''
 }
 
+# ---------------------------------------------------------------------------
+# Macrium Reflect X (2544A, experimental support). A .mrimgx as the From image is made into a VHDX by Macrium's own
+# img_to_vhdx.exe (after the room check), in a folder of its own beside the image / beside the result / on the stick;
+# the job then runs on that VHDX like on any VHDX (attached read-only, copied whole) and the folder is deleted when the
+# job has ended (done or failed; kept after a stop, so Go on does not convert again). Job fields: MrBin = the folder of
+# img_to_vhdx.exe (else the stick's); MrFakeVhdx = a TEST hook: this VHDX is copied instead of running the converter.
+# ---------------------------------------------------------------------------
+$script:Mr = @{ Src = ''; Dir = ''; Vhdx = ''; Work = '' }
+
+function Wait-EfMr($Proc, [string]$Base, [scriptblock]$OnTick) {
+    # polls the converter until it ends or Stop is asked (then kills it). @{ Stopped; Code; Text; Why }
+    $stopped = $false
+    while (-not $Proc.HasExited) {
+        Start-Sleep -Milliseconds 400
+        & $OnTick (Read-EffigiMrPct $Base); Write-Status
+        if (Test-StopAsked) { try { Stop-Process -Id $Proc.Id -Force } catch { }; $stopped = $true; break }
+    }
+    try { $Proc.WaitForExit() } catch { }
+    $code = $null; try { $code = $Proc.ExitCode } catch { }
+    $txt = ''; foreach ($x in @(($Base + '.err.txt'), ($Base + '.out.txt'))) { try { $txt += [IO.File]::ReadAllText($x) + "`n" } catch { } }
+    return @{ Stopped = $stopped; Code = $code; Text = $txt; Why = (Get-EfMrWhy $txt) }
+}
+
+function Remove-EfMrDir([string]$Dir) {
+    for ($i = 0; $i -lt 10 -and $Dir -and (Test-Path -LiteralPath $Dir); $i++) { try { Remove-Item -LiteralPath $Dir -Recurse -Force -ErrorAction Stop } catch { Start-Sleep -Milliseconds 400 } }
+    if ($Dir) { Write-Log ('Macrium working folder ' + $Dir + $(if (Test-Path -LiteralPath $Dir) { ' could NOT be deleted' } else { ' deleted' })) }
+}
+
+function Initialize-EfMrSource {
+    $o = [string]$script:Wj.OldImage; $n = [string]$script:Wj.NewImage
+    if (-not $o) { return }
+    if ((Get-EfSourceFormat $o) -ne 'mrimgx') { return }
+    if ([string]$script:Wj.MrBin) { Set-EffigiMr ([string]$script:Wj.MrBin) }
+    $o = [IO.Path]::GetFullPath($o)
+    $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
+    $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
+    $script:St.Phase = 'Checking the Macrium image'; Write-Status -Force
+    if ([string]$script:Wj.OldIdentity -and [string]$script:Wj.OldIdentity -ne ('image:' + $o.ToLowerInvariant())) { Exit-EfJob 'failed' 'This is not the From image that was picked. Nothing was done.' }
+    $info = Get-EffigiImageInfo $o
+    if (-not $info.Ok) { Exit-EfJob 'failed' ('The From image cannot be read: ' + $info.Message + ' Nothing was done.') }
+    $mi = $info.Mr; $size = [long]$info.DiskSize
+    $fake = [string]$script:Wj.MrFakeVhdx
+    $exe = Get-EffigiMrTool
+    if (-not $fake) {
+        if (-not $exe) { Exit-EfJob 'failed' ($script:EfNoMr + ' Nothing was written.') }
+        if (-not (Test-EfIsAdmin)) { Exit-EfJob 'failed' 'Macrium''s converter has to attach a virtual disk, and that needs administrator rights. Run Effigi as an administrator (IanitorPE always is). Nothing was written.' }
+        Write-Log ('tool img_to_vhdx.exe ' + $exe + ' sha256 ' + (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash)
+    }
+    $need = Get-EffigiMrNeed $mi
+    Write-Log ('Macrium Reflect X image ' + $o + ': ' + $mi.Version + ', ' + $mi.BackupType + ', disk ' + $mi.DiskNumber + ' of ' + $size + ' bytes, ' + @($mi.Files).Count + ' file(s); the VHDX needs about ' + $need + ' bytes (experimental support)')
+    $mark = Get-EffigiMrMark $mi $o
+    $leaf = [IO.Path]::GetFileName($o)
+    $vname = $(if ($leaf -match '(?i)\.mrimgx$') { $leaf.Substring(0, $leaf.Length - 7) } else { $leaf }) + '.vhdx'
+    $dirs = @(); foreach ($d in @((Split-Path -Parent $o), $(if ($n) { Split-Path -Parent ([IO.Path]::GetFullPath($n)) } else { '' }), $root)) { if ($d -and $dirs -notcontains $d) { $dirs += $d } }
+    $dir = ''; $vhdx = ''
+    foreach ($d in $dirs) {
+        $wd = Get-EffigiMrWorkDir $o $d; $p = Join-Path $wd $vname
+        if ((Test-Path -LiteralPath $p) -and (Test-Path -LiteralPath ($wd + '\.ok')) -and ([IO.File]::ReadAllText($wd + '\.ok')).Trim() -eq $mark) { $dir = $wd; $vhdx = $p; break }
+    }
+    if ($vhdx) { Write-Log ('Macrium ' + $o + ': the VHDX of an earlier run is used again, ' + $vhdx) }
+    else {
+        foreach ($d in $dirs) { if (-not (Test-Path -LiteralPath $d)) { try { New-Item -ItemType Directory -Force -Path $d | Out-Null } catch { } }; if ((Get-EfFreeAt $d $vols) -ge $need) { $dir = Get-EffigiMrWorkDir $o $d; break } }
+        if (-not $dir) { Exit-EfJob 'failed' ('Too little room. To read a Macrium image, Effigi first makes a VHDX file of it, which takes about ' + (Format-EfSize $need) + ' for this image (an estimate: the VHDX only takes what is written, up to the whole disk of ' + (Format-EfSize $size) + '), and there is no room for that beside the image' + $(if ($n) { ', beside the result' } else { '' }) + ' or on the stick. Nothing was written.') }
+        if (Test-Path -LiteralPath $dir) { Remove-EfMrDir $dir }
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $script:Mr.Dir = $dir
+        $script:St.Phase = 'Making a VHDX of the Macrium image'; $script:St.Area = $leaf; $script:St.Domain = $size; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+        if ($fake) {
+            Write-Log ('Macrium (test hook): copying ' + $fake + ' as the VHDX instead of running the converter')
+            Copy-Item -LiteralPath $fake -Destination (Join-Path $dir $vname) -Force
+        } else {
+            $script:Mr.Work = Join-Path ([IO.Path]::GetTempPath()) ('effigi-mr-job-' + $PID); New-Item -ItemType Directory -Force -Path $script:Mr.Work | Out-Null
+            $line = Get-EffigiMrArgs -Image $o -OutDir $dir -Disk ([int]$mi.DiskNumber)
+            Write-Log ('img_to_vhdx.exe ' + $line + '  (Macrium Reflect X ' + $mi.Version + ', ' + $mi.BackupType + ', experimental support)')
+            $base = Join-Path $script:Mr.Work 'img_to_vhdx'
+            $r = Wait-EfMr (Start-EffigiMr $exe $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
+            Write-Log ('  exit ' + $r.Code + $(if ($r.Code -ne 0) { ': ' + $r.Why } else { '' }))
+            if ($r.Stopped) { Remove-EfMrDir $dir; Exit-EfJob 'stopped' 'Stopped while making a VHDX of the Macrium image. The half VHDX was deleted; nothing else was changed. Press Next to start again.' }
+            if ($r.Code -ne 0 -or $r.Text -notmatch 'Restore successful') { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The Macrium image could not be turned into a VHDX: ' + $r.Why + '. The half VHDX was deleted. Nothing else was written.') }
+            # the converter names its file after the image; one that does not end in .mrimgx keeps its name: make it .vhdx
+            $made = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.ok' })
+            if ($made.Count -ne 1) { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The converter said it was done, but its folder holds ' + $made.Count + ' files instead of one VHDX. Nothing else was written.') }
+            if ($made[0].Name -ne $vname) { Rename-Item -LiteralPath $made[0].FullName -NewName $vname }
+        }
+        $vhdx = Join-Path $dir $vname
+        if (-not (Test-Path -LiteralPath $vhdx)) { Remove-EfMrDir $dir; Exit-EfJob 'failed' 'The VHDX of the Macrium image is not there. Nothing else was written.' }
+        $vi = Get-EffigiImageInfo $vhdx
+        if (-not $vi.Ok -or [long]$vi.DiskSize -ne $size) { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The VHDX made of the Macrium image holds a disk of ' + $vi.DiskSize + ' bytes' + $(if ($vi.Message) { ' (' + $vi.Message + ')' } else { '' }) + ', but the image says ' + $size + '. It is not used. Nothing else was written.') }
+        [IO.File]::WriteAllText(($dir + '\.ok'), $mark, (New-Object Text.ASCIIEncoding))
+        Write-Log ('Macrium image made into ' + $vhdx + ': a disk of ' + $size + ' bytes, the file takes ' + (Get-Item -LiteralPath $vhdx).Length + ' bytes (experimental support: the converter reports no checksum, so the VHDX is not proved against the image)')
+    }
+    $script:Mr.Src = $o; $script:Mr.Dir = $dir; $script:Mr.Vhdx = $vhdx
+    Set-EfJobValue 'OldImage' $vhdx; Set-EfJobValue 'OldIdentity' ''
+}
+
+function Remove-EfMrTemps([string]$State) {
+    # the VHDX folder of a Macrium source: deleted once the job has a result (after the VHDX is detached); kept after a stop
+    $e = $script:Mr
+    if ($e.Dir -and $State -in @('done', 'failed')) { Remove-EfMrDir $e.Dir }
+    if ($e.Work -and (Test-Path -LiteralPath $e.Work)) {
+        if ($script:St.Folder -and (Test-Path -LiteralPath ([string]$script:St.Folder))) { foreach ($f in @(Get-ChildItem -LiteralPath $e.Work -File -Filter '*.out.txt' -ErrorAction SilentlyContinue)) { try { Copy-Item -LiteralPath $f.FullName -Destination (Join-Path ([string]$script:St.Folder) 'img_to_vhdx-output.txt') -Force } catch { } } }
+        try { Remove-Item -LiteralPath $e.Work -Recurse -Force -ErrorAction SilentlyContinue } catch { }
+    }
+}
+
 function Initialize-EfPackDest {
     # a .zst result: the copy goes into a raw working file first (a raw source file is packed as it is)
     $n = [string]$script:Wj.NewImage
@@ -752,6 +858,7 @@ try {
     if ([string]$script:Wj.Qemu) { Set-EffigiQemu ([string]$script:Wj.Qemu) }
     Initialize-EfPackSource   # a gzip / xz / zstd image as the From image is unpacked into a raw working file
     Initialize-EfCzSource   # a Clonezilla image folder as the From image is rebuilt as a raw working file
+    Initialize-EfMrSource   # a Macrium Reflect X image as the From image is made into a VHDX (the job then runs on that)
     Initialize-EfEwfJob   # an E01 as the From image is unpacked; an E01 as the result gets its raw working file
     Initialize-EfPackDest   # a .zst as the result gets its raw working file (a raw source is packed as it is)
     if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
