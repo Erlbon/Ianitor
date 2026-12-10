@@ -55,6 +55,12 @@
   program it is meant for. Render states pick-from-<hdd|dmg|qed|qcow|bochs|cloop|vmdk> (an image of that format in
   \Effigi images\ as the From image) and pick-convert-<esxi|azure|hdd> (the first qcow2 converted into it).
 
+  Clonezilla images (step 4 of the format work, 2543A, 9 Dec 2026, EXPERIMENTAL support): a Clonezilla image FOLDER
+  (partclone images of the partitions, usually gzip/xz/zstd packed and split, plus disk-pt.sf, disk-mbr, gpt files) can
+  be the From image: from "Clonezilla folder ..." under the image list, or listed from \Effigi images\. The job rebuilds
+  the disk as a raw working file after the room check, checks every checksum in the images, uses the file and deletes
+  it. Render state pick-from-clonezilla.
+
   Disk suite (1421A-1429A, 4 Dec 2026): the disk cards and lists are the shared ones (IanitorDiskCard.ps1); opened
   with -OldDisk, the From column is folded to that disk with "Change disk..." (1425A); a To disk another tool is
   working on is refused and a From disk in use is warned about (1426A, the worker writes the notes);
@@ -86,7 +92,7 @@ param(
                  'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01',
                  'pick-from-hdd', 'pick-from-dmg', 'pick-from-qed', 'pick-from-qcow', 'pick-from-bochs', 'pick-from-cloop', 'pick-from-vmdk',
                  'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi',
-                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst')]
+                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst', 'pick-from-clonezilla')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
     [string]$Qemu = '',
@@ -522,7 +528,7 @@ function Test-EfPackDirect {
     # a convert into a .zst whose source is a raw image or an E01: packed as it is, no qemu-img and no working copy
     # (an E01 and a gzip / xz / zstd source are unpacked into a raw file by the job first)
     $o = $script:Ef.Old
-    return [bool]((Test-EfConvert) -and (Test-EfPackTo) -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img'))
+    return [bool]((Test-EfConvert) -and (Test-EfPackTo) -and ($o.EwfFormat -or $o.PackedFormat -or $o.CzFormat -or [string]$o.ImageFormat -eq 'img'))
 }
 
 function Set-EfPackLevel([string]$Level) {
@@ -541,7 +547,7 @@ function Get-EfEwfSegBytes {
 function Test-EfEwfDirect {
     # a convert into an E01 whose source is a raw image or an E01: packed as it is, no qemu-img and no working copy
     $o = $script:Ef.Old
-    return [bool]((Test-EfConvert) -and (Test-EfEwfTo) -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img'))
+    return [bool]((Test-EfConvert) -and (Test-EfEwfTo) -and ($o.EwfFormat -or $o.PackedFormat -or $o.CzFormat -or [string]$o.ImageFormat -eq 'img'))
 }
 
 function Get-EfResumeNew {
@@ -616,13 +622,13 @@ function Get-EfNeed([string]$Format, [string]$FileSystem) {
     $k = $Format + '|' + $FileSystem + '|' + $cv + '|' + $eb + '|' + $(if ($ew) { $comp } else { '' }) + '|' + $vr
     if (-not $script:Ef.NeedCache.ContainsKey($k)) {
         $o = $script:Ef.Old; $size = [long]$o.Size
-        if ($pk -and $cv -and ($o.EwfFormat -or $o.PackedFormat -or [string]$o.ImageFormat -eq 'img')) {
+        if ($pk -and $cv -and ($o.EwfFormat -or $o.PackedFormat -or $o.CzFormat -or [string]$o.ImageFormat -eq 'img')) {
             $script:Ef.NeedCache[$k] = @{ Bytes = (Get-EffigiPackNeed -DiskSize $size); Exact = $false; Work = [long]0 }
         } elseif ($pk) {
             if ($cv) { $w = Get-EffigiConvertNeed -Path ([string]$o.ImageFile) -Format 'img' -FileSystem $FileSystem }
             else { $w = Get-EffigiImageNeed -Old $o -Format 'img' -FileSystem $FileSystem -EveryByte:$eb }
             $script:Ef.NeedCache[$k] = @{ Bytes = ([long]$w.Bytes + (Get-EffigiPackNeed -DiskSize $size -DataBytes ([long]$w.Bytes))); Exact = $false; Work = [long]$w.Bytes }
-        } elseif ($ew -and $cv -and ($o.EwfFormat -or [string]$o.ImageFormat -eq 'img')) {
+        } elseif ($ew -and $cv -and ($o.EwfFormat -or $o.CzFormat -or [string]$o.ImageFormat -eq 'img')) {
             $script:Ef.NeedCache[$k] = @{ Bytes = (Get-EffigiEwfNeed -DiskSize $size -Compression $comp); Exact = $false; Work = [long]0 }
         } elseif ($ew) {
             if ($cv) { $w = Get-EffigiConvertNeed -Path ([string]$o.ImageFile) -Format 'img' -FileSystem $FileSystem }
@@ -705,6 +711,14 @@ function Open-EfOtherImage {
     $dlg.Title = 'Effigi: the image file to copy from'
     $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
     if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.FileName }
+}
+
+function Open-EfClonezillaFolder {
+    # 2543A: a Clonezilla image is a folder (one partclone image per partition, and the files that describe the disk)
+    $dlg = New-Object System.Windows.Forms.FolderBrowserDialog
+    $dlg.Description = 'Effigi: the Clonezilla image folder to copy from (the folder that holds disk-pt.sf and the ...-ptcl-img... files)'
+    $dlg.ShowNewFolderButton = $false
+    if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.SelectedPath }
 }
 
 function Set-EfMode([bool]$IsOld, [string]$Mode) {
@@ -843,11 +857,12 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
     $accent = Get-EfAccent $IsOld
     $title = ''; $badge = ''; $kindLine = ''; $noId = $false; $lines = @(); $warn = @()
     if ($Disk.ImageFile) {
-        $badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } else { ([string]$Disk.ImageFormat).ToUpper() })
+        $badge = $(if ($Disk.ImageFormat -eq 'img') { 'IMG' } elseif ($Disk.CzFormat) { 'CZ' } else { ([string]$Disk.ImageFormat).ToUpper() })
         $ewfK = ([string]$Disk.ImageFormat -in $script:EfEwf)
         $pkK = ([string]$Disk.ImageFormat -in $script:EfPacked)
         $kindLine = $(if ($Disk.ImageFormat -eq 'img') { 'Image file, raw (.img)' } elseif ($pkK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($ewfK) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } elseif ($Disk.QemuFormat -or [string]$Disk.ImageFormat -in $script:EfForeign) { 'Image file, ' + (Get-EfFormatText $Disk.ImageFormat) } else { 'Image file, ' + ([string]$Disk.ImageFormat).ToUpper() + ' (opens in Windows)' })
-        $title = [IO.Path]::GetFileName([string]$Disk.ImageFile) + '   ' + (Format-EfSize $Disk.Size)
+        if ($Disk.CzFormat) { $kindLine = 'Image folder, ' + (Get-EfFormatText 'clonezilla') }
+        $title = [IO.Path]::GetFileName(([string]$Disk.ImageFile).TrimEnd('\')) + '   ' + (Format-EfSize $Disk.Size)
         $noId = $true
         $lines = @('In ' + (Split-Path -Parent ([string]$Disk.ImageFile)))
         $cvT = ($Disk.IsImageTarget -and (Test-EfConvert))
@@ -866,6 +881,7 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
             $lines += $(if ($in.Count) { 'Inside: ' + ($in -join ', ') + '.' } else { 'Inside: no case number, evidence number or examiner.' })
             $lines += $(if ([string]$Disk.Ewf.Md5) { 'MD5 stored inside: ' + [string]$Disk.Ewf.Md5 } else { 'No MD5 is stored inside.' })
         }
+        if ($Disk.CzFormat -and -not $Disk.IsImageTarget) { $lines += ('Partclone images of one disk; the disk inside is ' + (Format-EfSize $Disk.Size) + '. Experimental support: not yet tried on a real Clonezilla image.') }
         # a gzip / xz / zstd image as the From image: the disk inside is shown, the file is unpacked by the job
         if ($Disk.PackedFormat -and -not $Disk.IsImageTarget) { $lines += ('Compressed file of ' + (Format-EfSize ([double](Get-Item -LiteralPath ([string]$Disk.ImageFile)).Length)) + '; the disk inside is ' + (Format-EfSize $Disk.Size) + '.') }
     } elseif (-not $off) {
@@ -1119,17 +1135,18 @@ function Add-EfImageColumn($List, [bool]$IsOld, [int]$W) {
             if ($im.Why) { $off += $im; continue }
             $chosen = [bool]($script:Ef.Old -and $script:Ef.Old.ImageFile -and ([string]$script:Ef.Old.ImageFile).ToLowerInvariant() -eq ([string]$im.Path).ToLowerInvariant())
             $lines = @((Get-EfVolumeName $im.Volume) + ', a disk of ' + (Format-EfSize $im.DiskSize) + ', the file takes ' + (Format-EfSize $im.FileSize))
-            . $add (New-EfSmallCard -Tag @{ Kind = 'image'; Path = $im.Path } -Badge $(if ($im.Format -eq 'img') { 'IMG' } else { ([string]$im.Format).ToUpper() }) -Title $im.Name -Lines $lines -IsOld $true -Chosen $chosen -W $W)
+            . $add (New-EfSmallCard -Tag @{ Kind = 'image'; Path = $im.Path } -Badge $(if ($im.Format -eq 'img') { 'IMG' } elseif ($im.Format -eq 'clonezilla') { 'CZ' } else { ([string]$im.Format).ToUpper() }) -Title $im.Name -Lines $lines -IsOld $true -Chosen $chosen -W $W)
         }
         if ($script:Ef.Old -and $script:Ef.Old.ImageFile -and -not @($script:Ef.Images | Where-Object { ([string]$_.Path).ToLowerInvariant() -eq ([string]$script:Ef.Old.ImageFile).ToLowerInvariant() }).Count) {
             # picked with Other file: it shows too
-            . $add (New-EfSmallCard -Tag @{ Kind = 'image'; Path = $script:Ef.Old.ImageFile } -Badge $(if ($script:Ef.Old.ImageFormat -eq 'img') { 'IMG' } else { ([string]$script:Ef.Old.ImageFormat).ToUpper() }) -Title ([IO.Path]::GetFileNameWithoutExtension([string]$script:Ef.Old.ImageFile)) -Lines @(('In ' + (Split-Path -Parent ([string]$script:Ef.Old.ImageFile)) + ', a disk of ' + (Format-EfSize $script:Ef.Old.Size))) -IsOld $true -Chosen $true -W $W)
+            . $add (New-EfSmallCard -Tag @{ Kind = 'image'; Path = $script:Ef.Old.ImageFile } -Badge $(if ($script:Ef.Old.ImageFormat -eq 'img') { 'IMG' } elseif ($script:Ef.Old.CzFormat) { 'CZ' } else { ([string]$script:Ef.Old.ImageFormat).ToUpper() }) -Title $(if ($script:Ef.Old.CzFormat) { [string]$script:Ef.Old.Model } else { [IO.Path]::GetFileNameWithoutExtension([string]$script:Ef.Old.ImageFile) }) -Lines @(('In ' + (Split-Path -Parent ([string]$script:Ef.Old.ImageFile)) + ', a disk of ' + (Format-EfSize $script:Ef.Old.Size))) -IsOld $true -Chosen $true -W $W)
         }
         if (-not @($script:Ef.Images).Count -and -not $script:Ef.Old) {
             $l = New-IanitorLabel -Text ('No image found in \' + $script:EfImageDir + '\ on any volume. Press Other file to pick one somewhere else.') -Dim
             $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size($W, 0); . $add $l
         }
         $ob = New-EfButton 'Other file ...' 'folder'; $ob.Add_Click({ Open-EfOtherImage }); . $add $ob
+        $cb = New-EfButton 'Clonezilla folder ...' 'folder'; $cb.Add_Click({ Open-EfClonezillaFolder }); . $add $cb   # 2543A
         if ($off.Count) {
             $l = New-IanitorLabel -Text ('Cannot be used:' + "`r`n" + ((@($off | ForEach-Object { $_.Name + ': ' + $_.Why })) -join "`r`n")) -Dim
             $l.AutoSize = $true; $l.MaximumSize = New-Object System.Drawing.Size(($W - 8), 0); . $add $l
@@ -1186,7 +1203,7 @@ function Get-EfPlanPreview {
     $i = 0
     foreach ($p in $order) {
         $i++
-        $what = $(if ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($o.PackedFormat) { 'copied whole, from the unpacked ' + ([string]$o.PackedFormat) + ' file' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
+        $what = $(if ($o.CzFormat) { 'copied whole, from the disk rebuilt out of the Clonezilla image' } elseif ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($o.PackedFormat) { 'copied whole, from the unpacked ' + ([string]$o.PackedFormat) + ' file' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
         if ($moves -and $p.Index -eq $last.Index) { $what += ', to the end of the To disk' }
         $rows += ([string]$i + '. ' + (Get-EfPartLabel $p) + ', ' + (Format-EfSize $p.Size) + ': ' + $what)
     }
@@ -1197,6 +1214,7 @@ function Get-EfEwfRows {
     # what happens when an E01 / Ex01 is read or made, in plain words, for the pick band (dim info rows)
     $o = $script:Ef.Old; $rows = @()
     if ($o -and $o.EwfFormat) { $rows += ('The ' + (Get-EfExt $o.EwfFormat) + ' is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room) and checked against the MD5 stored inside it. The working file is deleted when the job has ended; the ' + (Get-EfExt $o.EwfFormat) + ' itself is only read.') }
+    if ($o -and $o.CzFormat) { $rows += ('The Clonezilla image is first rebuilt as a raw disk file of ' + (Format-EfSize $o.Size) + ' (beside the image folder, beside the result, or on the stick: wherever there is room), and every checksum in its partclone images is checked as it is read. The working file is deleted when the job has ended; the image folder itself is only read. Experimental support: Effigi has not yet read an image made by a real Clonezilla.') }
     if ($o -and $o.PackedFormat) { $rows += ('The ' + ([string]$o.PackedFormat) + ' file is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room), and its own checksums are checked as it is unpacked. The working file is deleted when the job has ended; the compressed file itself is only read.') }
     if ((Test-EfConvert) -and $script:Ef.ToMode -eq 'image') {
         # 2537A: a result Effigi has not tried on the program it is meant for says so

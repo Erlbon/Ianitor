@@ -308,7 +308,7 @@ function Add-EfPartitionIds($Disk) {
     $src = $null
     # a qcow2, vmdk or vdi file: the probe reads the file's own bytes, not the disk inside, so what each partition
     # holds is not read (its partitions are copied whole anyway)
-    if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat) { return }
+    if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat) { return }
     if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
     $winParts = @()
     if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
@@ -379,6 +379,7 @@ function Get-EfBaseDisk {
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
               ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = ''
               EwfFormat = ''; Ewf = $null   # an E01 / Ex01 as the From image: its kind, and what ewfinfo says is inside
+              CzFormat = ''; CzJoinNeed = [long]0   # a Clonezilla image folder as the From image (rebuilt as a raw file by the job)
               PackedFormat = ''; PackedExact = $true   # a gzip, xz or zstd raw image as the From image (unpacked by the job); PackedExact = its size is certain
               Ata = $null }   # Ata: TEST ONLY, a made-up answer of the drive (a fake disk with "Hpa"); real disks are asked by Get-FgHiddenInfo
 }
@@ -466,7 +467,7 @@ function Test-EffigiStillSame {
     param($Disk, [string]$FakeJson = '')
     if ($Disk.IsImage) {
         # a qcow2, vmdk or vdi file is smaller than the disk it holds: there, the file only has to be there
-        if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
+        if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
         if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
         return ''
     }
@@ -1358,7 +1359,7 @@ function Get-EfFormatText([string]$Format) {
               e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)'
               hdd = 'Parallels .hdd'; dmg = 'dmg: Apple disk image (experimental support)'; qed = 'QED: old QEMU (experimental support)'
               qcow = 'qcow v1: old QEMU (experimental support)'; bochs = 'bochs: Bochs emulator (experimental support)'
-              cloop = 'cloop: compressed Linux image (experimental support)'
+              cloop = 'cloop: compressed Linux image (experimental support)'; clonezilla = 'Clonezilla image folder (experimental support)'
               gz = 'gzip: compressed raw image (.img.gz)'; xz = 'xz: compressed raw image (.img.xz)'; zst = 'zstd: compressed raw image (.img.zst)' }[$Format]
 }
 
@@ -1449,13 +1450,14 @@ function Get-EffigiConvertNeed {
     # the header and a whole-megabyte round-up (tested: 8 MiB became 8,389,120 and 9,437,184 bytes)
     if ($Variant -eq 'azure') { return @{ Bytes = [long]($size + 1MB); Exact = $true } }
     if ($Format -eq 'hdd') { return @{ Bytes = [long]([math]::Ceiling($size / 1MB) * 1MB + 2MB); Exact = $true } }
-    $sf = Get-EfQemuFormat $info.Format
-    if ($Format -eq 'qcow2') {
+    $isCz = ($info.Format -eq 'clonezilla')   # a Clonezilla folder is rebuilt as a raw file first: the whole disk is the upper bound
+    $sf = $(if ($isCz) { '' } else { Get-EfQemuFormat $info.Format })
+    if ($Format -eq 'qcow2' -and -not $isCz) {
         $m = Get-EfQemuJson @('measure', '--output=json', '-f', $sf, '-O', 'qcow2', $Path)
         if ($m -isnot [string] -and $m.required) { return @{ Bytes = [long]$m.required; Exact = $true } }
     }
     $data = $size
-    $map = Get-EfQemuJson @('map', '--output=json', '-f', $sf, $Path)
+    $map = $(if ($isCz) { 'no map' } else { Get-EfQemuJson @('map', '--output=json', '-f', $sf, $Path) })
     if ($map -isnot [string]) { $data = [long]0; foreach ($x in @($map)) { if ($x.data) { $data += [long]$x.length } } }
     if ($Format -eq 'img') { return @{ Bytes = [long]([math]::Min([double]$size, [double]$data + 1MB)); Exact = $true } }
     # vhdx and vdi keep whole blocks (32 MiB and 1 MiB), vmdk and vhd smaller ones: 1 % and 40 MiB cover the tables
@@ -1512,6 +1514,15 @@ function Get-EffigiImageInfo {
     param([Parameter(Mandatory = $true)][string]$Path)
     $i = @{ Ok = $false; Format = (Get-EfImageFormat $Path); DiskSize = [long]0; SectorSize = 512; FileSize = [long]0; Message = '' }
     if (-not (Test-Path -LiteralPath $Path)) { $i.Message = 'The file is not there.'; return $i }
+    if (Test-Path -LiteralPath $Path -PathType Container) {
+        # 2543A: a Clonezilla image folder (experimental support)
+        $i.Format = 'clonezilla'
+        if (-not (Test-EfCzDir $Path)) { $i.Message = 'This folder is not a Clonezilla image (it needs a disk-pt.sf file and name.fs-ptcl-img files). Effigi cannot use it.'; return $i }
+        $cz = Get-EffigiCzInfo $Path
+        if (-not $cz.Ok) { $i.Message = $cz.Message; return $i }
+        $i.DiskSize = [long]$cz.DiskSize; $i.SectorSize = [int]$cz.Sector; $i.FileSize = [long]$cz.PackedBytes; $i.Exact = $true; $i.Cz = $cz; $i.Ok = $true
+        return $i
+    }
     $i.FileSize = [long](Get-Item -LiteralPath $Path).Length
     # by the header, not the ending alone: an E01 under any name is an E01; a file that only ENDS in .E01 is refused
     $hk = Get-EfHeaderKind $Path
@@ -1609,7 +1620,7 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
-    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
+    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, Clonezilla image folders, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
     $h = Get-EfBaseDisk
@@ -1621,6 +1632,17 @@ function Get-EffigiImageSource {
         $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
         $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
         $h.EwfFormat = $info.Format; $h.Ewf = $info.Ewf
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
+    if ($info.Format -eq 'clonezilla') {
+        # a Clonezilla image folder (2543A, experimental): shown and planned from its partition table; the job rebuilds
+        # the disk as a raw working file first (after the room check) and copies that, every byte
+        $h.Model = [IO.Path]::GetFileName(([IO.Path]::GetFullPath($Path)).TrimEnd('\'))
+        $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.SectorSize = $info.SectorSize; $h.PhysSector = $info.SectorSize
+        $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
+        $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        $h.CzFormat = 'clonezilla'; $h.CzJoinNeed = [long]$info.Cz.JoinNeed
         $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
         return $d
     }
@@ -1871,6 +1893,11 @@ function Find-EffigiImages {
         foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { (Get-EfImageFormat $_.Name) -and -not (Test-EfVmdkPartName $_) } | Sort-Object Name -Descending)) {
             $i = Get-EffigiImageInfo $f.FullName
             $out += [pscustomobject]@{ Path = $f.FullName; Name = $f.BaseName; Volume = $v; Format = $i.Format; DiskSize = $i.DiskSize; FileSize = $i.FileSize; Why = $(if ($i.Ok) { '' } else { $i.Message }) }
+        }
+        # 2543A: a Clonezilla image is a folder; the ones in \Effigi images\ are listed too
+        foreach ($d in @(Get-ChildItem -LiteralPath $dir -Directory -ErrorAction SilentlyContinue | Where-Object { Test-EfCzDir $_.FullName } | Sort-Object Name -Descending)) {
+            $i = Get-EffigiImageInfo $d.FullName
+            $out += [pscustomobject]@{ Path = $d.FullName; Name = $d.Name; Volume = $v; Format = 'clonezilla'; DiskSize = $i.DiskSize; FileSize = $i.FileSize; Why = $(if ($i.Ok) { '' } else { $i.Message }) }
         }
     }
     return $out
@@ -2231,6 +2258,7 @@ function Get-EfHeaderKind([string]$Path) {
 function Get-EfSourceFormat([string]$Path) {
     # the format of a file that is READ: an E01, Ex01, Parallels, dmg, QED, qcow v1, bochs or cloop by its bytes under
     # any name, else by the name. An encrypted dmg is kept as 'dmg' (Get-EffigiImageInfo says why it cannot be read).
+    if (Test-EfCzDir $Path) { return 'clonezilla' }   # 2543A: a folder with partclone images
     $k = Get-EfHeaderKind $Path
     if ($k -in $script:EfEwf -or $k -in $script:EfByHeader -or $k -in $script:EfPacked) { return $k }
     if ($k -eq 'dmg-encrypted') { return 'dmg' }
@@ -2731,6 +2759,471 @@ function New-EffigiPackReportText {
     $L += ('  Checked:        ' + $R.Verified)
     foreach ($t in @($R.ToolLines)) { $L += ('  Tool:           ' + $t) }
     return (ConvertTo-EfAscii ((($L -join "`r`n") + "`r`n")))
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Clonezilla images (2543A). A Clonezilla image is a folder: one partclone image per partition (image format 0002,
+# usually gzip / xz / zstd packed and split into parts name.aa, name.ab ...) and small files that describe the disk
+# (sda-pt.sf, sda-mbr, sda-gpt-1st, sda-gpt-2nd ...). Effigi reads it with its own reader of the PUBLISHED layout of
+# partclone image format 0002 (partclone's IMAGE_FORMATS.md and header file); nothing of partclone's code is used.
+# The disk is rebuilt as a raw working file (the way a gzip / E01 From image is unpacked), every checksum in the
+# images is checked, and the job then runs on that file. Read only. EXPERIMENTAL: not yet read against a real
+# Clonezilla image.
+# ---------------------------------------------------------------------------------------------------------------
+$script:EfCzComps = @('gz', 'xz', 'zst')                                                       # compressions that are read
+$script:EfCzOtherComps = @('bz2', 'lzo', 'lz4', 'lzma', 'lzip', 'lrz', 'zxc', 'kanzi')         # known, not read
+$script:EfCzNoRead = 'Clonezilla images are read as experimental support: Effigi has not yet read an image made by a real Clonezilla.'
+$script:EfCrcShift = @{}
+$script:EfCzMask = [long]4294967295
+
+function Get-EfCzPartName([string]$Name) {
+    # sda1.ext4-ptcl-img.gz.aa -> @{ Dev; Fs; Comp; Seq; Bad }. $null: not a partition image name.
+    if ($Name -notmatch '^(?<dev>[^.]+)\.(?<fs>[^.]+)-ptcl-img(?:\.(?<rest>.+))?$') { return $null }
+    $o = @{ Dev = $Matches['dev']; Fs = $Matches['fs']; Comp = 'none'; Seq = ''; Bad = ''; Name = $Name }
+    $rest = [string]$Matches['rest']
+    if ($rest) {
+        $t = @($rest.Split('.')); $i = 0
+        if ($t[0] -in $script:EfCzComps -or $t[0] -in $script:EfCzOtherComps) { $o.Comp = $t[0]; $i = 1 }
+        elseif ($t[0] -notmatch '^[a-z]{2}$') { $o.Comp = $t[0]; $o.Bad = ('a compression Effigi does not know (.' + $t[0] + ')'); return $o }
+        if ($t.Count -gt ($i + 1)) { $o.Bad = ('a file name Effigi does not understand (' + $Name + ')'); return $o }
+        if ($t.Count -eq ($i + 1)) { if ($t[$i] -match '^[a-z]{2}$') { $o.Seq = $t[$i] } else { $o.Bad = ('a file name Effigi does not understand (' + $Name + ')'); return $o } }
+        if ($o.Comp -in $script:EfCzOtherComps) { $o.Bad = ('a .' + $o.Comp + ' compression, which Effigi does not read (it reads gzip, xz and zstd)') }
+    }
+    return $o
+}
+
+function Test-EfCzDir([string]$Path) {
+    # a folder that looks like a Clonezilla image: a partition table file or parts/disk, and a partclone image
+    try {
+        if (-not $Path -or -not (Test-Path -LiteralPath $Path -PathType Container)) { return $false }
+        $n = @(Get-ChildItem -LiteralPath $Path -File -ErrorAction Stop | ForEach-Object { $_.Name })
+        $img = @($n | Where-Object { $_ -match '-ptcl-img' })
+        if (-not $img.Count) { return $false }
+        return [bool](@($n | Where-Object { $_ -match '-pt\.sf$' -or $_ -ceq 'parts' -or $_ -ceq 'disk' }).Count)
+    } catch { return $false }
+}
+
+function Get-EfCzSeqIndex([string]$Seq) { return (([int][char]$Seq[0] - 97) * 26 + ([int][char]$Seq[1] - 97)) }
+
+function Get-EffigiCzInfo {
+    # what a Clonezilla image folder holds: @{ Ok; Message; Disk; Label; Sector; DiskSize; Parts; Table; Notes; Files; PackedBytes; JoinNeed }
+    param([Parameter(Mandatory = $true)][string]$Dir)
+    $r = @{ Ok = $false; Message = ''; Dir = ''; Disk = ''; Label = ''; Sector = 512; DiskSize = [long]0; Parts = @(); Table = @(); Notes = @(); Files = @{}; PackedBytes = [long]0; JoinNeed = [long]0; LastLba = [long]0 }
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { $r.Message = 'The folder is not there.'; return $r }
+    $r.Dir = (Get-Item -LiteralPath $Dir).FullName
+    $files = @(Get-ChildItem -LiteralPath $r.Dir -File)
+    $ptf = @($files | Where-Object { $_.Name -match '-pt\.sf$' })
+    if (-not $ptf.Count) { $r.Message = 'This folder has no partition table file (disk-pt.sf), so it is not a Clonezilla image of a whole disk. Effigi reads whole-disk images (savedisk) only.'; return $r }
+    if ($ptf.Count -gt 1) { $r.Message = 'This Clonezilla image holds more than one disk (' + (($ptf | ForEach-Object { $_.Name }) -join ', ') + '). Effigi reads images of one disk.'; return $r }
+    $disk = $ptf[0].Name.Substring(0, $ptf[0].Name.Length - 6); $r.Disk = $disk
+    # ---- the partition table (an sfdisk dump)
+    $sf = [IO.File]::ReadAllText($ptf[0].FullName)
+    if ($sf -match '(?m)^label:\s*(\w+)') { $r.Label = $Matches[1].ToLowerInvariant() }
+    if ($sf -match '(?m)^sector-size:\s*(\d+)') { $r.Sector = [int]$Matches[1] }
+    if ($sf -match '(?m)^last-lba:\s*(\d+)') { $r.LastLba = [long]$Matches[1] }
+    if ($r.Label -notin @('dos', 'gpt')) { $r.Message = 'The partition table is of a kind Effigi does not read (' + $(if ($r.Label) { $r.Label } else { 'unknown' }) + '). It reads DOS (MBR) and GPT.'; return $r }
+    if ($r.Sector -lt 512 -or $r.Sector % 512) { $r.Message = ('The sector size in the partition table is ' + $r.Sector + ', which Effigi cannot use.'); return $r }
+    $tab = @()
+    foreach ($ln in ($sf -split "`n")) {
+        if ($ln -match '^\s*/dev/(\S+)\s*:\s*(.*)$') {
+            $nm = $Matches[1]; $rest = $Matches[2]
+            if ($rest -match 'start=\s*(\d+)' ) { $st = [long]$Matches[1] } else { continue }
+            if ($rest -match 'size=\s*(\d+)') { $sz = [long]$Matches[1] } else { continue }
+            $ty = ''; if ($rest -match 'type=\s*([^,\s]+)') { $ty = $Matches[1] }
+            $no = 0; if ($nm -match '(\d+)$') { $no = [int]$Matches[1] }
+            $tab += [pscustomobject]@{ Dev = $nm; No = $no; Start = $st; Size = $sz; Type = $ty; Boot = ($rest -match 'bootable') }
+        }
+    }
+    if (-not $tab.Count) { $r.Message = 'The partition table file lists no partitions.'; return $r }
+    $r.Table = $tab
+    # ---- the partition images
+    $by = @{}
+    foreach ($f in $files) {
+        $pn = Get-EfCzPartName $f.Name
+        if (-not $pn) { continue }
+        if ($pn.Bad) { $r.Message = ($pn.Dev + ' is in ' + $pn.Bad + '. Nothing can be read from this image.'); return $r }
+        $k = $pn.Dev + '|' + $pn.Fs + '|' + $pn.Comp
+        if (-not $by.ContainsKey($k)) { $by[$k] = @{ Dev = $pn.Dev; Fs = $pn.Fs; Comp = $pn.Comp; Items = @() } }
+        $by[$k].Items += [pscustomobject]@{ Seq = [string]$pn.Seq; Idx = $(if ($pn.Seq) { Get-EfCzSeqIndex $pn.Seq } else { 0 }); File = $f }
+    }
+    $devs = @{}; foreach ($k in $by.Keys) { if ($devs.ContainsKey($by[$k].Dev)) { $r.Message = ('There is more than one image for ' + $by[$k].Dev + '.'); return $r }; $devs[$by[$k].Dev] = 1 }
+    if (-not $by.Count) { $r.Message = 'This folder has no partclone image files (name.fs-ptcl-img...).'; return $r }
+    $parts = @()
+    foreach ($k in @($by.Keys | Sort-Object)) {
+        $g = $by[$k]; $items = @($g.Items)
+        $withSeq = @($items | Where-Object { $_.Seq }); $noSeq = @($items | Where-Object { -not $_.Seq })
+        if ($withSeq.Count -and $noSeq.Count) { $r.Message = ('The image of ' + $g.Dev + ' is a mix of a whole file and parts.'); return $r }
+        if ($noSeq.Count -gt 1) { $r.Message = ('There is more than one file for the image of ' + $g.Dev + '.'); return $r }
+        $sorted = @($items | Sort-Object -Property Idx)
+        if ($withSeq.Count) {
+            for ($i = 0; $i -lt $sorted.Count; $i++) {
+                if ([int]$sorted[$i].Idx -ne $i) { $r.Message = ('A part of the image of ' + $g.Dev + ' is missing: after ' + $(if ($i) { $sorted[$i - 1].File.Name } else { 'nothing' }) + ' comes ' + $sorted[$i].File.Name + '.'); return $r }
+            }
+        }
+        $row = @($tab | Where-Object { $_.Dev -ceq $g.Dev })[0]
+        if (-not $row) { $r.Message = ('There is an image of ' + $g.Dev + ', but the partition table has no such partition (a logical volume, or an image of something else). Effigi cannot place it on the disk.'); return $r }
+        $bytes = [long]0; foreach ($s in $sorted) { $bytes += [long]$s.File.Length }
+        $r.PackedBytes += $bytes
+        if ($sorted.Count -gt 1 -and $g.Comp -ne 'none' -and $bytes -gt $r.JoinNeed) { $r.JoinNeed = $bytes }
+        $parts += [pscustomobject]@{ Dev = $g.Dev; Fs = $g.Fs; Comp = $g.Comp; Files = @($sorted | ForEach-Object { $_.File.FullName }); Bytes = $bytes; Start = [long]$row.Start; Size = [long]$row.Size; No = $row.No }
+    }
+    $r.Parts = @($parts | Sort-Object { [long]$_.Start })
+    $withImg = @{}; foreach ($p in $r.Parts) { $withImg[$p.Dev] = 1 }
+    foreach ($t in $tab) { if (-not $withImg.ContainsKey($t.Dev)) { $r.Notes += ($t.Dev + ' has no image (swap, extended or skipped): it is left empty') } }
+    # ---- the files that describe the disk
+    foreach ($kv in @(@('Mbr', ($disk + '-mbr')), @('Gpt1', ($disk + '-gpt-1st')), @('Gpt2', ($disk + '-gpt-2nd')), @('Hidden', ($disk + '-hidden-data-after-mbr')), @('Parted', ($disk + '-pt.parted')))) {
+        $f = @($files | Where-Object { $_.Name -ceq $kv[1] })[0]
+        if ($f) { $r.Files[$kv[0]] = $f.FullName }
+    }
+    if ($r.Label -eq 'dos' -and -not $r.Files.Mbr) { $r.Message = ('This image has no ' + $disk + '-mbr file, so the partition table of the disk cannot be rebuilt.'); return $r }
+    if ($r.Label -eq 'gpt' -and -not $r.Files.Gpt1) { $r.Message = ('This GPT image has no ' + $disk + '-gpt-1st file, so the partition table of the disk cannot be rebuilt.'); return $r }
+    if ($r.Label -eq 'gpt' -and -not $r.Files.Gpt2) { $r.Notes += ('no ' + $disk + '-gpt-2nd: the backup copy of the GPT at the end of the disk is not rebuilt') }
+    # ---- the size of the disk
+    $ss = [long]$r.Sector; $end = [long]0
+    foreach ($t in $tab) { if (([long]$t.Start + [long]$t.Size) -gt $end) { $end = [long]$t.Start + [long]$t.Size } }
+    $secs = $end
+    if ($r.Label -eq 'gpt') { $secs = [Math]::Max($end + 33, $r.LastLba + 34) }
+    if ($r.Files.Parted) {
+        try { $pt = [IO.File]::ReadAllText($r.Files.Parted); if ($pt -match '(?m)^Disk\s+/dev/\S+:\s*(\d+)s') { if ([long]$Matches[1] -gt $secs) { $secs = [long]$Matches[1] } } } catch { }
+    }
+    $r.DiskSize = [long]($secs * $ss)
+    foreach ($k in @('Mbr', 'Gpt1', 'Gpt2', 'Hidden')) {
+        if ($r.Files[$k]) {
+            $len = [long](Get-Item -LiteralPath $r.Files[$k]).Length
+            $firstStart = [long]($r.Parts | ForEach-Object { $_.Start } | Measure-Object -Minimum).Minimum
+            if ($k -eq 'Mbr' -and $len -gt 512) { $r.Message = ($disk + '-mbr is ' + $len + ' bytes: more than one sector.'); return $r }
+            if ($k -in @('Gpt1', 'Gpt2', 'Hidden') -and $len -gt ($ss * [Math]::Max(34, $firstStart))) { $r.Message = ($r.Files[$k] + ' is larger than the space before the first partition.'); return $r }
+            if ($len -gt $r.DiskSize) { $r.Message = ($r.Files[$k] + ' is larger than the disk.'); return $r }
+        }
+    }
+    $r.Ok = $true
+    return $r
+}
+
+function Get-EfCrc0([byte[]]$Buf, [int]$Off, [long]$Count) {
+    # the plain CRC-32 (zlib's crc32 of the bytes from 0) of a range. .NET's own gzip code computes it as the
+    # trailer of a gzip file; written "stored" (no compression) it is fast. No compiler needed.
+    $ms = New-Object IO.MemoryStream
+    $gz = New-Object IO.Compression.GZipStream($ms, [IO.Compression.CompressionLevel]::NoCompression, $true)
+    $done = [long]0
+    while ($done -lt $Count) {
+        $n = [int][Math]::Min(4194304, $Count - $done)
+        $gz.Write($Buf, [int]($Off + $done), $n); $done += $n
+        if ($ms.Length -gt 8388608) { $ms.SetLength(0) }
+    }
+    $gz.Close()
+    $a = $ms.ToArray()
+    return [long][BitConverter]::ToUInt32($a, $a.Length - 8)
+}
+
+function Get-EfCrcTimes([long[]]$Mat, [long]$Vec) {
+    $s = [long]0; $i = 0
+    while ($Vec -ne 0) { if ($Vec -band 1) { $s = $s -bxor $Mat[$i] }; $Vec = $Vec -shr 1; $i++ }
+    return $s
+}
+
+function Get-EfCrcShiftSlow([long]$Crc, [long]$Len) {
+    # the CRC of $Crc followed by $Len zero bytes (zlib's crc32_combine without its last xor)
+    if ($Len -le 0) { return $Crc }
+    $odd = New-Object 'long[]' 32; $even = New-Object 'long[]' 32
+    $odd[0] = [long]3988292384; $row = [long]1
+    for ($n = 1; $n -lt 32; $n++) { $odd[$n] = $row; $row = $row -shl 1 }
+    for ($n = 0; $n -lt 32; $n++) { $even[$n] = Get-EfCrcTimes $odd $odd[$n] }
+    for ($n = 0; $n -lt 32; $n++) { $odd[$n] = Get-EfCrcTimes $even $even[$n] }
+    do {
+        for ($n = 0; $n -lt 32; $n++) { $even[$n] = Get-EfCrcTimes $odd $odd[$n] }
+        if ($Len -band 1) { $Crc = Get-EfCrcTimes $even $Crc }
+        $Len = $Len -shr 1
+        if ($Len -eq 0) { break }
+        for ($n = 0; $n -lt 32; $n++) { $odd[$n] = Get-EfCrcTimes $even $even[$n] }
+        if ($Len -band 1) { $Crc = Get-EfCrcTimes $odd $Crc }
+        $Len = $Len -shr 1
+    } while ($Len -ne 0)
+    return $Crc
+}
+
+function Get-EfCrcShift([long]$Crc, [long]$Len) {
+    # the same, fast for a length used again and again: the operator for that length is worked out once
+    if (-not $script:EfCrcShift.ContainsKey($Len)) {
+        $m = New-Object 'long[]' 32
+        for ($i = 0; $i -lt 32; $i++) { $m[$i] = Get-EfCrcShiftSlow ([long]1 -shl $i) $Len }
+        $script:EfCrcShift[$Len] = $m
+    }
+    return (Get-EfCrcTimes $script:EfCrcShift[$Len] $Crc)
+}
+
+function Open-EfCzSource($P, [string]$JoinDir) {
+    # the bytes of one partition image, unpacked: parts of a gzip / xz / zstd image are joined into one file first
+    $s = @{ Kind = [string]$P.Comp; Files = @($P.Files); Idx = 0; Cur = $null; S = $null; Join = '' }
+    if ($s.Kind -eq 'none') { return $s }
+    $path = $s.Files[0]
+    if ($s.Files.Count -gt 1) {
+        $dir = $JoinDir; if (-not $dir) { $dir = [IO.Path]::GetTempPath() }
+        $s.Join = Join-Path $dir ($P.Dev + '.effigi-join.tmp'); $path = $s.Join
+        $o = [IO.File]::Create($s.Join)
+        try {
+            $buf = New-Object byte[] 4194304
+            foreach ($f in $s.Files) {
+                $i = [IO.File]::Open($f, 'Open', 'Read', 'ReadWrite')
+                try { while (($n = $i.Read($buf, 0, $buf.Length)) -gt 0) { $o.Write($buf, 0, $n) } } finally { $i.Close() }
+            }
+        } finally { $o.Close() }
+    }
+    try { $s.S = Open-EfPackedStream $path $s.Kind } catch { Close-EfCzSource $s -Abort | Out-Null; throw }
+    return $s
+}
+
+function Read-EfCzBytes($Src, [byte[]]$Buf, [int]$Off, [int]$Count) {
+    $n = 0
+    while ($n -lt $Count) {
+        if ($Src.Kind -eq 'none') {
+            if (-not $Src.Cur) { if ($Src.Idx -ge $Src.Files.Count) { break }; $Src.Cur = [IO.File]::Open($Src.Files[$Src.Idx], 'Open', 'Read', 'ReadWrite'); $Src.Idx++ }
+            $r = $Src.Cur.Read($Buf, ($Off + $n), ($Count - $n))
+            if ($r -le 0) { $Src.Cur.Close(); $Src.Cur = $null; continue }
+        } else {
+            $r = $Src.S.Stream.Read($Buf, ($Off + $n), ($Count - $n))
+            if ($r -le 0) { break }
+        }
+        $n += $r
+    }
+    return $n
+}
+
+function Close-EfCzSource($Src, [switch]$Abort) {
+    # @{ Code; Err } of the unpacking program (0 for gzip / none)
+    $r = @{ Code = 0; Err = '' }
+    if ($Src.Cur) { try { $Src.Cur.Close() } catch { } }
+    if ($Src.S) { $r = Close-EfPackedStream $Src.S -Abort:$Abort }
+    if ($Src.Join -and (Test-Path -LiteralPath $Src.Join)) { try { Remove-Item -LiteralPath $Src.Join -Force } catch { } }
+    return $r
+}
+
+function Get-EfCzRuns([byte[]]$Bm, [long]$Total) {
+    # the runs of used blocks in a partclone bitmap (one bit a block, the lowest bit first): @{ Start; Len; Used }
+    $st = New-Object 'Collections.Generic.List[long]'; $ln = New-Object 'Collections.Generic.List[long]'
+    $in = $false; $rs = [long]0; $used = [long]0
+    for ($bi = 0; $bi -lt $Bm.Length; $bi++) {
+        $b = $Bm[$bi]
+        if ($b -eq 0) { if ($in) { $e = [long]$bi * 8; $st.Add($rs); $ln.Add($e - $rs); $used += ($e - $rs); $in = $false }; continue }
+        if ($b -eq 255) { if (-not $in) { $rs = [long]$bi * 8; $in = $true }; continue }
+        for ($k = 0; $k -lt 8; $k++) {
+            $idx = [long]$bi * 8 + $k
+            if (($b -shr $k) -band 1) { if (-not $in) { $rs = $idx; $in = $true } }
+            elseif ($in) { $st.Add($rs); $ln.Add($idx - $rs); $used += ($idx - $rs); $in = $false }
+        }
+    }
+    if ($in) { $e = [long]$Bm.Length * 8; $st.Add($rs); $ln.Add($e - $rs); $used += ($e - $rs) }
+    # bits past the last block are not blocks
+    $over = [long]0
+    if ($st.Count -and ($st[$st.Count - 1] + $ln[$ln.Count - 1]) -gt $Total) {
+        $last = $st.Count - 1; $over = ($st[$last] + $ln[$last]) - $Total
+        if ($over -ge $ln[$last]) { $over = $ln[$last]; $st.RemoveAt($last); $ln.RemoveAt($last) } else { $ln[$last] = $ln[$last] - $over }
+        $used -= $over
+    }
+    return @{ Start = $st; Len = $ln; Used = $used }
+}
+
+function Restore-EfCzPartition {
+    # one partclone image (format 0002) written into the raw file at the partition's start, every checksum checked.
+    # @{ Ok; Stopped; Message; Fs; Ver; Total; Used; BlockSize; Strips; NoLastSum }
+    param($P, $Dst, [long]$PartBytes, [string]$JoinDir, [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Message = ''; Fs = ''; Ver = ''; Total = [long]0; Used = [long]0; BlockSize = 0; Strips = [long]0; NoLastSum = $false }
+    $src = $null; $clean = $false; $M = $script:EfCzMask
+    try {
+        $src = Open-EfCzSource $P $JoinDir
+        $h = New-Object byte[] 110
+        if ((Read-EfCzBytes $src $h 0 110) -lt 110) { $r.Message = 'the image is too short to be a partclone image'; return $r }
+        $a = [Text.Encoding]::ASCII
+        if ($a.GetString($h, 0, 15) -cne 'partclone-image') { $r.Message = 'it does not start as a partclone image (it may be packed with something Effigi does not read, or damaged)'; return $r }
+        $ver = $a.GetString($h, 30, 4)
+        if ($ver -ne '0002') { $r.Message = ('it is partclone image format ' + $ver + '; Effigi reads format 0002 (partclone 0.3.0 and newer)'); return $r }
+        $r.Ver = $a.GetString($h, 16, 14).TrimEnd([char]0).Trim()
+        if ([BitConverter]::ToUInt16($h, 34) -ne 0xC0DE) { $r.Message = 'the image was made on a big-endian computer, which Effigi does not read'; return $r }
+        $stored = [long][BitConverter]::ToUInt32($h, 106)
+        if ($stored -ne ((-bnot (Get-EfCrc0 $h 0 106)) -band $M)) { $r.Message = 'the header of the image fails its checksum (the image is damaged)'; return $r }
+        $r.Fs = $a.GetString($h, 36, 16).TrimEnd([char]0).Trim()
+        $total = [long][BitConverter]::ToUInt64($h, 60); $usedHdr = [long][BitConverter]::ToUInt64($h, 76); $bs = [long][BitConverter]::ToUInt32($h, 84)
+        $csm = [int][BitConverter]::ToUInt16($h, 96); $csz = [int][BitConverter]::ToUInt16($h, 98); $bpc = [long][BitConverter]::ToUInt32($h, 100)
+        $reseed = [int]$h[104]; $bmode = [int]$h[105]
+        $r.Total = $total; $r.Used = $usedHdr; $r.BlockSize = [int]$bs
+        if ($bs -lt 512 -or $bs -gt 4194304 -or $total -lt 1) { $r.Message = ('the header holds numbers that make no sense (block size ' + $bs + ', ' + $total + ' blocks)'); return $r }
+        if ($total * $bs -gt $PartBytes) { $r.Message = ('the file system in the image (' + (Format-EfSize ([double]($total * $bs))) + ') is larger than the partition it belongs to (' + (Format-EfSize ([double]$PartBytes)) + ')'); return $r }
+        if ($bmode -ne 1) { $r.Message = ('its bitmap is stored in a way (mode ' + $bmode + ') that Effigi does not read'); return $r }
+        if ($csm -eq 0x30 -or $csm -eq 0x31) { $r.Message = 'its blocks carry XXH checksums (a newer partclone setting), which Effigi does not read yet'; return $r }
+        if ($csm -ne 0 -and ($csm -ne 0x20 -or $csz -ne 4)) { $r.Message = ('its blocks carry checksums of a kind (' + $csm + ') that Effigi does not read'); return $r }
+        if ($csm -eq 0x20 -and ($bpc -lt 1 -or $bpc * $bs -gt 67108864)) { $r.Message = ('the checksum strips are of a size (' + $bpc + ' blocks) that Effigi does not read'); return $r }
+        if ($csm -eq 0) { $bpc = [Math]::Max(1, [Math]::Min(256, [long](1048576 / $bs))) }
+        $bmLen = [long][Math]::Ceiling($total / 8.0)
+        if ($bmLen -gt 1073741824) { $r.Message = 'the bitmap is too big'; return $r }
+        $bm = New-Object byte[] $bmLen
+        if ((Read-EfCzBytes $src $bm 0 ([int]$bmLen)) -lt $bmLen) { $r.Message = 'the image ends inside its bitmap'; return $r }
+        $c4 = New-Object byte[] 4
+        if ((Read-EfCzBytes $src $c4 0 4) -lt 4) { $r.Message = 'the image ends after its bitmap'; return $r }
+        if ([long][BitConverter]::ToUInt32($c4, 0) -ne ((-bnot (Get-EfCrc0 $bm 0 $bmLen)) -band $M)) { $r.Message = 'the bitmap of the image fails its checksum (the image is damaged, and cannot be restored)'; return $r }
+        $runs = Get-EfCzRuns $bm $total
+        if ([long]$runs.Used -ne $usedHdr) { $r.Message = ('the bitmap marks ' + $runs.Used + ' blocks as used, but the header says ' + $usedHdr + ' (the image is damaged)'); return $r }
+        $base = [long]$P.Start * [long]$P.Sector
+        $buf = New-Object byte[] ([int]($bpc * $bs))
+        $remaining = [long]$usedHdr; $ri = 0; $rpos = [long]0; $prev = $M; $strip = [long]0; $lastReport = [long]0
+        $shiftLen = [long]($bpc * $bs)
+        while ($remaining -gt 0) {
+            $n = [Math]::Min($bpc, $remaining); $bytes = [int]($n * $bs)
+            if ((Read-EfCzBytes $src $buf 0 $bytes) -lt $bytes) { $r.Message = ('the image ends early (inside strip ' + $strip + ', ' + $remaining + ' used blocks were still to come)'); return $r }
+            if ($csm -eq 0x20) {
+                $got = Read-EfCzBytes $src $c4 0 4
+                if ($got -lt 4 -and $n -lt $bpc -and $got -eq 0) { $r.NoLastSum = $true }
+                elseif ($got -lt 4) { $r.Message = ('the image ends early (inside the checksum of strip ' + $strip + ')'); return $r }
+                else {
+                    $c0 = Get-EfCrc0 $buf 0 $bytes
+                    if ($reseed -eq 1 -or $strip -eq 0) { $z = $c0 } else { $z = ((Get-EfCrcShift ((-bnot $prev) -band $M) ([long]$bytes)) -bxor $c0) }
+                    $want = ((-bnot $z) -band $M)
+                    if ($reseed -ne 1) { $prev = $want }
+                    if ([long][BitConverter]::ToUInt32($c4, 0) -ne $want) { $r.Message = ('strip ' + $strip + ' (' + $n + ' blocks after ' + ($usedHdr - $remaining) + ' used blocks) fails its checksum: the image is damaged'); return $r }
+                }
+            }
+            $off = 0; $left = $n
+            while ($left -gt 0) {
+                $take = [Math]::Min($left, [long]$runs.Len[$ri] - $rpos)
+                [void]$Dst.Seek($base + ([long]$runs.Start[$ri] + $rpos) * $bs, [IO.SeekOrigin]::Begin)
+                $Dst.Write($buf, [int]($off * $bs), [int]($take * $bs))
+                $off += $take; $left -= $take; $rpos += $take
+                if ($rpos -ge [long]$runs.Len[$ri]) { $ri++; $rpos = 0 }
+            }
+            $remaining -= $n; $strip++
+            $pos = $base + ([long]$(if ($ri -lt $runs.Start.Count) { $runs.Start[$ri] + $rpos } else { $total })) * $bs
+            if (($pos - $lastReport) -ge 33554432 -or $remaining -le 0) {
+                $lastReport = $pos
+                if ($OnProgress) { & $OnProgress $pos }
+                if ($ShouldStop -and (& $ShouldStop)) { $r.Stopped = $true; return $r }
+            }
+        }
+        $r.Strips = $strip
+        # the stream is read to its end so the unpacking program can check its own checksum
+        $drain = New-Object byte[] 65536
+        while ((Read-EfCzBytes $src $drain 0 65536) -gt 0) { }
+        $closed = Close-EfCzSource $src; $clean = $true; $src = $null
+        if ([int]$closed.Code -ne 0) { $r.Message = ('the packed file is damaged (' + $(if ($closed.Err) { ([string]$closed.Err).Trim() } else { 'the unpacking program stopped with an error' }) + ')'); return $r }
+        $r.Ok = $true
+    } catch {
+        $r.Message = ('the image cannot be read (' + ([string]$_.Exception.Message).TrimEnd('.') + ')')
+    } finally {
+        if ($src) { [void](Close-EfCzSource $src -Abort) }
+    }
+    return $r
+}
+
+function Get-EfCzEbrs($Info) {
+    # the extended boot records of a DOS disk's logical partitions: they are not in the files Clonezilla keeps, so
+    # they are made from the partition table. @( @{ Lba; Bytes } )
+    $out = @()
+    $ext = @($Info.Table | Where-Object { $_.Type -in @('5', 'f', '85') -and $_.No -le 4 })[0]
+    if (-not $ext) { return $out }
+    $log = @($Info.Table | Where-Object { $_.No -ge 5 } | Sort-Object { [long]$_.Start })
+    if (-not $log.Count) { return $out }
+    $pos = @(); $prevEnd = [long]$ext.Start
+    for ($k = 0; $k -lt $log.Count; $k++) {
+        $gap = $(if ($k -eq 0) { [long]$log[0].Start - [long]$ext.Start } else { [Math]::Min(2048, [long]$log[$k].Start - $prevEnd) })
+        if ($gap -lt 1) { $gap = 1 }
+        $pos += ([long]$log[$k].Start - $gap); $prevEnd = [long]$log[$k].Start + [long]$log[$k].Size
+    }
+    for ($k = 0; $k -lt $log.Count; $k++) {
+        $b = New-Object byte[] 512
+        $ty = [Convert]::ToByte(([string]$log[$k].Type), 16)
+        $e = 446; $b[$e + 1] = 0xFE; $b[$e + 2] = 0xFF; $b[$e + 3] = 0xFF; $b[$e + 4] = $ty; $b[$e + 5] = 0xFE; $b[$e + 6] = 0xFF; $b[$e + 7] = 0xFF
+        [BitConverter]::GetBytes([uint32]([long]$log[$k].Start - $pos[$k])).CopyTo($b, $e + 8); [BitConverter]::GetBytes([uint32][long]$log[$k].Size).CopyTo($b, $e + 12)
+        if ($k + 1 -lt $log.Count) {
+            $e = 462; $b[$e + 1] = 0xFE; $b[$e + 2] = 0xFF; $b[$e + 3] = 0xFF; $b[$e + 4] = 0x05; $b[$e + 5] = 0xFE; $b[$e + 6] = 0xFF; $b[$e + 7] = 0xFF
+            [BitConverter]::GetBytes([uint32]($pos[$k + 1] - [long]$ext.Start)).CopyTo($b, $e + 8)
+            [BitConverter]::GetBytes([uint32](([long]$log[$k + 1].Start + [long]$log[$k + 1].Size) - $pos[$k + 1])).CopyTo($b, $e + 12)
+        }
+        $b[510] = 0x55; $b[511] = 0xAA
+        $out += @{ Lba = $pos[$k]; Bytes = $b }
+    }
+    return $out
+}
+
+function Get-EfCzMbr($Info) {
+    # the first sector of a DOS disk: the file Clonezilla saved; when that is only the 446 bytes of code, the four
+    # primary entries are made from the partition table
+    $b = New-Object byte[] 512
+    $f = [IO.File]::ReadAllBytes($Info.Files.Mbr)
+    [Array]::Copy($f, $b, [Math]::Min(512, $f.Length))
+    if ($f.Length -lt 512) {
+        foreach ($t in @($Info.Table | Where-Object { $_.No -ge 1 -and $_.No -le 4 })) {
+            $e = 446 + 16 * ($t.No - 1)
+            $b[$e] = $(if ($t.Boot) { 0x80 } else { 0 }); $b[$e + 1] = 0xFE; $b[$e + 2] = 0xFF; $b[$e + 3] = 0xFF
+            $b[$e + 4] = [Convert]::ToByte(([string]$t.Type), 16); $b[$e + 5] = 0xFE; $b[$e + 6] = 0xFF; $b[$e + 7] = 0xFF
+            [BitConverter]::GetBytes([uint32][long]$t.Start).CopyTo($b, $e + 8); [BitConverter]::GetBytes([uint32][long]$t.Size).CopyTo($b, $e + 12)
+        }
+        $b[510] = 0x55; $b[511] = 0xAA
+    }
+    return $b
+}
+
+function Get-EffigiCzNeed {
+    # the room a Clonezilla From image needs while it is read: the raw working file, and the biggest joined packed image
+    param([Parameter(Mandatory = $true)]$Info)
+    return [long]($Info.DiskSize + $Info.JoinNeed + 1MB)
+}
+
+function Get-EffigiCzUnpackedPath([string]$Dir, [string]$Where) {
+    # where a Clonezilla image is rebuilt as a raw file: name.effigi-unpacked.raw
+    $leaf = [IO.Path]::GetFileName(([IO.Path]::GetFullPath($Dir)).TrimEnd('\'))
+    if (-not $leaf) { $leaf = 'clonezilla' }
+    $leaf = ($leaf -replace '[^A-Za-z0-9 ._-]', '_')
+    return (Join-Path $Where ($leaf + '.effigi-unpacked.raw'))
+}
+
+function Get-EffigiCzMark($Info) {
+    # what the image folder looked like when its raw file was made: the file names, sizes and times
+    $s = ''; foreach ($p in $Info.Parts) { foreach ($f in $p.Files) { $i = Get-Item -LiteralPath $f; $s += ($i.Name + ':' + $i.Length + ':' + $i.LastWriteTimeUtc.Ticks + ';') } }
+    foreach ($k in @($Info.Files.Keys | Sort-Object)) { $i = Get-Item -LiteralPath $Info.Files[$k]; $s += ($i.Name + ':' + $i.Length + ':' + $i.LastWriteTimeUtc.Ticks + ';') }
+    $h = [Security.Cryptography.SHA256]::Create().ComputeHash([Text.Encoding]::ASCII.GetBytes($s))
+    return ([string]$Info.DiskSize + ' ' + ([BitConverter]::ToString($h) -replace '-', '').ToLowerInvariant())
+}
+
+function Invoke-EffigiCzBuild {
+    # a Clonezilla image folder rebuilt as a raw disk file (-To). @{ Ok; Stopped; Bytes; Message; Lines }. The half
+    # file is NOT deleted here (the caller knows what to do with it).
+    param([Parameter(Mandatory = $true)][string]$Dir, [Parameter(Mandatory = $true)][string]$To, [string]$JoinDir = '', [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Bytes = [long]0; Message = ''; Lines = @() }
+    $info = Get-EffigiCzInfo $Dir
+    if (-not $info.Ok) { $r.Message = $info.Message; return $r }
+    $size = [long]$info.DiskSize; $ss = [long]$info.Sector
+    $dst = $null
+    try {
+        [IO.File]::WriteAllBytes($To, (New-Object byte[] 0))
+        try { [void](Set-EfSparse $To) } catch { }
+        $dst = [IO.File]::Open($To, 'Open', 'ReadWrite', 'Read')
+        $dst.SetLength($size)
+        $put = { param([byte[]]$B, [long]$At) [void]$dst.Seek($At, [IO.SeekOrigin]::Begin); $dst.Write($B, 0, $B.Length) }
+        # the first sectors and the hidden data, then the partitions, then the backup GPT at the end
+        if ($info.Label -eq 'dos') {
+            & $put (Get-EfCzMbr $info) 0
+            if ($info.Files.Hidden) { & $put ([IO.File]::ReadAllBytes($info.Files.Hidden)) $ss }
+            foreach ($e in @(Get-EfCzEbrs $info)) {
+                $cur = New-Object byte[] 512; [void]$dst.Seek([long]$e.Lba * $ss, [IO.SeekOrigin]::Begin); [void]$dst.Read($cur, 0, 512)
+                if (-not (@($cur | Where-Object { $_ -ne 0 }).Count)) { & $put $e.Bytes ([long]$e.Lba * $ss) }
+            }
+        } else {
+            if ($info.Files.Hidden) { & $put ([IO.File]::ReadAllBytes($info.Files.Hidden)) $ss }
+            & $put ([IO.File]::ReadAllBytes($info.Files.Gpt1)) 0
+            if ($info.Files.Gpt2) { $g2 = [IO.File]::ReadAllBytes($info.Files.Gpt2); & $put $g2 ($size - $g2.Length) }
+        }
+        $r.Lines += ('Clonezilla image ' + $info.Dir + ': disk ' + $info.Disk + ', ' + $info.Label.ToUpper() + ', ' + $size + ' bytes, ' + $info.Parts.Count + ' partition image(s)')
+        foreach ($n in $info.Notes) { $r.Lines += ('  note: ' + $n) }
+        foreach ($p in $info.Parts) {
+            $P2 = [pscustomobject]@{ Dev = $p.Dev; Comp = $p.Comp; Files = $p.Files; Start = $p.Start; Sector = $ss }
+            $pr = Restore-EfCzPartition $P2 $dst ([long]$p.Size * $ss) $JoinDir $OnProgress $ShouldStop
+            if ($pr.Stopped) { $r.Stopped = $true; return $r }
+            if (-not $pr.Ok) { $r.Message = ('The image of ' + $p.Dev + ' (' + [IO.Path]::GetFileName([string]$p.Files[0]) + '): ' + $pr.Message); return $r }
+            $r.Lines += ('  ' + $p.Dev + ': ' + $pr.Fs + ', partclone ' + $pr.Ver + ', ' + $pr.Used + ' of ' + $pr.Total + ' blocks of ' + $pr.BlockSize + ' bytes, ' + $pr.Strips + ' checksum strips ok' + $(if ($pr.NoLastSum) { ' (no checksum after the last short strip)' } else { '' }))
+        }
+        $dst.Flush(); $r.Bytes = [long]$dst.Length; $r.Ok = $true
+    } catch {
+        $r.Message = ('The Clonezilla image cannot be rebuilt (' + ([string]$_.Exception.Message).TrimEnd('.') + ')')
+    } finally { if ($dst) { try { $dst.Close() } catch { } } }
+    return $r
 }
 
 # End of IanitorEffigi.ps1 library.
