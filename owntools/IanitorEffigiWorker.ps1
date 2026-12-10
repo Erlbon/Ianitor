@@ -461,6 +461,50 @@ function Initialize-EfPackSource {
     Set-EfJobValue 'OldImage' $tmp; Set-EfJobValue 'OldIdentity' ''
 }
 
+function Initialize-EfCzSource {
+    # a Clonezilla image folder as the From image (2543A): the disk is rebuilt as a raw working file (after the room
+    # check; every checksum in the partclone images is checked); the job then runs on that file
+    $o = [string]$script:Wj.OldImage; $n = [string]$script:Wj.NewImage
+    if (-not $o) { return }
+    if ((Get-EfSourceFormat $o) -ne 'clonezilla') { return }
+    if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
+    $o = ([IO.Path]::GetFullPath($o)).TrimEnd('\')
+    $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes))
+    $root = [string]$script:Wj.CopiesRoot; if (-not $root) { $root = Get-EffigiCopiesRoot }
+    $script:St.Phase = 'Checking the Clonezilla image'; Write-Status -Force
+    if ([string]$script:Wj.OldIdentity -and [string]$script:Wj.OldIdentity -ne ('image:' + $o.ToLowerInvariant())) { Exit-EfJob 'failed' 'This is not the From image that was picked. Nothing was done.' }
+    $info = Get-EffigiCzInfo $o
+    if (-not $info.Ok) { Exit-EfJob 'failed' ('The From image cannot be read: ' + $info.Message + ' Nothing was done.') }
+    $size = [long]$info.DiskSize
+    $mark = Get-EffigiCzMark $info
+    $need = Get-EffigiCzNeed $info
+    # never inside the image folder itself: beside it, beside the result, or on the stick
+    $dirs = @(); foreach ($d in @((Split-Path -Parent $o), $(if ($n) { Split-Path -Parent ([IO.Path]::GetFullPath($n)) } else { '' }), $root)) { if ($d -and $dirs -notcontains $d) { $dirs += $d } }
+    $tmp = ''
+    foreach ($d in $dirs) {
+        $p = Get-EffigiCzUnpackedPath $o $d
+        if ((Test-Path -LiteralPath $p) -and (Test-Path -LiteralPath ($p + '.ok')) -and (Get-Item -LiteralPath $p).Length -eq $size -and ([IO.File]::ReadAllText($p + '.ok')).Trim() -eq $mark) { $tmp = $p; break }
+    }
+    if ($tmp) { Write-Log ('Clonezilla ' + $o + ': the raw working file of an earlier run is used again, ' + $tmp) }
+    else {
+        foreach ($d in $dirs) { if (-not (Test-Path -LiteralPath $d)) { try { New-Item -ItemType Directory -Force -Path $d | Out-Null } catch { } }; if ((Get-EfFreeAt $d $vols) -ge $need) { $tmp = Get-EffigiCzUnpackedPath $o $d; break } }
+        if (-not $tmp) { Exit-EfJob 'failed' ('Too little room. To read a Clonezilla image, Effigi first rebuilds the disk as a raw working file of ' + (Format-EfSize $size) + $(if ($info.JoinNeed) { ' (and joins the biggest packed partition, ' + (Format-EfSize ([double]$info.JoinNeed)) + ', for a moment)' } else { '' }) + ', and there is no room for that beside the image folder' + $(if ($n) { ', beside the result' } else { '' }) + ' or on the stick. Nothing was written.') }
+        foreach ($x in @($tmp, ($tmp + '.ok'))) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue } }
+        $script:St.Phase = 'Rebuilding the disk from the Clonezilla image'; $script:St.Area = [IO.Path]::GetFileName($o); $script:St.Domain = $size; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+        Write-Log ('rebuilding ' + $o + ' (Clonezilla, experimental) into ' + $tmp)
+        $r = Invoke-EffigiCzBuild -Dir $o -To $tmp -JoinDir (Split-Path -Parent $tmp) -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status } -ShouldStop { Test-StopAsked }
+        foreach ($l in @($r.Lines)) { Write-Log $l }
+        Write-Log ('  ok ' + $r.Ok + ', ' + $r.Bytes + ' bytes' + $(if ($r.Message) { ': ' + $r.Message } else { '' }))
+        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while rebuilding the disk from the Clonezilla image. The half working file was deleted; nothing else was changed. Press Next to start again.' }
+        if (-not $r.Ok) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The Clonezilla image could not be read: ' + $r.Message + ' Nothing else was written.') }
+        if ((Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The rebuilt disk is ' + (Get-Item -LiteralPath $tmp).Length + ' bytes, but ' + $size + ' were expected. It is not used. Nothing else was written.') }
+        [IO.File]::WriteAllText(($tmp + '.ok'), $mark, (New-Object Text.ASCIIEncoding))
+        Write-Log ('Clonezilla image rebuilt as ' + $tmp + ': ' + $size + ' bytes, every checksum in the partclone images passed (experimental support: no real Clonezilla image has been read by Effigi yet)')
+    }
+    $script:Pk.Src = $o; $script:Pk.SrcTemp = $tmp; $script:Pk.SrcInfo = $info
+    Set-EfJobValue 'OldImage' $tmp; Set-EfJobValue 'OldIdentity' ''
+}
+
 function Initialize-EfPackDest {
     # a .zst result: the copy goes into a raw working file first (a raw source file is packed as it is)
     $n = [string]$script:Wj.NewImage
@@ -707,6 +751,7 @@ function Update-Progress($Plan, [string]$Map) {
 try {
     if ([string]$script:Wj.Qemu) { Set-EffigiQemu ([string]$script:Wj.Qemu) }
     Initialize-EfPackSource   # a gzip / xz / zstd image as the From image is unpacked into a raw working file
+    Initialize-EfCzSource   # a Clonezilla image folder as the From image is rebuilt as a raw working file
     Initialize-EfEwfJob   # an E01 as the From image is unpacked; an E01 as the result gets its raw working file
     Initialize-EfPackDest   # a .zst as the result gets its raw working file (a raw source is packed as it is)
     if ([string]$script:Wj.PackBin) { Set-EffigiPack ([string]$script:Wj.PackBin) }
