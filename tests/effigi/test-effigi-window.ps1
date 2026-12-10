@@ -155,7 +155,7 @@ Check '6f ... the To disk holds every byte of the From disk' ($nh -eq $oh)
 # notes box, the examiner remembered, a stopped copy found again by its raw working copy and finished through the
 # window, the report button, an .E01 as the From image
 $i = Get-Info 'e01-noprog' @('-OldDisk', '1') 'pick-e01-to'
-Check ('7a without the E01 programs the volumes say why (' + $i.formats + ')') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst' -and $i.to -match 'E01 programs \(ewfacquire, ewfexport, ewfverify, ewfinfo\) are missing')
+Check ('7a without the E01 programs the volumes say why (' + $i.formats + ')') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst,clonezilla' -and $i.to -match 'E01 programs \(ewfacquire, ewfexport, ewfverify, ewfinfo\) are missing')
 if ($Ewf) {
     $ea = @('-OldDisk', '1', '-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688')
     [IO.File]::WriteAllText((Join-Path $copies 'effigi-examiner.txt'), 'Kari Nordmann', (New-Object Text.ASCIIEncoding))
@@ -168,7 +168,7 @@ if ($Ewf) {
     $i = Get-Info 'e01-done' $ea 'done-e01'
     Check ('7e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the E01 report')
     $i = Get-Info 'e01-convert' @('-Ewf', $Ewf, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-e01'
-    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,hdd,e01,ex01,zst')
+    Check ('7f a raw image into an E01: a convert with no working copy (' + $i.ewf + ')') ($i.ok -and $i.ewf -match '^e01 \| fast \| 2 GiB \| need \d+ work 0$' -and $i.formats -eq 'vhdx,vhd,img,qcow2,vmdk,vdi,hdd,e01,ex01,zst,clonezilla')
 
     # a copy into an E01 that is stopped before the first area (the stop flag is there from the start): the raw working
     # copy and its copy folder stay
@@ -227,7 +227,7 @@ if ($Qemu) {
     $i = Get-Info 'conv-plain' $cvw 'pick-convert'
     Check ('8e a plain convert: no special kind, and the buttons for them are there (' + $i.variant + ')') ($i.ok -and $i.variant -eq '' -and $i.to -match 'button vmdk for ESXi' -and $i.to -match 'button VHD fixed for Azure' -and $i.to -match 'button vmdk: VMware')
     $i = Get-Info 'pick-disk' @('-Qemu', $Qemu, '-OldDisk', '1') 'pick-image-to'
-    Check ('8f a disk copy offers only .vhdx and .img, E01, Ex01 and zstd (' + $i.formats + '; no ESXi or Azure button)') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst' -and $i.to -notmatch 'for ESXi' -and $i.to -notmatch 'for Azure')
+    Check ('8f a disk copy offers only .vhdx and .img, E01, Ex01 and zstd (' + $i.formats + '; no ESXi or Azure button)') ($i.ok -and $i.formats -eq 'vhdx,img,e01,ex01,zst,clonezilla' -and $i.to -notmatch 'for ESXi' -and $i.to -notmatch 'for Azure')
 } else { Write-Host 'SKIP 8 qemu-img formats in the window: no -Qemu' }
 
 # 9. compressed raw in the window (2540B step 3, 2541A, 9 Dec 2026): .img.gz / .img.xz / .img.zst as the From image,
@@ -256,7 +256,7 @@ if ($Pack) {
     $i = Get-Info 'zst-done' $pz 'done-zst'
     Check ('9e the done state has the report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -match 'button Open the zstd report')
     $i = Get-Info 'zst-convert' @('-Pack', $Pack, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-zst'
-    Check ('9f a raw image into a .zst: a convert with no working copy (' + $i.pack + ')') ($i.ok -and $i.pack -match '^True \| normal \| direct True$' -and $i.formats -match ',zst$')
+    Check ('9f a raw image into a .zst: a convert with no working copy (' + $i.pack + ')') ($i.ok -and $i.pack -match '^True \| normal \| direct True$' -and $i.formats -match ',zst,clonezilla$')
     $i = Get-Info 'zst-nopack' @('-OldDisk', '1') 'pick-zst-to'
     Check ('9g without zstd.exe the volumes say why (' + $i.to + ')') ($i.ok -and $i.to -match 'zstd\.exe is missing')
     # a real copy into a .zst through the window (the examiner and the E01 boxes are not involved)
@@ -307,6 +307,29 @@ if ($Macrium -and $Sample -and (Test-Path -LiteralPath (Join-Path $Macrium 'img_
     $i = Get-Info 'from-mrimgx-list' @('-NewDisk', '2', '-Macrium', $Macrium, '-TestWidth', '1008', '-TestHeight', '688') 'pick-image-from'
     Check ('11c the image list shows it (' + $i.from + ')') ($i.ok)
 } else { Write-Host 'SKIP 11 Macrium in the window: no -Macrium and -Sample' }
+
+# 12. a Clonezilla image folder as the RESULT in the window (2550A-2553B, 10 Dec 2026, experimental support): the button, the
+# level picker (as for .img.zst), the room with the working copy, the rows and the experimental wording, the packing and done
+# states, a raw image into a .clonezilla (a convert), and a real copy through the window that ends done with the folder there
+if ($Pack) {
+    $pc = @('-Pack', $Pack, '-OldDisk', '1', '-TestWidth', '1008', '-TestHeight', '688')
+    $i = Get-Info 'cz-pick' $pc 'pick-clonezilla-to'
+    Check ('12a Clonezilla picked for a disk: the format, the level picker, the room with the working copy (' + $i.pack + ' | ' + $i.topath + ')') ($i.ok -and $i.pack -match '^True \| normal \| direct False$' -and $i.topath -clike '*.clonezilla' -and $i.to -match 'button Clonezilla image folder \(experimental support\)' -and $i.to -match 'button Fast' -and $i.to -match 'button Normal' -and $i.to -match 'button Smallest' -and $i.to -match 'the raw working copy')
+    $i = Get-Info 'cz-packing' $pc 'packing-clonezilla'
+    Check '12b the writing state draws' ($i.ok -and $i.step -eq 'copying')
+    $i = Get-Info 'cz-done' $pc 'done-clonezilla'
+    Check ('12c the done state draws, says experimental, has no zstd report button (' + $i.band + ')') ($i.ok -and $i.step -eq 'done' -and $i.band -notmatch 'zstd report')
+    $i = Get-Info 'cz-convert' @('-Pack', $Pack, '-TestWidth', '1008', '-TestHeight', '688') 'pick-convert-zst'
+    Check ('12d the formats of a convert end with clonezilla (' + $i.formats + ')') ($i.ok -and $i.formats -match ',zst,clonezilla$')
+    $czo = Join-Path $w 'vol-e\Effigi images'
+    $before = @(Get-ChildItem -LiteralPath $czo -Directory -Filter '*.clonezilla' -ErrorAction SilentlyContinue).Count
+    $png = Join-Path $w 'auto-cz.png'
+    & $ps -NoProfile -ExecutionPolicy Bypass -File $win -FakeJson $json -FakeVolumes $vjson -OldDisk 1 -Bin $Bin -NtfsBin $NtfsBin -Pack $Pack -RenderPng $png -RenderState pick-clonezilla-to -AutoJob | Out-Null
+    $state = @(Get-Content -LiteralPath ($png + '.state.txt') -ErrorAction SilentlyContinue)
+    Check ('12e a real copy into a Clonezilla image folder through the window ends done (' + ($state -join ' / ') + ')') ($state.Count -and $state[0] -eq 'done' -and -not (Test-Path -LiteralPath ($png + '.error.txt')))
+    $madeC = @(Get-ChildItem -LiteralPath $czo -Directory -Filter '*.clonezilla' -ErrorAction SilentlyContinue)
+    Check ('12f ... the folder is there with its small files, and no working copy is left (' + (($madeC | ForEach-Object { $_.Name }) -join ', ') + ')') ($madeC.Count -eq ($before + 1) -and (Test-Path -LiteralPath (Join-Path $madeC[-1].FullName 'Info-saved-by-cmd.txt')) -and @(Get-ChildItem -LiteralPath $czo -Filter '*effigi-working*').Count -eq 0)
+} else { Write-Host 'SKIP 12 Clonezilla result in the window: no -Pack' }
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)
