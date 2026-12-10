@@ -38,7 +38,10 @@ if (-not $Probe) {
     . "$PSScriptRoot\IanitorCommon.ps1"
 }
 
-$InPE = Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+# 2607A2: THE live-system test (WinPE or a LiberNT live CD); -Probe loads no IanitorCommon, so the small file directly.
+# Fails closed: without it, not live.
+if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorLive.ps1'))) { . "$PSScriptRoot\IanitorLive.ps1" }
+$InPE = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
 $LgTest = [bool]($TestStick -or $TestPe -or $TestWindows)
 $LgTail = 2MB             # 66A: the newest 2 MB first
 $LgWholeCap = 64MB        # "Load the whole file" stops here: the PE has no page file
@@ -1350,7 +1353,7 @@ function Save-LgCopy {
     $it = $script:LgCur
     if (-not $it -or ($it.Kind -ne 'text' -and $it.Kind -ne 'evtx')) { return }
     $s = Find-LgStick
-    $dir = 'X:\'; if ($s) { $dir = "$s\ianitorpe\copies" } elseif (-not (Get-LgPeRoot)) { $dir = $env:TEMP }
+    $dir = $env:SystemDrive + '\'; if ($s) { $dir = "$s\ianitorpe\copies" } elseif (-not (Get-LgPeRoot)) { $dir = $env:TEMP }
     $name = $it.Prefix + $it.FileName
     if ($it.Kind -eq 'evtx') { $name = $it.Prefix + (Get-LgSafeName $it.Name) + '-' + $script:LgMode + '.txt' }
     $path = $null

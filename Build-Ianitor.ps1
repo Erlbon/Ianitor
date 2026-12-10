@@ -744,7 +744,7 @@ try {
     # own helper scripts that newer tools use (IanitorStorage.ps1, 2 Dec 2026): copied when they are there and parse.
     # NON-FATAL and quiet when absent (an older checkout has no such file).
     # (App Transfer's engine, once Licence mover's app mover, is a new tool below; its table, ianitor-apps.json, just below)
-    foreach ($f in @('IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A)
+    foreach ($f in @('IanitorLive.ps1', 'IanitorStorageStandIn.ps1', 'IanitorRegLoad.ps1', 'IanitorStorage.ps1', 'IanitorPartBackup.ps1', 'IanitorDiskShared.ps1', 'IanitorDiskCard.ps1', 'IanitorChkdsk.ps1')) {   # + Disks' partition-table backup (536A), the shared disk parts (1421A), the live-system test (2607A2), the Storage stand-in (2600B), the hive loader (2603A)
         $p = Join-Path $src.OwnTools $f
         if (-not (Test-Path -LiteralPath $p)) { continue }
         try { [void](Test-IbScript $p); if (-not $Plan) { Copy-Item -LiteralPath $p -Destination $web -Force }; Write-Log ('   own helper: ' + $f) }

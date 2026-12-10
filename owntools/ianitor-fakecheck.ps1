@@ -73,7 +73,7 @@ if (-not $Probe) { . (Join-Path $script:FcShared 'IanitorDiskCard.ps1') }
 $script:Fake = [bool]$FakeDrives
 if ($FakeDrives) { $FakeDrives = (Resolve-Path -LiteralPath $FakeDrives).Path }
 $script:IsPe = Test-FgIsPe
-$script:Work = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-fakecheck' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-fakecheck' })
+$script:Work = $(if ($script:IsPe) { Join-Path $env:SystemRoot 'Temp\ianitor-fakecheck' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-fakecheck' })
 if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
 
 # ---------------------------------------------------------------------------
@@ -89,14 +89,14 @@ function Get-FcReportDir {
     if ($script:Fake) { return (Join-Path $script:Work 'reports') }
     $s = Get-FcStickRoot
     if ($s) { return ($s + '\ianitorpe\reports') }
-    return 'X:\Windows\Temp\ianitor-fakecheck\reports'
+    return (Join-Path $script:Work 'reports')   # 2611A
 }
 
 function Get-FcJournalDir {
     if ($script:Fake) { return (Join-Path $script:Work 'journals') }
     $s = Get-FcStickRoot
     if ($s) { return ($s + '\ianitorpe\logs') }
-    return 'X:\Windows\Temp\ianitor-fakecheck'
+    return $script:Work   # 2611A
 }
 
 function Get-FcJournalFile($D) {

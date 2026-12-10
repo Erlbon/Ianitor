@@ -1,0 +1,220 @@
+# test-libernt.ps1 - Ianitor on LiberNT amd64 (answers 2600B, 2601A, 2602B, 2603A, 2604A, 2607A2; Erlend 10 Dec 2026).
+# No window, no real disk, no real chkdsk, nothing loaded into the registry:
+#   1. 2607A2 the one live-system test (Test-IanitorWinLiveSystem): the MiniNT key OR "MININT" in SystemStartOptions,
+#      fails closed; no second copy of the PE test is left in the repo
+#   2. 2601A chkdsk repair: /f /x, and /f alone when chkdsk answers "Unknown argument: /x" (fake chkdsk .cmd files)
+#   3. 2602B the verdict on LiberNT chkdsk's words, in the decided order; the warning line
+#   4. 2600B the Storage stand-in (forced with IANITOR_STORAGE_STANDIN=1) on two image files, MBR with a logical
+#      partition and GPT: Get-Disk, Get-Partition, Get-Volume, Get-PhysicalDisk, the not-found error, the writing
+#      commands that change nothing and say so
+#   5. 2603A the hive loader: key parsing, LiberNT reg.exe's answer recognised, the RegLoadKeyW path answers in words
+#   6. 2604A Windows repair: the DISM steps are skipped with the reason when DISM has no /Image; the others are not
+#   7. the power command: wpeutil where it exists, else shutdown.exe, else none
+# Exit code = number of failures. Scratch only under the system temp folder, removed at the end. ASCII only.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$own = Join-Path $repo 'owntools'
+$script:fails = 0
+function Check([bool]$Ok, [string]$Name, [string]$Got = '') { if ($Ok) { Write-Host ('OK   ' + $Name) } else { Write-Host ('FAIL ' + $Name + '  ' + $Got); $script:fails++ } }
+function Get-FunctionText([string]$File, [string]$Name) {
+    # one function's source, cut out of a script with the parser (the script itself is not run)
+    $ast = [System.Management.Automation.Language.Parser]::ParseFile($File, [ref]$null, [ref]$null)
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $Name }, $true)
+    if (-not $f) { throw ($Name + ' not found in ' + $File) }
+    return $f.Extent.Text
+}
+
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-libernt-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+[void](New-Item -ItemType Directory -Path $tmp)
+try {
+    Write-Host '1. The live-system test (2607A2)'
+    . (Join-Path $own 'IanitorLive.ps1')
+    Check (Test-IanitorWinLiveSystem -HasMiniNt $true -StartOptions '') 'the MiniNT key alone: live'
+    Check (Test-IanitorWinLiveSystem -HasMiniNt $false -StartOptions ' MININT RDRAMSIZE=64M KDWATCHDOG=0') 'LiberNT live CD start options (MININT first, no key): live'
+    Check (Test-IanitorWinLiveSystem -HasMiniNt $false -StartOptions 'NOEXECUTE=OPTIN /MININT') '"/MININT" at the end: live'
+    Check (-not (Test-IanitorWinLiveSystem -HasMiniNt $false -StartOptions ' NOEXECUTE=OPTIN  FVEBOOT=2621440')) 'an installed Windows: not live'
+    Check (-not (Test-IanitorWinLiveSystem -HasMiniNt $false -StartOptions 'MININTX DEBUG')) 'MININTX is not MININT'
+    Check (-not (Test-IanitorWinLiveSystem -HasMiniNt $false -StartOptions '')) 'no key and no options: not live (fails closed)'
+    $so = ''; try { $so = [string](Get-ItemProperty -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name 'SystemStartOptions' -ErrorAction Stop).SystemStartOptions } catch { }
+    if ($so -match '(?i)(^|[\s/])MININT(\s|$)' -or (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')) {
+        Check (Test-IanitorWinLiveSystem) ('this system (a live system, start options "' + $so.Trim() + '"): live')   # WinPE or a LiberNT live CD
+    } else { Check (-not (Test-IanitorWinLiveSystem)) 'this PC (a running Windows): not live' }
+    $left = @(Get-ChildItem -LiteralPath $repo -Recurse -Include *.ps1 -File | Where-Object { $_.FullName -notmatch '\\tests\\' -and $_.Name -ne 'IanitorLive.ps1' } |
+              Select-String -Pattern 'Control\\MiniNT|Test-IanitorWinIsPe' -List | ForEach-Object { $_.Path })
+    Check ($left.Count -eq 0) 'no other copy of the PE test is left (one shared function)' ($left -join ', ')
+    $wipe = [IO.File]::ReadAllText((Join-Path $repo 'footgun\IanitorWipe.ps1'))
+    Check ($wipe -match 'function Test-FgIsPe[\s\S]{0,600}Test-IanitorWinLiveSystem') 'the wipe safety gate asks the shared function'
+    $ds = [IO.File]::ReadAllText((Join-Path $own 'IanitorDiskShared.ps1'))
+    Check ($ds -match "IanitorLive\.ps1") 'IanitorDiskShared.ps1 loads IanitorLive.ps1 (so the wipe worker, which loads only IanitorWipe.ps1, has it)'
+
+    Write-Host '2. chkdsk repair: /f /x, then /f alone (2601A)'
+    . (Join-Path $own 'IanitorChkdsk.ps1')
+    $lnChk = Join-Path $tmp 'lnchk.cmd'
+    # cmd's own string test, no find.exe (under Git Bash "find" is the Unix one: the pre-push hook)
+    [IO.File]::WriteAllText($lnChk, ('@echo off' + "`r`n" + 'set "A=%*"' + "`r`n" + 'if not "%A:/x=%"=="%A%" (echo Unknown argument: /x& echo Usage: chkdsk.exe [drive:] [-F] [-V] [-R] [-C]& exit /b -1)' + "`r`n" +
+        'echo ARGS %*' + "`r`n" + 'echo Deleted corrupt file record segment 1B.' + "`r`n" + 'echo No problems were found on the volume.' + "`r`n" + 'exit /b 0' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
+    $winChk = Join-Path $tmp 'winchk.cmd'
+    [IO.File]::WriteAllText($winChk, ('@echo off' + "`r`n" + 'echo ARGS %*' + "`r`n" + 'echo Windows has made corrections to the file system.' + "`r`n" + 'exit /b 3' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
+    $r = Start-IanitorChkdsk -Letter 'T' -Repair -LogDir $tmp -Exe $lnChk
+    [void]$r.Proc.WaitForExit(30000)
+    $t = Read-IanitorChkdskText $r.Log
+    Check ($t -match 'does not know /x' -and $t -match '(?m)^ARGS T: /f\s*$' -and $t -notmatch 'Unknown argument') 'LiberNT-like chkdsk: run again with /f only, one line says so, the refusal is replaced' $t
+    Check ($r.Proc.ExitCode -eq 0) 'the exit code is the second run''s' ([string]$r.Proc.ExitCode)
+    $r = Start-IanitorChkdsk -Letter 'T' -Repair -LogDir $tmp -Exe $winChk
+    [void]$r.Proc.WaitForExit(30000)
+    $t = Read-IanitorChkdskText $r.Log
+    Check ($t -match 'ARGS T: /f /x' -and $t -notmatch 'does not know') 'Windows-like chkdsk: /f /x, run once, nothing added' $t
+    Check ($r.Proc.ExitCode -eq 3) 'Windows-like chkdsk: its own exit code is kept' ([string]$r.Proc.ExitCode)
+    $r = Start-IanitorChkdsk -Letter 'T' -LogDir $tmp -Exe $winChk
+    [void]$r.Proc.WaitForExit(30000)
+    Check ((Read-IanitorChkdskText $r.Log) -match '(?m)^ARGS T:\s*$') 'a read-only check: chkdsk T: with no switch, as before'
+
+    Write-Host '3. The verdict on LiberNT chkdsk''s words (2602B)'
+    $ro = [pscustomobject]@{ Letter = 'T'; Repair = $false; Stopped = $false }
+    $fx = [pscustomobject]@{ Letter = 'T'; Repair = $true; Stopped = $false }
+    $v = Get-IanitorChkdskVerdict $ro ("File record segment 1B is corrupt.`r`nProblems were found on the volume.") 0
+    Check ($v.Result -eq 'found' -and $v.Kind -eq 'bad') 'read-only, "Problems were found on the volume." (exit 0): errors found' $v.Result
+    $v = Get-IanitorChkdskVerdict $fx ("Deleted corrupt file record segment 1B.`r`nFreed clusters 0x326 to 0x32f`r`nNo problems were found on the volume.") 0
+    Check ($v.Result -eq 'fixed' -and $v.Fixed -eq 1) 'repair that deleted a record and ends "No problems were found": fixed, not clean' ($v.Result + ' ' + $v.Fixed)
+    $v = Get-IanitorChkdskVerdict $fx ("Corrected 1 bits in the MFT bitmap`r`nDeleted the index entry`r`nNo problems were found on the volume.") 0
+    Check ($v.Result -eq 'fixed' -and $v.Fixed -eq 2) 'repair "Corrected ..." + "Deleted ...": fixed, two counted' ($v.Result + ' ' + $v.Fixed)
+    $v = Get-IanitorChkdskVerdict $fx ("Corrected 1 bits in the MFT bitmap`r`nProblems were found on the volume.") 0
+    Check ($v.Result -eq 'left') 'repair that still ends "Problems were found": errors left' $v.Result
+    Check ((Get-IanitorChkdskVerdict $ro 'No problems were found on the volume.' 0).Result -eq 'clean') 'read-only "No problems were found on the volume.": clean'
+    Check ((Get-IanitorChkdskVerdict $ro 'The volume could not be checked (status 0xc000014f)' -1).Result -eq 'unknown') 'a zeroed boot sector (exit -1): unknown, as before'
+    Check ((Get-IanitorChkdskVerdict $ro 'Windows has scanned the file system and found no problems.' 0).Result -eq 'clean') 'Windows'' own phrase still matches first'
+    Check ((Get-IanitorChkdskDeleteWarning) -eq 'This disk checker deletes a damaged file instead of repairing it. Copy what you need first.') 'the warning line is card 2602''s'
+    $script:IanitorChkdskDeletes = $null
+    Check ((Test-IanitorChkdskDeletesFiles -Exe $winChk) -eq $false) 'a chkdsk without the Chkdskx banner: no warning'
+    $banner = Join-Path $tmp 'banner.cmd'
+    [IO.File]::WriteAllText($banner, ('@echo off' + "`r`n" + 'echo Chkdskx v1.0.1 by Mark Russinovich, ReactOS adaptation' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
+    $script:IanitorChkdskDeletes = $null
+    Check ((Test-IanitorChkdskDeletesFiles -Exe $banner) -eq $true) 'the Chkdskx banner: the warning is shown'
+    $dg = [IO.File]::ReadAllText((Join-Path $own 'IanitorDisks.ps1')); $bf = [IO.File]::ReadAllText((Join-Path $own 'ianitor-bootfix.ps1'))
+    Check ($dg.Contains('Get-IanitorChkdskDeleteWarning') -and $bf.Contains('Get-IanitorChkdskDeleteWarning')) 'Disk Generalmajor and Boot repair show the warning before a repair'
+
+    Write-Host '4. The Storage stand-in (2600B)'
+    $sec = 512
+    $mbr = New-Object byte[] (8MB)
+    $mbr[440] = 0x78; $mbr[441] = 0x56; $mbr[442] = 0x34; $mbr[443] = 0x12
+    function Set-Entry([byte[]]$B, [int]$At, [int]$Type, [uint32]$Lba, [uint32]$Count, [bool]$Active = $false) {
+        if ($Active) { $B[$At] = 0x80 }
+        $B[$At + 4] = [byte]$Type
+        [Array]::Copy([BitConverter]::GetBytes($Lba), 0, $B, $At + 8, 4); [Array]::Copy([BitConverter]::GetBytes($Count), 0, $B, $At + 12, 4)
+    }
+    Set-Entry $mbr 446 0x07 2048 2048 $true
+    Set-Entry $mbr 462 0x05 4096 8192
+    $mbr[510] = 0x55; $mbr[511] = 0xAA
+    $ebr = 4096 * $sec
+    Set-Entry $mbr ($ebr + 446) 0x0B 2048 1024
+    $mbr[$ebr + 510] = 0x55; $mbr[$ebr + 511] = 0xAA
+    $mbrImg = Join-Path $tmp 'mbr.img'; [IO.File]::WriteAllBytes($mbrImg, $mbr)
+    $gpt = New-Object byte[] (8MB)
+    Set-Entry $gpt 446 0xEE 1 16383
+    $gpt[510] = 0x55; $gpt[511] = 0xAA
+    [Array]::Copy([Text.Encoding]::ASCII.GetBytes('EFI PART'), 0, $gpt, 512, 8)
+    $dguid = [Guid]'11111111-2222-3333-4444-555555555555'
+    [Array]::Copy($dguid.ToByteArray(), 0, $gpt, 512 + 56, 16)
+    [Array]::Copy([BitConverter]::GetBytes([uint64]2), 0, $gpt, 512 + 72, 8)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]128), 0, $gpt, 512 + 80, 4)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]128), 0, $gpt, 512 + 84, 4)
+    $e0 = 1024
+    [Array]::Copy(([Guid]'c12a7328-f81f-11d2-ba4b-00a0c93ec93b').ToByteArray(), 0, $gpt, $e0, 16)
+    [Array]::Copy(([Guid]::NewGuid()).ToByteArray(), 0, $gpt, $e0 + 16, 16)
+    [Array]::Copy([BitConverter]::GetBytes([uint64]2048), 0, $gpt, $e0 + 32, 8); [Array]::Copy([BitConverter]::GetBytes([uint64]4095), 0, $gpt, $e0 + 40, 8)
+    $e1 = 1024 + 128
+    [Array]::Copy(([Guid]'ebd0a0a2-b9e5-4433-87c0-68b6b72699c7').ToByteArray(), 0, $gpt, $e1, 16)
+    [Array]::Copy(([Guid]::NewGuid()).ToByteArray(), 0, $gpt, $e1 + 16, 16)
+    [Array]::Copy([BitConverter]::GetBytes([uint64]4096), 0, $gpt, $e1 + 32, 8); [Array]::Copy([BitConverter]::GetBytes([uint64]8191), 0, $gpt, $e1 + 40, 8)
+    $gptImg = Join-Path $tmp 'gpt.img'; [IO.File]::WriteAllBytes($gptImg, $gpt)
+    $mbrHash = (Get-FileHash -LiteralPath $mbrImg).Hash; $gptHash = (Get-FileHash -LiteralPath $gptImg).Hash
+
+    $env:IANITOR_STORAGE_STANDIN = '1'; $env:IANITOR_STORAGE_STANDIN_DISKS = ($mbrImg + ';' + $gptImg)
+    . (Join-Path $own 'IanitorStorageStandIn.ps1')
+    Check (Test-IanitorStorageStandIn) 'forced: Get-Disk is the stand-in'
+    $d = @(Get-Disk)
+    Check ($d.Count -eq 2 -and $d[0].Number -eq 0 -and $d[1].Number -eq 1) 'two disks, numbered 0 and 1' ([string]$d.Count)
+    Check ($d[0].PartitionStyle -eq 'MBR' -and $d[0].Signature -eq 0x12345678 -and $d[0].Size -eq 8MB -and $d[0].IanitorStandIn) 'disk 0: MBR, its signature, its size' ($d[0].PartitionStyle + ' ' + $d[0].Signature + ' ' + $d[0].Size)
+    Check ($d[1].PartitionStyle -eq 'GPT' -and $d[1].Guid -eq '{11111111-2222-3333-4444-555555555555}' -and $d[1].HealthStatus -eq 'Unknown') 'disk 1: GPT, its disk GUID, health not guessed' ($d[1].PartitionStyle + ' ' + $d[1].Guid)
+    $p0 = @(Get-Partition -DiskNumber 0)
+    Check ($p0.Count -eq 3) 'disk 0: two primary entries and one logical partition' ([string]$p0.Count)
+    Check ($p0[0].Type -eq 'IFS' -and $p0[0].IsActive -and $p0[0].Offset -eq 2048 * $sec -and $p0[0].Size -eq 2048 * $sec -and $p0[0].MbrType -eq 7) 'partition 1: NTFS type, active, offset and size' ($p0[0].Type + ' ' + $p0[0].Offset)
+    Check ($p0[1].Type -eq 'Extended' -and $p0[2].Type -eq 'Logical' -and $p0[2].Offset -eq (4096 + 2048) * $sec -and $p0[2].Size -eq 1024 * $sec) 'the extended partition and the logical one inside it' ($p0[2].Type + ' ' + $p0[2].Offset)
+    $p = Get-Partition -DiskNumber 1 -PartitionNumber 2
+    Check ($p.Type -eq 'Basic' -and $p.GptType -eq '{ebd0a0a2-b9e5-4433-87c0-68b6b72699c7}' -and $p.Offset -eq 4096 * $sec -and $p.Size -eq 4096 * $sec) 'disk 1 partition 2: basic data, offset and size' ($p.Type + ' ' + $p.Offset + ' ' + $p.Size)
+    Check ((Get-Partition -DiskNumber 1 -PartitionNumber 1).Type -eq 'System') 'disk 1 partition 1: the EFI system partition'
+    Check (@(Get-Disk | Get-Partition).Count -eq 5) 'Get-Disk | Get-Partition: every partition of both disks'
+    Check (@(Get-Disk -Number 1 | Get-Partition).Count -eq 2) 'Get-Disk -Number 1 | Get-Partition: that disk only'
+    $err = ''; try { [void](Get-Disk -Number 9 -ErrorAction Stop) } catch { $err = $_.Exception.Message }
+    Check ($err -match 'No MSFT_Disk objects found') 'a missing disk with -ErrorAction Stop: the not-found error' $err
+    Check (@(Get-Partition -DriveLetter Q -ErrorAction SilentlyContinue).Count -eq 0) 'a letter that is not there, SilentlyContinue: nothing'
+    Check (@(Get-Partition -DiskNumber 0 | Get-Volume).Count -eq 0) 'partitions without a letter | Get-Volume: nothing, no error'
+    $sysL = ([string]$env:SystemDrive).Substring(0, 1)
+    $vol = Get-Volume -DriveLetter $sysL
+    Check ($vol -and [string]$vol.DriveLetter -eq $sysL -and $vol.Size -gt 0 -and $vol.FileSystem) 'Get-Volume -DriveLetter: the system drive, with size and file system' ([string]$vol.FileSystem)
+    Check (@(Get-PhysicalDisk).Count -eq 2 -and (Get-PhysicalDisk)[0].DeviceId -eq '0' -and (Get-PhysicalDisk)[0].MediaType -eq 'Unspecified') 'Get-PhysicalDisk: one per disk, media type not guessed'
+    foreach ($w in @('Format-Volume', 'Initialize-Disk', 'Set-Disk', 'New-Partition', 'Remove-Partition', 'Set-Partition')) {
+        $err = ''; try { & $w -DiskNumber 0 -IsOffline $false -Confirm:$false } catch { $err = $_.Exception.Message }
+        Check ($err -eq ('There is no ' + $w + ' command on this system (it has no Windows Storage module), so nothing was changed.')) ($w + ': changes nothing and says so') $err
+    }
+    Check ((Get-FileHash -LiteralPath $mbrImg).Hash -eq $mbrHash -and (Get-FileHash -LiteralPath $gptImg).Hash -eq $gptHash) 'the image files are unchanged (read only)'
+    foreach ($n in @('Get-Disk', 'Get-Partition', 'Get-Volume', 'Get-PhysicalDisk', 'Update-HostStorageCache', 'Format-Volume', 'Initialize-Disk', 'New-Partition', 'Set-Disk', 'Remove-Partition',
+                     'Resize-Partition', 'Set-Partition', 'Add-PartitionAccessPath', 'Remove-PartitionAccessPath', 'Get-PartitionSupportedSize', 'Mount-DiskImage', 'Dismount-DiskImage',
+                     'Get-DiskImage', 'Get-StorageReliabilityCounter')) { Remove-Item -LiteralPath ('Function:\' + $n) -ErrorAction SilentlyContinue }
+    $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''
+    $cm = [IO.File]::ReadAllText((Join-Path $own 'IanitorCommon.ps1'))
+    Check ($cm.Contains('IanitorStorageStandIn.ps1') -and $ds.Contains('IanitorStorageStandIn.ps1') -and ([IO.File]::ReadAllText((Join-Path $repo 'Build-Ianitor.ps1'))).Contains("'IanitorStorageStandIn.ps1'")) 'loaded by IanitorCommon and IanitorDiskShared, copied by the build'
+
+    Write-Host '5. The hive loader (2603A)'
+    . (Join-Path $own 'IanitorRegLoad.ps1')
+    $k = Split-IrlKey 'HKLM\IanitorSD'
+    Check ($k -and $k.Sub -eq 'IanitorSD' -and $k.Root -eq [IntPtr]([int]-2147483646)) 'HKLM\<name>: HKEY_LOCAL_MACHINE and the name'
+    Check ((Split-IrlKey 'HKU\Temp').Root -eq [IntPtr]([int]-2147483645)) 'HKU\<name>: HKEY_USERS'
+    Check ($null -eq (Split-IrlKey 'HKCU\X')) 'any other root: refused'
+    Check (Test-IrlNoSuchCommand 'reg: Invalid option [load]. Type "REG /?" for help.') 'LiberNT reg.exe''s answer is recognised (load)'
+    Check (Test-IrlNoSuchCommand 'reg: Invalid option [unload]. Type "REG /?" for help.') '... and (unload)'
+    Check (-not (Test-IrlNoSuchCommand 'ERROR: The process cannot access the file because it is being used by another process.')) 'a real reg load error is not taken for a missing command'
+    $env:IANITOR_REGLOAD_API = '1'
+    $r = Invoke-IanitorRegLoad -Key 'HKLM\IanitorLnTest' -File (Join-Path $tmp 'no-such-hive')
+    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -like 'The registry file is not there: *') 'a missing hive file: refused before RegLoadKeyW (LiberNT''s says yes to it)' $r.Text
+    Check (-not (Test-Path 'HKLM:\IanitorLnTest')) 'nothing was loaded'
+    $r = Invoke-IanitorRegUnload -Key 'HKLM\IanitorLnTest'
+    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -eq 'HKLM\IanitorLnTest is not loaded.') 'a key that is not loaded: not unloaded, says so (LiberNT''s RegUnLoadKeyW says yes to it)' $r.Text
+    $env:IANITOR_REGLOAD_API = ''
+    Check ($cm -match 'function Mount-IanitorHive[\s\S]{0,700}Invoke-IanitorRegLoad' -and $cm -match 'function Dismount-IanitorHive[\s\S]{0,900}Invoke-IanitorRegUnload') 'Mount-/Dismount-IanitorHive use it (Startup doctor, App Transfer, Key finder, Peroxide, Windows repair)'
+    Check ($ds -match 'function Read-IanitorWinComputerName[\s\S]{0,900}Invoke-IanitorRegLoad' -and $wipe -match 'function Read-FgComputerName[\s\S]{0,900}Invoke-IanitorRegLoad') 'the two computer-name readers use it'
+
+    Write-Host '6. Windows repair without DISM servicing (2604A)'
+    $wr = Join-Path $own 'ianitor-winrepair.ps1'
+    $WrDismKinds = @('quick', 'scan', 'restore', 'revert')
+    $WrNoDismText = "this system's DISM cannot do this (it has no /Image servicing)"
+    $TestTool = $null; $Sys = Join-Path $tmp 'nosys'; [void](New-Item -ItemType Directory -Path $Sys)
+    . ([scriptblock]::Create((Get-FunctionText $wr 'Test-WrDismCanService')))
+    . ([scriptblock]::Create((Get-FunctionText $wr 'Test-WrStepSkip')))
+    $script:WrTarget = @{ Root = $tmp + '\'; Letter = 'T' }; $script:WrMode = 'single:scan'; $script:WrVerdict = 'same'
+    $script:WrDismOk = $null
+    Check (-not (Test-WrDismCanService)) 'no dism.exe at all: the DISM steps cannot run'
+    $script:WrDismOk = $null; $env:IANITOR_DISM_NO_IMAGE = '1'
+    foreach ($kd in $WrDismKinds) { Check ((Test-WrStepSkip @{ Kind = $kd }) -eq ("Not run: this system's DISM cannot do this (it has no /Image servicing).")) ('DISM step ' + $kd + ': not run, with the reason') }
+    Check ($null -eq (Test-WrStepSkip @{ Kind = 'disk' })) 'the disk check still runs'
+    $env:IANITOR_DISM_NO_IMAGE = ''
+    $wrText = [IO.File]::ReadAllText($wr)
+    Check ($wrText -match 'function Set-WrButtons[\s\S]{0,500}Test-WrDismCanService' -and $wrText.Contains('WrNoDismLabel')) 'the buttons stay, greyed, with the reason beside them'
+
+    Write-Host '7. The power command (no wpeutil assumption)'
+    $Sys = Join-Path $tmp 'sys1'; [void](New-Item -ItemType Directory -Path $Sys)
+    . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'pe\panel\ianitor-menu.ps1') 'Get-PowerCommand')))
+    Check ($null -eq (Get-PowerCommand 'restart' $Sys)) 'neither tool: none (the menu says to use the power button)'
+    [IO.File]::WriteAllText((Join-Path $Sys 'shutdown.exe'), '')
+    Check (((Get-PowerCommand 'restart' $Sys) -join ' ') -eq ((Join-Path $Sys 'shutdown.exe') + ' /r /t 0')) 'shutdown.exe only (LiberNT): shutdown /r /t 0'
+    Check (((Get-PowerCommand 'shutdown' $Sys) -join ' ') -eq ((Join-Path $Sys 'shutdown.exe') + ' /s /t 0')) '... and /s for shutdown'
+    [IO.File]::WriteAllText((Join-Path $Sys 'wpeutil.exe'), '')
+    Check (((Get-PowerCommand 'restart' $Sys) -join ' ') -eq ((Join-Path $Sys 'wpeutil.exe') + ' reboot')) 'WinPE (wpeutil there): wpeutil reboot, as before'
+    $cmdText = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.cmd'))
+    Check ($cmdText -match 'wpeutil\.exe" \(wpeutil reboot\) else \(shutdown /r /t 0\)') 'the text menu: wpeutil where it exists, else shutdown'
+} finally {
+    $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
+Write-Host ('failures: ' + $script:fails)
+exit $script:fails

@@ -67,7 +67,7 @@ function Get-WrLogDir {
     if ($LogDir) { return $LogDir }
     $s = Find-WrStick
     if ($s) { return "$s\ianitorpe\logs" }
-    return 'X:\'
+    return ($env:SystemDrive + '\')   # 2611A
 }
 
 function Get-WrLockedDrives {
@@ -322,6 +322,11 @@ foreach ($d in $advDefs) {
     $b.AutoSize = $true; $b.AutoSizeMode = 'GrowOnly'; $b.MinimumSize = New-Object System.Drawing.Size(96, 30); $b.Tag = $d[1]
     $script:WrAdvRow.Controls.Add($b)
 }
+# 2604A: the reason the DISM buttons are grey, at the end of the row (shown by Set-WrButtons only when they are)
+$script:WrNoDismLabel = New-IanitorLabel -Text ('DISM steps: ' + "this system's DISM cannot do this (it has no /Image servicing)") -Dim
+$script:WrNoDismLabel.ForeColor = $IanitorTheme.Warn; $script:WrNoDismLabel.Margin = New-Object System.Windows.Forms.Padding(6, 9, 6, 4)
+$script:WrNoDismLabel.Visible = $false
+$script:WrAdvRow.Controls.Add($script:WrNoDismLabel)
 
 # middle: one row per step, then DISM's own output (hidden until asked for)
 $script:WrSteps = New-Object System.Windows.Forms.FlowLayoutPanel
@@ -562,7 +567,7 @@ function Mount-WrIso([string]$Iso) {
 function Select-WrOtherSource {
     if ($script:WrRunning) { return }
     $start = Find-WrStick
-    if ($start -and (Test-Path "$start\iso")) { $start = "$start\iso" } elseif (-not $start) { $start = 'X:\' }
+    if ($start -and (Test-Path "$start\iso")) { $start = "$start\iso" } elseif (-not $start) { $start = $env:SystemDrive + '\' }
     $path = $null
     try {
         $dlg = New-Object System.Windows.Forms.OpenFileDialog
@@ -647,6 +652,36 @@ function Get-WrDismArgs([string]$Op) {
 
 function Get-WrSfcExe { return (Join-Path $script:WrTarget.Root 'Windows\System32\sfc.exe') }
 
+$WrDismKinds = @('quick', 'scan', 'restore', 'revert')
+$WrNoDismText = "this system's DISM cannot do this (it has no /Image servicing)"
+function Test-WrDismCanService {
+    # 2604A (Erlend 10 Dec 2026): LiberNT's dism.exe has WIM commands only, no /Image and no /Cleanup-Image (measured
+    # 10 Dec 2026 on its amd64 live CD). Asked once with "dism /?" (hidden, at most 10 s), cached. $true when the help
+    # names /Image, or when the question itself fails (then the steps run and say what DISM answered, as before).
+    # IANITOR_DISM_NO_IMAGE=1 = act as if it has none (tests). -TestTool runs never start the real dism.
+    if ($null -ne $script:WrDismOk) { return $script:WrDismOk }
+    if ($env:IANITOR_DISM_NO_IMAGE -eq '1') { $script:WrDismOk = $false; return $false }
+    if ($TestTool) { $script:WrDismOk = $true; return $true }
+    $exe = Join-Path $Sys 'dism.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { $script:WrDismOk = $false; return $false }
+    $ok = $true
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe; $psi.Arguments = '/?'
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+        if ($p.WaitForExit(10000)) {
+            $txt = [string]$o.Result + [string]$e.Result
+            # "Error: 740" (not elevated) tells nothing about servicing: then keep the buttons as before
+            $ok = [bool]($txt -match '(?i)/Image' -or $txt -match '(?i)Error:\s*740|elevat')
+        }
+        else { try { $p.Kill() } catch { } }
+    } catch { $ok = $true }
+    $script:WrDismOk = $ok
+    return $ok
+}
+
 function New-WrStep([string]$Kind) {
     $t = $script:WrTarget
     $L = $t.Letter
@@ -668,6 +703,7 @@ function Format-WrCode([int]$Code) { return ('0x{0:X8}' -f $Code) }
 
 function Test-WrStepSkip($Step) {
     # a reason not to run this step now, or $null
+    if ($WrDismKinds -contains $Step.Kind -and -not (Test-WrDismCanService)) { return ('Not run: ' + $WrNoDismText + '.') }   # 2604A
     switch ($Step.Kind) {
         'restore' {
             if ($script:WrMode -eq 'repair' -and -not $script:WrNeedRepair) { return 'Not needed: the scan found no damage.' }
@@ -782,8 +818,12 @@ function Set-WrButtons {
     $idle = -not $script:WrRunning
     $has = [bool]$script:WrTarget
     $btnRepairAll.Enabled = $idle -and $has; $btnCheckAll.Enabled = $idle -and $has
-    $btnSource.Enabled = $idle -and $has
-    foreach ($c in $script:WrAdvRow.Controls) { $c.Enabled = $idle -and $has }
+    $dismOk = Test-WrDismCanService      # 2604A: the DISM buttons stay, greyed, with the reason beside them
+    $btnSource.Enabled = $idle -and $has -and $dismOk
+    foreach ($c in $script:WrAdvRow.Controls) {
+        if ($c -is [System.Windows.Forms.Label]) { $c.Visible = -not $dismOk; continue }
+        $c.Enabled = $idle -and $has -and ($dismOk -or -not ($WrDismKinds -contains [string]$c.Tag))
+    }
     foreach ($c in $script:WrTargetRow.Controls) { $c.Enabled = $idle }
 }
 
@@ -798,7 +838,8 @@ function Get-WrScratchDir {
             if ($free -ge $WrMinScratch) { New-Item -ItemType Directory -Force -Path $c | Out-Null; return $c }
         } catch { }
     }
-    try { New-Item -ItemType Directory -Force -Path 'X:\ianitor-scratch' | Out-Null; return 'X:\ianitor-scratch' } catch { return $null }
+    $xs = Join-Path $env:SystemDrive 'ianitor-scratch'   # 2611A: the system drive (X: in WinPE and on a LiberNT live CD)
+    try { New-Item -ItemType Directory -Force -Path $xs | Out-Null; return $xs } catch { return $null }
 }
 
 function Start-WrRun([string]$Mode) {
@@ -820,11 +861,19 @@ function Start-WrRun([string]$Mode) {
     $script:WrNeedRepair = $false; $script:WrStoreBad = $false; $script:WrStopped = $false
     $script:WrStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $dir = Get-WrLogDir
-    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $script:LogDir = 'X:\'; $dir = 'X:\' }
+    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $script:LogDir = $env:SystemDrive + '\'; $dir = $script:LogDir }
     $script:WrRunLog = Join-Path $dir ('ianitor-winrepair-' + $script:WrTarget.Letter + '-' + $script:WrStamp + '.txt')
     Write-WrLog ('Ianitor Windows repair, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ', run: ' + $Mode)
     Write-WrLog ('Target: ' + (Format-WrTarget $script:WrTarget))
     Write-WrLog ('Source: ' + $script:WrSrcLabel.Text)
+    if (-not (Test-WrDismCanService)) {
+        # 2604A: say which steps cannot run before the first one starts (and before any letter is asked for)
+        $skip = @($plan | Where-Object { $WrDismKinds -contains $_.Kind } | ForEach-Object { $_.Title })
+        if ($skip.Count) {
+            Write-WrLog ('Not run on this system (' + $WrNoDismText + '): ' + ($skip -join '; '))
+            Set-WrStatus ('This run skips ' + $skip.Count + ' DISM step(s): ' + $WrNoDismText + '.') 'warn'
+        }
+    }
     $script:WrScratch = $null
     if (@($plan | Where-Object { $_.Exe -match 'dism\.exe$' }).Count) { $script:WrScratch = Get-WrScratchDir; Write-WrLog ('Scratch: ' + $script:WrScratch) }
     $script:WrSteps.Controls.Clear()

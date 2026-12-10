@@ -23,7 +23,8 @@ if "%C%"=="1" goto roda
 if "%C%"=="2" call X:\Windows\System32\ianitor-isotest.cmd
 if "%C%"=="3" call X:\Windows\System32\w11ppi-start.cmd
 if "%C%"=="4" start "Ianitor prompt" cmd /k
-if "%C%"=="5" wpeutil reboot
+rem 2607A2 rule (no PE assumption): WinPE's wpeutil where it exists, else Windows' shutdown.exe
+if "%C%"=="5" if exist "%SystemRoot%\System32\wpeutil.exe" (wpeutil reboot) else (shutdown /r /t 0)
 goto menu
 :roda
 echo Starting the desktop ...
