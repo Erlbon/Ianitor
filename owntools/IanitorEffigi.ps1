@@ -76,7 +76,7 @@ $script:EfEwf = @('e01', 'ex01')                   # E01 / Ex01 (Expert Witness)
 # 2540B step 3, 2541A: compressed raw images. Read (gzip, xz, zstd; unpacked to a temporary raw file first, 2542A); only
 # zstd is written (as a result).
 $script:EfPacked = @('gz', 'xz', 'zst')
-$script:EfPackedTo = @('zst')
+$script:EfPackedTo = @('zst', 'clonezilla')   # results made from a raw working copy: a .img.zst file, or a Clonezilla image folder named name.clonezilla (2550A-2553B)
 $script:EfQemuPath = ''
 
 # ---------------------------------------------------------------------------
@@ -1353,6 +1353,7 @@ function Get-EfImageFormat([string]$Path) {
     if ($script:EfPacked -contains $e) { return $e }   # .img.gz, .img.xz, .img.zst (the bytes decide, Get-EfSourceFormat)
     if ($e -eq 'mrimgx') { return $e }   # 2544A: Macrium Reflect X (the bytes decide); .mrbakx (files) is refused by Get-EffigiImageInfo
     if ($e -eq 'mrbakx') { return $e }
+    if ($e -eq 'clonezilla') { return $e }   # 2550A: a Clonezilla image folder Effigi makes is named name.clonezilla
     return ''
 }
 
@@ -1867,8 +1868,8 @@ function Test-EffigiImageTarget {
         if (-not $script:EfVariants.ContainsKey($Variant)) { $why += 'Effigi does not know the kind of file "' + $Variant + '".' }
         elseif ($fmt -and $fmt -ne (Get-EfVariantFormat $Variant)) { $why += ('A ' + (Get-EfVariantText $Variant '').Split(':')[0] + ' file must end in .' + (Get-EfVariantFormat $Variant) + '.') }
     }
-    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .E01, .Ex01 or .zst.' }
-    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01', 'zst')) { $why += 'The file name must end in .vhdx, .img, .E01, .Ex01 or .zst.' }
+    if ($AnyFormat -and -not $fmt) { $why += 'The file name must end in .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .E01, .Ex01, .zst or .clonezilla.' }
+    elseif (-not $AnyFormat -and $fmt -notin @('vhdx', 'img', 'e01', 'ex01', 'zst', 'clonezilla')) { $why += 'The file name must end in .vhdx, .img, .E01, .Ex01, .zst or .clonezilla.' }
     if ($isPack) {
         if (-not (Get-EffigiPackTools).Zstd) { $why += $script:EfNoZstd }
     }
@@ -1884,7 +1885,8 @@ function Test-EffigiImageTarget {
     if ($Old.ImageFile -and ([IO.Path]::GetFullPath($Path)).ToLowerInvariant() -eq ([string]$Old.ImageFile).ToLowerInvariant()) { $why += 'This is the From image file itself.' }
     # 1352A; an E01 in parts under 4 GB fits on FAT32
     if ([string]$v.FileSystem -match '^FAT(32)?$') {
-        if (-not $isEwf) { $why += 'FAT32: a file there can be at most 4 GB.' }
+        if ($fmt -eq 'clonezilla') { }   # 2552B: the image files are split at 4 GB there
+        elseif (-not $isEwf) { $why += 'FAT32: a file there can be at most 4 GB.' }
         elseif ($SegmentBytes -le 0 -or $SegmentBytes -ge 4GB) { $why += 'FAT32: a file there can be at most 4 GB. Pick parts of 2 GiB or smaller.' }
     }
     if ($v.IsReadOnly) { $why += ($vn + ' is write-protected: unlock it first.') }
@@ -3051,7 +3053,9 @@ function Get-EfCzRuns([byte[]]$Bm, [long]$Total) {
 function Restore-EfCzPartition {
     # one partclone image (format 0002) written into the raw file at the partition's start, every checksum checked.
     # @{ Ok; Stopped; Message; Fs; Ver; Total; Used; BlockSize; Strips; NoLastSum }
-    param($P, $Dst, [long]$PartBytes, [string]$JoinDir, [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    # -Cmp (2550A-2553B, a Clonezilla image Effigi has just written): nothing is written; every used block is compared with
+    # the same bytes of the raw file -Cmp (a read stream) instead
+    param($P, $Dst, [long]$PartBytes, [string]$JoinDir, [scriptblock]$OnProgress, [scriptblock]$ShouldStop, $Cmp = $null)
     $r = @{ Ok = $false; Stopped = $false; Message = ''; Fs = ''; Ver = ''; Total = [long]0; Used = [long]0; BlockSize = 0; Strips = [long]0; NoLastSum = $false }
     $src = $null; $clean = $false; $M = $script:EfCzMask
     try {
@@ -3109,8 +3113,16 @@ function Restore-EfCzPartition {
             $off = 0; $left = $n
             while ($left -gt 0) {
                 $take = [Math]::Min($left, [long]$runs.Len[$ri] - $rpos)
-                [void]$Dst.Seek($base + ([long]$runs.Start[$ri] + $rpos) * $bs, [IO.SeekOrigin]::Begin)
-                $Dst.Write($buf, [int]($off * $bs), [int]($take * $bs))
+                if ($Cmp) {
+                    $want = [int]($take * $bs); $cb = New-Object byte[] $want; $got = 0
+                    [void]$Cmp.Seek($base + ([long]$runs.Start[$ri] + $rpos) * $bs, [IO.SeekOrigin]::Begin)
+                    while ($got -lt $want) { $k = $Cmp.Read($cb, $got, ($want - $got)); if ($k -le 0) { break }; $got += $k }
+                    $sha = [Security.Cryptography.SHA256]::Create()
+                    if ($got -lt $want -or [BitConverter]::ToString($sha.ComputeHash($cb)) -ne [BitConverter]::ToString($sha.ComputeHash($buf, [int]($off * $bs), $want))) { $r.Message = ('strip ' + $strip + ' differs from the raw copy it was made from (' + $n + ' blocks after ' + ($usedHdr - $remaining) + ' used blocks)'); return $r }
+                } else {
+                    [void]$Dst.Seek($base + ([long]$runs.Start[$ri] + $rpos) * $bs, [IO.SeekOrigin]::Begin)
+                    $Dst.Write($buf, [int]($off * $bs), [int]($take * $bs))
+                }
                 $off += $take; $left -= $take; $rpos += $take
                 if ($rpos -ge [long]$runs.Len[$ri]) { $ri++; $rpos = 0 }
             }
@@ -3440,6 +3452,341 @@ function Get-EfMrWhy([string]$Text) {
     $l = @(($Text -replace "`r", '') -split "`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*Progress:' -and $_ -notmatch '^[=\s]*$' -and $_ -notmatch 'DISCLAIMER|demonstration|warranty|Use this software|It shows how' })
     if ($l.Count) { return ([string]$l[$l.Count - 1]).Trim().TrimEnd('.') }
     return 'no reason was given'
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Clonezilla images WRITTEN (2540B step 6; answers 2550A 2551A 2552B 2553B). A finished raw copy of a disk (the working
+# file every E01 and .zst result goes through) becomes a Clonezilla folder: one partclone image (format 0002, a CRC-32
+# after every strip of blocks) per partition, packed with zstd, and the small files that describe the disk. An NTFS
+# partition holds its used clusters only (its own $Bitmap, read here from the raw file); every other partition, and
+# anything Effigi does not know, is saved whole as "dd". One file per image; split at about 4 GB only when the result
+# volume is FAT32. The finished folder is read back with Effigi's own reader and compared with the raw copy before the
+# job counts as done. EXPERIMENTAL: no real Clonezilla has restored one yet (the small files follow the documents that
+# were found, which disagree on some details).
+# ---------------------------------------------------------------------------------------------------------------
+$script:EfCzSplitBytes = [long]4290772992
+$script:EfCzWriteNote = 'Clonezilla images are written as experimental support: a real Clonezilla has not yet restored one made by Effigi.'
+$script:EfCzDiskName = 'sda'
+
+function Set-EfCzU32([byte[]]$B, [int]$At, [long]$V) { [BitConverter]::GetBytes([uint32]$V).CopyTo($B, $At) }
+
+function Get-EfCzNtfsBitmap {
+    # the $Bitmap (MFT record 6) of the NTFS volume at -Offset in a raw file: @{ Ok; Message; Bits; Clusters; ClusterSize }.
+    # Read by Effigi itself (no ntfscat: that cannot be given an offset inside a file).
+    param([string]$Target, [long]$Offset, [int]$Sector = 512)
+    $r = @{ Ok = $false; Message = ''; Bits = $null; Clusters = [long]0; ClusterSize = 0 }
+    try {
+        $b = Read-EfBytes $Target $Offset ([Math]::Max(512, $Sector))
+        if ($b.Length -lt 512 -or [Text.Encoding]::ASCII.GetString($b, 3, 8) -cne 'NTFS    ') { $r.Message = 'no NTFS boot sector'; return $r }
+        $bps = [int][BitConverter]::ToUInt16($b, 11); $spcRaw = [int]$b[13]
+        $spc = $(if ($spcRaw -gt 128) { [int][Math]::Pow(2, 256 - $spcRaw) } else { $spcRaw })
+        if ($bps -lt 256 -or $spc -lt 1) { $r.Message = 'the NTFS boot sector holds numbers that make no sense'; return $r }
+        $cs = [long]$bps * $spc
+        $clusters = [long][Math]::Floor([double][BitConverter]::ToUInt64($b, 0x28) / $spc)
+        $mftLcn = [long][BitConverter]::ToUInt64($b, 0x30)
+        $cpr = [int]$b[0x40]; if ($cpr -ge 128) { $cpr -= 256 }
+        $rec = $(if ($cpr -gt 0) { [long]$cpr * $cs } else { [long][Math]::Pow(2, -$cpr) })
+        if ($clusters -lt 1 -or $rec -lt 512 -or $rec -gt 65536) { $r.Message = 'the NTFS boot sector holds numbers that make no sense'; return $r }
+        $m = Read-EfBytes $Target ($Offset + $mftLcn * $cs + 6 * $rec) ([int]$rec)
+        if ($m.Length -lt $rec -or [Text.Encoding]::ASCII.GetString($m, 0, 4) -cne 'FILE') { $r.Message = 'MFT record 6 ($Bitmap) is not readable'; return $r }
+        $usaOff = [int][BitConverter]::ToUInt16($m, 4); $usaN = [int][BitConverter]::ToUInt16($m, 6)
+        for ($i = 1; $i -lt $usaN; $i++) {
+            $e = $i * 512 - 2; if ($e + 2 -gt $rec -or $usaOff + 2 * $i + 2 -gt $rec) { break }
+            $m[$e] = $m[$usaOff + 2 * $i]; $m[$e + 1] = $m[$usaOff + 2 * $i + 1]
+        }
+        $ao = [int][BitConverter]::ToUInt16($m, 20); $list = @(); $found = $false
+        while ($ao + 24 -le $rec) {
+            $type = [long][BitConverter]::ToUInt32($m, $ao); if ($type -eq 4294967295) { break }
+            $alen = [int][BitConverter]::ToUInt32($m, $ao + 4); if ($alen -lt 24 -or $ao + $alen -gt $rec) { break }
+            if ($type -eq 0x80 -and $m[$ao + 9] -eq 0) {
+                if ($m[$ao + 8] -eq 0) { $r.Message = '$Bitmap is stored inside its record (not a bitmap Effigi expects)'; return $r }
+                $p = $ao + [int][BitConverter]::ToUInt16($m, $ao + 32); $end = $ao + $alen; $lcn = [long]0
+                while ($p -lt $end -and $m[$p] -ne 0) {
+                    $h = [int]$m[$p]; $ls = $h -band 15; $os = $h -shr 4; $p++
+                    if ($ls -lt 1 -or $ls -gt 8 -or $os -gt 8 -or $p + $ls + $os -gt $end) { $r.Message = '$Bitmap has a run list Effigi cannot read'; return $r }
+                    $len = [long]0; for ($k = 0; $k -lt $ls; $k++) { $len = $len -bor ([long]$m[$p + $k] -shl (8 * $k)) }; $p += $ls
+                    if ($os -gt 0) {
+                        $off = [long]0; for ($k = 0; $k -lt $os; $k++) { $off = $off -bor ([long]$m[$p + $k] -shl (8 * $k)) }
+                        if ($os -lt 8 -and ($m[$p + $os - 1] -band 0x80)) { $off = $off - ([long]1 -shl (8 * $os)) }
+                        $p += $os; $lcn += $off; $list += , @($lcn, $len)
+                    } else { $list += , @([long]-1, $len) }
+                }
+                $found = $true; break
+            }
+            $ao += $alen
+        }
+        if (-not $found -or -not $list.Count) { $r.Message = '$Bitmap has no data runs'; return $r }
+        $need = [long][Math]::Ceiling($clusters / 8.0)
+        $bits = New-Object byte[] $need; $pos = [long]0
+        foreach ($ru in $list) {
+            if ($pos -ge $need) { break }
+            $take = [Math]::Min([long]$ru[1] * $cs, $need - $pos); $done = [long]0
+            if ([long]$ru[0] -ge 0) {
+                while ($done -lt $take) {
+                    $n = [int][Math]::Min([long]16777216, $take - $done)
+                    $chunk = Read-EfBytes $Target ($Offset + [long]$ru[0] * $cs + $done) $n
+                    if ($chunk.Length -lt $n) { $r.Message = '$Bitmap could not be read to its end'; return $r }
+                    [Array]::Copy($chunk, 0, $bits, ($pos + $done), $n); $done += $n
+                }
+            }
+            $pos += $take
+        }
+        if ($pos -lt $need) { $r.Message = '$Bitmap is shorter than the volume'; return $r }
+        $r.Bits = $bits; $r.Clusters = $clusters; $r.ClusterSize = [int]$cs; $r.Ok = $true
+    } catch { $r.Message = ('$Bitmap could not be read (' + ([string]$_.Exception.Message).TrimEnd('.') + ')') }
+    return $r
+}
+
+function Write-EfCzPtclStream {
+    # one partition as a partclone image, format 0002 (CRC-32 after every strip, a fresh seed for each), into $Out.
+    # -Kind 'ntfs' (the used clusters of -Bits) or 'dd' (every block). @{ Ok; Stopped; Message; Fs; Total; Used; BlockSize }
+    param([IO.Stream]$Raw, [long]$PartOff, [long]$PartSize, [int]$Sector, [string]$Kind, $Bits, [long]$Clusters, [int]$ClusterSize, [IO.Stream]$Out, [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Message = ''; Fs = ''; Total = [long]0; Used = [long]0; BlockSize = 0 }
+    $M = $script:EfCzMask
+    if ($Kind -eq 'ntfs') { $fs = 'NTFS'; $bs = [int]$ClusterSize; $total = [long]$Clusters; $bm = [byte[]]$Bits }
+    else { $fs = 'raw'; $bs = [int]$Sector; $total = [long][Math]::Floor($PartSize / $Sector); $bm = New-Object byte[] ([int][Math]::Ceiling($total / 8.0)); for ($i = 0; $i -lt $bm.Length; $i++) { $bm[$i] = 255 } }
+    if ($total * $bs -gt $PartSize) { $r.Message = 'the file system is larger than its partition'; return $r }
+    $bmLen = [int][Math]::Ceiling($total / 8.0)
+    if ($bm.Length -ne $bmLen) { $t = New-Object byte[] $bmLen; [Array]::Copy($bm, $t, [Math]::Min($bm.Length, $bmLen)); $bm = $t }
+    if (($total % 8) -ne 0) { $bm[$bmLen - 1] = [byte]($bm[$bmLen - 1] -band ((1 -shl [int]($total % 8)) - 1)) }   # bits past the last block are not blocks
+    $runs = Get-EfCzRuns $bm $total
+    $used = [long]$runs.Used
+    $bpc = [long][Math]::Max(1, [Math]::Floor(1048576 / $bs))
+    $h = New-Object byte[] 110; $a = [Text.Encoding]::ASCII
+    $a.GetBytes('partclone-image').CopyTo($h, 0); $a.GetBytes('0.3.27').CopyTo($h, 16); $a.GetBytes('0002').CopyTo($h, 30)
+    $h[34] = 0xDE; $h[35] = 0xC0
+    $a.GetBytes($fs).CopyTo($h, 36)
+    [BitConverter]::GetBytes([uint64]$PartSize).CopyTo($h, 52); [BitConverter]::GetBytes([uint64]$total).CopyTo($h, 60)
+    [BitConverter]::GetBytes([uint64]$used).CopyTo($h, 68); [BitConverter]::GetBytes([uint64]$used).CopyTo($h, 76)
+    Set-EfCzU32 $h 84 $bs; Set-EfCzU32 $h 88 18
+    [BitConverter]::GetBytes([uint16]2).CopyTo($h, 92); [BitConverter]::GetBytes([uint16]64).CopyTo($h, 94)
+    [BitConverter]::GetBytes([uint16]0x20).CopyTo($h, 96); [BitConverter]::GetBytes([uint16]4).CopyTo($h, 98)
+    Set-EfCzU32 $h 100 $bpc; $h[104] = 1; $h[105] = 1
+    Set-EfCzU32 $h 106 ((-bnot (Get-EfCrc0 $h 0 106)) -band $M)
+    $Out.Write($h, 0, 110); $Out.Write($bm, 0, $bmLen)
+    $c4 = New-Object byte[] 4; Set-EfCzU32 $c4 0 ((-bnot (Get-EfCrc0 $bm 0 $bmLen)) -band $M); $Out.Write($c4, 0, 4)
+    $buf = New-Object byte[] ([int]($bpc * $bs))
+    $remaining = $used; $ri = 0; $rpos = [long]0; $last = [long]0
+    while ($remaining -gt 0) {
+        $n = [Math]::Min($bpc, $remaining); $filled = [long]0
+        while ($filled -lt $n) {
+            $take = [Math]::Min($n - $filled, [long]$runs.Len[$ri] - $rpos)
+            [void]$Raw.Seek($PartOff + ([long]$runs.Start[$ri] + $rpos) * $bs, [IO.SeekOrigin]::Begin)
+            $want = [int]($take * $bs); $got = 0
+            while ($got -lt $want) { $k = $Raw.Read($buf, [int]($filled * $bs + $got), ($want - $got)); if ($k -le 0) { $r.Message = 'the raw copy ends early (it is shorter than its partition table says)'; return $r }; $got += $k }
+            $filled += $take; $rpos += $take
+            if ($rpos -ge [long]$runs.Len[$ri]) { $ri++; $rpos = 0 }
+        }
+        $bytes = [int]($n * $bs)
+        $Out.Write($buf, 0, $bytes)
+        Set-EfCzU32 $c4 0 ((-bnot (Get-EfCrc0 $buf 0 $bytes)) -band $M); $Out.Write($c4, 0, 4)
+        $remaining -= $n
+        $pos = $PartOff + ([long]$(if ($ri -lt $runs.Start.Count) { $runs.Start[$ri] + $rpos } else { $total })) * $bs
+        if (($pos - $last) -ge 33554432 -or $remaining -le 0) {
+            $last = $pos
+            if ($OnProgress) { & $OnProgress $pos }
+            if ($ShouldStop -and (& $ShouldStop)) { $r.Stopped = $true; return $r }
+        }
+    }
+    $r.Fs = $fs; $r.Total = $total; $r.Used = $used; $r.BlockSize = $bs; $r.Ok = $true
+    return $r
+}
+
+function Start-EfCzSink {
+    # zstd reading its input from us (stdin) and its output going into the part files by a thread of its own, so that
+    # neither pipe can block the other: @{ Proc; In; Ps; Async; Info; ErrTask }. -Split 0 = one file named -Name; else
+    # -Name.aa, -Name.ab ... of -Split bytes.
+    param([string]$Zstd, [int]$Level, [string]$Dir, [string]$Name, [long]$Split)
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Zstd; $psi.Arguments = ('-q -c -T0 -' + $Level + ' --no-progress')
+    $psi.UseShellExecute = $false; $psi.RedirectStandardInput = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    # Windows PowerShell's .NET takes the console's input encoding for the pipe's writer, and a UTF-8 console puts a
+    # byte order mark in front of the first byte: so the console's input encoding is a BOM-less UTF-8 for the moment
+    $oldEnc = $null; try { $oldEnc = [Console]::InputEncoding; [Console]::InputEncoding = New-Object Text.UTF8Encoding($false) } catch { }
+    try { $p = [Diagnostics.Process]::Start($psi) } finally { try { if ($oldEnc) { [Console]::InputEncoding = $oldEnc } } catch { } }
+    $info =[hashtable]::Synchronized(@{ Files = (New-Object Collections.ArrayList); Bytes = [long]0; Error = ''; Done = $false })
+    $ps = [powershell]::Create()
+    [void]$ps.AddScript({
+        param($Src, $Dir, $Name, $Split, $Info)
+        $buf = New-Object byte[] 1048576; $idx = 0; $cur = $null; $inPart = [long]0; $total = [long]0
+        try {
+            while (($n = $Src.Read($buf, 0, $buf.Length)) -gt 0) {
+                $off = 0
+                while ($n -gt 0) {
+                    if (-not $cur) {
+                        $fname = $Name; if ($Split -gt 0) { $fname = $Name + '.' + [string][char](97 + [int][Math]::Floor($idx / 26)) + [string][char](97 + ($idx % 26)) }
+                        $full = [IO.Path]::Combine($Dir, $fname); $cur = [IO.File]::Create($full); [void]$Info.Files.Add($full); $idx++; $inPart = [long]0
+                    }
+                    $room = $(if ($Split -gt 0) { $Split - $inPart } else { [long]$n })
+                    $take = [int][Math]::Min([long]$n, $room)
+                    $cur.Write($buf, $off, $take); $off += $take; $n -= $take; $inPart += $take; $total += $take
+                    if ($Split -gt 0 -and $inPart -ge $Split) { $cur.Close(); $cur = $null }
+                }
+            }
+            $Info.Bytes = $total
+        } catch { $Info.Error = [string]$_.Exception.Message } finally { if ($cur) { $cur.Close() }; $Info.Done = $true }
+    }).AddArgument($p.StandardOutput.BaseStream).AddArgument($Dir).AddArgument($Name).AddArgument($Split).AddArgument($info)
+    $async = $ps.BeginInvoke()
+    $et = $p.StandardError.ReadToEndAsync()
+    return @{ Proc = $p; In = $p.StandardInput.BaseStream; Ps = $ps; Async = $async; Info = $info; ErrTask = $et }
+}
+
+function Close-EfCzSink($S, [switch]$Abort) {
+    # ends the input, waits for zstd and the copier. @{ Code; Err; Bytes; Files }
+    $r = @{ Code = 0; Err = ''; Bytes = [long]0; Files = @() }
+    try { if ($Abort) { try { $S.Proc.Kill() } catch { } }; $S.In.Close() } catch { }
+    try { $S.Proc.WaitForExit() } catch { }
+    for ($i = 0; $i -lt 6000 -and -not $S.Info.Done; $i++) { Start-Sleep -Milliseconds 20 }
+    try { [void]$S.Ps.EndInvoke($S.Async) } catch { }
+    try { $S.Ps.Dispose() } catch { }
+    try { $r.Code = $S.Proc.ExitCode } catch { }
+    try { $r.Err = ([string]$S.ErrTask.Result).Trim() } catch { }
+    if ($S.Info.Error) { if ($r.Code -eq 0) { $r.Code = 1 }; $r.Err = (($r.Err + ' ' + $S.Info.Error).Trim()) }
+    $r.Bytes = [long]$S.Info.Bytes; $r.Files = @($S.Info.Files)
+    try { $S.Proc.Dispose() } catch { }
+    return $r
+}
+
+function Get-EfCzPtSf($Tab, [long]$DiskSize, [int]$Sector, [string]$Disk) {
+    # the sfdisk dump (disk-pt.sf) of the partition table
+    $ss = [long]$Sector; $secs = [long]($DiskSize / $ss); $L = @()
+    if ($Tab.Style -eq 'GPT') {
+        $L += 'label: gpt'; $L += ('label-id: ' + $Tab.DiskGuid); $L += ('device: /dev/' + $Disk); $L += 'unit: sectors'
+        $L += 'first-lba: 34'; $L += ('last-lba: ' + ($secs - 34)); $L += ('sector-size: ' + $Sector); $L += ''
+        foreach ($p in $Tab.Partitions) {
+            $L += ('/dev/' + $Disk + $p.Index + ' : start=' + ([long]($p.Offset / $ss)) + ', size=' + ([long]($p.Size / $ss)) + ', type=' + $p.TypeGuid + ', uuid=' + $p.PartGuid + $(if ($p.Name) { ', name="' + ($p.Name -replace '[^\x20-\x7E]', '_' -replace '"', '_') + '"' } else { '' }))
+        }
+    } else {
+        $L += 'label: dos'; $L += ('label-id: 0x' + ('{0:x8}' -f [long]$Tab.Signature)); $L += ('device: /dev/' + $Disk); $L += 'unit: sectors'; $L += ('sector-size: ' + $Sector); $L += ''
+        foreach ($p in $Tab.Partitions) {
+            $L += ('/dev/' + $Disk + $p.Index + ' : start=' + ([long]($p.Offset / $ss)) + ', size=' + ([long]($p.Size / $ss)) + ', type=' + ('{0:x}' -f [int]$p.MbrType) + $(if ($p.Active) { ', bootable' } else { '' }))
+        }
+    }
+    return ((($L -join "`n") + "`n"))
+}
+
+function Invoke-EffigiCzWrite {
+    # a raw disk file as a Clonezilla image folder (-To, which must not exist). On a stop or a failure the half folder is
+    # deleted. @{ Ok; Stopped; Message; Lines; Bytes; Files; Parts }
+    param([Parameter(Mandatory = $true)][string]$Raw, [Parameter(Mandatory = $true)][string]$To, [string]$Level = 'normal', [int]$Sector = 512, [long]$SplitBytes = 0,
+          [scriptblock]$OnProgress, [scriptblock]$ShouldStop, [string]$Zstd = '')
+    $r = @{ Ok = $false; Stopped = $false; Message = ''; Lines = @(); Bytes = [long]0; Files = @(); Parts = @() }
+    if (-not $Zstd) { $Zstd = (Get-EffigiPackTools).Zstd }
+    if (-not $Zstd) { $r.Message = $script:EfNoZstd; return $r }
+    if (-not (Test-Path -LiteralPath $Raw)) { $r.Message = ('The raw copy to pack is not there: ' + $Raw + '.'); return $r }
+    if (Test-Path -LiteralPath $To) { $r.Message = 'A folder or file with this name is already there. Change the name.'; return $r }
+    $lv = $script:EfPackLevels[$Level]; if (-not $lv) { $lv = 3 }
+    $disk = $script:EfCzDiskName
+    $size = [long](Get-Item -LiteralPath $Raw).Length
+    $made = $false; $src = $null; $sink = $null
+    try {
+        $tab = Read-EffigiTable -Target $Raw -Size $size -Sector $Sector
+        if ($tab.Style -eq 'RAW' -or -not @($tab.Partitions).Count) { $r.Message = 'This disk has no partition table Effigi can read (GPT or MBR with at least one partition), so it cannot be written as a Clonezilla image of a disk.'; return $r }
+        New-Item -ItemType Directory -Path $To -ErrorAction Stop | Out-Null; $made = $true
+        $src = [IO.File]::Open($Raw, 'Open', 'Read', 'ReadWrite')
+        $r.Lines += ('Clonezilla image ' + $To + ': ' + $tab.Style + ' disk of ' + $size + ' bytes, ' + @($tab.Partitions).Count + ' partition(s), zstd level ' + $lv)
+        $names = @()
+        foreach ($p in $tab.Partitions) {
+            $dev = $disk + $p.Index
+            if ([long]$p.Size -lt $Sector) { $r.Lines += ('  ' + $dev + ': empty partition, no image'); continue }
+            $kind = 'dd'; $bm = $null; $why = ''
+            if ($p.Kind -eq 'extended') { $why = 'an extended partition, saved whole' }
+            else {
+                $boot = Read-EfBytes $Raw ([long]$p.Offset) 512
+                if ($boot.Length -ge 11 -and [Text.Encoding]::ASCII.GetString($boot, 3, 8) -ceq 'NTFS    ') {
+                    $bm = Get-EfCzNtfsBitmap -Target $Raw -Offset ([long]$p.Offset) -Sector $Sector
+                    if ($bm.Ok -and [long]$bm.Clusters * $bm.ClusterSize -le [long]$p.Size) { $kind = 'ntfs' } else { $why = ('NTFS, but ' + $(if ($bm.Message) { $bm.Message } else { 'the volume is larger than its partition' }) + ': saved whole') }
+                } else { $why = 'not NTFS (or not known): saved whole' }
+            }
+            $fsn = $(if ($kind -eq 'ntfs') { 'ntfs' } else { 'dd' })
+            $name = $dev + '.' + $fsn + '-ptcl-img.zst'
+            $sink = Start-EfCzSink $Zstd $lv $To $name $SplitBytes
+            $base = [long]$p.Offset
+            $prog = $(if ($OnProgress) { $OnProgress } else { $null })
+            $w = Write-EfCzPtclStream -Raw $src -PartOff ([long]$p.Offset) -PartSize ([long]$p.Size) -Sector $Sector -Kind $kind -Bits $(if ($bm) { $bm.Bits } else { $null }) -Clusters $(if ($bm) { [long]$bm.Clusters } else { [long]0 }) -ClusterSize $(if ($bm) { [int]$bm.ClusterSize } else { 0 }) -Out $sink.In -OnProgress $prog -ShouldStop $ShouldStop
+            if ($w.Stopped) { [void](Close-EfCzSink $sink -Abort); $sink = $null; $r.Stopped = $true; return $r }
+            if (-not $w.Ok) { [void](Close-EfCzSink $sink -Abort); $sink = $null; $r.Message = ('The image of ' + $dev + ' could not be made: ' + $w.Message + '.'); return $r }
+            $c = Close-EfCzSink $sink; $sink = $null
+            if ([int]$c.Code -ne 0) { $r.Message = ('zstd could not pack the image of ' + $dev + ': ' + $(if ($c.Err) { $c.Err } else { 'it stopped with an error' }) + '.'); return $r }
+            if ($SplitBytes -le 0 -and $c.Files.Count -ne 1) { $r.Message = ('zstd made ' + $c.Files.Count + ' files for ' + $dev + ' instead of one.'); return $r }
+            $r.Bytes += [long]$c.Bytes; $r.Files += @($c.Files); $names += $dev
+            $r.Parts += [pscustomobject]@{ Dev = $dev; Fs = $fsn; Used = [long]$w.Used; Total = [long]$w.Total; BlockSize = [int]$w.BlockSize; Packed = [long]$c.Bytes }
+            $r.Lines += ('  ' + $dev + ': ' + $fsn + $(if ($why) { ' (' + $why + ')' } else { '' }) + ', ' + $w.Used + ' of ' + $w.Total + ' blocks of ' + $w.BlockSize + ' bytes, packed to ' + $c.Bytes + ' bytes in ' + $c.Files.Count + ' file(s)')
+        }
+        if (-not $names.Count) { $r.Message = 'No partition could be written.'; return $r }
+        # ---- the small files (2553B)
+        $enc = New-Object Text.ASCIIEncoding
+        $put = { param([string]$N, [string]$T) [IO.File]::WriteAllText([IO.Path]::Combine($To, $N), $T, $enc) }
+        $putb = { param([string]$N, [byte[]]$B) [IO.File]::WriteAllBytes([IO.Path]::Combine($To, $N), $B) }
+        $first = [long]($tab.Partitions | ForEach-Object { $_.Offset } | Measure-Object -Minimum).Minimum
+        $ss = [long]$Sector
+        & $put ($disk + '-pt.sf') (Get-EfCzPtSf $tab $size $Sector $disk)
+        & $put ($disk + '-pt.parted') ("Model: Effigi (experimental)`nDisk /dev/" + $disk + ': ' + [long]($size / $ss) + "s`nSector size (logical/physical): " + $Sector + 'B/' + $Sector + "B`nPartition Table: " + $(if ($tab.Style -eq 'GPT') { 'gpt' } else { 'msdos' }) + "`n")
+        & $put 'parts' (($names -join ' ') + "`n")
+        & $put 'disk' ($disk + "`n")
+        & $put 'dev-fs.list' ("# <Device name> <File system>`n" + ((@($r.Parts) | ForEach-Object { '/dev/' + $_.Dev + ' ' + $(if ($_.Fs -eq 'dd') { 'raw' } else { $_.Fs }) }) -join "`n") + "`n")
+        & $put 'blkdev.list' ('# NAME SIZE TYPE' + "`n" + '/dev/' + $disk + ' ' + $size + " disk`n" + ((@($tab.Partitions) | ForEach-Object { '/dev/' + $disk + $_.Index + ' ' + $_.Size + ' part' }) -join "`n") + "`n")
+        & $put 'blkid.list' ((@($tab.Partitions) | ForEach-Object { '/dev/' + $disk + $_.Index + ': ' + $(if ($_.PartGuid) { 'PARTUUID="' + $_.PartGuid.ToLowerInvariant() + '"' } else { '' }) }) -join "`n") + "`n"
+        & $put 'clonezilla-img' ("Clonezilla-style image folder made by Effigi in IanitorPE (experimental support: not yet restored by a real Clonezilla).`n")
+        & $put 'Info-saved-by-cmd.txt' ("Made by Effigi (IanitorPE), not by Clonezilla. Each partition is a partclone image (format 0002, CRC-32 strips) packed with zstd. NTFS partitions hold their used clusters only; everything else is saved whole as dd.`nEXPERIMENTAL: a real Clonezilla has not yet restored this folder.`n")
+        $f0 = [IO.File]::Open($Raw, 'Open', 'Read', 'ReadWrite')
+        try {
+            $rd = { param([long]$At, [int]$N) $b = New-Object byte[] $N; [void]$f0.Seek($At, [IO.SeekOrigin]::Begin); $got = 0; while ($got -lt $N) { $k = $f0.Read($b, $got, ($N - $got)); if ($k -le 0) { break }; $got += $k }; return , $b }
+            if ($tab.Style -eq 'GPT') {
+                & $putb ($disk + '-gpt-1st') (& $rd 0 ([int](34 * $ss)))
+                & $putb ($disk + '-gpt-2nd') (& $rd ($size - 33 * $ss) ([int](33 * $ss)))
+            } else {
+                & $putb ($disk + '-mbr') (& $rd 0 512)
+                if ($first -gt $ss -and $first -le (2048 * $ss)) { & $putb ($disk + '-hidden-data-after-mbr') (& $rd $ss ([int]($first - $ss))) }
+            }
+        } finally { $f0.Close() }
+        $r.Files = @(Get-ChildItem -LiteralPath $To -File | ForEach-Object { $_.FullName })
+        $r.Ok = $true
+    } catch { $r.Message = ('The Clonezilla image could not be made (' + ([string]$_.Exception.Message).TrimEnd('.') + ')') }
+    finally {
+        if ($sink) { try { [void](Close-EfCzSink $sink -Abort) } catch { } }
+        if ($src) { try { $src.Close() } catch { } }
+        if (-not $r.Ok -and $made -and (Test-Path -LiteralPath $To)) { try { Remove-Item -LiteralPath $To -Recurse -Force -ErrorAction Stop } catch { $r.Message = ($r.Message + ' The half folder could not be deleted: ' + $To) } }
+    }
+    return $r
+}
+
+function Test-EffigiCzWritten {
+    # the folder just written, read back with Effigi's own reader (every checksum, unpacked) and compared with the raw
+    # copy it came from. @{ Ok; Stopped; Message; Lines }
+    param([Parameter(Mandatory = $true)][string]$Folder, [Parameter(Mandatory = $true)][string]$Raw, [string]$JoinDir = '', [scriptblock]$OnProgress, [scriptblock]$ShouldStop)
+    $r = @{ Ok = $false; Stopped = $false; Message = ''; Lines = @() }
+    $size = [long](Get-Item -LiteralPath $Raw).Length
+    $info = Get-EffigiCzInfo $Folder
+    if (-not $info.Ok) { $r.Message = ('the folder cannot be read back: ' + $info.Message); return $r }
+    if ([long]$info.DiskSize -ne $size) { $r.Message = ('the folder says a disk of ' + $info.DiskSize + ' bytes, the raw copy is ' + $size); return $r }
+    $cmp = $null
+    try {
+        $cmp = [IO.File]::Open($Raw, 'Open', 'Read', 'ReadWrite')
+        $ss = [long]$info.Sector
+        # the small files against the raw copy
+        foreach ($k in @('Mbr', 'Gpt1', 'Hidden')) {
+            if (-not $info.Files[$k]) { continue }
+            $b = [IO.File]::ReadAllBytes($info.Files[$k]); $x = New-Object byte[] $b.Length
+            [void]$cmp.Seek($(if ($k -eq 'Hidden') { $ss } else { 0 }), [IO.SeekOrigin]::Begin); [void]$cmp.Read($x, 0, $x.Length)
+            if ([BitConverter]::ToString($b) -ne [BitConverter]::ToString($x)) { $r.Message = ('the file ' + [IO.Path]::GetFileName([string]$info.Files[$k]) + ' differs from the start of the raw copy'); return $r }
+        }
+        if ($info.Files.Gpt2) {
+            $b = [IO.File]::ReadAllBytes($info.Files.Gpt2); $x = New-Object byte[] $b.Length
+            [void]$cmp.Seek($size - $b.Length, [IO.SeekOrigin]::Begin); [void]$cmp.Read($x, 0, $x.Length)
+            if ([BitConverter]::ToString($b) -ne [BitConverter]::ToString($x)) { $r.Message = 'the backup GPT file differs from the end of the raw copy'; return $r }
+        }
+        foreach ($p in $info.Parts) {
+            $P2 = [pscustomobject]@{ Dev = $p.Dev; Comp = $p.Comp; Files = $p.Files; Start = $p.Start; Sector = $ss }
+            $pr = Restore-EfCzPartition $P2 $null ([long]$p.Size * $ss) $JoinDir $OnProgress $ShouldStop $cmp
+            if ($pr.Stopped) { $r.Stopped = $true; return $r }
+            if (-not $pr.Ok) { $r.Message = ('the image of ' + $p.Dev + ': ' + $pr.Message); return $r }
+            $r.Lines += ('  ' + $p.Dev + ': ' + $pr.Fs + ', ' + $pr.Used + ' of ' + $pr.Total + ' blocks read back and equal to the raw copy, ' + $pr.Strips + ' checksum strips ok')
+        }
+        $r.Ok = $true
+    } catch { $r.Message = ('the folder could not be compared (' + ([string]$_.Exception.Message).TrimEnd('.') + ')') }
+    finally { if ($cmp) { try { $cmp.Close() } catch { } } }
+    return $r
 }
 
 # End of IanitorEffigi.ps1 library.
