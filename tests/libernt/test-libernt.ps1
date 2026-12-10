@@ -50,7 +50,8 @@ try {
     Write-Host '2. chkdsk repair: /f /x, then /f alone (2601A)'
     . (Join-Path $own 'IanitorChkdsk.ps1')
     $lnChk = Join-Path $tmp 'lnchk.cmd'
-    [IO.File]::WriteAllText($lnChk, ('@echo off' + "`r`n" + 'echo %* | find /i "/x" >nul && (echo Unknown argument: /x& echo Usage: chkdsk.exe [drive:] [-F] [-V] [-R] [-C]& exit /b -1)' + "`r`n" +
+    # cmd's own string test, no find.exe (under Git Bash "find" is the Unix one: the pre-push hook)
+    [IO.File]::WriteAllText($lnChk, ('@echo off' + "`r`n" + 'set "A=%*"' + "`r`n" + 'if not "%A:/x=%"=="%A%" (echo Unknown argument: /x& echo Usage: chkdsk.exe [drive:] [-F] [-V] [-R] [-C]& exit /b -1)' + "`r`n" +
         'echo ARGS %*' + "`r`n" + 'echo Deleted corrupt file record segment 1B.' + "`r`n" + 'echo No problems were found on the volume.' + "`r`n" + 'exit /b 0' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
     $winChk = Join-Path $tmp 'winchk.cmd'
     [IO.File]::WriteAllText($winChk, ('@echo off' + "`r`n" + 'echo ARGS %*' + "`r`n" + 'echo Windows has made corrections to the file system.' + "`r`n" + 'exit /b 3' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
