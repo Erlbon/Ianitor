@@ -1517,6 +1517,35 @@ function Read-EffigiQemuPct([string]$OutBase) {
     return [double]::Parse($m[$m.Count - 1].Groups[1].Value, [Globalization.CultureInfo]::InvariantCulture)
 }
 
+function Get-EffigiClosedFormat {
+    # 2546C: a named message for a backup format Effigi cannot read because only its own maker's program can open it.
+    # By the file name only. Returns '' (not one of them) or the message: what it is, why Effigi cannot read it,
+    # and the way out (restore or export it with the maker's own program, then give Effigi the disk or the virtual disk).
+    # A format with no good open reader (the study, 10 Dec 2026): Ghost (.gho), Acronis (.tib, .tibx), and the rest here.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $e = ''; try { $e = [IO.Path]::GetExtension($Path).TrimStart('.').ToLowerInvariant() } catch { }
+    if (-not $e) { return '' }
+    $t = @{
+        gho  = @('a Symantec / Norton Ghost image', 'Ghost')
+        ghs  = @('a Symantec / Norton Ghost image (a later part of a split image)', 'Ghost')
+        v2i  = @('a Symantec / Norton Ghost image (.v2i)', 'Ghost')
+        sv2i = @('a Symantec / Norton Ghost image (.sv2i, a later part)', 'Ghost')
+        tib  = @('an Acronis True Image backup', 'Acronis')
+        tibx = @('an Acronis True Image backup (the newer .tibx format)', 'Acronis')
+        mrimg = @('a Macrium Reflect image (the older .mrimg format)', 'Macrium Reflect')
+        vbk  = @('a Veeam backup file', 'Veeam')
+        vib  = @('a Veeam incremental backup file', 'Veeam')
+        adi  = @('an AOMEI Backupper image', 'AOMEI Backupper')
+        pbd  = @('an EaseUS Todo Backup image', 'EaseUS Todo Backup')
+        pfi  = @('a Paragon backup image', 'Paragon')
+        sna  = @('a Drive Snapshot image', 'Drive Snapshot')
+        spf  = @('a StorageCraft ShadowProtect image', 'ShadowProtect')
+        spi  = @('a StorageCraft ShadowProtect image', 'ShadowProtect')
+    }[$e]
+    if (-not $t) { return '' }
+    return ('This is ' + $t[0] + ' (.' + $e + '). Only ' + $t[1] + ' itself can open it, so Effigi cannot read it. The way out: on a computer with ' + $t[1] + ', restore the image to a disk (or export it as a virtual disk, VHD or VHDX, if ' + $t[1] + ' offers that). Then copy that disk, or give Effigi the exported file.')
+}
+
 function Get-EffigiImageInfo {
     # what an image file holds: @{ Ok; Format; DiskSize; SectorSize; FileSize; Message }. VHD/VHDX: Windows' own
     # numbers (GET_VIRTUAL_DISK_INFO_SIZE: VirtualSize @8, PhysicalSize @16, BlockSize @24, SectorSize @28; no
@@ -1534,6 +1563,7 @@ function Get-EffigiImageInfo {
         return $i
     }
     $i.FileSize = [long](Get-Item -LiteralPath $Path).Length
+    if (-not $i.Format) { $cl = Get-EffigiClosedFormat $Path; if ($cl) { $i.Message = $cl; return $i } }   # 2546C
     # by the header, not the ending alone: an E01 under any name is an E01; a file that only ENDS in .E01 is refused
     $hk = Get-EfHeaderKind $Path
     if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
@@ -1637,6 +1667,7 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
+    if (-not (Get-EfSourceFormat $Path)) { $cl = Get-EffigiClosedFormat $Path; if ($cl) { return $cl } }   # 2546C: a named message per closed format
     if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, Macrium Reflect X images (.mrimgx), Clonezilla image folders, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
