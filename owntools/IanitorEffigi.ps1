@@ -1791,7 +1791,7 @@ function Get-EffigiImagePath {
     # 1351B: the proposed file, <volume>\Effigi images\<yyyy-MM-dd> <model> <serial's last 6>.<vhdx|img>; a second
     # one of the same disk on the same day gets " (2)", " (3)" ...
     # A convert (1359A): the source file's own name with the new format's ending.
-    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd', 'e01', 'ex01', 'zst')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
+    param($Old, $Volume, [ValidateSet('vhdx', 'vhd', 'img', 'qcow2', 'vmdk', 'vdi', 'hdd', 'e01', 'ex01', 'zst', 'clonezilla')][string]$Format = 'vhdx', [datetime]$When = (Get-Date))
     $model = (([string]$Old.Model -replace '[^A-Za-z0-9 ._-]', '') -replace '\s+', ' ').Trim()
     if (-not $model) { $model = 'Disk' }
     $s = ([string]$Old.Serial -replace '[^A-Za-z0-9]', '').ToUpper()
