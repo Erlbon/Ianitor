@@ -143,7 +143,7 @@ function Read-IssTable($Handle, [long]$Size, [int]$Sector) {
         $r.Guid = Get-IssGuidText $hb ($ho + 56)
         $entLba = [BitConverter]::ToUInt64($hb, $ho + 72)
         $n = [BitConverter]::ToUInt32($hb, $ho + 80); $es = [BitConverter]::ToUInt32($hb, $ho + 84)
-        if ($es -lt 128 -or $n -gt 4096) { return $r }
+        if ($es -lt 128 -or $es -gt 4096 -or $n -gt 4096) { return $r }
         $ent = Read-IssBytes $Handle ([long]$entLba * $Sector) ([int]($n * $es)) $Sector
         if (-not $ent) { return $r }
         $num = 0
@@ -229,17 +229,20 @@ function Get-IssLetterMap($Disks) {
         $h = Open-IssDevice ('\\.\' + $l + ':')
         if (-not $h) { continue }
         try {
+            # numbers as [long]: a RAM disk or a device with no disk behind it answers 0xFFFFFFFF (LiberNT's live CD,
+            # measured 10 Dec 2026: an [int] cast threw there and the whole disk list failed). One drive that cannot be
+            # read is skipped, never the list.
             # IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS: DWORD count, (pad), then DISK_EXTENT { DWORD disk; (pad); INT64 offset; INT64 length }
             $x = Invoke-IssIoctl $h ([uint32]0x00560000) 256
             if ($x -and [BitConverter]::ToUInt32($x, 0) -ge 1) {
-                $map[$l] = @{ Disk = [int][BitConverter]::ToUInt32($x, 8); Offset = [long][BitConverter]::ToInt64($x, 16); Part = 0 }
-                continue
+                $dn = [long][BitConverter]::ToUInt32($x, 8)
+                if ($dn -lt 1000) { $map[$l] = @{ Disk = [int]$dn; Offset = [long][BitConverter]::ToInt64($x, 16); Part = 0 }; continue }
             }
             # IOCTL_STORAGE_GET_DEVICE_NUMBER: DeviceType, DeviceNumber, PartitionNumber
             $x = Invoke-IssIoctl $h ([uint32]0x002D1080) 12
             if ($x) {
-                $dn = [int][BitConverter]::ToUInt32($x, 4); $pn = [int][BitConverter]::ToUInt32($x, 8)
-                if ($pn -gt 0 -and $pn -lt 1000) { $map[$l] = @{ Disk = $dn; Offset = -1; Part = $pn }; continue }
+                $dn = [long][BitConverter]::ToUInt32($x, 4); $pn = [long][BitConverter]::ToUInt32($x, 8)
+                if ($dn -lt 1000 -and $pn -gt 0 -and $pn -lt 1000) { $map[$l] = @{ Disk = [int]$dn; Offset = -1; Part = [int]$pn }; continue }
             }
             # last way: the volume's first sector, as each partition's first sector
             $first = Read-IssBytes $h 0 512 512
@@ -252,7 +255,7 @@ function Get-IssLetterMap($Disks) {
                     if ($map.ContainsKey($l)) { break }
                 }
             }
-        } finally { Close-IssDevice $h }
+        } catch { } finally { Close-IssDevice $h }
     }
     return $map
 }
@@ -264,8 +267,10 @@ function Get-IssState([switch]$Fresh) {
     $cim = @{}
     try {
         foreach ($c in @(Get-CimInstance -ClassName Win32_DiskDrive -ErrorAction Stop)) {
-            if ($null -ne $c.Index) { $cim[[int]$c.Index] = $c }
-            elseif ([string]$c.DeviceID -match '(?i)PHYSICALDRIVE(\d+)$') { $cim[[int]$Matches[1]] = $c }
+            try {
+                if ($null -ne $c.Index -and [long]$c.Index -lt 1000) { $cim[[int]$c.Index] = $c }
+                elseif ([string]$c.DeviceID -match '(?i)PHYSICALDRIVE(\d{1,3})$') { $cim[[int]$Matches[1]] = $c }
+            } catch { }
         }
     } catch { }
     $disks = @()
@@ -282,7 +287,7 @@ function Get-IssState([switch]$Fresh) {
         $size = [long]0; $sector = 512
         # IOCTL_DISK_GET_DRIVE_GEOMETRY_EX: DISK_GEOMETRY (24 bytes; BytesPerSector at 20), then INT64 DiskSize
         $g = Invoke-IssIoctl $h ([uint32]0x000700A0) 256
-        if ($g) { $sector = [int][BitConverter]::ToUInt32($g, 20); $size = [long][BitConverter]::ToInt64($g, 24) }
+        if ($g) { $sv = [long][BitConverter]::ToUInt32($g, 20); if ($sv -gt 0 -and $sv -le 65536) { $sector = [int]$sv }; $size = [long][BitConverter]::ToInt64($g, 24) }
         if ($sector -le 0 -or $sector -gt 65536) { $sector = 512 }
         if ($size -le 0) {
             $len = Invoke-IssIoctl $h ([uint32]0x0007405C) 8       # IOCTL_DISK_GET_LENGTH_INFO
@@ -291,8 +296,9 @@ function Get-IssState([switch]$Fresh) {
         $c = $null; if ($cim.ContainsKey($n)) { $c = $cim[$n] }
         if ($size -le 0 -and $c -and $c.Size) { $size = [long]$c.Size }
         if ($size -le 0) { try { if (-not $h.S) { $h.S = New-Object System.IO.FileStream($h.H, [System.IO.FileAccess]::Read, 1, $false) }; $size = [long]$h.S.Length } catch { } }   # an image file (tests)
-        if ($c -and $c.BytesPerSector -and -not $g) { $sector = [int]$c.BytesPerSector }
-        $table = Read-IssTable $h $size $sector
+        if ($c -and $c.BytesPerSector -and -not $g) { try { $sv = [long]$c.BytesPerSector; if ($sv -gt 0 -and $sv -le 65536) { $sector = [int]$sv } } catch { } }
+        $table = @{ Style = 'RAW'; Guid = $null; Signature = $null; Parts = @() }
+        try { $table = Read-IssTable $h $size $sector } catch { }   # a table that cannot be read: the disk is still listed
         $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Table = $table }
     }
     $letters = @{}

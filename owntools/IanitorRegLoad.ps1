@@ -75,6 +75,14 @@ function Split-IrlKey([string]$Key) {
     return @{ Root = $root; Sub = $m.Groups[2].Value }
 }
 
+function Test-IrlKeyThere($K) {
+    # the top key of a loaded hive, under HKLM or HKU (opened read-only and closed at once)
+    $base = [Microsoft.Win32.Registry]::LocalMachine
+    if ($K.Root -eq [IntPtr]([int]-2147483645)) { $base = [Microsoft.Win32.Registry]::Users }
+    $s = $null
+    try { $s = $base.OpenSubKey($K.Sub, $false); return [bool]$s } catch { return $true } finally { if ($s) { $s.Close() } }
+}
+
 function Get-IrlErrorText([int]$Rc) {
     try { return ((New-Object System.ComponentModel.Win32Exception $Rc).Message + ' (' + $Rc + ')') } catch { return ('error ' + $Rc) }
 }
@@ -104,11 +112,17 @@ function Invoke-IanitorRegLoad {
     }
     $k = Split-IrlKey $Key
     if (-not $k) { return @{ Ok = $false; Text = ('Ianitor can only load a hive under HKLM or HKU, not ' + $Key); Way = 'api' } }
+    # LiberNT's RegLoadKeyW answers 0 (success) for a hive file that is NOT there, and an empty key appears (measured
+    # 10 Dec 2026 on its amd64 live CD; Windows answers "file not found"). So the file is checked here, and a key of
+    # the same name that is there already is refused (Windows refuses it too).
+    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Ok = $false; Text = ('The registry file is not there: ' + $File); Way = 'api' } }
+    if (Test-IrlKeyThere $k) { return @{ Ok = $false; Text = ($Key + ' is in use already; nothing was loaded over it.'); Way = 'api' } }
     try {
         $api = Initialize-IrlNative
         [void](Enable-IrlPrivileges)
         $rc = [int]$api::RegLoadKeyW($k.Root, $k.Sub, $File)
-        if ($rc -eq 0) { return @{ Ok = $true; Text = 'loaded with RegLoadKeyW (this reg.exe has no load)'; Way = 'api' } }
+        if ($rc -eq 0 -and (Test-IrlKeyThere $k)) { return @{ Ok = $true; Text = 'loaded with RegLoadKeyW (this reg.exe has no load)'; Way = 'api' } }
+        if ($rc -eq 0) { return @{ Ok = $false; Text = 'RegLoadKeyW said yes, but the key is not there.'; Way = 'api' } }
         return @{ Ok = $false; Text = ('RegLoadKeyW: ' + (Get-IrlErrorText $rc)); Way = 'api' }
     } catch { return @{ Ok = $false; Text = ('RegLoadKeyW could not be called: ' + $_.Exception.Message + $(if ($text) { ' (reg.exe: ' + $text + ')' } else { '' })); Way = 'api' } }
 }
@@ -123,10 +137,13 @@ function Invoke-IanitorRegUnload {
     }
     $k = Split-IrlKey $Key
     if (-not $k) { return @{ Ok = $false; Text = ('Ianitor can only unload a hive under HKLM or HKU, not ' + $Key); Way = 'api' } }
+    # LiberNT's RegUnLoadKeyW answers 0 for a key that is not loaded (measured 10 Dec 2026): Ianitor looks itself
+    if (-not (Test-IrlKeyThere $k)) { return @{ Ok = $false; Text = ($Key + ' is not loaded.'); Way = 'api' } }
     try {
         $api = Initialize-IrlNative
         [void](Enable-IrlPrivileges)
         $rc = [int]$api::RegUnLoadKeyW($k.Root, $k.Sub)
+        if (Test-IrlKeyThere $k) { return @{ Ok = $false; Text = ('RegUnLoadKeyW: ' + $(if ($rc -eq 0) { 'said yes, but the key is still there' } else { Get-IrlErrorText $rc })); Way = 'api' } }
         if ($rc -eq 0) { return @{ Ok = $true; Text = 'unloaded with RegUnLoadKeyW'; Way = 'api' } }
         return @{ Ok = $false; Text = ('RegUnLoadKeyW: ' + (Get-IrlErrorText $rc)); Way = 'api' }
     } catch { return @{ Ok = $false; Text = ('RegUnLoadKeyW could not be called: ' + $_.Exception.Message); Way = 'api' } }
