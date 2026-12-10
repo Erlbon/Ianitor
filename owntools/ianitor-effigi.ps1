@@ -92,12 +92,14 @@ param(
                  'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01',
                  'pick-from-hdd', 'pick-from-dmg', 'pick-from-qed', 'pick-from-qcow', 'pick-from-bochs', 'pick-from-cloop', 'pick-from-vmdk',
                  'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi',
-                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst', 'pick-from-clonezilla')]
+                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst', 'pick-from-clonezilla', 'pick-from-mrimgx')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
     [string]$Qemu = '',
     # the folder of zstd.exe and xz.exe (default: effigi\ beside this file)
     [string]$Pack = '',
+    # the folder of img_to_vhdx.exe (Macrium's converter; default: effigi\ beside this file)
+    [string]$Macrium = '',
     # the folder of the four E01 programs (default: effigi\ beside this file, where ddrescue is)
     [string]$Ewf = '',
     [int]$TestWidth = 0,
@@ -136,6 +138,8 @@ $script:EfEwfBin = ''
 if ($Ewf) { $script:EfEwfBin = (Resolve-Path -LiteralPath $Ewf).Path; Set-EffigiEwf $script:EfEwfBin }
 $script:EfPackBin = ''
 if ($Pack) { $script:EfPackBin = (Resolve-Path -LiteralPath $Pack).Path; Set-EffigiPack $script:EfPackBin }
+$script:EfMrBin = ''
+if ($Macrium) { $script:EfMrBin = (Resolve-Path -LiteralPath $Macrium).Path; Set-EffigiMr $script:EfMrBin }
 if (-not $script:EfToolsBin -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'effigi\ddrescue.exe'))) { $script:EfToolsBin = Join-Path $PSScriptRoot 'effigi' }
 
 # ---------------------------------------------------------------------------
@@ -709,7 +713,7 @@ function Select-EfImage([string]$Path) {
 function Open-EfOtherImage {
     $dlg = New-Object System.Windows.Forms.OpenFileDialog
     $dlg.Title = 'Effigi: the image file to copy from'
-    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
+    $dlg.Filter = 'Disk images (*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.mrimgx;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso)|*.vhdx;*.vhd;*.img;*.qcow2;*.vmdk;*.vdi;*.hdd;*.hds;*.dmg;*.qed;*.qcow;*.E01;*.Ex01;*.mrimgx;*.gz;*.xz;*.zst;*.raw;*.dd;*.bin;*.iso|All files (*.*)|*.*'
     if ($dlg.ShowDialog($script:Form) -eq 'OK') { Select-EfImage $dlg.FileName }
 }
 
@@ -880,6 +884,10 @@ function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$
             $in = @(); foreach ($k in @(@('Case', 'case number '), @('Evidence', 'evidence number '), @('Examiner', 'examiner '))) { if ([string]$Disk.Ewf.($k[0])) { $in += ($k[1] + [string]$Disk.Ewf.($k[0])) } }
             $lines += $(if ($in.Count) { 'Inside: ' + ($in -join ', ') + '.' } else { 'Inside: no case number, evidence number or examiner.' })
             $lines += $(if ([string]$Disk.Ewf.Md5) { 'MD5 stored inside: ' + [string]$Disk.Ewf.Md5 } else { 'No MD5 is stored inside.' })
+        }
+        if ($Disk.MrFormat -and -not $Disk.IsImageTarget) {
+            $lines += ('Macrium Reflect X image; the disk inside is ' + (Format-EfSize $Disk.Size) + '. Experimental support: Effigi has only read Macrium''s own demo image so far.')
+            foreach ($mn in @($Disk.MrNotes)) { $lines += [string]$mn }
         }
         if ($Disk.CzFormat -and -not $Disk.IsImageTarget) { $lines += ('Partclone images of one disk; the disk inside is ' + (Format-EfSize $Disk.Size) + '. Experimental support: not yet tried on a real Clonezilla image.') }
         # a gzip / xz / zstd image as the From image: the disk inside is shown, the file is unpacked by the job
@@ -1203,7 +1211,7 @@ function Get-EfPlanPreview {
     $i = 0
     foreach ($p in $order) {
         $i++
-        $what = $(if ($o.CzFormat) { 'copied whole, from the disk rebuilt out of the Clonezilla image' } elseif ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($o.PackedFormat) { 'copied whole, from the unpacked ' + ([string]$o.PackedFormat) + ' file' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
+        $what = $(if ($o.MrFormat) { 'copied whole, from the VHDX made of the Macrium image' } elseif ($o.CzFormat) { 'copied whole, from the disk rebuilt out of the Clonezilla image' } elseif ($o.QemuFormat) { 'copied whole, read from the ' + $o.QemuFormat + ' file by qemu-img' } elseif ($o.EwfFormat) { $(if ($p.Fs) { $p.Fs + ': ' } else { '' }) + 'copied whole, from the unpacked ' + (Get-EfExt $o.EwfFormat) } elseif ($o.PackedFormat) { 'copied whole, from the unpacked ' + ([string]$o.PackedFormat) + ' file' } elseif ($p.IsNtfs -and $o.WholeOnly) { 'NTFS in a .img file: copied whole' } elseif ($p.IsNtfs) { 'NTFS: only the used space' } elseif ($p.Kind -eq 'msr') { 'copied whole' } elseif ($p.Fs) { $p.Fs + ': copied whole' } else { 'copied whole' })
         if ($moves -and $p.Index -eq $last.Index) { $what += ', to the end of the To disk' }
         $rows += ([string]$i + '. ' + (Get-EfPartLabel $p) + ', ' + (Format-EfSize $p.Size) + ': ' + $what)
     }
@@ -1214,6 +1222,7 @@ function Get-EfEwfRows {
     # what happens when an E01 / Ex01 is read or made, in plain words, for the pick band (dim info rows)
     $o = $script:Ef.Old; $rows = @()
     if ($o -and $o.EwfFormat) { $rows += ('The ' + (Get-EfExt $o.EwfFormat) + ' is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room) and checked against the MD5 stored inside it. The working file is deleted when the job has ended; the ' + (Get-EfExt $o.EwfFormat) + ' itself is only read.') }
+    if ($o -and $o.MrFormat) { $rows += ('The Macrium image is first made into a VHDX file by Macrium''s own converter (about ' + (Format-EfSize ([double]$o.MrNeed)) + ' for this image: an estimate, the VHDX only takes what is written, up to ' + (Format-EfSize $o.Size) + '), in a folder of its own beside the image, beside the result, or on the stick: wherever there is room. That needs administrator rights (IanitorPE has them). The VHDX is deleted when the job has ended; the Macrium files themselves are only read. Experimental support: Effigi has only read Macrium''s own demo image so far.') }
     if ($o -and $o.CzFormat) { $rows += ('The Clonezilla image is first rebuilt as a raw disk file of ' + (Format-EfSize $o.Size) + ' (beside the image folder, beside the result, or on the stick: wherever there is room), and every checksum in its partclone images is checked as it is read. The working file is deleted when the job has ended; the image folder itself is only read. Experimental support: Effigi has not yet read an image made by a real Clonezilla.') }
     if ($o -and $o.PackedFormat) { $rows += ('The ' + ([string]$o.PackedFormat) + ' file is first unpacked into a raw working file of ' + (Format-EfSize $o.Size) + ' (beside it, beside the result, or on the stick: wherever there is room), and its own checksums are checked as it is unpacked. The working file is deleted when the job has ended; the compressed file itself is only read.') }
     if ((Test-EfConvert) -and $script:Ef.ToMode -eq 'image') {
@@ -1690,6 +1699,9 @@ function Start-EfJob {
     # 2541A: a .zst result's level; where zstd.exe and xz.exe are (a gzip / xz / zstd From image needs them too)
     if (Test-EfPackTo) { $job.Pack = [ordered]@{ Level = [string]$script:Ef.Pack.Level } }
     if ($script:EfPackBin) { $job.PackBin = [string]$script:EfPackBin }
+    # 2544A: where img_to_vhdx.exe is (a Macrium From image needs it); MacriumFakeVhdx = a test hook of the window tests
+    if ($script:EfMrBin) { $job.MrBin = [string]$script:EfMrBin }
+    if ($env:IANITOR_TEST_MR_FAKE_VHDX) { $job.MrFakeVhdx = [string]$env:IANITOR_TEST_MR_FAKE_VHDX }
     # the window's read-only attach is let go: the worker attaches the image itself
     Clear-EfWinImages
     $jp = Join-Path $script:Work ('job-' + $stamp + '.json')

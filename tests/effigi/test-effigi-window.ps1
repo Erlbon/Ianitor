@@ -14,7 +14,8 @@ param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)
       [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin,
       [string]$Qemu = '',   # qemu-img.exe: with it, the Convert states (1359-1365) are drawn too (a qcow2 made from -Old)
       [string]$Ewf = '',    # the folder of ewfacquire, ewfexport, ewfverify, ewfinfo: with it, section 7 (E01 / Ex01)
-      [string]$Pack = '')   # the folder of zstd.exe and xz.exe: with it, section 9 (compressed raw)
+      [string]$Pack = '',   # the folder of zstd.exe and xz.exe: with it, section 9 (compressed raw)
+      [string]$Macrium = '', [string]$Sample = '')   # the folder of img_to_vhdx.exe and Macrium's demo .mrimgx: with them, section 11 (Macrium)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $win = Join-Path $repo 'owntools\ianitor-effigi.ps1'
@@ -293,6 +294,19 @@ $i = Get-Info 'from-clonezilla' @('-NewDisk', '2', '-TestWidth', '1008', '-TestH
 Check ('10b the folder as the From image, onto a disk: old=' + $i.old + ' oldformat=' + $i.oldformat) ($i.ok -and $i.old -eq '-2' -and $i.oldformat -eq 'clonezilla' -and $i.rows -match 'rebuilt as a raw disk file' -and $i.rows -match 'Experimental support')
 $i = Get-Info 'from-clonezilla-list' @('-NewDisk', '2', '-TestWidth', '1008', '-TestHeight', '688') 'pick-image-from'
 Check ('10c the image list names it and has the folder button (' + $i.from + ')') ($i.ok -and $i.from -match 'Clonezilla folder')
+
+# 11. a Macrium Reflect X image in the window (2544A, 10 Dec 2026, experimental support): Macrium's own demo image, read by
+# the real converter (-j: no administrator needed); listed from \Effigi images\, picked as the From image, the card and the rows
+if ($Macrium -and $Sample -and (Test-Path -LiteralPath (Join-Path $Macrium 'img_to_vhdx.exe')) -and (Test-Path -LiteralPath $Sample)) {
+    Set-EffigiMr $Macrium
+    Copy-Item -LiteralPath $Sample -Destination (Join-Path $w 'vol-e\Effigi images\2026-12-10 Macrium demo.mrimgx')
+    $mi11 = Get-EffigiImageInfo (Join-Path $w 'vol-e\Effigi images\2026-12-10 Macrium demo.mrimgx')
+    Check ('11a the Macrium image reads: ' + $mi11.Message + ' ' + $mi11.DiskSize) ($mi11.Ok -and $mi11.Format -eq 'mrimgx' -and $mi11.DiskSize -eq 128849018880)
+    $i = Get-Info 'from-mrimgx' @('-NewDisk', '2', '-Macrium', $Macrium, '-TestWidth', '1008', '-TestHeight', '688') 'pick-from-mrimgx'
+    Check ('11b the image as the From image, onto a disk: old=' + $i.old + ' oldformat=' + $i.oldformat) ($i.ok -and $i.old -eq '-2' -and $i.oldformat -eq 'mrimgx' -and $i.rows -match 'made into a VHDX' -and $i.rows -match 'administrator' -and $i.rows -match 'Experimental support')
+    $i = Get-Info 'from-mrimgx-list' @('-NewDisk', '2', '-Macrium', $Macrium, '-TestWidth', '1008', '-TestHeight', '688') 'pick-image-from'
+    Check ('11c the image list shows it (' + $i.from + ')') ($i.ok)
+} else { Write-Host 'SKIP 11 Macrium in the window: no -Macrium and -Sample' }
 
 Write-Host ''
 Write-Host ('failures: ' + $script:fails + '   work: ' + $w)

@@ -1,0 +1,16 @@
+img_to_vhdx.exe in Effigi
+
+img_to_vhdx.exe is Macrium Software's own demonstration program for reading Macrium Reflect X
+images, published under the MIT licence at https://github.com/macrium/mrimgx_file_layout
+(Copyright (c) 2024 Paramount Software UK Limited; the licence file of that repository is
+mrimgx-LICENSE.txt beside this one). Effigi carries a build of the unchanged source.
+
+The program statically links:
+  Zstandard (BSD licence, https://github.com/facebook/zstd/blob/dev/LICENSE; also offered under GPL 2),
+  OpenSSL 3.2.1 (Apache License 2.0, https://www.openssl.org/source/license.html),
+  zlib (zlib licence, https://zlib.net/zlib_license.html),
+  nlohmann/json 3.11.2 (MIT, https://github.com/nlohmann/json/blob/develop/LICENSE.MIT).
+The prebuilt libraries come from Macrium's repository (src/dependencies/lib).
+
+Macrium's program prints a notice that it is a demonstration and comes with no warranty.
+Effigi reads Macrium images as experimental support.

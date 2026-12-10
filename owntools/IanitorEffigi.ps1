@@ -67,7 +67,7 @@ $script:EfExtra = @('dmg', 'qed', 'qcow', 'bochs', 'cloop')
 $script:EfQemuNames = @{ vhdx = 'vhdx'; vhd = 'vpc'; img = 'raw'; qcow2 = 'qcow2'; vmdk = 'vmdk'; vdi = 'vdi'; hdd = 'parallels'; dmg = 'dmg'; qed = 'qed'; qcow = 'qcow'; bochs = 'bochs'; cloop = 'cloop' }
 $script:EfForeign = @('qcow2', 'vmdk', 'vdi', 'hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop')
 # formats of a file that are known by their first bytes too, and that are refused when the name says one and the bytes another
-$script:EfByHeader = @('hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop')
+$script:EfByHeader = @('hdd', 'dmg', 'qed', 'qcow', 'bochs', 'cloop', 'mrimgx')   # mrimgx = Macrium Reflect X (2544A): by its last 12 bytes
 # 2537A: two results that have the ending of a format already listed but are made in one special way. Variant key = what the
 # window's button and the job carry; Base = the format (and ending) it is made as.
 $script:EfVariants = @{ esxi = 'vmdk'; azure = 'vhd' }
@@ -175,6 +175,7 @@ function Read-EfBytes([string]$Target, [long]$Offset, [int]$Count) {
     # native read (GENERIC_READ only, IanitorPartBackup.ps1) of a disk or an image file; a qcow2, vmdk or vdi file
     # through qemu-img (1362C: its bytes on disk are not the disk it holds)
     $f = Get-EfSourceFormat $Target
+    if ($f -eq 'mrimgx') { throw 'The disk inside a Macrium image cannot be read until it has been converted.' }   # 2544A
     if ($f -in $script:EfEwf) { return (Read-EfEwfBytes $Target $Offset $Count) }   # an E01: through ewfexport
     if ($f -in $script:EfPacked) { return (Read-EfPackedBytes $Target $Offset $Count) }   # gzip, xz, zstd: unpacked as far as needed
     if ($f -in $script:EfForeign) { return (Read-EfQemuBytes $Target $Offset $Count) }
@@ -308,7 +309,7 @@ function Add-EfPartitionIds($Disk) {
     $src = $null
     # a qcow2, vmdk or vdi file: the probe reads the file's own bytes, not the disk inside, so what each partition
     # holds is not read (its partitions are copied whole anyway)
-    if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat) { return }
+    if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat -or $Disk.MrFormat) { return }
     if (Get-Command Open-IanitorProbeSource -ErrorAction SilentlyContinue) { try { $src = Open-IanitorProbeSource -Path $Disk.Target -Size ([uint64]$Disk.Size) } catch { $src = $null } }
     $winParts = @()
     if (-not $Disk.IsImage) { try { $winParts = @(Get-Partition -DiskNumber $Disk.Number -ErrorAction Stop) } catch { } }
@@ -379,6 +380,7 @@ function Get-EfBaseDisk {
               SerialOk = $false; Identity = ''; Refuse = @(); IsPeHost = $false; Media = ''
               ImageFile = ''; ImageFormat = ''; ImageAttached = $false; IsImageTarget = $false; WholeOnly = $false; QemuFormat = ''
               EwfFormat = ''; Ewf = $null   # an E01 / Ex01 as the From image: its kind, and what ewfinfo says is inside
+              MrFormat = ''; MrNeed = [long]0; MrNotes = @()   # a Macrium Reflect X image as the From image (made into a VHDX by the job, 2544A)
               CzFormat = ''; CzJoinNeed = [long]0   # a Clonezilla image folder as the From image (rebuilt as a raw file by the job)
               PackedFormat = ''; PackedExact = $true   # a gzip, xz or zstd raw image as the From image (unpacked by the job); PackedExact = its size is certain
               Ata = $null }   # Ata: TEST ONLY, a made-up answer of the drive (a fake disk with "Hpa"); real disks are asked by Get-FgHiddenInfo
@@ -467,7 +469,7 @@ function Test-EffigiStillSame {
     param($Disk, [string]$FakeJson = '')
     if ($Disk.IsImage) {
         # a qcow2, vmdk or vdi file is smaller than the disk it holds: there, the file only has to be there
-        if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
+        if ($Disk.QemuFormat -or $Disk.EwfFormat -or $Disk.PackedFormat -or $Disk.CzFormat -or $Disk.MrFormat) { if (-not (Test-Path -LiteralPath $Disk.Target)) { return ('The image ' + $Disk.Target + ' is gone.') }; return '' }
         if (-not (Test-Path -LiteralPath $Disk.Target) -or (Get-Item -LiteralPath $Disk.Target).Length -ne $Disk.Size) { return ('The image ' + $Disk.Target + ' changed.') }
         return ''
     }
@@ -1349,6 +1351,8 @@ function Get-EfImageFormat([string]$Path) {
     if ($script:EfRawAlso -contains $e) { return 'img' }
     if ($script:EfEwf -contains $e) { return $e }   # the first file of an E01 (.E02 and later are its other parts)
     if ($script:EfPacked -contains $e) { return $e }   # .img.gz, .img.xz, .img.zst (the bytes decide, Get-EfSourceFormat)
+    if ($e -eq 'mrimgx') { return $e }   # 2544A: Macrium Reflect X (the bytes decide); .mrbakx (files) is refused by Get-EffigiImageInfo
+    if ($e -eq 'mrbakx') { return $e }
     return ''
 }
 
@@ -1359,6 +1363,7 @@ function Get-EfFormatText([string]$Format) {
               e01 = 'E01: evidence file (EnCase, FTK, Autopsy)'; ex01 = 'Ex01: EnCase 7 (experimental)'
               hdd = 'Parallels .hdd'; dmg = 'dmg: Apple disk image (experimental support)'; qed = 'QED: old QEMU (experimental support)'
               qcow = 'qcow v1: old QEMU (experimental support)'; bochs = 'bochs: Bochs emulator (experimental support)'
+              mrimgx = 'Macrium Reflect X image (experimental support)'; mrbakx = 'Macrium File and Folder backup'
               cloop = 'cloop: compressed Linux image (experimental support)'; clonezilla = 'Clonezilla image folder (experimental support)'
               gz = 'gzip: compressed raw image (.img.gz)'; xz = 'xz: compressed raw image (.img.xz)'; zst = 'zstd: compressed raw image (.img.zst)' }[$Format]
 }
@@ -1528,14 +1533,21 @@ function Get-EffigiImageInfo {
     $hk = Get-EfHeaderKind $Path
     if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
     if ($hk -eq 'dmg-encrypted') { $i.Format = 'dmg'; $i.Message = 'This Apple disk image is encrypted. Effigi cannot read it: open it on a Mac (or decrypt it) first.'; return $i }
+    if ($i.Format -eq 'mrbakx') { $i.Message = 'This is a Macrium File and Folder backup (.mrbakx): it holds files, not a disk, so Effigi cannot use it.'; return $i }
+    if ($i.Format -eq 'mrimgx' -and $hk -ne 'mrimgx') { $i.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). It may be damaged or cut short. Effigi cannot use it.'; return $i }
     if ($hk -in $script:EfEwf -or $hk -in $script:EfByHeader -or $hk -in $script:EfPacked) { $i.Format = $hk }
     elseif ($i.Format -in $script:EfPacked) { $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of a ' + $i.Format + ' file (' + (Get-EfPackedMagicText $i.Format) + '). Effigi cannot use it.'; return $i }
     elseif ($i.Format -in $script:EfByHeader) {
-        $nm = @{ hdd = 'a Parallels disk'; dmg = 'an Apple disk image (.dmg: its last 512 bytes must start with "koly")'; qed = 'a QED image'; qcow = 'a qcow v1 image'; bochs = 'a bochs image'; cloop = 'a cloop image' }[$i.Format]
+        $nm = @{ hdd = 'a Parallels disk'; dmg = 'an Apple disk image (.dmg: its last 512 bytes must start with "koly")'; qed = 'a QED image'; qcow = 'a qcow v1 image'; bochs = 'a bochs image'; cloop = 'a cloop image'; mrimgx = 'a Macrium Reflect X image (its last 12 bytes must be MACRIUM_FILE)' }[$i.Format]
         $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of ' + $nm + '. Effigi cannot use it.'; return $i
     }
     elseif ($i.Format -in $script:EfEwf) { $i.Message = 'This file ends in .' + $i.Format.ToUpper().Replace('X', 'x') + ' but does not start as an E01 (Expert Witness) file. Effigi cannot use it.'; return $i }
-    if ($i.Format -in $script:EfPacked) {
+    if ($i.Format -eq 'mrimgx') {
+        # 2544A: a Macrium Reflect X image (experimental support); the disk inside comes from the image's own JSON
+        $mi = Get-EffigiMrInfo $Path
+        if (-not $mi.Ok) { $i.Message = $mi.Message; return $i }
+        $i.DiskSize = [long]$mi.DiskSize; $i.SectorSize = [int]$mi.SectorSize; $i.FileSize = [long]$mi.FileBytes; $i.Exact = $true; $i.Mr = $mi
+    } elseif ($i.Format -in $script:EfPacked) {
         $pi = Get-EffigiPackedInfo $Path $i.Format
         if (-not $pi.Ok) { $i.Message = $pi.Message; return $i }
         $i.DiskSize = [long]$pi.DiskSize; $i.Exact = [bool]$pi.Exact
@@ -1620,7 +1632,7 @@ function Get-EffigiImageSource {
     # or a string (why it cannot be used).
     param([Parameter(Mandatory = $true)][string]$Path, [switch]$NoAttach)
     # 1362C: a qcow2, vmdk or vdi file is read through qemu-img and copied whole, as a .img is
-    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, Clonezilla image folders, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
+    if (-not (Get-EfSourceFormat $Path)) { return 'Effigi reads .vhdx, .vhd, .img, .qcow2, .vmdk, .vdi, .hdd, .dmg, .E01 and .Ex01 files, compressed raw images (.img.gz, .img.xz, .img.zst; and, as experimental support, Macrium Reflect X images (.mrimgx), Clonezilla image folders, .qed, .qcow, bochs and cloop images; and raw images ending in .raw, .dd, .bin or .iso). This is not one of them.' }
     $info = Get-EffigiImageInfo $Path
     if (-not $info.Ok) { return $info.Message }
     $h = Get-EfBaseDisk
@@ -1633,6 +1645,17 @@ function Get-EffigiImageSource {
         $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
         $h.EwfFormat = $info.Format; $h.Ewf = $info.Ewf
         $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        return $d
+    }
+    if ($info.Format -eq 'mrimgx') {
+        # a Macrium Reflect X image (2544A, experimental support): shown from the numbers in the image; the job makes a
+        # VHDX of it first (after the room check), attaches that read-only like any VHDX and copies the whole disk
+        $h.Number = -2; $h.Bus = 'File'; $h.Size = $info.DiskSize; $h.SectorSize = $info.SectorSize; $h.PhysSector = $info.SectorSize
+        $h.Target = $h.ImageFile; $h.Device = $h.ImageFile
+        $h.IsImage = $true; $h.WholeOnly = $true; $h.UniqueId = 'IMAGE-' + $h.ImageFile; $h.IsReadOnly = $true
+        $h.MrFormat = 'mrimgx'; $h.MrNeed = [long](Get-EffigiMrNeed $info.Mr); $h.MrNotes = @($info.Mr.Notes)
+        $d = New-EfDisk $h; $d.Identity = Get-EfIdentity $d
+        $d.TableNote = ''
         return $d
     }
     if ($info.Format -eq 'clonezilla') {
@@ -2229,6 +2252,8 @@ function Get-EfHeaderKind([string]$Path) {
         } finally { $fs.Close() }
     } catch { return '' }
     if ($n -lt 8) { return '' }
+    # 2544A: a Macrium Reflect X file ends in MACRIUM_FILE; it STARTS with a zstd frame, so this comes before the zstd test
+    if ($tail -and [Text.Encoding]::ASCII.GetString($tail, 500, 12) -ceq 'MACRIUM_FILE') { return 'mrimgx' }
     # 2541A: gzip (1F 8B 08), xz (FD 37 7A 58 5A 00) and zstd (28 B5 2F FD) by their first bytes, under any name
     if ($b[0] -eq 0x1F -and $b[1] -eq 0x8B -and $b[2] -eq 0x08) { return 'gz' }
     if ($b[0] -eq 0xFD -and $b[1] -eq 0x37 -and $b[2] -eq 0x7A -and $b[3] -eq 0x58 -and $b[4] -eq 0x5A -and $b[5] -eq 0) { return 'xz' }
@@ -3224,6 +3249,197 @@ function Invoke-EffigiCzBuild {
         $r.Message = ('The Clonezilla image cannot be rebuilt (' + ([string]$_.Exception.Message).TrimEnd('.') + ')')
     } finally { if ($dst) { try { $dst.Close() } catch { } } }
     return $r
+}
+
+# ---------------------------------------------------------------------------------------------------------------
+# Macrium Reflect X images (2544A, step 5 of 2540B). A .mrimgx image is turned into a VHDX by img_to_vhdx.exe, which is
+# Macrium's own demonstration program (MIT licence, github.com/macrium/mrimgx_file_layout, src/IMG_TO_VHDX.md), built
+# from its published source. It creates a dynamic VHDX, attaches it as a disk (needs an administrator: the PE is one) and
+# restores the image onto that disk. Effigi runs it hidden with -k (the disk ID is left as it was; no waiting for a key),
+# takes the VHDX as the From image from there on, and deletes it when the job has ended. A .mrimgx is known by its LAST
+# 12 bytes (MACRIUM_FILE), not by its name or its first bytes: the first bytes are a zstd frame, so a .mrimgx must be
+# tested before a .zst. Information (disk size, kind of backup, encryption, chain) comes from the tool's -j output (the
+# JSON in the image), run with RunAsInvoker so that it needs no administrator.
+# Experimental support: written from the published layout and checked on Macrium's own demo image (one partition).
+# ---------------------------------------------------------------------------------------------------------------
+
+$script:EfMrDir = ''
+$script:EfNoMr = 'img_to_vhdx.exe (Macrium''s own converter) is missing from this stick, so Macrium Reflect X images (.mrimgx) cannot be read. Make the stick again with the Ianitor builder.'
+$script:EfMrNoRead = 'Macrium images are read as experimental support: Effigi has only read Macrium''s own demo image so far.'
+
+function Set-EffigiMr([string]$Dir) { $script:EfMrDir = $Dir }
+
+function Get-EffigiMrTool {
+    # where img_to_vhdx.exe is: the folder set with Set-EffigiMr, else beside this file (effigi\, effigi\macrium). '' = not there.
+    foreach ($d in @($script:EfMrDir, (Join-Path $PSScriptRoot 'effigi'), (Join-Path $PSScriptRoot 'effigi\macrium'))) {
+        if (-not $d) { continue }
+        $p = Join-Path $d 'img_to_vhdx.exe'
+        if (Test-Path -LiteralPath $p) { return (Get-Item -LiteralPath $p).FullName }
+    }
+    return ''
+}
+
+function Test-EfIsAdmin {
+    try { return ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator) } catch { return $false }
+}
+
+function Test-EfMrFooter([string]$Path) {
+    # the last 20 bytes of a Macrium Reflect X file: an 8-byte offset and the 12 bytes MACRIUM_FILE. $true = it is one.
+    try {
+        if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { return $false }
+        $fs = [IO.File]::Open($Path, 'Open', 'Read', 'ReadWrite')
+        try {
+            if ($fs.Length -lt 64) { return $false }
+            [void]$fs.Seek(-12, 'End'); $b = New-Object byte[] 12
+            if ($fs.Read($b, 0, 12) -ne 12) { return $false }
+            return ([Text.Encoding]::ASCII.GetString($b, 0, 12) -ceq 'MACRIUM_FILE')
+        } finally { $fs.Close() }
+    } catch { return $false }
+}
+
+function Invoke-EfMrJson {
+    # img_to_vhdx.exe <file> -j, hidden, as the user who runs it (RunAsInvoker: the JSON needs no administrator).
+    # @{ Ok; Json (the object); Text; Err; Code }
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Path)
+    $r = @{ Ok = $false; Json = $null; Text = ''; Err = ''; Code = -1 }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $Exe; $psi.Arguments = ('"' + $Path + '" -j')
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $psi.StandardOutputEncoding = [Text.Encoding]::UTF8
+    $psi.EnvironmentVariables['__COMPAT_LAYER'] = 'RunAsInvoker'
+    $p = $null
+    try {
+        $p = [Diagnostics.Process]::Start($psi)
+        $errT = $p.StandardError.ReadToEndAsync()
+        $out = $p.StandardOutput.ReadToEnd()
+        if (-not $p.WaitForExit(120000)) { try { $p.Kill() } catch { } ; $r.Err = 'it did not answer in two minutes'; return $r }
+        $r.Code = $p.ExitCode; $r.Text = $out
+        try { $r.Err = ([string]$errT.Result).Trim() } catch { }
+        $a = $out.IndexOf('{'); $z = $out.LastIndexOf('}')
+        if ($a -ge 0 -and $z -gt $a) { try { $r.Json = ConvertFrom-Json -InputObject $out.Substring($a, $z - $a + 1); $r.Ok = $true } catch { $r.Err = ('its answer could not be read (' + $_.Exception.Message + ')') } }
+    } catch { $r.Err = [string]$_.Exception.Message } finally { if ($p) { try { $p.Dispose() } catch { } } }
+    return $r
+}
+
+function Get-EffigiMrInfo {
+    # what a Macrium Reflect X image holds: @{ Ok; Message; DiskSize; SectorSize; DiskNumber; Disks; BackupType; Increment;
+    # Version; Files (the image's own files, this one first); Missing (earlier images of a chain that are not beside it);
+    # UsedBytes (what the file systems use, from the image's own numbers); FileBytes; Notes }. NOT proof that every block
+    # reads: the restore is.
+    param([Parameter(Mandatory = $true)][string]$Path)
+    $r = @{ Ok = $false; Message = ''; DiskSize = [long]0; SectorSize = 512; DiskNumber = -1; Disks = 1; BackupType = ''; Increment = 0; Version = ''
+            Files = @(); Missing = @(); UsedBytes = [long]0; FileBytes = [long]0; Notes = @() }
+    if ([IO.Path]::GetExtension($Path) -match '(?i)^\.mrbakx$') { $r.Message = 'This is a Macrium File and Folder backup (.mrbakx): it holds files, not a disk, so Effigi cannot use it.'; return $r }
+    if (-not (Test-EfMrFooter $Path)) { $r.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). It may be damaged or cut short. Effigi cannot use it.'; return $r }
+    $exe = Get-EffigiMrTool
+    if (-not $exe) { $r.Message = $script:EfNoMr; return $r }
+    $j = Invoke-EfMrJson $exe $Path
+    if (-not $j.Ok) {
+        $why = (($j.Err + ' ' + $j.Text) -replace '\s+', ' ').Trim()
+        if ($why -match '(?i)password|encrypt|decrypt') { $r.Message = 'This Macrium image is encrypted. Effigi cannot ask for its password yet: restore it in Macrium Reflect X, or make an unencrypted image, first.'; return $r }
+        if ($why -match '(?i)version|not supported|unsupported|invalid') { $r.Message = ('The Macrium converter cannot read this image (' + $why.Substring(0, [math]::Min(160, $why.Length)) + '). Macrium''s open layout is for Reflect X; images from Reflect 8 and earlier (.mrimg) are not readable.'); return $r }
+        $r.Message = ('The Macrium converter cannot read this image' + $(if ($why) { ' (' + $why.Substring(0, [math]::Min(160, $why.Length)) + ')' } else { '' }) + '.'); return $r
+    }
+    $js = $j.Json
+    try {
+        if ($js._encryption -and $js._encryption.enable) { $r.Message = 'This Macrium image is encrypted. Effigi cannot ask for its password yet: restore it in Macrium Reflect X, or make an unencrypted image, first.'; return $r }
+        $h = $js._header
+        $r.BackupType = [string]$h.backup_type; $r.Increment = [int]$h.increment_number; $r.Disks = [int]$h.imaged_disks_count
+        $mr = $js._auxiliary_data.macrium_reflect; if ($mr) { $r.Version = ('v' + [string]$mr.file_version + '.' + [string]$mr.build) }
+        if ([string]$js._auxiliary_data.backup_definition.file_type -eq 'files' -or [string]$h.backup_format -eq 'files') { $r.Message = 'This Macrium backup holds files, not a disk, so Effigi cannot use it.'; return $r }
+        if ($h.split_file) { $r.Message = 'This is a part of a split Macrium image, but not the last one. Pick the LAST file of the split image (the converter reads the others from the same folder).'; return $r }
+        $disks = @($js.disks)
+        if (-not $disks.Count) { $r.Message = 'This Macrium image holds no disk.'; return $r }
+        $d = $disks[0]
+        $r.DiskNumber = [int]$d._header.disk_number
+        $r.DiskSize = [long]$d._geometry.disk_size; $r.SectorSize = [int]$d._geometry.bytes_per_sector
+        if ($r.SectorSize -lt 512) { $r.SectorSize = 512 }
+        if ($disks.Count -gt 1) { $r.Notes += ('The image holds ' + $disks.Count + ' disks; Effigi takes disk ' + $r.DiskNumber + ', the first.') }
+        $dir = Split-Path -Parent ([IO.Path]::GetFullPath($Path)); $me = [IO.Path]::GetFileName($Path)
+        $files = @{}; $files[$me] = $true
+        foreach ($p in @($d.partitions)) {
+            $fsx = $p._file_system; $len = [long]$p._geometry.length
+            if ($fsx -and [long]$fsx.total_clusters -gt 0 -and [long]$fsx.sectors_per_cluster -gt 0) {
+                $used = ([long]$fsx.total_clusters - [long]$fsx.free_clusters) * [long]$fsx.sectors_per_cluster * [long]$r.SectorSize
+                $r.UsedBytes += [long][math]::Min($used, $len)
+            } else { $r.UsedBytes += $len }
+            # only an incremental or a differential image builds on earlier files (the names in a full image's own history
+            # are not reliable: Macrium's demo image lists its own name with another ending)
+            if ($r.BackupType -in @('incremental', 'differential') -or $r.Increment -gt 0) {
+                foreach ($f in @($p._header.file_history)) { if ($f -and $f.file_name) { $files[[IO.Path]::GetFileName(([string]$f.file_name -replace '/', '\'))] = $true } }
+            }
+        }
+        foreach ($n in @($files.Keys | Sort-Object)) {
+            $fp = Join-Path $dir $n
+            if (-not (Test-Path -LiteralPath $fp -PathType Leaf) -and $n -match '(?i)\.mrimg$') { $fp = Join-Path $dir ($n + 'x') }   # an old name without the x
+            if (Test-Path -LiteralPath $fp -PathType Leaf) { if ($n -ne $me) { $r.Files += $fp } ; $r.FileBytes += [long](Get-Item -LiteralPath $fp).Length } else { $r.Missing += $n }
+        }
+        $r.Files = @($Path) + @($r.Files)
+    } catch { $r.Message = ('The Macrium image could not be read (' + ([string]$_.Exception.Message).TrimEnd('.') + ').'); return $r }
+    if ($r.Missing.Count) {
+        $kind = $(if ($r.BackupType -in @('incremental', 'differential')) { 'a ' + $r.BackupType + ' backup' } else { 'one of a set' })
+        $r.Message = ('This Macrium image is ' + $kind + ', and the image file(s) it builds on are not in the same folder: ' + (($r.Missing | Select-Object -First 4) -join ', ') + $(if ($r.Missing.Count -gt 4) { ' and more' } else { '' }) + '. Put the whole set in one folder and pick the newest file.')
+        return $r
+    }
+    if ($r.DiskSize -le 0) { $r.Message = 'The Macrium image holds a disk of no size.'; return $r }
+    $r.Ok = $true
+    return $r
+}
+
+function Get-EffigiMrNeed {
+    # the room the VHDX working file may take: what the file systems use plus a fifth and 768 MiB (the VHDX is dynamic: it
+    # only takes what is written, in blocks), never more than the whole disk plus 64 MiB. An ESTIMATE, not an upper bound:
+    # data scattered over the whole disk can take more; the job then stops in plain words and deletes the half file.
+    param([Parameter(Mandatory = $true)]$Info)
+    $need = [long]([double]$Info.UsedBytes * 1.2) + 768MB
+    return [long][math]::Min($need, [long]$Info.DiskSize + 64MB)
+}
+
+function Get-EffigiMrWorkDir([string]$Image, [string]$Where) {
+    # a folder of its own, made new for the converter (it DELETES a .vhdx of the same name in its output folder, so it never
+    # writes beside the user's files): name.effigi-macrium\
+    $leaf = ([IO.Path]::GetFileNameWithoutExtension($Image) -replace '[^A-Za-z0-9 ._-]', '_')
+    return [IO.Path]::Combine($Where, ($leaf + '.effigi-macrium'))
+}
+
+function Get-EffigiMrMark($Info, [string]$Path) {
+    $s = [string]$Info.DiskSize + ' ' + [string]$Info.DiskNumber
+    foreach ($f in @($Info.Files)) { $i = Get-Item -LiteralPath $f; $s += (' ' + $i.Name + ':' + $i.Length + ':' + $i.LastWriteTimeUtc.Ticks) }
+    return $s
+}
+
+function Get-EffigiMrArgs {
+    # img_to_vhdx.exe arguments: the file, -k (disk ID unchanged, no waiting for a key), -d (the disk), -o (the folder)
+    param([Parameter(Mandatory = $true)][string]$Image, [Parameter(Mandatory = $true)][string]$OutDir, [int]$Disk = -1)
+    return ('"' + $Image + '" -k ' + $(if ($Disk -ge 0) { '-d ' + $Disk + ' ' } else { '' }) + '-o "' + $OutDir + '"')
+}
+
+function Start-EffigiMr {
+    # starts the converter hidden; output to <OutBase>.out.txt / .err.txt (stdin from an empty file: it never waits for a key)
+    param([string]$Exe, [string]$ArgLine, [string]$OutBase)
+    [IO.File]::WriteAllText(($OutBase + '.in.txt'), '', (New-Object Text.ASCIIEncoding))
+    $p = Start-Process -FilePath $Exe -ArgumentList $ArgLine -NoNewWindow -PassThru -RedirectStandardInput ($OutBase + '.in.txt') -RedirectStandardOutput ($OutBase + '.out.txt') -RedirectStandardError ($OutBase + '.err.txt')
+    $null = $p.Handle
+    return $p
+}
+
+function Read-EffigiMrPct([string]$OutBase) {
+    # the last "42%" the converter printed, 0..100
+    $t = ''; try { $fs = [IO.File]::Open(($OutBase + '.out.txt'), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { return 0.0 }
+    $m = [regex]::Matches($t, '(\d{1,3})%')
+    if (-not $m.Count) { return 0.0 }
+    return [double][math]::Min(100, [double]$m[$m.Count - 1].Groups[1].Value)
+}
+
+function Get-EfMrWhy([string]$Text) {
+    # what the converter said when it failed, in plain words
+    $t = ($Text -replace '[\r\n]+', ' ' -replace '\s+', ' ').Trim()
+    if ($t -match 'Failed to write to file') { return 'Windows refused the converter access to the new disk (security software on this computer can do that)' }
+    if ($t -match '(?i)password|decrypt') { return 'the image is encrypted' }
+    if ($t -match '(?i)access is denied|elevat|administrator') { return 'the converter needs administrator rights' }
+    $l = @(($Text -replace "`r", '') -split "`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^\s*Progress:' -and $_ -notmatch '^[=\s]*$' -and $_ -notmatch 'DISCLAIMER|demonstration|warranty|Use this software|It shows how' })
+    if ($l.Count) { return ([string]$l[$l.Count - 1]).Trim().TrimEnd('.') }
+    return 'no reason was given'
 }
 
 # End of IanitorEffigi.ps1 library.

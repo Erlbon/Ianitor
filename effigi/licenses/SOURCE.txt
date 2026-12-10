@@ -32,6 +32,19 @@ They lie in the effigi\pack folder. Licence texts: licenses\pack\zstd-LICENSE.tx
 xz-COPYING.0BSD.txt, xz-COPYING.txt and xz-COPYING.MinGW-w64-runtime.txt. Their
 source is on those release pages.
 
+img_to_vhdx.exe (MIT licence, Copyright (c) 2024 Paramount Software UK Limited), which
+turns a Macrium Reflect X image (.mrimgx) into a VHDX so that Effigi can read it. It is
+Macrium's own demonstration program, built for Windows by the Ianitor project from the
+unchanged source at https://github.com/macrium/mrimgx_file_layout (commit
+93db24aaa9236a19976d4d3d6007eabd10dbc8d9; only the platform toolset was changed on the
+build command line). It has the C++ runtime linked in and uses only Windows' own DLLs. It
+statically links Macrium's prebuilt libraries for Zstandard (BSD), OpenSSL 3.2.1
+(Apache 2.0) and zlib, and the nlohmann/json header (MIT), all taken from that repository.
+It lies in the effigi\macrium folder. Licence texts: licenses\macrium\mrimgx-LICENSE.txt
+(Macrium's own file, which names the four libraries and where their licences are) and
+licenses\macrium\NOTICE.txt. The source is on the page above; the build recipe is the
+Macrium section of BUILD.txt in \ianitorpe\effigi\source.
+
 The GCC runtime (msys-gcc_s-seh-1.dll, msys-stdc++-6.dll) is GPL 3 with the
 GCC Runtime Library Exception; see GPLv3.txt and
 gcc-runtime-library-exception.txt. sgdisk64.exe also contains popt, the
