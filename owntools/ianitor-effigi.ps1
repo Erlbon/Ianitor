@@ -61,6 +61,12 @@
   the disk as a raw working file after the room check, checks every checksum in the images, uses the file and deletes
   it. Render state pick-from-clonezilla.
 
+  Clonezilla write (step 6, 2550A-2553B, 10 Dec 2026, EXPERIMENTAL support): the result can be a Clonezilla image
+  folder (name.clonezilla), a whole disk only: a raw working copy, written into one zstd-packed partclone image per
+  partition (NTFS: used clusters only; any other file system whole as dd), read back with our own reader and compared
+  with the raw copy, working copy deleted. Level picker as for .img.zst. Render states pick-clonezilla-to,
+  packing-clonezilla, done-clonezilla.
+
   Disk suite (1421A-1429A, 4 Dec 2026): the disk cards and lists are the shared ones (IanitorDiskCard.ps1); opened
   with -OldDisk, the From column is folded to that disk with "Change disk..." (1425A); a To disk another tool is
   working on is refused and a From disk in use is warned about (1426A, the worker writes the notes);
@@ -92,7 +98,7 @@ param(
                  'pick-e01-to', 'confirm-e01', 'packing-e01', 'done-e01', 'pick-e01-from', 'pick-convert-e01',
                  'pick-from-hdd', 'pick-from-dmg', 'pick-from-qed', 'pick-from-qcow', 'pick-from-bochs', 'pick-from-cloop', 'pick-from-vmdk',
                  'pick-convert-esxi', 'pick-convert-azure', 'pick-convert-hdd', 'confirm-convert-esxi',
-                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst', 'pick-from-clonezilla', 'pick-from-mrimgx')]
+                 'pick-zst-to', 'confirm-zst', 'packing-zst', 'done-zst', 'pick-from-gz', 'pick-from-xz', 'pick-from-zst', 'pick-convert-zst', 'pick-clonezilla-to', 'packing-clonezilla', 'done-clonezilla', 'pick-from-clonezilla', 'pick-from-mrimgx')]
     [string]$RenderState = 'pick',
     [string]$FakeVolumes,
     [string]$Qemu = '',
@@ -505,6 +511,7 @@ function Get-EfExt([string]$Format) {
     # the ending a format's file gets (libewf writes .E01 and .Ex01 itself, in these letters); a zstd file is "the zstd file" in a sentence
     if ($Format -eq 'e01') { return 'E01' }; if ($Format -eq 'ex01') { return 'Ex01' }
     if ($Format -eq 'zst') { return 'zstd file' }
+    if ($Format -eq 'clonezilla') { return 'Clonezilla image folder' }
     return $Format
 }
 
@@ -575,8 +582,8 @@ function Get-EfEwfLeftover($Old, $Vol, [string]$Format) {
         if (-not (Test-Path -LiteralPath $dir)) { return '' }
         $mode = $(if (Test-EfEveryByte) { 'every-byte' } else { 'used' })
         foreach ($f in @(Get-ChildItem -LiteralPath $dir -File -Filter '*.effigi-working.img' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-            $e = Join-Path $dir ($f.Name.Substring(0, $f.Name.Length - '.effigi-working.img'.Length) + '.' + $(if ($Format -eq 'zst') { 'img.zst' } else { (Get-EfExt $Format) }))
-            if ($Format -eq 'zst') { if (Test-Path -LiteralPath $e) { continue } } elseif (@(Get-EffigiEwfSegments $e).Count) { continue }
+            $e = Join-Path $dir ($f.Name.Substring(0, $f.Name.Length - '.effigi-working.img'.Length) + '.' + $(if ($Format -eq 'zst') { 'img.zst' } elseif ($Format -eq 'clonezilla') { 'clonezilla' } else { (Get-EfExt $Format) }))
+            if ($Format -in $script:EfPackedTo) { if (Test-Path -LiteralPath $e) { continue } } elseif (@(Get-EffigiEwfSegments $e).Count) { continue }
             if (Find-EffigiCopyFolder -Root (Get-EfRoot) -Old $Old -New (New-EffigiImageStub -Old $Old -Path $f.FullName) -Mode $mode) { return $e }
         }
     } catch { }
@@ -1236,7 +1243,14 @@ function Get-EfEwfRows {
         else { $rows += ('The ' + $(if (Test-EfConvert) { 'convert' } else { 'copy' }) + ' goes into a raw working copy first. That is packed into the ' + $x + ', the ' + $x + ' is read back whole and checked, and only then is the working copy deleted. A text report is written beside the ' + $x + '.') }
         if (-not (Test-EfConvert) -and -not (Test-EfEveryByte)) { $rows += ('Only the used space is copied, so the ' + $x + ' holds zeros where the disk is empty and its hash is not the disk''s own. For an evidence copy, tick Copy every byte.') }
     }
-    if (Test-EfPackTo) {
+    if ((Test-EfPackTo) -and (Get-EfToFormat) -eq 'clonezilla') {
+        # 2550A-2553B: a Clonezilla image folder, written from a raw working copy
+        if (Test-EfPackDirect) { $rows += 'The Clonezilla image folder is written straight from the source (a compressed source is unpacked into a raw working file first), then read back with Effigi''s own reader and every used block compared with the raw copy.' }
+        else { $rows += ('The ' + $(if (Test-EfConvert) { 'convert' } else { 'copy' }) + ' goes into a raw working copy first. That is written into the Clonezilla image folder (one zstd-packed image per partition; NTFS partitions hold their used clusters only, every other file system is saved whole), the folder is read back and checked against the raw copy, and only then is the working copy deleted.') }
+        $rows += 'Experimental support: the folder is built to the format Clonezilla restores, but a real Clonezilla has not yet restored one made by Effigi.'
+        if (-not (Test-EfConvert) -and -not (Test-EfEveryByte)) { $rows += 'Only the used space is copied, so the image holds zeros where the disk is empty. For an evidence copy, tick Copy every byte.' }
+    }
+    elseif (Test-EfPackTo) {
         if (Test-EfPackDirect) { $rows += 'The zstd file is packed straight from the source (a compressed source is unpacked into a raw working file first), then read back whole and checked. A text report is written beside it.' }
         else { $rows += ('The ' + $(if (Test-EfConvert) { 'convert' } else { 'copy' }) + ' goes into a raw working copy first. That is packed into the zstd file, the zstd file is read back whole and checked, and only then is the working copy deleted. A text report is written beside the zstd file.') }
         if (-not (Test-EfConvert) -and -not (Test-EfEveryByte)) { $rows += 'Only the used space is copied, so the zstd file holds zeros where the disk is empty and its hash is not the disk''s own. For an evidence copy, tick Copy every byte.' }
@@ -1406,7 +1420,14 @@ function Show-EfBand {
                     $t = $(if ($going) { 'The copy goes on in the raw working copy ' + $wp + ', which is then packed into ' + $n.ImageFile + ' and checked.' } elseif (Test-EfEwfDirect) { 'The ' + $x + ' file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ', then read back and checked. Nothing else on that volume is changed.' } else { 'The ' + $x + ' file ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ': first a raw working copy, which is packed into the ' + $x + ', checked and then deleted. Nothing else on that volume is changed.' })
                     $t += (' Compression: ' + [string]$script:Ef.Ewf.Compression + '; parts of at most: ' + $(if ([string]$script:Ef.Ewf.Segment -eq 'One file') { 'any size (one file)' } else { [string]$script:Ef.Ewf.Segment }) + '.')
                 }
-                if (Test-EfPackTo) {
+                if ((Test-EfPackTo) -and (Get-EfToFormat) -eq 'clonezilla') {
+                    # a Clonezilla image folder: what is made, by way of what, and the room for both (the worker checks it again)
+                    $wp = Get-EffigiPackWorkingPath ([string]$n.ImageFile)
+                    $room = $(if ($script:Ef.ToNeed) { ', up to ' + (Format-EfSize $script:Ef.ToNeed.Bytes) + $(if ([long]$script:Ef.ToNeed.Work -gt 0) { ' while the raw working copy is there too' } else { '' }) } else { '' })
+                    $t = $(if ($going) { 'The copy goes on in the raw working copy ' + $wp + ', which is then written into the Clonezilla image folder ' + $n.ImageFile + ' and checked.' } elseif (Test-EfPackDirect) { 'The Clonezilla image folder ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ', then read back and checked. Nothing else on that volume is changed.' } else { 'The Clonezilla image folder ' + $n.ImageFile + ' will be made' + $(if ($vol) { ' on ' + (Get-EfVolumeName $vol) } else { '' }) + $room + ': first a raw working copy, which is written into the folder, checked and then deleted. Nothing else on that volume is changed.' })
+                    $t += (' Compression: ' + $(if ($script:Ef.Pack.Level -eq 'best') { 'smallest (slow)' } else { [string]$script:Ef.Pack.Level }) + '. Experimental support: not yet restored by a real Clonezilla.')
+                }
+                elseif (Test-EfPackTo) {
                     # a zstd file: what is made, by way of what, and the room for both (the worker checks it again)
                     $wp = Get-EffigiPackWorkingPath ([string]$n.ImageFile)
                     $room = $(if ($script:Ef.ToNeed) { ', up to ' + (Format-EfSize $script:Ef.ToNeed.Bytes) + $(if ([long]$script:Ef.ToNeed.Work -gt 0) { ' while the raw working copy is there too' } else { '' }) } else { '' })
@@ -1647,7 +1668,7 @@ function Update-EfLive {
     $t = $ph; if ($area) { $t += (': ' + $area) }; if ($dom -gt 0) { $t += ('  (' + $pct + '%)') }
     Set-EfRowText $lv.Main $t
     # the E01 steps (the worker's phases): unpacking a From E01, packing the result, reading it back
-    $ewWord = $(if ($ph -like 'Unpacking*') { ' unpacked' } elseif ($ph -like 'Packing*') { ' packed' } elseif ($ph -like 'Checking the E*' -or $ph -like 'Checking the zstd*' -or $ph -like 'Reading the raw copy to check*') { ' read back and checked' } else { '' })
+    $ewWord = $(if ($ph -like 'Unpacking*') { ' unpacked' } elseif ($ph -like 'Packing*') { ' packed' } elseif ($ph -like 'Writing the Clonezilla*') { ' written' } elseif ($ph -like 'Checking the E*' -or $ph -like 'Checking the zstd*' -or $ph -like 'Checking the Clonezilla*' -or $ph -like 'Reading the raw copy to check*') { ' read back and checked' } else { '' })
     if ($s -and $dom -gt 0 -and $ewWord) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $ewWord) }
     elseif ($s -and $dom -gt 0 -and $lv.Convert) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' compared' } else { ' converted' })) }
     elseif ($s -and $dom -gt 0 -and $script:Ef.Old -and $script:Ef.Old.QemuFormat) { Set-EfRowText $lv.Amount ((Format-EfSize $s.Rescued) + ' of ' + (Format-EfSize $dom) + $(if ($ph -eq 'Comparing') { ' written; now comparing each area' } else { ' written' })) }
@@ -1865,6 +1886,12 @@ if ($RenderPng) {
             $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
             Set-EfChoices -1
             $rstate = @{ 'pick-zst-to' = 'pick'; 'confirm-zst' = 'confirm'; 'packing-zst' = 'packing-zst'; 'done-zst' = 'done-zst' }[$rstate]
+        } elseif ($rstate -in @('pick-clonezilla-to', 'packing-clonezilla', 'done-clonezilla')) {
+            # 2550A-2553B: a Clonezilla image folder as the result of a disk copy
+            $script:Ef.ToMode = 'image'; $script:Ef.ToFormat = 'clonezilla'; $script:Ef.NeedCache = @{}
+            $script:Ef.ToVol = @($script:Ef.Volumes | Where-Object { -not (Get-EfVolWhy $_) })[0]
+            Set-EfChoices -1
+            $rstate = @{ 'pick-clonezilla-to' = 'pick'; 'packing-clonezilla' = 'packing-clonezilla'; 'done-clonezilla' = 'done-clonezilla' }[$rstate]
         } elseif ($rstate -eq 'pick-convert-zst') {
             # the first raw image packed into a .zst
             $script:Ef.FromMode = 'image'
@@ -1990,6 +2017,18 @@ if ($RenderPng) {
                                 @{ Step = 'Checked the zstd file'; Ok = $true; Message = 'read back whole: it unpacks to the same bytes, SHA-256 9f2c...41ab, the same as what went in' },
                                 @{ Step = 'Raw working copy'; Ok = $true; Message = 'deleted' })
                     $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. Packed into zstd (61 MB) and read back: it holds the same disk. SHA-256 of the disk inside: 9f2c...41ab. The report is beside the file.'); Folder = $folder; Steps = $zSteps; Image = [string]$script:Ef.New.ImageFile; PackReport = $rp }
+                }
+                'packing-clonezilla' {
+                    $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'copying'; $script:Ef.JobStart = (Get-Date).AddSeconds(-340)
+                    $script:Ef.Status = [pscustomobject]@{ Phase = 'Writing the Clonezilla image'; Area = [IO.Path]::GetFileName([string]$script:Ef.New.ImageFile); Pct = 37; Rescued = [long]($o.Size * 0.37); Bad = 0; Domain = [long]$o.Size; Updated = (Get-Date).ToString('o') }
+                }
+                'done-clonezilla' {
+                    $script:Ef.Domain = $dom; $script:Ef.Blocks = @($dom | ForEach-Object { , @($_[0], $_[1], '+') }); $script:Ef.Step = 'done'
+                    $cSteps = @(@{ Step = 'Partition table check'; Ok = $true; Message = 'no problems found' }, @{ Step = 'Damaged files'; Ok = $true; Message = 'Every byte that was to be copied was read.' },
+                                @{ Step = 'Written as a Clonezilla image'; Ok = $true; Message = '61 MB in 2 partition image(s), zstd level 3' },
+                                @{ Step = 'Checked the Clonezilla image'; Ok = $true; Message = 'read back with Effigi''s own reader (every checksum) and every block equal to the raw copy' },
+                                @{ Step = 'Raw working copy'; Ok = $true; Message = 'deleted' })
+                    $script:Ef.Status = [pscustomobject]@{ State = 'done'; Message = ((Format-EfSize $tot) + ' copied. Written as a Clonezilla image folder (61 MB) and read back: every block equals the raw copy. Experimental support: not yet restored by a real Clonezilla.'); Folder = $folder; Steps = $cSteps; Image = [string]$script:Ef.New.ImageFile }
                 }
                 'resume' { $script:Ef.Resume = @{ Folder = $folder; Made = (Get-Date).AddHours(-3); Pct = 43; Rescued = [long]($tot * 0.43); Bad = [long]65536; Done = $false } }
                 'confirm' { $cc = Get-EfConfirmCode $script:Ef.New; $script:Ef.Code = $cc.Code; $script:Ef.CodeFromSerial = $cc.FromSerial; $script:Ef.Typed = $cc.Code.Substring(0, 3); $script:Ef.Step = 'confirm' }
