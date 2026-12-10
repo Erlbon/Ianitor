@@ -66,7 +66,7 @@ function Get-PxLogDir {
     if ($LogDir) { return $LogDir }
     $s = Find-PxStick
     if ($s) { return "$s\ianitorpe\logs" }
-    return 'X:\'
+    return ($env:SystemDrive + '\')   # 2611A
 }
 
 function Get-PxLockedDrives {

@@ -129,7 +129,7 @@ if (-not (Test-Path (Join-Path $script:EfShared 'IanitorTheme.ps1'))) { $script:
 if ($FakeJson) { $FakeJson = (Resolve-Path -LiteralPath $FakeJson).Path }
 if ($FakeVolumes) { $FakeVolumes = (Resolve-Path -LiteralPath $FakeVolumes).Path }
 $script:IsPe = Test-EfIsPe
-$script:Work = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-effigi' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-effigi' })
+$script:Work = $(if ($script:IsPe) { Join-Path $env:SystemRoot 'Temp\ianitor-effigi' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-effigi' })
 if ($FakeJson) { $script:Work = Join-Path (Split-Path -Parent $FakeJson) 'effigi-window' }   # test disks: everything beside them
 if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
 $script:EfToolsBin = $Bin; $script:EfToolsNtfs = $NtfsBin

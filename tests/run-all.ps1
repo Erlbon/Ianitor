@@ -11,6 +11,8 @@
     pwsh7      tests\pwsh7\test-pwsh7.ps1
     errorcatch tests\common\test-errorcatch.ps1
     picker     tests\common\test-folderpicker.ps1
+    libernt    tests\libernt\test-libernt.ps1    (Ianitor on LiberNT amd64: live test, chkdsk, Storage stand-in, hive
+               loader, DISM, power; 2600-2607)
     peroxide   tests\peroxide\locked_file_test.py (needs the prototype engine folder in the environment variable
                IANITOR_PEROXIDE_ENGINE; without it the test says SKIP)
   A test that says SKIP (no ADK, no python, no engine folder) is counted and listed; with -RequireAll (the main PC's
@@ -46,6 +48,7 @@ $tests = @(
     @{ Name = 'pwsh7'; File = 'tests\pwsh7\test-pwsh7.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'errorcatch'; File = 'tests\common\test-errorcatch.ps1'; Kind = 'ps'; Extra = ''; Timeout = 900 },
     @{ Name = 'picker'; File = 'tests\common\test-folderpicker.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
+    @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
 )
 if ($Only) { $Only = @($Only | ForEach-Object { $_ -split ',' }); $tests = @($tests | Where-Object { $Only -contains $_.Name }) }

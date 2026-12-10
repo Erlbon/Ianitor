@@ -68,7 +68,7 @@ if (-not (Test-Path -LiteralPath $wipeLib)) { $wipeLib = Join-Path (Split-Path -
 $script:Test = [bool]$Images
 if ($Images) { $Images = (Resolve-Path -LiteralPath $Images).Path }
 $script:IsPe = Test-FgIsPe
-if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { 'X:\Windows\Temp\ianitor-photorec' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-photorec' }) }
+if (-not $WorkDir) { $WorkDir = $(if ($script:IsPe) { Join-Path $env:SystemRoot 'Temp\ianitor-photorec' } else { Join-Path ([System.IO.Path]::GetTempPath()) 'ianitor-photorec' }) }
 $script:Work = $WorkDir
 if (-not (Test-Path -LiteralPath $script:Work)) { [void](New-Item -ItemType Directory -Path $script:Work -Force) }
 $script:Inv = [System.Globalization.CultureInfo]::InvariantCulture

@@ -70,7 +70,7 @@ function Get-VsPaths {
             if (Test-Path -LiteralPath $c) { $p.Conf = $c; break }
         }
     }
-    if (-not $p.Logs) { if ($s) { $p.Logs = "$s\ianitorpe\logs" } else { $p.Logs = 'X:\' } }
+    if (-not $p.Logs) { if ($s) { $p.Logs = "$s\ianitorpe\logs" } else { $p.Logs = $env:SystemDrive + '\' } }
     return $p
 }
 
@@ -725,7 +725,7 @@ function Start-VsScan {
     if (-not $roots.Count) { Set-VsStatus 'Nothing to scan: none of the folders exist on this Windows.' 'warn'; return }
     $p = $script:VsPaths
     $dir = $p.Logs
-    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
+    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = $env:SystemDrive + '\' }
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $script:VsLog = Join-Path $dir ('ianitor-virusscan-' + $script:VsTarget.Letter + '-' + $stamp + '.txt')
     $ex = Get-VsExcludes $script:VsTarget.Root
