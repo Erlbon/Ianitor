@@ -142,7 +142,12 @@ function Exit-EfJob([string]$State, [string]$Msg) {
     if ($State -eq 'done' -and $script:Pk.Dst -and -not $script:Pk.Done) {
         $script:Pk.Done = $true
         $pk = @{ State = 'failed'; Message = '' }
-        try { $pk = Invoke-EfZstPack $Msg } catch { Write-Log ('ERROR while packing: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); $pk.Message = ('The zstd file could not be made: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.') }
+        if ((Get-EfImageFormat $script:Pk.Dst) -eq 'clonezilla') {
+            # 2550A-2553B: a Clonezilla image folder
+            try { $pk = Invoke-EfCzPack $Msg } catch { Write-Log ('ERROR while writing the Clonezilla image: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); $pk.Message = ('The Clonezilla image could not be made: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.') }
+        } else {
+            try { $pk = Invoke-EfZstPack $Msg } catch { Write-Log ('ERROR while packing: ' + $_.Exception.Message + ' (line ' + $_.InvocationInfo.ScriptLineNumber + ')'); $pk.Message = ('The zstd file could not be made: ' + ([string]$_.Exception.Message).TrimEnd('.') + '.') }
+        }
         $State = $pk.State; $Msg = $pk.Message
     }
     Remove-EfEwfTemps $State
@@ -708,6 +713,52 @@ function Invoke-EfZstPack([string]$Msg) {
     } catch { Write-Log ('zstd report NOT written: ' + $_.Exception.Message) }
     $script:St.Steps = @($steps); $script:St.Pct = 100; $script:St.Rescued = $size
     $m = ($(if ($Msg) { $Msg.TrimEnd() + ' ' } else { '' }) + 'Packed into zstd (' + (Format-EfSize ([double]$bytes)) + ') and read back: it holds the same disk. SHA-256 of the disk inside: ' + $back.Sha256 + '. The report is beside the file.')
+    return @{ State = 'done'; Message = $m }
+}
+
+function Invoke-EfCzPack([string]$Msg) {
+    # 2550A-2553B: the finished raw copy into a Clonezilla image folder, then the folder read back (every checksum) and
+    # compared with the raw copy. @{ State; Message }
+    $e = $script:Pk; $dst = $e.Dst; $from = $e.PackFrom; $level = Get-EfPackLevel
+    if ($e.IsConvert -and $e.DstTemp) { $Msg = 'Converted into a raw working file and compared with the source.' }
+    $work = Get-EfPackWork
+    Close-EfImages
+    if (-not (Test-Path -LiteralPath $from)) { return @{ State = 'failed'; Message = ('The raw copy to write is not there: ' + $from + '.') } }
+    $size = [long](Get-Item -LiteralPath $from).Length
+    $steps = @($script:St.Steps)
+    $drop = { if ($e.IsConvert -and $e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) { Remove-EfHalfFile $e.DstTemp } }
+    $again = $(if ($e.IsConvert) { 'Press Next to start again.' } else { 'The raw working copy is kept (' + $e.DstTemp + '): pick the same From disk and the same name again and press Next, and Effigi writes the image without copying the disk again.' })
+    $dir = Split-Path -Parent $dst; if (-not (Test-Path -LiteralPath $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null }
+    $prog = { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status }
+    $vols = @(Get-EffigiVolumes -FakeJson ([string]$script:Wj.FakeVolumes)); $vol = Get-EffigiVolumeOf -Path $dst -Volumes $vols
+    $split = [long]0; if ($vol -and [string]$vol.FileSystem -match '^FAT(32)?$') { $split = [long]$script:EfCzSplitBytes }
+    $sec = 512; if ($script:Ev.Old -and $script:Ev.Old.SectorSize) { $sec = [int]$script:Ev.Old.SectorSize }
+    Write-Log ('Clonezilla result ' + $dst + ' from ' + $from + ': zstd level ' + $script:EfPackLevels[$level] + ', ' + $(if ($split) { 'split at ' + $split + ' bytes (FAT32)' } else { 'one file per partition' }) + '; ' + $script:EfCzWriteNote)
+
+    $script:St.Phase = 'Writing the Clonezilla image'; $script:St.Area = [IO.Path]::GetFileName($dst); $script:St.Domain = $size; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $w = Invoke-EffigiCzWrite -Raw $from -To $dst -Level $level -Sector $sec -SplitBytes $split -OnProgress $prog -ShouldStop { Test-StopAsked } -Zstd $e.Tools.Zstd
+    foreach ($ln in $w.Lines) { Write-Log $ln }
+    if ($w.Stopped) { & $drop; return @{ State = 'stopped'; Message = ('Stopped while writing the Clonezilla image. The half folder was deleted. ' + $again) } }
+    if (-not $w.Ok) { & $drop; return @{ State = 'failed'; Message = ($w.Message + ' The half folder was deleted. ' + $again) } }
+    $steps += @{ Step = 'Written as a Clonezilla image'; Ok = $true; Message = ((Format-EfSize ([double]$w.Bytes)) + ' in ' + @($w.Parts).Count + ' partition image(s), zstd level ' + $script:EfPackLevels[$level]) }
+
+    $script:St.Phase = 'Checking the Clonezilla image'; $script:St.Pct = 0; $script:St.Rescued = 0; Write-Status -Force
+    $t = Test-EffigiCzWritten -Folder $dst -Raw $from -JoinDir $work -OnProgress $prog -ShouldStop { Test-StopAsked }
+    foreach ($ln in $t.Lines) { Write-Log $ln }
+    if ($t.Stopped) { if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue }; & $drop; return @{ State = 'stopped'; Message = ('Stopped while checking. The image was not proved, so it was deleted. ' + $again) } }
+    if (-not $t.Ok) {
+        $script:St.Steps = @($steps + @(@{ Step = 'Checked the Clonezilla image'; Ok = $false; Message = $t.Message }))
+        return @{ State = 'failed'; Message = ('The Clonezilla image is not right: ' + $t.Message + '. Do not use it. It was kept at ' + $dst + ' so it can be looked at' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
+    }
+    $steps += @{ Step = 'Checked the Clonezilla image'; Ok = $true; Message = 'read back with Effigi''s own reader (every checksum) and every block equal to the raw copy' }
+    if ($e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) {
+        Remove-EfHalfFile $e.DstTemp
+        foreach ($x in @(($e.DstTemp + '.effigi-report.txt'))) { if (Test-Path -LiteralPath $x) { Remove-Item -LiteralPath $x -Force -ErrorAction SilentlyContinue } }
+        $steps += @{ Step = 'Raw working copy'; Ok = (-not (Test-Path -LiteralPath $e.DstTemp)); Message = $(if (Test-Path -LiteralPath $e.DstTemp) { 'could NOT be deleted: ' + $e.DstTemp } else { 'deleted' }) }
+    }
+    $script:Ev.NewImage = $dst; $script:St.Image = $dst
+    $script:St.Steps = @($steps); $script:St.Pct = 100; $script:St.Rescued = $size
+    $m = ($(if ($Msg) { $Msg.TrimEnd() + ' ' } else { '' }) + 'Written as a Clonezilla image (' + (Format-EfSize ([double]$w.Bytes)) + ') and read back: every block equals the raw copy. ' + $script:EfCzWriteNote)
     return @{ State = 'done'; Message = $m }
 }
 
