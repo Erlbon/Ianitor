@@ -866,6 +866,23 @@ try {
             Write-Log ('   Effigi zstd and xz: ' + @($ep.pin.Keys).Count + ' pinned files from ' + $epFrom + ' to X:\Windows\Web\Ianitor\effigi\pack, every SHA-256 checked')
         } else { Write-Log '   Effigi zstd and xz: not in this build' }
     } catch { Add-IbNote ('Left out: .xz and .zst images in Copy to a new disk (' + $_.Exception.Message + ').') }
+    # Effigi's Macrium Reflect X reader (2544A, 10 Dec 2026): img_to_vhdx.exe, Macrium's own program built from its source,
+    # exactly the pinned file (ToolPaths 'effigi-macrium'), into X:\Windows\Web\Ianitor\effigi\macrium, where Effigi looks
+    # for it. Its licences are in the repo's effigi\licenses\macrium. Missing or changed: only .mrimgx images are left out
+    # (Effigi says why). NON-FATAL; this step has not run against a real image yet.
+    try {
+        $em = Get-IbTool 'effigi-macrium'
+        if ($effigiTools -and $em -and $tools['effigi-macrium']) {
+            $emFrom = $tools['effigi-macrium']; $emTo = Join-Path $web 'effigi\macrium'
+            $bad = @(Get-IbPinProblems $emFrom $em.pin)
+            if ($bad.Count) { throw ('not the pinned file in ' + $emFrom + ': ' + ($bad -join '; ')) }
+            if (-not $Plan) {
+                New-Item -ItemType Directory -Force -Path $emTo | Out-Null
+                foreach ($n in @($em.pin.Keys)) { Copy-Item -LiteralPath (Join-Path $emFrom $n) -Destination $emTo -Force }
+            }
+            Write-Log ('   Effigi Macrium reader: ' + @($em.pin.Keys).Count + ' pinned file from ' + $emFrom + ' to X:\Windows\Web\Ianitor\effigi\macrium, SHA-256 checked')
+        } else { Write-Log '   Effigi Macrium reader: not in this build' }
+    } catch { Add-IbNote ('Left out: Macrium Reflect X images (.mrimgx) in Copy to a new disk (' + $_.Exception.Message + ').') }
     # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
     # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
     # tool keeps the Ianitor doorway.

@@ -77,3 +77,23 @@ libewf (E01 and Ex01 images)
   5. Put the four .exe files in the effigi folder beside ddrescue.exe. They need only msys-2.0.dll
      (the same file ddrescue uses) and KERNEL32.
   libewf's signature file (.asc) was fetched with the release but not checked.
+
+Macrium Reflect X images (img_to_vhdx.exe; MIT)
+
+  Source: https://github.com/macrium/mrimgx_file_layout, commit
+      93db24aaa9236a19976d4d3d6007eabd10dbc8d9 (src\img_to_vhdx.sln), unchanged, no patch.
+      The repository carries its own prebuilt zstd, OpenSSL and zlib libraries
+      (src\dependencies\lib) and the headers; nothing else is needed.
+  How it was built (10 Dec 2026): Visual Studio 2026 Build Tools with the C++ tools
+      (MSVC 14.51, Windows SDK 10.0.26100). In the repository's src folder:
+      MSBuild.exe img_to_vhdx.sln /p:Configuration=Release /p:Platform=x64 /p:PlatformToolset=v145 /m
+      The solution asks for the v143 toolset (Visual Studio 2022); v145 is the one installed.
+      Output: src\x64\Release\img_to_vhdx.exe (3,622,912 bytes). The runtime is linked in
+      (/MT); it imports only KERNEL32, ole32, VirtDisk, WS2_32, USER32, ADVAPI32 and CRYPT32.
+  Macrium's own prebuilt img_to_vhdx.exe (demo\demo.zip in the repository) is the same
+      program built by Macrium; this build is ours, so it is pinned by its own SHA-256 in
+      tools-manifest.json (effigi-macrium).
+  What it does: it creates a dynamic VHDX, ATTACHES it as a disk (VirtDisk; needs an
+      administrator: the PE is one) and writes the restored blocks to the disk. Effigi runs it
+      hidden as: img_to_vhdx.exe "<file>" -k -d <disk> -o "<folder>". Its -j option (the image's
+      JSON) needs no administrator when run with the environment variable __COMPAT_LAYER=RunAsInvoker.
