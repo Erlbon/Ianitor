@@ -302,7 +302,11 @@ function Get-EfStickDisks {
     return $out
 }
 
-function Test-EfIsPe { return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT') }
+function Test-EfIsPe {
+    # 2607A2: the shared live-system test (IanitorDiskShared.ps1, loaded at the top); without it: not live (fails closed)
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) { return $false }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
 
 function Add-EfPartitionIds($Disk) {
     # what each partition holds (IanitorProbe.ps1, read only); for real disks also Windows' partition number by offset

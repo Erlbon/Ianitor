@@ -294,7 +294,7 @@ function Get-DmPartLine($Part) {
 
 $script:DmFinder = $null    # the IanitorPE stick finder (Get-IanitorStickDisks), read with the disks
 $script:DmEggLabel = $null; $script:DmEggDisk = -1; $script:DmEggCount = 0   # the third-click line (Step-DmClickEgg)
-$script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinIsPe); Viper wipes only VHDs outside Ianitor
+$script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinLiveSystem, 2607A2); Viper wipes only VHDs outside Ianitor
 $script:DmHubList = @(
     # the order of the hub row; Text = the button, Icon = New-DmHubIcon's kind, Doing = Get-IanitorRefusalLine's verb.
     # Wipe is last, in red (1517: the tool that destroys, as the tile group puts Viper last).
@@ -1575,7 +1575,7 @@ function Get-DmLogDir {
     # the IanitorPE stick's \ianitorpe\logs (Find-IanitorStick, 300), else X:\ - a place that exists in a bare PE
     $sl = Get-DmStickLetter
     if ($sl) { return ($sl + ':\ianitorpe\logs') }
-    return 'X:\'
+    return ($env:SystemDrive + '\')   # 2611A: the system drive (X: in WinPE and on a LiberNT live CD)
 }
 
 function Start-DmChkdsk {
@@ -1590,7 +1590,7 @@ function Start-DmChkdsk {
     if ($script:DmChk) { Set-DmStatus 'A disk check is already running. Wait for it to finish.' -Bad; return $null }
     if ($script:DmFake -and -not $script:DmChkExe) { Set-DmStatus 'Test disks: nothing was checked.' -Bad; return $null }   # -FakeDisks: never a real volume
     $dir = Get-DmLogDir
-    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
+    try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = $env:SystemDrive + '\' }
     # 1559A: the runner is shared with Boot repair (IanitorChkdsk.ps1); -Exe is the test hook (a fake chkdsk)
     try { $run = Start-IanitorChkdsk -Letter $Letter -Repair:$Repair -LogDir $dir -Exe ([string]$script:DmChkExe) }
     catch { Set-DmStatus ('Could not start chkdsk: ' + $_.Exception.Message) -Bad; return $null }
@@ -1707,6 +1707,8 @@ function Add-DmPartitionActions {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Repair disk...' -Icon 'wrench' -Why $iw -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
             $lines = @(('chkdsk will REPAIR ' + $Part.Letter + ': (chkdsk /f /x).'), 'The volume is taken offline while it runs; programs using it lose access.', 'Repairs can move damaged files into FOUND.000. Copy anything precious off first if the disk is failing.', ('Type "' + $Part.Letter + '" to confirm.'))
+            # 2602B: LiberNT's chkdsk deletes a damaged file instead of repairing it: say so first
+            if (-not $script:DmFake -and (Test-IanitorChkdskDeletesFiles)) { $lines = @((Get-IanitorChkdskDeleteWarning)) + $lines }
             if (-not (Show-DmConfirm -Title 'Repair file system' -Lines $lines -TypeToConfirm $Part.Letter -OkText 'Repair')) { return }
             $why = Test-DmStillSame -Disk $Disk -Part $Part; if ($why) { Set-DmStatus $why -Bad; return }   # 255
             [void](Start-DmChkdsk -Letter $Part.Letter -Repair -Disk $Disk)
@@ -1887,7 +1889,8 @@ function New-DiskPanel {
     $script:DmOwner = $Owner
     $script:DmHere = $PSScriptRoot
     $script:DmIsAdmin = Test-DmAdmin
-    $script:DmIsPe = $(if ($script:DmFake) { $true } else { [bool](Test-IanitorWinIsPe) })   # test disks: as in Ianitor
+    # 2607A2: the shared live-system test (WinPE or a LiberNT live CD); it fails closed (no answer = not live)
+    $script:DmIsPe = $(if ($script:DmFake) { $true } else { $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false }) })   # test disks: as in Ianitor
     $script:DmDisks = @(Get-DiskModel)
     $script:DmFinder = Get-DmFinder $script:DmDisks
     try { $script:DmSig = Get-DmDiskSignature } catch { }
@@ -2018,7 +2021,7 @@ function New-DiskPanel {
         # here" (Erlend, 30 Nov). Default to a place that exists and is writable: the IanitorPE stick (w11ppi\stick.id), else
         # X:. If the PE common dialog cannot open at all, save straight to that default path and say where. Save always works.
         $dir = Get-DmLogDir   # 300: the stick by Find-IanitorStick, else X:
-        try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = 'X:\' }
+        try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = $env:SystemDrive + '\' }
         $default = Join-Path $dir ('ianitor-disks-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
         $report = Format-DiskReport -Disks $script:DmDisks
         try {

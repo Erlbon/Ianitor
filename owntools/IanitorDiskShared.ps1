@@ -143,7 +143,8 @@
                                                 Partitions (or PartitionCount), IsOffline.
   Windows-only (the only ones): Get-IanitorWinStickLetterHits, Get-IanitorWinPeSourceLetter,
     Get-IanitorWinLetterDisks, Get-IanitorWinDiskLetters, Get-IanitorWinDisks, Get-IanitorWinMediaMap,
-    Test-IanitorWinIsPe, Start-IanitorWinScript, Test-IanitorWinWindowsOn, Read-IanitorWinComputerName,
+    Start-IanitorWinScript, Test-IanitorWinWindowsOn, Read-IanitorWinComputerName,
+    Test-IanitorWinLiveSystem (2607A2: THE live-system test; its own file IanitorLive.ps1, loaded from beside this one),
     Show-IanitorWinProcessWindow, Close-IanitorWinProcessWindow.
 #>
 
@@ -152,7 +153,13 @@
 # ---------------------------------------------------------------------------
 
 $PSDefaultParameterValues['ConvertFrom-Json:DateKind'] = 'String'   # PowerShell 7 turns ISO times in JSON into DateTime; keep them as text, as 5.1 does (5.1 ignores this)
-function Test-IanitorWinIsPe { return (Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT') }
+# 2607A2: the live-system test lives in its own small file beside this one (IanitorLive.ps1); a build without it
+# leaves Test-IanitorWinLiveSystem undefined, and every caller then counts the system as NOT live (fails closed).
+if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorLive.ps1'))) { . (Join-Path $PSScriptRoot 'IanitorLive.ps1') }
+# 2600B: without Windows' Storage module (LiberNT), Ianitor's reading stand-in for Get-Disk & co. (nothing on Windows)
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorStorageStandIn.ps1')) { . (Join-Path $PSScriptRoot 'IanitorStorageStandIn.ps1') }
+# 2603A: hive mounting that falls back to RegLoadKeyW where reg.exe has no load (LiberNT)
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorRegLoad.ps1')) { . (Join-Path $PSScriptRoot 'IanitorRegLoad.ps1') }
 
 function Get-IanitorWinStickLetterHits {
     # the drive letters (D..Z, then C; never X) holding \ianitorpe\stick.id or \w11ppi\stick.id
@@ -231,15 +238,18 @@ function Read-IanitorWinComputerName([string]$Letter) {
     $hive = $Letter + ':\Windows\System32\config\SYSTEM'
     $key = 'HKLM\IanitorDS' + $Letter
     $name = ''; $loaded = $false
+    $api = [bool](Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue)   # 2603A: RegLoadKeyW where reg.exe has no load
     try {
-        $null = & reg.exe load $key $hive 2>&1
-        if ($LASTEXITCODE -eq 0) {
-            $loaded = $true
+        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive).Ok }
+        else { $null = & reg.exe load $key $hive 2>&1; $loaded = ($LASTEXITCODE -eq 0) }
+        if ($loaded) {
             $out = & reg.exe query ($key + '\ControlSet001\Control\ComputerName\ComputerName') /v ComputerName 2>&1 | Out-String
             $m = [regex]::Match($out, 'ComputerName\s+REG_SZ\s+(\S.*)')
             if ($m.Success) { $name = $m.Groups[1].Value.Trim() }
         }
-    } catch { } finally { if ($loaded) { $null = & reg.exe unload $key 2>&1 } }
+    } catch { } finally {
+        if ($loaded) { if ($api) { [void](Invoke-IanitorRegUnload -Key $key) } else { $null = & reg.exe unload $key 2>&1 } }
+    }
     return $name
 }
 

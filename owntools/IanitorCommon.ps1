@@ -6,6 +6,19 @@
 . "$PSScriptRoot\IanitorTheme.ps1"
 # the read-only hive reader, for Get-IanitorSavedSession (it ships beside this file; harmless when a tool loads it too)
 if (-not (Get-Command Open-IhHive -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorHive.ps1'))) { . "$PSScriptRoot\IanitorHive.ps1" }
+# 2607A2: THE live-system test (Test-IanitorWinLiveSystem), beside this file; without it every caller counts the system
+# as NOT live (Test-IanitorLive below)
+if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -and (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorLive.ps1'))) { . "$PSScriptRoot\IanitorLive.ps1" }
+# 2600B: on a system without Windows' Storage module (LiberNT), Ianitor's reading stand-in for Get-Disk, Get-Partition,
+# Get-Volume and Get-PhysicalDisk (it defines nothing where the Storage module is there)
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorStorageStandIn.ps1')) { . "$PSScriptRoot\IanitorStorageStandIn.ps1" }
+# 2603A: hive mounting that falls back to RegLoadKeyW where reg.exe has no load (LiberNT); Mount-IanitorHive uses it
+if (Test-Path -LiteralPath (Join-Path $PSScriptRoot 'IanitorRegLoad.ps1')) { . "$PSScriptRoot\IanitorRegLoad.ps1" }
+function Test-IanitorLive {
+    # the tools' one call for "is this a live system (WinPE, LiberNT live CD)?" (2607A2); fails closed
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) { return $false }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 [System.Windows.Forms.Application]::EnableVisualStyles()
@@ -518,8 +531,13 @@ function Dismount-IanitorHive {
     $ErrorActionPreference = 'Continue'
     for ($i = 0; $i -lt $Tries; $i++) {
         [gc]::Collect(); [gc]::WaitForPendingFinalizers()
-        $null = (& reg.exe unload ('HKLM\' + $Name) 2>&1)
-        if ($LASTEXITCODE -eq 0) { return $true }
+        if (Get-Command Invoke-IanitorRegUnload -ErrorAction SilentlyContinue) {
+            # 2603A: reg.exe unload, or RegUnLoadKeyW where reg.exe has none (LiberNT)
+            if ((Invoke-IanitorRegUnload -Key ('HKLM\' + $Name)).Ok) { return $true }
+        } else {
+            $null = (& reg.exe unload ('HKLM\' + $Name) 2>&1)
+            if ($LASTEXITCODE -eq 0) { return $true }
+        }
         if (-not (Test-IanitorHiveLoaded $Name)) { return $true }
         Start-Sleep -Milliseconds 400
     }
@@ -533,6 +551,12 @@ function Mount-IanitorHive {
         if (-not (Dismount-IanitorHive $Name)) { throw 'Ianitor could not close the Windows registry it opened earlier. Restart Ianitor, then try again.' }
     }
     $ErrorActionPreference = 'Continue'
+    if (Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue) {
+        # 2603A: reg.exe load, or RegLoadKeyW where reg.exe has none (LiberNT)
+        $r = Invoke-IanitorRegLoad -Key ('HKLM\' + $Name) -File $File
+        if (-not $r.Ok) { throw ('The Windows registry could not be opened: ' + ([string]$r.Text).Trim()) }
+        return
+    }
     $out = (& reg.exe load ('HKLM\' + $Name) $File 2>&1 | Out-String)
     if ($LASTEXITCODE -ne 0) { throw ('The Windows registry could not be opened: ' + $out.Trim()) }
 }

@@ -293,7 +293,7 @@ function Get-RescueData {
     # In the PE the running Windows is the PE itself (VM 2 Dec 13:35: "This Windows (live)" showed "Windows (TM) 10
     # Preinstallation Environment" and its 1 program). So in the PE, with no -Hive, read the installed Windows: the first
     # drive (C: first) with \Windows\System32\config\SOFTWARE; the others are named in the note.
-    $inPe = Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT'
+    $inPe = Test-IanitorLive   # 2607A2: WinPE or a LiberNT live CD (IanitorCommon.ps1)
     $hivePath = $Hive; $offName = 'Offline install'; $others = @()
     if (-not $hivePath -and $inPe) {
         $found = @()

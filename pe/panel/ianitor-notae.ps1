@@ -378,7 +378,14 @@ $bmp = [IO.Path]::ChangeExtension($Out, '.bmp')
 $canvas.Save($bmp, [System.Drawing.Imaging.ImageFormat]::Bmp)
 $canvas.Dispose()
 Write-NotaeLog "desktop drawn: $Out ($Width x $Height)"
-if ((Test-Path 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT') -or $SetWallpaper) {
+# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1 in $Dir on the stick or owntools\ in the
+# repo; without it, not live (fails closed: the wallpaper is then set only with -SetWallpaper)
+foreach ($lv in @((Join-Path $Dir 'IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
+    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
+    try { . $lv } catch { }
+}
+$isLive = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
+if ($isLive -or $SetWallpaper) {
     try {
         $spi = Get-SpiMethod
         # 20 = SPI_SETDESKWALLPAPER; 3 = SPIF_UPDATEINIFILE | SPIF_SENDWININICHANGE

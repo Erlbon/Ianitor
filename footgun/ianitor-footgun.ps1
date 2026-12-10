@@ -286,7 +286,7 @@ function Get-FgWorkDir {
     # the job and status files: X:\Windows\Temp in the PE; on the build laptop the test folder beside the tool
     # (test\out\work, kept out of git; scratch stays in the developer's own scratch folder, Erlend's rule)
     $d = Join-Path $script:FgHere 'test\out\work'
-    if (Test-FgIsPe) { $d = 'X:\Windows\Temp\ianitor-footgun' }
+    if (Test-FgIsPe) { $d = Join-Path $env:SystemRoot 'Temp\ianitor-footgun' }   # 2611A: the live system's own temp folder
     New-Item -ItemType Directory -Force -Path $d | Out-Null
     $script:FgWorkDir = $d; return $d
 }
@@ -295,8 +295,8 @@ function Get-FgCertDir {
     if ($script:FgFake) { $d = Join-Path $script:FgHere 'test\out\certs'; New-Item -ItemType Directory -Force -Path $d | Out-Null; return $d }
     $d = Get-FgLogDir
     # outside the PE with no stick (a VHDX test on the build laptop) there is no X:, so the test folder is used
-    if ($d -eq 'X:\' -and -not (Test-FgIsPe)) { $d = Join-Path $script:FgHere 'test\out\certs' }
-    try { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } } catch { $d = 'X:\' }
+    if ($d -eq ($env:SystemDrive + '\') -and -not (Test-FgIsPe)) { $d = Join-Path $script:FgHere 'test\out\certs' }
+    try { if (-not (Test-Path $d)) { New-Item -ItemType Directory -Force -Path $d | Out-Null } } catch { $d = $env:SystemDrive + '\' }
     return $d
 }
 
