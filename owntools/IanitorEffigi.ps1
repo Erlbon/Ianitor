@@ -2328,13 +2328,15 @@ function Get-EfSourceFormat([string]$Path) {
 }
 
 function Get-EfEwfSaid([string]$Text) {
-    # what an E01 program printed, in plain words: the hashes, and the reason when it failed
-    $r = @{ Md5 = ''; Sha256 = ''; StoredMd5 = ''; Why = '' }
+    # what an E01 program printed, in plain words: the hashes, and the reason when it failed. Bad = it could not read
+    # some of the data: libewf's programs say so, go on without it and may still end with code 0 (ewfexport does).
+    $r = @{ Md5 = ''; Sha256 = ''; StoredMd5 = ''; Why = ''; Bad = [bool]($Text -match 'Sector validation errors:|Read errors during export:|Errors reading device:') }
     if ($Text -match 'MD5 hash calculated over data:\s+([0-9a-fA-F]{32})') { $r.Md5 = $Matches[1].ToLowerInvariant() }
     if ($Text -match 'SHA256 hash calculated over data:\s+([0-9a-fA-F]{64})') { $r.Sha256 = $Matches[1].ToLowerInvariant() }
     if ($Text -match 'MD5 hash stored in file:\s+([0-9a-fA-F]{32})') { $r.StoredMd5 = $Matches[1].ToLowerInvariant() }
     if ($Text -match 'missing segment file') { $r.Why = 'a part of this E01 is missing (its files .E01, .E02 and so on must all sit in the same folder)' }
-    elseif ($Text -match 'Sector validation errors') { $r.Why = 'the E01 is damaged: some of its blocks fail their own checksum' }
+    elseif ($Text -match 'Sector validation errors|Read errors during export') { $r.Why = 'the E01 is damaged: some of its blocks fail their own checksum' }
+    elseif ($Text -match 'Errors reading device') { $r.Why = 'some of what was to go into it could not be read' }
     elseif ($Text -match 'invalid filenames|no such file') { $r.Why = 'the file could not be opened' }
     else {
         $l = @(($Text -replace "`r", '') -split "`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^(ewf\w+ \d+|Status:|\s)' })
@@ -2377,7 +2379,7 @@ function Read-EfEwfBytes([string]$Path, [long]$Offset, [int]$Count) {
     $base = Join-Path ([IO.Path]::GetTempPath()) ('effigi-ewf-' + [guid]::NewGuid().ToString('N'))
     try {
         $r = Invoke-EfNative $t.Export @('-u', '-q', '-f', 'raw', '-o', [string]$Offset, '-B', [string]$Count, '-t', (ConvertTo-EfMsysPath $base), (ConvertTo-EfMsysPath $Path))
-        if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath ($base + '.raw'))) { throw ('The E01 ' + $Path + ' could not be read: ' + (Get-EfEwfSaid $r.Text).Why + '.') }
+        if ($r.Code -ne 0 -or (Get-EfEwfSaid $r.Text).Bad -or -not (Test-Path -LiteralPath ($base + '.raw'))) { throw ('The E01 ' + $Path + ' could not be read: ' + (Get-EfEwfSaid $r.Text).Why + '.') }
         return ,([IO.File]::ReadAllBytes($base + '.raw'))
     } finally { foreach ($x in @('.raw', '.raw.info')) { if (Test-Path -LiteralPath ($base + $x)) { Remove-Item -LiteralPath ($base + $x) -Force -ErrorAction SilentlyContinue } } }
 }
@@ -2442,11 +2444,13 @@ function Start-EffigiEwf {
 }
 
 function Read-EffigiEwfPct([string]$OutBase) {
-    # the last "Status: at 42%" an E01 program printed, 0..100
-    $t = ''; try { $fs = [IO.File]::Open(($OutBase + '.out.txt'), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { return 0.0 }
-    $m = [regex]::Matches($t, 'Status: at (\d+)%')
-    if (-not $m.Count) { return 0.0 }
-    return [double]$m[$m.Count - 1].Groups[1].Value
+    # the last "Status: at 42%" or "Status: at 8.3%" an E01 program printed, 0..100. ewfexport prints it on stderr.
+    foreach ($x in @('.out.txt', '.err.txt')) {
+        $t = ''; try { $fs = [IO.File]::Open(($OutBase + $x), 'Open', 'Read', 'ReadWrite'); try { $t = (New-Object IO.StreamReader($fs)).ReadToEnd() } finally { $fs.Close() } } catch { continue }
+        $m = [regex]::Matches($t, 'Status: at (\d+(?:\.\d+)?)%')
+        if ($m.Count) { return [double]$m[$m.Count - 1].Groups[1].Value }
+    }
+    return 0.0
 }
 
 function Get-EffigiEwfNeed {
