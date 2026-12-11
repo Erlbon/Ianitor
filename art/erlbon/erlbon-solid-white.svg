@@ -1,9 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100" width="512" height="512">
   <title>erlbon</title>
-  <!-- One even-odd path: the E and B are true holes, so the background shows through them -->
-  <path fill="#FFFFFF" fill-rule="evenodd" d="M96 50 L73 89.8 H27 L4 50 L27 10.2 H73 Z
-    M30 20 H47 V27 H34 L29.5 35 L36 46.5 H47 V53.5 H36 L29.5 65 L34 73 H47 V80 H30 L21.5 65 L30 50 L21.5 35 Z
-    M53 20 H70 L78.5 35 L70 50 L78.5 65 L70 80 H53 Z
-    M59 27 H66 L70.5 35 L64 46.5 H59 Z
-    M59 53.5 H64 L70.5 65 L66 73 H59 Z"/>
+  <!-- E and B joined at the top, the stroke between them clear of their other bars -->
+  <path fill="#FFFFFF" d="M25 6.7 L75 6.7 96.5 44 91 50 96.5 56 75 93.3 63.5 93.3 63.5 79.3 67 79.3 80 57 63.5 57 63.5 43 80 43 67 20.7 56.5 20.7 56.5 93.3 43.5 93.3 43.5 20.7 33 20.7 20 43 36.5 43 36.5 57 20 57 33 79.3 36.5 79.3 36.5 93.3 25 93.3 0 50 Z"/>
 </svg>
