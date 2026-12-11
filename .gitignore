@@ -47,6 +47,9 @@ proto/
 src-v*/
 Winapp2.ini
 
+# the shared Vale rules: "vale sync" gets them from Erlbon/.github (docs/STYLE.md)
+.vale/styles/Erlbon/
+
 # the pre-push hook's scratch
 .check-work/
 .check-work.log
