@@ -211,7 +211,8 @@ function Wait-EfEwf($Proc, [string]$Base, [scriptblock]$OnTick) {
     try { $Proc.WaitForExit() } catch { }
     $code = $null; try { $code = $Proc.ExitCode } catch { }
     $txt = ''; foreach ($x in @(($Base + '.out.txt'), ($Base + '.err.txt'))) { try { $txt += [IO.File]::ReadAllText($x) + "`n" } catch { } }
-    return @{ Stopped = $stopped; Code = $code; Text = $txt; Said = (Get-EfEwfSaid $txt) }
+    $said = Get-EfEwfSaid $txt
+    return @{ Stopped = $stopped; Code = $code; Text = $txt; Said = $said; Failed = [bool]($code -ne 0 -or $said.Bad) }
 }
 
 function Get-EfFreeAt([string]$Dir, $Vols) {
@@ -265,10 +266,10 @@ function Initialize-EfEwfJob {
             Write-Log ('ewfexport ' + $line)
             $base = Join-Path $script:Ewf.Work 'ewf-unpack'
             $r = Wait-EfEwf (Start-EffigiEwf $t.Export $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
-            Write-Log ('  exit ' + $r.Code + ', MD5 of what was read ' + $r.Said.Md5 + $(if ($r.Code -ne 0) { ': ' + $r.Said.Why } else { '' }))
+            Write-Log ('  exit ' + $r.Code + ', MD5 of what was read ' + $r.Said.Md5 + $(if ($r.Failed) { ': ' + $r.Said.Why } else { '' }))
             if (Test-Path -LiteralPath ($tmp + '.info')) { Remove-Item -LiteralPath ($tmp + '.info') -Force -ErrorAction SilentlyContinue }
             if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while unpacking the E01. The half working file was deleted; nothing else was changed. Press Next to start again.' }
-            if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $tmp)) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 could not be unpacked: ' + $r.Said.Why + '. Nothing else was written.') }
+            if ($r.Failed -or -not (Test-Path -LiteralPath $tmp)) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 could not be unpacked: ' + $r.Said.Why + '. Nothing else was written.') }
             if ((Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 gave ' + (Get-Item -LiteralPath $tmp).Length + ' bytes, but says it holds a disk of ' + $size + '. It is not used. Nothing else was written.') }
             if ($info.Ewf.Md5 -and $r.Said.Md5 -ne [string]$info.Ewf.Md5) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 is damaged: what it holds gives MD5 ' + $r.Said.Md5 + ', but the MD5 stored inside it is ' + $info.Ewf.Md5 + '. It is not used. Nothing else was written.') }
             [IO.File]::WriteAllText(($tmp + '.ok'), $mark, (New-Object Text.ASCIIEncoding))
@@ -334,9 +335,9 @@ function Invoke-EfEwfPack([string]$Msg) {
     Write-Log ('ewfacquire ' + $line)
     $base = Join-Path $work 'ewf-pack'
     $r = Wait-EfEwf (Start-EffigiEwf $t.Acquire $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
-    Write-Log ('  exit ' + $r.Code + ', MD5 ' + $r.Said.Md5 + ', SHA-256 ' + $r.Said.Sha256 + $(if ($r.Code -ne 0) { ': ' + $r.Said.Why } else { '' }))
+    Write-Log ('  exit ' + $r.Code + ', MD5 ' + $r.Said.Md5 + ', SHA-256 ' + $r.Said.Sha256 + $(if ($r.Failed) { ': ' + $r.Said.Why } else { '' }))
     if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The half ' + $word + ' was deleted. ' + $again) } }
-    if ($r.Code -ne 0 -or -not $r.Said.Sha256) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The ' + $word + ' could not be made: ' + $r.Said.Why + '. The half file was deleted. ' + $again) } }
+    if ($r.Failed -or -not $r.Said.Sha256) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The ' + $word + ' could not be made: ' + $r.Said.Why + '. The half file was deleted. ' + $again) } }
     $files = @(Get-EffigiEwfSegments $dst)
     if (-not $files.Count) { & $drop; return @{ State = 'failed'; Message = ('ewfacquire said it was done, but no ' + $word + ' file is there. ' + $again) } }
     $first = $files[0]
@@ -348,10 +349,10 @@ function Invoke-EfEwfPack([string]$Msg) {
     Write-Log ('ewfverify ' + $vl)
     $base = Join-Path $work 'ewf-verify'
     $v = Wait-EfEwf (Start-EffigiEwf $t.Verify $vl $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
-    Write-Log ('  exit ' + $v.Code + ', SHA-256 of what the ' + $word + ' holds ' + $v.Said.Sha256 + $(if ($v.Code -ne 0) { ': ' + $v.Said.Why } else { '' }))
+    Write-Log ('  exit ' + $v.Code + ', SHA-256 of what the ' + $word + ' holds ' + $v.Said.Sha256 + $(if ($v.Failed) { ': ' + $v.Said.Why } else { '' }))
     if ($v.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while checking. The ' + $word + ' was not proved, so it was deleted. ' + $again) } }
     $bad = ''
-    if ($v.Code -ne 0) { $bad = ('reading it back failed: ' + $v.Said.Why) }
+    if ($v.Failed) { $bad = ('reading it back failed: ' + $v.Said.Why) }
     elseif ($v.Said.Sha256 -ne $r.Said.Sha256) { $bad = ('it holds SHA-256 ' + $v.Said.Sha256 + ', but ' + $r.Said.Sha256 + ' went in') }
     elseif ($script:Ev.Hashes -and $script:Ev.Hashes.Ok -and ([string]$script:Ev.Hashes.Sha256).ToLowerInvariant() -ne $v.Said.Sha256) { $bad = ('it holds SHA-256 ' + $v.Said.Sha256 + ', but the copy''s own hash is ' + $script:Ev.Hashes.Sha256) }
     if ($bad) {

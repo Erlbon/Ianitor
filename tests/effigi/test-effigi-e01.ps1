@@ -16,7 +16,8 @@
    4  the E01 as a From image: the size of the disk inside, its bytes and its partition table as in the source
    5  E01 to .img through the worker: byte for byte the source; the raw working file is deleted
    6  a part missing: refused in plain words, nothing left behind
-   7  a damaged E01 (one byte flipped): refused, nothing left behind
+   7  a damaged E01 (one byte flipped): refused, nothing left behind; the same when it stores no MD5 (ewfexport itself
+      ends that with code 0); an E01 program that could not read some of it is not taken at its word
    8  Ex01 (experimental): made, read back, the same disk
    9  a disk to E01 (every byte) through the worker: ddrescue into a raw working copy, packed, checked, the working
       copy deleted; the E01 holds the disk; the copy report has the E01 part and the same SHA-256
@@ -24,6 +25,7 @@
   11  refusals: FAT32 with parts of 4 GiB, a name already taken, too little room (nothing written)
   12  qcow2 to E01 (only with -Qemu): by way of a raw working file, the same disk inside
   13  Stop while packing (a 768 MiB file): the half E01 is deleted, the source is kept
+  14  the progress an E01 program prints (with a decimal; ewfexport's on stderr) is read
 #>
 param([Parameter(Mandatory = $true)][string]$Work, [Parameter(Mandatory = $true)][string]$Ewf,
       [Parameter(Mandatory = $true)][string]$Bin, [Parameter(Mandatory = $true)][string]$NtfsBin, [string]$Qemu = '')
@@ -171,6 +173,32 @@ $s7 = Start-Worker (New-Job @{ OldImage = (Join-Path $ddir 'case7.E01'); NewImag
 Check ('7a a damaged E01: ' + $s7.State + ' - ' + $s7.Message) ($s7.State -eq 'failed' -and $s7.Message -match 'damaged|could not be unpacked')
 Check '7b nothing left behind' (-not (Test-Path -LiteralPath (Join-Path $imgDir 'from-damaged.img')) -and (Get-Left $ddir).Count -eq 0 -and (Get-Left $imgDir).Count -eq 0)
 
+# ... and one that stores no MD5 to check against (as other programs may make): its "hash" and "digest" sections get a
+# name libewf does not know, with the checksum of the section's head made right again
+function Get-Adler32([byte[]]$b, [int]$at, [int]$count) {
+    $lo = [long]1; $hi = [long]0
+    for ($k = $at; $k -lt $at + $count; $k++) { $lo = ($lo + $b[$k]) % 65521; $hi = ($hi + $lo) % 65521 }
+    return [uint32]($hi * 65536 + $lo)
+}
+$last = Join-Path $ddir ([IO.Path]::GetFileName([string]$parts[$parts.Count - 1]))
+$lb = [IO.File]::ReadAllBytes($last)
+$at = [BitConverter]::ToInt32($lb, 13 + 16)
+$heads = @(13)
+while ($at -gt $heads[-1] -and $at + 76 -le $lb.Length) { $heads += $at; $at = [int][BitConverter]::ToInt64($lb, $at + 16) }
+foreach ($h in $heads) {
+    $type = [Text.Encoding]::ASCII.GetString($lb, $h, 16).Trim([char]0)
+    if ($type -in @('hash', 'digest')) { $lb[$h] = [byte][char]'x'; [BitConverter]::GetBytes((Get-Adler32 $lb $h 72)).CopyTo($lb, $h + 72) }
+}
+[IO.File]::WriteAllBytes($last, $lb)
+$di = Get-EffigiEwfInfo (Join-Path $ddir 'case7.E01')
+Check ('7c a damaged E01 without an MD5 inside: ' + $di.DiskSize + ' bytes, MD5 "' + $di.Md5 + '"') ($di.DiskSize -eq $size -and $di.Md5 -eq '')
+$s7 = Start-Worker (New-Job @{ OldImage = (Join-Path $ddir 'case7.E01'); NewImage = (Join-Path $imgDir 'from-damaged.img') }) 'job7d'
+Check ('7d ... is refused too: ' + $s7.State + ' - ' + $s7.Message) ($s7.State -eq 'failed' -and $s7.Message -match 'the E01 is damaged: some of its blocks fail their own checksum')
+Check '7e nothing left behind' (-not (Test-Path -LiteralPath (Join-Path $imgDir 'from-damaged.img')) -and (Get-Left $ddir).Count -eq 0 -and (Get-Left $imgDir).Count -eq 0)
+$said = ''; try { [void](Read-EfEwfBytes (Join-Path $ddir 'case7.E01') 0 ([int]$size)) } catch { $said = $_.Exception.Message }
+Check ('7f ... nor are its bytes: ' + $said) ($said -match 'is damaged')
+Check '7g ewfacquire that could not read all of its source is not taken at its word; one that could, is' ((Get-EfEwfSaid "Errors reading device:`n`ttotal number: 1`newfacquire: SUCCESS").Bad -and -not (Get-EfEwfSaid "Status: at 8.3%`newfacquire: SUCCESS").Bad)
+
 # ---- 8 Ex01
 $ex = Join-Path $imgDir 'case7x.Ex01'
 $s8 = Start-Worker (New-Job @{ OldImage = $src; NewImage = $ex; Ewf = @{ Compression = 'best'; SegmentBytes = $script:EfEwfOneFile } }) 'job8'
@@ -246,6 +274,16 @@ Check ('13a Stop asked while "' + $asked + '": ' + $s13.State + ' - ' + $s13.Mes
 Check '13b the half E01 is deleted' (@(Get-EffigiEwfSegments $be).Count -eq 0)
 Check ('13c the source is kept whole; nothing is left behind: ' + ((Get-Left $imgDir) -join ', ')) ((Test-Path -LiteralPath $big) -and (Get-Item -LiteralPath $big).Length -eq 768MB -and (Get-Left $imgDir).Count -eq 0)
 Remove-Item -LiteralPath $big -Force -ErrorAction SilentlyContinue
+
+# ---- 14 the progress
+$pb = Join-Path $w 'pct'
+Check '14a no output yet: 0' ((Read-EffigiEwfPct $pb) -eq 0)
+[IO.File]::WriteAllText(($pb + '.out.txt'), "Status: at 0%.`nStatus: at 8.3%.`nStatus: at 41.7%.`n        acquired 41 MiB`n")
+[IO.File]::WriteAllText(($pb + '.err.txt'), '')
+Check ('14b ewfacquire, with a decimal: ' + (Read-EffigiEwfPct $pb)) ([math]::Abs((Read-EffigiEwfPct $pb) - 41.7) -lt 0.01)
+[IO.File]::WriteAllText(($pb + '.out.txt'), "ewfexport 20260924`n")
+[IO.File]::WriteAllText(($pb + '.err.txt'), "Status: at 12.5%.`nStatus: at 63%.`n")
+Check ('14c ewfexport, on stderr: ' + (Read-EffigiEwfPct $pb)) ((Read-EffigiEwfPct $pb) -eq 63)
 
 Write-Host ''
 Write-Host ($(if ($script:fails) { 'FAILED: ' + $script:fails } else { 'ALL PASSED' }))
