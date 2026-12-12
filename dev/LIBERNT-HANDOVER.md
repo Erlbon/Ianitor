@@ -87,10 +87,13 @@ and GitHub Actions is not used for it.
 5. **QEMU for Windows with WHPX.** Switch on the Windows feature "Windows Hypervisor Platform". The laptop used
    QEMU 11.1.93 (1.2 GB folder, with `edk2-x86_64-code.fd` for UEFI) and a `mkisofs.exe`. KVM inside WSL2 does NOT
    run LiberNT amd64 (tested 10 Dec: "KVM: entry failed, hardware error 0x0"), so VM runs stay on WHPX.
-6. **Copy from the laptop** (none of it is in git):
+6. **Copy from the laptop** (none of it is in git). All of it is packed in one zip on the laptop,
+   `<scratch>\erbo3b-carry\erbo3b-carry.zip`, with a read-me; on erbo3b it unpacks into the scratch folder there
+   (D:, not C:):
    - the VM harness, `<scratch>\libernt-census\loop-amd64` (134 KB): `run.ps1`, `vm.ps1`, `qmp.ps1`,
-     `launcher-live.cmd` and the `inner-live-*.cmd` files. Its paths are fixed to the laptop's scratch layout, so
-     either use the same layout on erbo3b or change the paths at the top of `run.ps1` and `vm.ps1`;
+     `launcher-live.cmd` and the `inner-live-*.cmd` files. Since 12 Dec its scripts find every path from their own
+     folder, so the scratch folder can be on any drive as long as the layout is kept. QEMU and `mkisofs.exe` are
+     expected under `<scratch>\defenestrator\` (see the read-me);
    - the notes: `<scratch>\ianitor-libernt-notes\HANDOVER.md`, `<scratch>\libernt-census\HANDOVER.md` and `RUNS.md`;
    - the Windows 11 measurements: `<scratch>\diskpart-type\` (scripts and results) and
      `<scratch>\libernt-fork-test\win11-baseline.*`;
