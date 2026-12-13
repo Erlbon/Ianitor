@@ -1,0 +1,18 @@
+@echo off
+rem libernt-start.cmd - starts Ianitor's panel on a LiberNT live CD (what winpeshl.ini does on the WinPE stick).
+rem Its own folder holds pwsh\ (PowerShell 7 x64) and icu\ (LiberNT's ICU MSI); the panel and own tools are already
+rem in System32 and Windows\Web\Ianitor. A .cmd because pwsh cannot start before ICU is installed. ASCII only.
+set "LOG=%SystemDrive%\ianitor-start.log"
+echo libernt-start %date% %time%> "%LOG%"
+for %%f in ("%~dp0icu\*.msi") do start "" /wait msiexec /i "%%f" /qn REBOOT=ReallySuppress
+>> "%LOG%" echo icu: msiexec exit %errorlevel%
+rem LiberNT's compositor stops updating the screen (seen in QEMU, 13 Dec 2026). winlogon restarts a killed dwm, so it
+rem is renamed first. Live system only: on the RAM disk X: the rename is gone at the next start.
+if /i "%SystemDrive%"=="X:" (
+  ren "%SystemRoot%\System32\dwm.exe" dwm.off >> "%LOG%" 2>&1
+  taskkill /f /im dwm.exe >> "%LOG%" 2>&1
+)
+set POWERSHELL_TELEMETRY_OPTOUT=1
+set POWERSHELL_UPDATECHECK=Off
+start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemRoot%\System32\ianitor-menu.ps1" -Boot
+echo panel started %time%>> "%LOG%"
