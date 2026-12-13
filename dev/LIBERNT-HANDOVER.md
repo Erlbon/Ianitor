@@ -4,6 +4,9 @@ Written on the laptop for the work to go on on erbo3b with another client. Every
 decided on the laptop up to 11 Dec 2026 15:45. `<scratch>` means the laptop's Claude scratch folder (under Temp).
 Nothing there is in git unless this file says so.
 
+**Updated on erbo3b, 13 Dec 2026:** the partition-type fix is verified (below), and LiberNT work stays on our fork
+for now.
+
 ## Our head goals
 
 These are Erlend's words or decisions, with dates.
@@ -21,6 +24,7 @@ These are Erlend's words or decisions, with dates.
 5. **Our own fast project, fixes offered back.** We never wait on upstream. A bug fix we make is offered to
    LiberNT as a pull request with a test that pins Windows 11's behaviour, AI use disclosed, and only posted after
    Erlend's yes for that one report or PR (1461A).
+   For now nothing is offered upstream: "fork only for now, it is still a PoC" (13 Dec 2026).
 
 ## Where things stand
 
@@ -34,8 +38,8 @@ These are Erlend's words or decisions, with dates.
 
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 
-- **Partition type after a format: built, NOT verified.** Branch `fmifs-parttype`, commit cac80a73, on LiberNT
-  master aa987f18.
+- **Partition type after a format: verified on amd64, fork only.** Branch `fmifs-parttype`, commit cac80a73, on
+  LiberNT master aa987f18.
   - Problem: a partition formatted as NTFS, FAT32 or FAT keeps type 0x06.
   - Windows 11, measured by Erlend on a 64 MB MBR VHD (10 Dec, 22:57 and 23:08): FormatEx itself sets NTFS 0x07,
     FAT32 0x0C, FAT 0x0E (exFAT 0x07; LiberNT has no exFAT formatter). diskpart's format and format.com do the same.
@@ -43,9 +47,19 @@ These are Erlend's words or decisions, with dates.
     now formats through FormatEx (it called the file system DLL directly); the test
     `modules/rostests/apitests/fmifs/FormatEx.c` checks FAT32, FAT and NTFS through FormatEx and FAT32 and NTFS
     through `diskpart.exe`.
-  - The previous version (fmifs only, commit 2d278ebc on `ci-fmifs`) was booted on 11 Dec, 13:47-13:49: old CD
-    3 failures (all 0x06), new CD 50 checks, 0 failures. That run showed diskpart's own format still left 0x06,
-    which cac80a73 fixes. cac80a73 itself was never built.
+  - Runs on erbo3b, 13 Dec, amd64 release live CD, QEMU WHPX, 64 MB blank disk, `fmifs_apitest FormatEx`:
+    old CD 47834c28f94, BIOS, 15:56: 68 tests, 5 failures (all 0x06). CD of cac80a73, BIOS 17:11 and UEFI 17:12:
+    68 tests, 0 failures. A fresh diskpart read 07 after diskpart's NTFS format and 0C after
+    `format.com /FS:FAT32`. To repeat: `run.ps1 -Payload <payload> -Launcher launcher-live.cmd
+    -Inner inner-live-fmifs.cmd -BootIso <CD> -DataDiskMB 64` (add `-Uefi`); the payload holds `fmifs_apitest.exe`
+    and `COMMIT.txt`.
+  - cppcheck 2.19.0: nothing in either `format.c`; in `FormatEx.c` only `intToPointerCast` on the
+    `INVALID_HANDLE_VALUE` comparisons.
+  - A pull request text is drafted (`<scratch>\libernt-fork-test\pr-body-fmifs.md`) and not posted.
+  - Open if it is ever offered upstream: not built for i386 or arm64; `fmifs_apitest` not run on Windows 11; not
+    built on a newer master (513 commits ahead on 13 Dec, merges without conflicts); what Windows 11 does to other
+    partition types such as 0x27 is not measured, and the fix replaces any type on an MBR disk; LiberNT's
+    CONTRIBUTING.md asks for a real e-mail on commits, ours use the GitHub no-reply address.
 - **reg load / reg unload: waiting.** Branch `reg-load` d5dc7d04 adds both to reg.exe, with a test; booted 10 Dec
   (old CD fails 10 of 45, new CD 48 of 48, BIOS and UEFI); matches Windows 11. Erlend: "Can't this wait until we see
   if he reacts?" LiberNT already has two open PRs for it, #2329 and #2340. Post nothing; look at those two again
@@ -71,22 +85,28 @@ and GitHub Actions is not used for it.
 3. **Clone the fork:** `git clone https://github.com/Erlbon/LiberNT` and fetch the branches `fmifs-parttype`,
    `reg-load`, `ci-fmifs`, `ci-reg-load`. Add upstream: `git remote add upstream https://github.com/LiberNT/LiberNT`.
    Fork commits use Erlend's GitHub no-reply address, never a real email.
-4. **A LiberNT build machine (Linux, or Ubuntu in WSL):** not tried yet on any of our machines. It is the same as
-   the fork's `.github/workflows/build.yml`:
-   - `apt-get install cmake ninja-build flex bison ccache wget xz-utils tar python3-mako python3-yaml
-     python3-packaging glslang-tools msitools` (plus `cppcheck` for the AGENTS.md check);
+4. **A LiberNT build machine: Ubuntu 26.04 in WSL 2** (set up on erbo3b 13 Dec). Keep the WSL disk off the system
+   drive (`wsl --manage Ubuntu --move <folder>`). The steps follow the fork's `.github/workflows/build.yml`:
+   - `apt-get install build-essential cmake ninja-build flex bison ccache wget xz-utils tar python3-mako
+     python3-yaml python3-packaging glslang-tools msitools cppcheck`. Without `build-essential` a fresh Ubuntu has
+     `pcc` as `cc` and `configure.sh` fails on `stdio.h`; delete the half-made output folder before trying again;
    - RosBE: `sh rosbe-unix-bootstrap.sh` from https://github.com/LiberNT/libernt-build-toolchain (installs to
-     `~/.local/opt/rosbe`), then `. ~/.local/opt/rosbe/rosbe-env.sh`;
+     `~/.local/opt/rosbe`, 3.6 GB), then `. ~/.local/opt/rosbe/rosbe-env.sh`;
+   - when the build runs without a terminal that is being read (a background job of an AI client), first
+     `export REACTOS_NESTED_BUILD_MIRROR=1`; otherwise the live CD build hangs writing progress to `/dev/tty`;
    - live CD (release): `./configure.sh --release --clang -a amd64 -DREACTOS_TARGET_NT=0xA00
      -DBOOTLOADER_WIM_RAMDISK=ON -DENABLE_LNTWEB=ON -DBOOTLOADER_DEBUG_PORT=FILE -DENABLE_RDPSERVER=ON
      -DRDPSERVER_FROM_SOURCE=ON -DENABLE_CCACHE=1`, then `ninja -C <outdir> submodules` and
-     `ninja -C <outdir> liberntiso`;
+     `ninja -C <outdir> liberntiso` (about half an hour on erbo3b, 2.5 GB output folder);
    - tests (debug): `./configure.sh --clang -a amd64 -DREACTOS_TARGET_NT=0xA00 -DENABLE_ROSTESTS=1
-     -DENABLE_CCACHE=1`, then `ninja -C <outdir> submodules` and `ninja -C <outdir> fmifs fmifs_apitest diskpart`.
-   Disk space and build time are not measured.
-5. **QEMU for Windows with WHPX.** Switch on the Windows feature "Windows Hypervisor Platform". The laptop used
-   QEMU 11.1.93 (1.2 GB folder, with `edk2-x86_64-code.fd` for UEFI) and a `mkisofs.exe`. KVM inside WSL2 does NOT
-   run LiberNT amd64 (tested 10 Dec: "KVM: entry failed, hardware error 0x0"), so VM runs stay on WHPX.
+     -DENABLE_CCACHE=1`, then `ninja -C <outdir> submodules` and `ninja -C <outdir> fmifs fmifs_apitest diskpart`
+     (about a minute after configure).
+5. **QEMU for Windows with WHPX.** Switch on the Windows feature "Windows Hypervisor Platform". The QEMU that Roda
+   installs for itself is the laptop's version (11.1.93, with `edk2-x86_64-code.fd` for UEFI): point `$q` in
+   `vm.ps1` at its folder. `mkisofs.exe` can be cross-built from LiberNT's `sdk/tools/mkisofs` with RosBE's
+   MinGW-GCC: a small CMake project that defines `add_host_tool` as `add_executable`, adds that folder, links
+   statically, and takes only `libernt/buildno.h` from the build tree. KVM inside WSL2 does NOT run LiberNT amd64
+   (tested 10 Dec: "KVM: entry failed, hardware error 0x0"), so VM runs stay on WHPX.
 6. **Copy from the laptop** (none of it is in git). All of it is packed in one zip on the laptop,
    `<scratch>\erbo3b-carry\erbo3b-carry.zip`, with a read-me; on erbo3b it unpacks into the scratch folder there
    (D:, not C:):
@@ -108,19 +128,13 @@ and GitHub Actions is not used for it.
    - full ICU for LiberNT: `gh release download icu-72.1-1 -R LiberNT/LiberNT`, the amd64 zip and MSI. Without
      it no .NET program starts on the stock CD.
 
-## Next steps, in order
+## Next steps
 
-1. Set up the local LiberNT build (step 4) and build the debug test targets of `fmifs-parttype`.
-2. Run the new FormatEx test on the old CD 47834c28f94: it must fail. Command:
-   `run.ps1 -Payload <payload> -Launcher launcher-live.cmd -Inner inner-live-fmifs.cmd -BootIso <old CD>
-   -DataDiskMB 64` (64 MB, the size measured on Windows). The payload holds `fmifs_apitest.exe` and `COMMIT.txt`.
-3. Build the live CD of `fmifs-parttype` and run the same test: it must pass, BIOS and UEFI (`-Uefi`). A fresh
-   diskpart must read type 07 after diskpart's own format and after format.com.
-4. cppcheck on the three changed files (the recipe in LiberNT's AGENTS.md).
-5. Draft the LiberNT pull request (`fmifs-parttype` into LiberNT master): what was booted, the Windows 11
-   comparison, cppcheck, AI use disclosed. Post only on Erlend's yes.
-6. Open, Erlend's call: the start chain on LiberNT (2610, with the job that puts Ianitor into a LiberNT image);
-   real hardware or a USB stick; Ianitor's own windows on LiberNT; a drive that reports device number 0xFFFFFFFF.
+Done on erbo3b on 13 Dec: the local build, the new test failing on the old CD and passing on the new one (BIOS and
+UEFI), cppcheck, and the pull request draft.
+
+Open, Erlend's call: the start chain on LiberNT (2610, with the job that puts Ianitor into a LiberNT image); real
+hardware or a USB stick; Ianitor's own windows on LiberNT; a drive that reports device number 0xFFFFFFFF.
 
 ## Rules that come with the work
 
