@@ -4,8 +4,9 @@ Written on the laptop for the work to go on on erbo3b with another client. Every
 decided on the laptop up to 11 Dec 2026 15:45. `<scratch>` means the laptop's Claude scratch folder (under Temp).
 Nothing there is in git unless this file says so.
 
-**Updated on erbo3b, 13 Dec 2026:** the partition-type fix is verified (below), and LiberNT work stays on our fork
-for now.
+**Updated on erbo3b, 13 Dec 2026:** the partition-type fix is verified, LiberNT work stays on our fork for now, and
+a LiberNT live CD with Ianitor inside starts the panel by itself (all below). Since that day `<scratch>` also means
+the unpacked copy of the scratch folder on erbo3b; what was made there is only on erbo3b.
 
 ## Our head goals
 
@@ -35,6 +36,34 @@ These are Erlend's words or decisions, with dates.
 - Left from 2611A (work and log folders follow the system drive): `owntools\IanitorDiskSpace.ps1` line 630 skips
   the RAM disk only when the system drive is X:, and `IanitorTheme.ps1` line 36 (both copies) checks X: for Roda
   settings. Not fixed yet.
+- On erbo3b, 13 Dec (amd64 release live CD of cac80a73, QEMU WHPX, Ianitor 002189a), BIOS and UEFI: the quick tests
+  4 passed, 0 failed, 1 skipped (peroxide, no Python), 17:56 to 18:01; the branch checks for 2600-2607
+  (`branchtest.ps1`, blank 256 MB disk) 26 OK, 0 failed, 18:04 to 18:06.
+
+### Ianitor inside a LiberNT live CD (13 Dec, PR #34)
+
+- `dev\New-IanitorLiberNtOverlay.ps1 -PwshZip <zip> -IcuMsi <msi> -Out <new folder>` writes the files, a file list
+  and a registry INF. Add to the release live CD's configure line (below)
+  `-DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf`, then
+  `ninja -C <outdir> liberntiso`. A WSL build reads the folder through `/mnt`. LiberNT's source is not changed.
+- At boot a `Run` entry starts `pe\libernt-start.cmd`: ICU is installed (PowerShell cannot start before that, so
+  it is a `.cmd`), the compositor is switched off, and the panel starts with `-Boot`.
+- **The compositor:** in QEMU the screen stops updating after its first frame (wallpaper only) while `dwm` runs:
+  BIOS and UEFI, WHPX and TCG, `-vga` std, vmware and virtio, and also on the older CD 47834c28f94. The windows
+  exist and draw; they just do not reach the screen. With `dwm.exe` renamed and then stopped it stays live
+  (stopping it alone is not enough: winlogon starts it again). The script renames it only when the system drive is
+  X:. The cause is not known.
+- The CD built at 19:41 (391 MB, 261 MB without Ianitor) started the panel by itself at 19:42 (BIOS) and 19:45
+  (UEFI), screen live, about 1,150 MB of 2 GB free with the panel running. From a second CD the panel opened Disk
+  Generalmajor (18:29 and 18:55).
+- Seen on LiberNT: setting the keyboard layout fails; setting the time zone fails (no `PrivilegeCheck` entry point);
+  some text in Disk Generalmajor is cut off (Calibri is not on the CD; that this is the cause is not checked); the
+  panel still shows "Restart desktop".
+- VM scripts added on erbo3b in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
+  `inner-live-autostart.cmd` (starts nothing, reports what started by itself), `inner-live-libernt-start.cmd`,
+  `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
+  `RUNS.md`.
+- The laptop's `build-payloads.ps1` deletes the whole `payloads-amd64` folder before it writes.
 
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 
@@ -131,10 +160,12 @@ and GitHub Actions is not used for it.
 ## Next steps
 
 Done on erbo3b on 13 Dec: the local build, the new test failing on the old CD and passing on the new one (BIOS and
-UEFI), cppcheck, and the pull request draft.
+UEFI), cppcheck, the pull request draft, and the start chain (2610) as far as the live CD above.
 
-Open, Erlend's call: the start chain on LiberNT (2610, with the job that puts Ianitor into a LiberNT image); real
-hardware or a USB stick; Ianitor's own windows on LiberNT; a drive that reports device number 0xFFFFFFFF.
+Open, Erlend's call: a USB stick and real hardware (also whether the compositor has to be off there); the tools
+opened on the built CD, the disk tools against a disk; the keyboard layout, the time zone, the cut-off text and the
+"Restart desktop" tile; Wi-Fi, the network log and the agent at boot (not in the start script); a drive that
+reports device number 0xFFFFFFFF.
 
 ## Rules that come with the work
 
