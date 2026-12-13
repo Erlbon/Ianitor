@@ -10,6 +10,7 @@
 #   5. 2603A the hive loader: key parsing, LiberNT reg.exe's answer recognised, the RegLoadKeyW path answers in words
 #   6. 2604A Windows repair: the DISM steps are skipped with the reason when DISM has no /Image; the others are not
 #   7. the power command: wpeutil where it exists, else shutdown.exe, else none
+#   8. the live CD overlay (dev\New-IanitorLiberNtOverlay.ps1): the start entry and every listed file are there
 # Exit code = number of failures. Scratch only under the system temp folder, removed at the end. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -212,6 +213,21 @@ try {
     Check (((Get-PowerCommand 'restart' $Sys) -join ' ') -eq ((Join-Path $Sys 'wpeutil.exe') + ' reboot')) 'WinPE (wpeutil there): wpeutil reboot, as before'
     $cmdText = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.cmd'))
     Check ($cmdText -match 'wpeutil\.exe" \(wpeutil reboot\) else \(shutdown /r /t 0\)') 'the text menu: wpeutil where it exists, else shutdown'
+
+    Write-Host '8. The live CD overlay'
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $fake = Join-Path $tmp 'pwshfake'; [void](New-Item -ItemType Directory -Path $fake)
+    [IO.File]::WriteAllText((Join-Path $fake 'pwsh.exe'), 'x'); [IO.File]::WriteAllText((Join-Path $tmp 'icu.msi'), 'x')
+    [IO.Compression.ZipFile]::CreateFromDirectory($fake, (Join-Path $tmp 'pwsh.zip'))
+    $ov = Join-Path $tmp 'overlay'
+    [void](& (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') -PwshZip (Join-Path $tmp 'pwsh.zip') -IcuMsi (Join-Path $tmp 'icu.msi') -Out $ov)
+    $lst = @([IO.File]::ReadAllLines((Join-Path $ov 'livecd-files.lst')))
+    $need = 'Ianitor/libernt-start.cmd', 'Ianitor/pwsh/pwsh.exe', 'Ianitor/icu/icu.msi', 'reactos/system32/ianitor-menu.ps1', 'reactos/Web/Ianitor/IanitorLive.ps1'
+    $miss = @($need | Where-Object { $lst -notcontains ($_ + '=root/' + $_) })
+    Check ($miss.Count -eq 0) 'the list has the start script, PowerShell, ICU, the panel and the own tools' ($miss -join ', ')
+    $gone = @($lst | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ov ($_ -split '=', 2)[1])) })
+    Check ($gone.Count -eq 0) 'every listed source exists, relative to the list' ($gone -join ', ')
+    Check ([IO.File]::ReadAllText((Join-Path $ov 'livecd-run.inf')).Contains('CurrentVersion\Run","Ianitor"')) 'the Run entry that starts it'
 } finally {
     $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
