@@ -26,7 +26,11 @@ Usage (python -I):
   peroxide.py list                         JSON list of the allowed options (id, cleaner, label, note, default)
   peroxide.py run --target D:\ --mode preview|clean --opts a.b,c.d --profile S-1-5-21-...=D:\Users\anna
                   [--profile ...] --work <dir> --out <result.json>
+  peroxide.py run --live --mode preview|clean --opts a.b,c.d --work <dir> --out <result.json>
+                  [--target C:\] [--profile ...]
      Progress goes to stdout as JSON lines; the merged result to --out.
+     --live runs against the running OS (keeps BleachBit's is_process_running check, uses the live environment,
+     and skips .NET single-file extraction folders under Temp\.net so running .NET apps are never broken).
 """
 import json
 import os
@@ -141,10 +145,19 @@ def emit(obj):
 
 # ------------------------------------------------------------------ child: one profile, inside BleachBit -----------
 
+def is_dotnet_extract(p):
+    """True when p is inside a .NET single-file extraction cache (Temp\\.net\\...), which must never be deleted live."""
+    if not p:
+        return False
+    norm = p.replace('/', '\\').lower()
+    return '\\temp\\.net\\' in norm or norm.endswith('\\temp\\.net') or '\\tmp\\.net\\' in norm or norm.endswith('\\tmp\\.net')
+
+
 def child(argv):
     target, mode, opts_csv, tsv_path = argv[0], argv[1], argv[2], argv[3]
+    live = (len(argv) > 4 and argv[4] == 'live')
     really = (mode == 'clean')
-    root = os.path.normcase(os.path.abspath(target)).rstrip('\\') + '\\'
+    root = os.path.normcase(os.path.abspath(target)).rstrip('\\/') + os.sep
     blocked = []
     dir_ok = {}
 
@@ -157,6 +170,8 @@ def child(argv):
         if not p:
             return False
         p = strip_ext(p)
+        if live and is_dotnet_extract(p):
+            return False
         n = os.path.normcase(os.path.abspath(p))
         if not n.startswith(root):
             return False
@@ -165,8 +180,8 @@ def child(argv):
         ok = dir_ok.get(d)
         if ok is None:
             try:
-                r = os.path.normcase(os.path.realpath(d)).rstrip('\\') + '\\'
-                ok = r.startswith(root) or (r.rstrip('\\') + '\\') == root
+                r = os.path.normcase(os.path.realpath(d)).rstrip('\\/') + os.sep
+                ok = r.startswith(root) or (r.rstrip('\\/') + os.sep) == root
             except OSError:
                 ok = False
             dir_ok[d] = ok
@@ -176,8 +191,9 @@ def child(argv):
     bootstrap()
     from bleachbit import Cleaner, Worker
 
-    # P1: an offline Windows runs nothing
-    Cleaner.Cleaner.is_process_running = lambda self: False
+    # P1: an offline Windows runs nothing; in --live mode keep BleachBit's real is_process_running check
+    if not live:
+        Cleaner.Cleaner.is_process_running = lambda self: False
 
     # P6: a locked file on an offline target is skipped, not scheduled for the PE's next reboot
     skipped = []
@@ -273,7 +289,10 @@ def list_options():
 
 
 def run(args):
-    target = args['target']
+    live = bool(args.get('live'))
+    target = args.get('target')
+    if not target:
+        target = (os.environ.get('SystemDrive', 'C:') + '\\') if os.name == 'nt' else '/'
     work = args['work']
     os.makedirs(work, exist_ok=True)
     PROGRESS[:] = [os.path.join(work, 'progress.jsonl')]
@@ -281,8 +300,12 @@ def run(args):
         os.remove(PROGRESS[0])
     profiles = args['profile'] or []
     if not profiles:
-        # no profile known: aim the user variables at a folder that does not exist, so only machine-wide items run
-        profiles = ['none=' + os.path.join(target, 'PEroxide-no-profile')]
+        if live:
+            cur_home = os.environ.get('USERPROFILE') or os.environ.get('HOME') or os.path.expanduser('~')
+            profiles = ['live=' + cur_home]
+        else:
+            # no profile known: aim the user variables at a folder that does not exist, so only machine-wide items run
+            profiles = ['none=' + os.path.join(target, 'PEroxide-no-profile')]
     merged = {}
     seen = set()
     blocked = {}
@@ -296,11 +319,14 @@ def run(args):
         sid, _sep, ppath = spec.partition('=')
         emit({'ev': 'profile', 'n': n + 1, 'of': len(profiles), 'sid': sid, 'path': ppath})
         env = dict(os.environ)
-        env.update(target_env(target, ppath))
+        if not live:
+            env.update(target_env(target, ppath))
         env['BLEACHBIT_TEST_OPTIONS_DIR'] = os.path.join(work, 'options')
         tsv = os.path.join(work, 'items-%d.tsv' % n)
-        r = subprocess.run([py, '-I', os.path.abspath(__file__), 'child', target, args['mode'], args['opts'], tsv],
-                           env=env, capture_output=True, text=True, cwd=work)
+        cmd_argv = [py, '-I', os.path.abspath(__file__), 'child', target, args['mode'], args['opts'], tsv]
+        if live:
+            cmd_argv.append('live')
+        r = subprocess.run(cmd_argv, env=env, capture_output=True, text=True, cwd=work)
         with open(os.path.join(work, 'child-%d.err' % n), 'w', encoding='utf-8') as f:
             f.write(r.stderr)
         info = {}
@@ -342,7 +368,7 @@ def run(args):
                     if len(m['sample']) < 5 and key not in skipped_keys:
                         m['sample'].append(path)
         emit({'ev': 'profile_done', 'n': n + 1, 'sid': sid})
-    result = {'target': target, 'mode': args['mode'], 'seconds': round(time.time() - t0, 1), 'errors': errors,
+    result = {'target': target, 'mode': args['mode'], 'live': live, 'seconds': round(time.time() - t0, 1), 'errors': errors,
               'item_errors': item_errors, 'failed_users': failed_users, 'skipped_locked': skipped, 'options': merged, 'blocked': {k: sorted(v) for k, v in blocked.items()},
               'total_bytes': sum(m['bytes'] for m in merged.values())}
     with open(args['out'], 'w', encoding='utf-8') as f:
@@ -351,11 +377,14 @@ def run(args):
 
 
 def parse(argv):
-    a = {'profile': []}
+    a = {'profile': [], 'live': False}
     i = 0
     while i < len(argv):
         k = argv[i]
-        if k.startswith('--') and i + 1 < len(argv):
+        if k == '--live':
+            a['live'] = True
+            i += 1
+        elif k.startswith('--') and i + 1 < len(argv):
             name = k[2:]
             if name == 'profile':
                 a['profile'].append(argv[i + 1])
@@ -380,7 +409,8 @@ def main():
         return 0
     if cmd == 'run':
         a = parse(sys.argv[2:])
-        for k in ('target', 'mode', 'opts', 'work', 'out'):
+        req = ('mode', 'opts', 'work', 'out') if a.get('live') else ('target', 'mode', 'opts', 'work', 'out')
+        for k in req:
             if k not in a:
                 print('missing --' + k)
                 return 2
