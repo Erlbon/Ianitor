@@ -38,6 +38,8 @@ if ($odd) { throw ('file names the CD list cannot carry: ' + ($odd -join ', ')) 
     '[Version]'
     'Signature = "$Windows NT$"'
     '[AddReg]'
+    # LiberNT has no Calibri; its stand-in draws bold wider than the labels measure, and text is cut off
+    'HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes","Calibri",0x00000000,"Source Sans Pro"'
     'HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Run","Ianitor",0x00020000,"%SystemRoot%\system32\cmd.exe /c %SystemDrive%\Ianitor\libernt-start.cmd"'
 ))
 '{0} files, {1:N0} MB, in {2}' -f @($list).Count, ((Get-ChildItem -LiteralPath $root -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $Out
