@@ -67,6 +67,11 @@ These are Erlend's words or decisions, with dates.
 - Keyboard layout: fixed in `ianitor-menu.ps1` (LiberNT refuses `SPIF_UPDATEINIFILE`); checked in the VM at 20:46,
   a new program then gets Norwegian. Not yet on a built CD. Time zone: still fails, the fault is LiberNT's
   (`api-ms-win-downlevel-advapi32-l1-1-1` leads to `kernel32.dll`, which has no `PrivilegeCheck`).
+- 17 Dec, cut-off text: the CD has no Calibri, LiberNT used Microsoft Sans Serif, whose bold draws 15 to 29 % wider
+  than the label measures. The overlay now substitutes Source Sans Pro (which LiberNT has) in the CD's registry. CD
+  rebuilt (`...cac80a737a9-ianitor-20261217.iso`, has the keyboard fix too) and measured in the VM: the substitution
+  works, headings are whole. Bold lines still overflow by about 4 px, so some lose their last character. LiberNT's
+  Setup window also came up over the tools during the run; why is not checked.
 - VM scripts added on erbo3b in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
   `inner-live-autostart.cmd` (starts nothing, reports what started by itself), `inner-live-libernt-start.cmd`,
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
