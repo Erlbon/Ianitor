@@ -21,7 +21,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
     'art\background.png') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $web }
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
-Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd') -Destination $own
+Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'LICENSE') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))

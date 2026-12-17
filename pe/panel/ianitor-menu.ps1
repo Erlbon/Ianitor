@@ -663,13 +663,14 @@ function Set-ProcessKeyboard([string]$Code) {
 }
 function Set-DefaultKeyboard([IntPtr]$Hkl) {
     # 2607A2, a live system without wpeutil: user32!SystemParametersInfoW(SPI_SETDEFAULTINPUTLANG 0x5A, 0, &hkl,
-    # SPIF_UPDATEINIFILE 1 | SPIF_SENDCHANGE 2): the default layout for programs started after this. -> $true / $false
+    # SPIF_SENDCHANGE 2): the default layout for programs started after this. -> $true / $false
+    # No SPIF_UPDATEINIFILE: LiberNT refuses the whole call with it, and a live system keeps nothing anyway.
     if ($Hkl -eq [IntPtr]::Zero) { return $false }
     $mem = [IntPtr]::Zero
     try {
         $mem = [Runtime.InteropServices.Marshal]::AllocHGlobal([IntPtr]::Size)
         [Runtime.InteropServices.Marshal]::WriteIntPtr($mem, $Hkl)
-        $ok = [bool]((Get-SpiMethod).Invoke($null, @([uint32]0x5A, [uint32]0, $mem, [uint32]3)))
+        $ok = [bool]((Get-SpiMethod).Invoke($null, @([uint32]0x5A, [uint32]0, $mem, [uint32]2)))
         Write-MenuLog ('keyboard: default layout for new programs set: ' + $ok)
         return $ok
     } catch { Write-MenuLog ('keyboard: the default layout could not be set: ' + $_.Exception.Message); return $false }

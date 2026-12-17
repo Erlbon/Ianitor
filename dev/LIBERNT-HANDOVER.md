@@ -59,6 +59,14 @@ These are Erlend's words or decisions, with dates.
 - Seen on LiberNT: setting the keyboard layout fails; setting the time zone fails (no `PrivilegeCheck` entry point);
   some text in Disk Generalmajor is cut off (Calibri is not on the CD; that this is the cause is not checked); the
   panel still shows "Restart desktop".
+- 16 Dec, the built CD with a blank 1 GB disk (NTFS and FAT32 partitions), BIOS, 20:34 to 20:44: all 21 own tools
+  opened a window and none exited; the disk tools show both partitions. No action was run. Seen: headings and lines
+  are cut off in every window; the log text in Logs is too dark to read; PhotoRec warns that the disk is failing when
+  its health is only "Unknown"; PEroxide shows an error and empty names with no Windows on the disk. Disk space,
+  PhotoRec, Virus scan, PEroxide and Vigil say their program is not on the CD.
+- Keyboard layout: fixed in `ianitor-menu.ps1` (LiberNT refuses `SPIF_UPDATEINIFILE`); checked in the VM at 20:46,
+  a new program then gets Norwegian. Not yet on a built CD. Time zone: still fails, the fault is LiberNT's
+  (`api-ms-win-downlevel-advapi32-l1-1-1` leads to `kernel32.dll`, which has no `PrivilegeCheck`).
 - VM scripts added on erbo3b in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
   `inner-live-autostart.cmd` (starts nothing, reports what started by itself), `inner-live-libernt-start.cmd`,
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
