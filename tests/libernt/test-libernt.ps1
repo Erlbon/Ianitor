@@ -222,7 +222,7 @@ try {
     $ov = Join-Path $tmp 'overlay'
     [void](& (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') -PwshZip (Join-Path $tmp 'pwsh.zip') -IcuMsi (Join-Path $tmp 'icu.msi') -Out $ov)
     $lst = @([IO.File]::ReadAllLines((Join-Path $ov 'livecd-files.lst')))
-    $need = 'Ianitor/libernt-start.cmd', 'Ianitor/pwsh/pwsh.exe', 'Ianitor/icu/icu.msi', 'reactos/system32/ianitor-menu.ps1', 'reactos/Web/Ianitor/IanitorLive.ps1'
+    $need = 'Ianitor/libernt-start.cmd', 'Ianitor/pwsh/pwsh.exe', 'Ianitor/icu/icu.msi', 'Ianitor/LICENSE', 'reactos/system32/ianitor-menu.ps1', 'reactos/Web/Ianitor/IanitorLive.ps1'
     $miss = @($need | Where-Object { $lst -notcontains ($_ + '=root/' + $_) })
     Check ($miss.Count -eq 0) 'the list has the start script, PowerShell, ICU, the panel and the own tools' ($miss -join ', ')
     $gone = @($lst | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ov ($_ -split '=', 2)[1])) })

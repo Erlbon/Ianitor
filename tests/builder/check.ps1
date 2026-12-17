@@ -629,8 +629,8 @@ if (Get-Command git -ErrorAction SilentlyContinue) {
         Remove-Item -LiteralPath ('Env:' + $gv) -ErrorAction SilentlyContinue
     }
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
-    & git -C $vr init -q 2>$null; & git -C $vr -c user.name=t -c user.email=t@example.invalid add VERSION 2>$null
-    & git -C $vr -c user.name=t -c user.email=t@example.invalid commit -q -m r 2>$null
+    & git -C $vr init -q 2>$null; & git -C $vr add VERSION 2>$null
+    & git -C $vr commit -q -m r 2>$null
     $ErrorActionPreference = $eap
     Check 'version: git, no tag = development build' ((Get-IbVersionLabel $vr) -eq 'development build') (Get-IbVersionLabel $vr)
     & git -C $vr tag v2026-12-05-01 2>$null
