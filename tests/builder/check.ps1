@@ -521,7 +521,8 @@ $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
 $o = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File $eng -Settings (Join-Path $Work 'no-such-settings.json') -Plan 2>&1 | Out-String
 $c1 = $LASTEXITCODE; $ErrorActionPreference = $eap
 Check 'engine: a missing settings file stops it (no C:\IanitorBuild fallback)' ($c1 -eq 1 -and $o -match 'IANITOR-RESULT fail Not started' -and ((Test-Path -LiteralPath $sysBuild) -eq $hadSysBuild)) ($o.Trim())
-if ((Find-IbAdk).PeFound) {
+$adkHere = Find-IbAdk   # the engine needs both: Deployment Tools (dism.exe) and the PE add-on (Build-Ianitor.ps1)
+if ($adkHere.Found -and $adkHere.PeFound) {
     $pc = Join-Path $Work 'plan-case'
     if (Test-Path -LiteralPath $pc) { Remove-Item -LiteralPath $pc -Recurse -Force }
     foreach ($d in @('rodape', '7zip', 'clamav', 'pwsh7')) { New-Item -ItemType Directory -Force -Path (Join-Path $pc $d) | Out-Null }
@@ -569,7 +570,7 @@ if ((Find-IbAdk).PeFound) {
     $res = @($o -split "`r?`n" | Where-Object { $_ -match '^IANITOR-RESULT' })[-1]
     $fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits
     Check ('engine -Plan with this PC''s Windows: exit 0, ' + $(if ($fitsHere) { 'named as the source, its Wi-Fi drivers counted' } else { 'a note says why it does not fit' })) ($c1 -eq 0 -and $res -match '^IANITOR-RESULT (ok|warn)' -and $(if ($fitsHere) { $o -match 'Windows source: this PC.s own Windows' -and $o -match 'Wi-Fi drivers for the stick: \d+ packages' } else { $o -match 'cannot be the Windows source' })) ([string]$res)
-} else { Skip-Group 'engine -Plan case (no Windows ADK with the PE add-on on this PC)' }
+} else { Skip-Group 'engine -Plan case (no Windows ADK Deployment Tools plus the PE add-on on this PC)' }
 
 # ---- the hash test always runs (296): with no -ServeFile, a small file of this repo is served
 if (-not $ServeFile -and (Get-Command python -ErrorAction SilentlyContinue)) { $ServeFile = Join-Path $here 'LICENSE' }

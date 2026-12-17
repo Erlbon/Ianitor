@@ -234,16 +234,20 @@ def child(argv):
 
     orig_execute = Worker.Worker.execute
 
-    started = []
+    last_item = []
 
     def note_item(opt):
-        # the front-end's progress bar: item k of N, written when an item's first command starts
+        # the front-end's progress bar: item k of N when an item's first command starts. k is the item's place in the run
+        # order (cleaners in the order first met, their options in order), not a count of the items that had commands:
+        # an app that is not installed has none, and a count would stop at 30 % and then jump to done.
         path = os.environ.get('PEROXIDE_PROGRESS')
-        if not path or opt in started:
+        if not path or last_item[-1:] == [opt]:
             return
-        started.append(opt)
-        with open(path, 'a', encoding='utf-8') as f:
-            f.write(json.dumps({'ev': 'item', 'n': len(started), 'of': sum(len(v) for v in ops.values()), 'id': opt}) + '\n')
+        last_item[:] = [opt]
+        order = [c + '.' + i for c in ops for i in ops[c]]
+        if opt in order:
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps({'ev': 'item', 'n': order.index(opt) + 1, 'of': len(order), 'id': opt}) + '\n')
 
     def guarded_execute(self, cmd, operation_option):
         note_item(operation_option)
