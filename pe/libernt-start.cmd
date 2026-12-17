@@ -16,3 +16,6 @@ set POWERSHELL_TELEMETRY_OPTOUT=1
 set POWERSHELL_UPDATECHECK=Off
 start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemRoot%\System32\ianitor-menu.ps1" -Boot
 echo panel started %time%>> "%LOG%"
+rem LiberNT's userinit starts Setup on every live CD, minutes after login, as its last act before it exits. Only that
+rem one is closed (started when userinit ended); the "Install LiberNT" icon works as before.
+start "" "%~dp0pwsh\pwsh.exe" -NoProfile -WindowStyle Hidden -Command "$u = Get-Process userinit -ErrorAction SilentlyContinue; if ($u) { $null = $u.Handle; $u.WaitForExit(); Get-Process libernt -ErrorAction SilentlyContinue | Where-Object { [Math]::Abs(($_.StartTime - $u.ExitTime).TotalSeconds) -lt 10 } | ForEach-Object { Stop-Process -Id $_.Id -Force; Add-Content -LiteralPath $env:LOG ('closed the automatic Setup ' + (Get-Date -Format T)) } }"
