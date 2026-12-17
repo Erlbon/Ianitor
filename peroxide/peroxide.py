@@ -234,7 +234,19 @@ def child(argv):
 
     orig_execute = Worker.Worker.execute
 
+    started = []
+
+    def note_item(opt):
+        # the front-end's progress bar: item k of N, written when an item's first command starts
+        path = os.environ.get('PEROXIDE_PROGRESS')
+        if not path or opt in started:
+            return
+        started.append(opt)
+        with open(path, 'a', encoding='utf-8') as f:
+            f.write(json.dumps({'ev': 'item', 'n': len(started), 'of': sum(len(v) for v in ops.values()), 'id': opt}) + '\n')
+
     def guarded_execute(self, cmd, operation_option):
+        note_item(operation_option)
         # P2: refuse anything that does not name a path inside the target
         p = getattr(cmd, 'path', None)
         if not inside(p):
@@ -322,6 +334,7 @@ def run(args):
         if not live:
             env.update(target_env(target, ppath))
         env['BLEACHBIT_TEST_OPTIONS_DIR'] = os.path.join(work, 'options')
+        env['PEROXIDE_PROGRESS'] = PROGRESS[0]
         tsv = os.path.join(work, 'items-%d.tsv' % n)
         cmd_argv = [py, '-I', os.path.abspath(__file__), 'child', target, args['mode'], args['opts'], tsv]
         if live:
