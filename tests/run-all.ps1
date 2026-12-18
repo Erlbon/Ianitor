@@ -11,6 +11,7 @@
     pwsh7      tests\pwsh7\test-pwsh7.ps1
     errorcatch tests\common\test-errorcatch.ps1
     picker     tests\common\test-folderpicker.ps1
+    toolfixes  tests\common\test-tool-fixes.ps1    (PEroxide with no Windows, Logs text colour, PhotoRec Unknown health)
     libernt    tests\libernt\test-libernt.ps1    (Ianitor on LiberNT amd64: live test, chkdsk, Storage stand-in, hive
                loader, DISM, power; 2600-2607)
     peroxide   tests\peroxide\locked_file_test.py (needs the prototype engine folder in the environment variable
@@ -48,6 +49,7 @@ $tests = @(
     @{ Name = 'pwsh7'; File = 'tests\pwsh7\test-pwsh7.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'errorcatch'; File = 'tests\common\test-errorcatch.ps1'; Kind = 'ps'; Extra = ''; Timeout = 900 },
     @{ Name = 'picker'; File = 'tests\common\test-folderpicker.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
+    @{ Name = 'toolfixes'; File = 'tests\common\test-tool-fixes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
 )
