@@ -98,6 +98,12 @@ Check (-not $pl.Error -and @($pl.Parts).Count -eq 2) 'PhotoRec lists the two par
 Check ($p2 -and $p2.Fs -eq 'NTFS' -and $p2.Label -eq 'NEWVOL' -and $p2.Start -eq 32768 -and $p2.Size -eq 1015680) 'partition 2: NTFS "NEWVOL", start and size'
 Check ((Test-PrFreeSpaceOk $p2) -and -not (Test-PrFreeSpaceOk @($pl.Parts | Where-Object { $_.No -eq 1 })[0])) 'free space only: on NTFS yes, on the reserved partition no (1435C)'
 
+$hang = Join-Path $runs 'hang.cmd'
+[System.IO.File]::WriteAllText($hang, "@ping -n 30 127.0.0.1 >nul`r`n")
+$sw = [System.Diagnostics.Stopwatch]::StartNew()
+$hl = Get-PrPartitions -Exe $hang -Device $dev -Work $runs -TimeoutSec 2
+Check ($sw.Elapsed.TotalSeconds -lt 10 -and -not @($hl.Parts).Count -and $hl.Error -match 'did not respond') 'a helper program that never returns: the listing gives up after the timeout with a plain message' ([string]$sw.Elapsed.TotalSeconds + ' ' + $hl.Error)
+
 function Invoke-Dig([string]$Name, [string]$Command, [string]$Exe = $PhotoRec, [switch]$StopEarly) {
     # one run; every status line seen is kept
     $out = Join-Path $runs $Name
