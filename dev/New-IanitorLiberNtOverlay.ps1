@@ -2,8 +2,10 @@
 # Writes <Out>\root (the files, laid out as on the CD), <Out>\livecd-files.lst and <Out>\livecd-run.inf. Then build
 # LiberNT with -DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf
 #   -PwshZip  PowerShell 7 win-x64 zip     -IcuMsi  LiberNT's amd64 ICU MSI     -Out  a new folder
+#   -ToolsCache  a folder: also puts every tool of tools-manifest.json on the CD, laid out as in the PE (downloads, hash
+#   checked, into <ToolsCache>\<id>). The GPL source packages are left out: this is a test CD, not one to give away.
 # Lists use relative paths, so a build in WSL reads them through /mnt. ASCII only.
-param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out)
+param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out, [string]$ToolsCache)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 if (Test-Path -LiteralPath $Out) { throw "-Out exists already: $Out" }
@@ -25,6 +27,59 @@ Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $rep
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
+
+function Copy-OverlayTree([string]$From, [string]$To) {
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
+    Copy-Item -LiteralPath $From -Destination $To -Recurse
+}
+if ($ToolsCache) {
+    . (Join-Path $repo 'IanitorBuild.ps1')
+    $manifest = @(Read-IbManifest (Join-Path $repo 'tools-manifest.json'))
+    $pf = Join-Path $root 'Program Files'
+    $stick = Join-Path $root 'ianitorpe'
+    foreach ($t in $manifest) {
+        # rodape is the PE's own shell and pwsh7 is here already; a source entry or one with no download is not a program
+        if ($t.helper -or $t.sourceOf -or -not $t.url -or $t.id -in 'rodape', 'pwsh7') { continue }
+        $dir = Join-Path $ToolsCache $t.id
+        $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$t.url).AbsolutePath))
+        Save-IbDownload $t.url $file $t.sha256 ([int64]$t.size)
+        $un = Join-Path $dir ('unpacked-' + $t.sha256.Substring(0, 12))
+        if (-not (Test-Path -LiteralPath $un)) {
+            New-Item -ItemType Directory -Path $un | Out-Null
+            switch ($t.unpack) {
+                'zip'  { Expand-Archive -LiteralPath $file -DestinationPath $un -Force }
+                'copy' { Copy-Item -LiteralPath $file -Destination $un }
+                '7z'   {
+                    $zr = Join-Path $ToolsCache '7zr\7zr.exe'
+                    if (-not (Test-Path -LiteralPath $zr)) { $z = @($manifest | Where-Object { $_.id -eq '7zr' })[0]; Save-IbDownload $z.url $zr $z.sha256 ([int64]$z.size) }
+                    & $zr x -y ('-o' + $un) $file | Out-Null
+                    if ($LASTEXITCODE -ne 0) { throw ('7zr could not open ' + $file) }
+                }
+            }
+        }
+        if ($t.pe -and $t.pe.folder -eq 'system32') {
+            foreach ($f in '7z.exe', '7z.dll') { Copy-Item -LiteralPath (Join-Path $un $f) -Destination $sys }
+        } elseif ($t.pe) {
+            Copy-OverlayTree (Get-IbPeFrom $t $un) (Join-Path $pf $t.pe.folder)
+        } elseif ($t.stick) {
+            Copy-OverlayTree $un (Join-Path $root $t.stick)
+        } elseif ($t.id -eq 'lhm') {
+            # the builder puts the DLLs of lib\ flat in lhm\, with PawnIO_setup.exe: that is where IanitorLhm looks
+            $to = Join-Path $web 'lhm'
+            New-Item -ItemType Directory -Force -Path $to | Out-Null
+            Copy-Item -Path (Join-Path $un 'lib\*.dll'), (Join-Path $un 'PawnIO_setup.exe') -Destination $to
+        } elseif ($t.web) {
+            Copy-OverlayTree $un (Join-Path $web $t.web)
+        }
+    }
+    # what Build-Ianitor stages beside them on the stick: the id the tools find the stick by, and our own parts
+    New-Item -ItemType Directory -Force -Path $stick | Out-Null
+    [IO.File]::WriteAllText((Join-Path $stick 'stick.id'), "IanitorPE stick, made by the LiberNT overlay`r`n")
+    Copy-OverlayTree (Join-Path $repo 'recuperabit') (Join-Path $stick 'recuperabit')
+    Copy-OverlayTree (Join-Path $repo 'peroxide') (Join-Path $stick 'peroxide\source\peroxide')
+    New-Item -ItemType Directory -Path (Join-Path $stick 'clamav\conf') -Force | Out-Null
+    Copy-Item -LiteralPath (Join-Path $repo 'clamav\conf\freshclam.conf') -Destination (Join-Path $stick 'clamav\conf')
+}
 
 $list = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File) {
     $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
