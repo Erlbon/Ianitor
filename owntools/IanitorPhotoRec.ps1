@@ -101,8 +101,9 @@ function Get-PrCommand {
 }
 
 function Join-PrArgs([string[]]$A) {
-    # one command line for ProcessStartInfo; quotes round every argument (a trailing backslash is doubled before it)
-    return (($A | ForEach-Object { '"' + ($_ -replace '(\\+)$', '$1$1') + '"' }) -join ' ')
+    # one command line for ProcessStartInfo; quotes only round an argument that needs them (a trailing backslash is doubled
+    # before it). Quoted, the msys runtime of our PhotoRec turns \\.\PhysicalDrive0 into \.\PhysicalDrive0: no such device.
+    return (($A | ForEach-Object { if ($_ -eq '' -or $_ -match '[\s"]') { '"' + ($_ -replace '(\\+)$', '$1$1') + '"' } else { $_ } }) -join ' ')
 }
 
 function Start-PrProcess([string]$Exe, [string[]]$A, [string]$Dir, [hashtable]$Env = @{}) {

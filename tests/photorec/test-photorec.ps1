@@ -98,6 +98,7 @@ Check (-not $pl.Error -and @($pl.Parts).Count -eq 2) 'PhotoRec lists the two par
 Check ($p2 -and $p2.Fs -eq 'NTFS' -and $p2.Label -eq 'NEWVOL' -and $p2.Start -eq 32768 -and $p2.Size -eq 1015680) 'partition 2: NTFS "NEWVOL", start and size'
 Check ((Test-PrFreeSpaceOk $p2) -and -not (Test-PrFreeSpaceOk @($pl.Parts | Where-Object { $_.No -eq 1 })[0])) 'free space only: on NTFS yes, on the reserved partition no (1435C)'
 
+Check ((Join-PrArgs @('/cmd', '\\.\PhysicalDrive0', 'C:\a b\img', 'D:\x\')) -eq '/cmd \\.\PhysicalDrive0 "C:\a b\img" D:\x\') 'command line: a device name is not quoted (msys would eat a backslash), a path with a space is'
 $hang = Join-Path $runs 'hang.cmd'
 [System.IO.File]::WriteAllText($hang, "@ping -n 30 127.0.0.1 >nul`r`n")
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
