@@ -71,7 +71,10 @@ These are Erlend's words or decisions, with dates.
   than the label measures. The overlay now substitutes Source Sans Pro (which LiberNT has) in the CD's registry. CD
   rebuilt (`...cac80a737a9-ianitor-20261217.iso`, has the keyboard fix too) and measured in the VM: the substitution
   works, headings are whole. Bold lines still overflow by about 4 px, so some lose their last character. LiberNT's
-  Setup window also came up over the tools during the run; why is not checked.
+  Setup window also came up over the tools during the run.
+- 17 Dec, that window: LiberNT's `userinit` starts Setup on every live CD (seen 2.5 minutes after login).
+  `libernt-start.cmd` now waits for `userinit` to end and closes the Setup started at that moment. Checked in the VM
+  (CD `...-ianitor-20261217b.iso`): the automatic one was closed, and one started as the desktop icon does it stayed.
 - VM scripts added on erbo3b in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
   `inner-live-autostart.cmd` (starts nothing, reports what started by itself), `inner-live-libernt-start.cmd`,
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
