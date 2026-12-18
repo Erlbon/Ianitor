@@ -166,12 +166,13 @@ function Test-PrFreeSpaceOk($P) {
 function Get-PrPartitions {
     # one short PhotoRec run that lists the partitions and searches nothing ("<device>" + a command that only picks the
     # whole disk and leaves). -> @{ Parts; Error; Log }
-    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device, [Parameter(Mandatory = $true)][string]$Work)
+    param([Parameter(Mandatory = $true)][string]$Exe, [Parameter(Mandatory = $true)][string]$Device, [Parameter(Mandatory = $true)][string]$Work, [int]$TimeoutSec = 15)
     $dir = Join-Path $Work ('list-' + (Get-Date -Format 'HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4))
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
     $log = Join-Path $dir 'photorec.log'
     $p = Start-PrProcess $Exe @('/log', '/d', (Join-Path $dir 'rec'), '/cmd', $Device, 'options') $dir
-    if (-not $p.WaitForExit(60000)) { try { $p.Kill() } catch { }; return @{ Parts = @(); Error = 'PhotoRec took too long to read the disk.'; Log = $log } }
+    # this runs before the window is shown: on a system where the helper never returns the window must still open
+    if (-not $p.WaitForExit($TimeoutSec * 1000)) { try { $p.Kill() } catch { }; return @{ Parts = @(); Error = 'The PhotoRec helper program did not respond on this system, so the partitions cannot be listed.'; Log = $log } }
     $parts = @(Read-PrPartitions -Path $log)
     $err = ''
     if (-not $parts.Count) {
