@@ -142,18 +142,23 @@ function Read-PrPartitions {
         $fm = [regex]::Match($l, '^\s{3,}(NTFS|FAT12|FAT16|FAT32|exFAT|ext2|ext3|ext4|HFS\+?|ReFS|Btrfs|XFS)\b')
         if ($fm.Success -and $last) { if (-not $last.Fs) { $last.Fs = $fm.Groups[1].Value }; continue }
         $m = [regex]::Match($l, '^\s*(\d+)\s+([*PLED])\s+(\S.*?)\s+(\d+)\s+(\d+)\s+(\d+)(\s+\[.*\])?\s*$')
+        # an MBR disk lists cylinder head sector for start and end, then the size: ' 1 P FAT16 >32M  0 32 33  76 157 17  1228800'.
+        # Start and End in sectors are not in that line (-1); nothing reads them.
+        $chs = [regex]::Match($l, '^\s*(\d+)\s+([*PLED])\s+(\S.*?)\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+\d+\s+(\d+)(\s+\[.*\])?\s*$')
+        $isChs = $chs.Success
+        if ($isChs) { $m = $chs }
         if (-not $m.Success) { if ($l.Trim() -and $l -notmatch '^\s') { $last = $null }; continue }
         $no = [int]$m.Groups[1].Value
         $dup = @($out | Where-Object { $_.No -eq $no })
         if ($dup.Count) { $last = $dup[0]; continue }
         $label = ''; $pname = ''
-        $br = $m.Groups[7].Value.Trim()
+        $br = $m.Groups[$(if ($isChs) { 5 } else { 7 })].Value.Trim()
         if ($br) {
             $parts = @([regex]::Matches($br, '\[([^\]]*)\]') | ForEach-Object { $_.Groups[1].Value })
             if ($parts.Count -ge 2) { $pname = $parts[0]; $label = $parts[$parts.Count - 1] } elseif ($parts.Count -eq 1) { $label = $parts[0] }
         }
-        $last = [pscustomobject]@{ No = $no; Status = $m.Groups[2].Value; Type = $m.Groups[3].Value.Trim(); Start = [int64]$m.Groups[4].Value
-                                   End = [int64]$m.Groups[5].Value; Size = [int64]$m.Groups[6].Value; Label = $label; PartName = $pname; Table = $table; Fs = '' }
+        $last = [pscustomobject]@{ No = $no; Status = $m.Groups[2].Value; Type = $m.Groups[3].Value.Trim(); Start = $(if ($isChs) { [int64]-1 } else { [int64]$m.Groups[4].Value })
+                                   End = $(if ($isChs) { [int64]-1 } else { [int64]$m.Groups[5].Value }); Size = [int64]$m.Groups[$(if ($isChs) { 4 } else { 6 })].Value; Label = $label; PartName = $pname; Table = $table; Fs = '' }
         $out.Add($last)
     }
     return $out.ToArray()
