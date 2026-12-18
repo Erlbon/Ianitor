@@ -14,7 +14,7 @@ function Find-Script([string]$Name) {
         $p = Join-Path $d $Name
         if (Test-Path -LiteralPath $p) { return (Get-Item -LiteralPath $p).FullName }
     }
-    return ''
+    return
 }
 $wipe = Find-Script 'IanitorWipe.ps1'
 $effigi = Find-Script 'IanitorEffigi.ps1'
@@ -24,7 +24,8 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-steps-' + [guid]::NewGuid(
 New-Item -ItemType Directory -Path $tmp | Out-Null
 
 function Invoke-Step([string]$Name, [string]$Code, [string[]]$Needs = @()) {
-    foreach ($n in $Needs) { if (-not $n) { Write-Host ('SKIP  ' + $Name + '  (a script file is not here)'); return } }
+    $script:LastOut = ''
+    foreach ($n in $Needs) { if (-not $n) { Write-Host ('SKIP  ' + $Name + '  (a script file is not here)'); return '' } }
     $f = Join-Path $tmp ([guid]::NewGuid().ToString('N').Substring(0, 6) + '.ps1')
     $out = $f + '.out'
     [IO.File]::WriteAllText($f, ("`$ErrorActionPreference = 'Stop'`r`n" + $Code + "`r`n"))
@@ -44,6 +45,7 @@ function Invoke-Step([string]$Name, [string]$Code, [string[]]$Needs = @()) {
     $said = ([string]$o.Result + ' ' + [string]$e.Result).Trim() -replace '\s+', ' '
     if ($said.Length -gt 200) { $said = $said.Substring(0, 200) + '...' }
     Write-Host ('{0}  {1}  ({2:n1} s, exit {3})  {4}' -f $(if ($p.ExitCode -eq 0) { 'OK  ' } else { 'FAIL' }), $Name, $sw.Elapsed.TotalSeconds, $p.ExitCode, $said)
+    $script:LastOut = [string]$o.Result
 }
 
 Write-Host ('Dir: ' + $Dir + '   limit: ' + $Limit + ' s   shell: ' + $ps)
@@ -60,12 +62,14 @@ Invoke-Step 'DriveInfo.IsReady, every drive' '($(foreach ($d in [IO.DriveInfo]::
 $load = '. "' + $wipe + '"' + "`r`n"
 Invoke-Step 'Viper: load IanitorWipe.ps1' ($load + '"loaded"') @($wipe)
 Invoke-Step 'Viper: native class (Reflection.Emit), no disk' ($load + '[void](Initialize-FgNative); "built"') @($wipe)
-Invoke-Step 'Litmus/PhotoRec/TestDisk list: Get-FgDisks -NoProbe -NoHive' ($load + '$d = @(Get-FgDisks -NoProbe -NoHive); "$($d.Count) disks: " + (($d | ForEach-Object { "#" + $_.Number + " " + $_.Bus }) -join ", ")') @($wipe)
+Invoke-Step 'Litmus/PhotoRec/TestDisk list: Get-FgDisks -NoProbe -NoHive' ($load + '$d = @(Get-FgDisks -NoProbe -NoHive); foreach ($x in $d) { "DISK " + $x.Number + " " + $x.Bus }') @($wipe)
+$diskText = $script:LastOut
 Invoke-Step 'Litmus: ianitor-fakecheck.ps1 -Probe (its own list, no window)' ('& "' + $fake + '" -Probe') @($fake, $wipe)
 
-# Viper's identify probe, one disk at a time (this is the step that opens a disk and sends ATA/NVMe commands)
-$disks = @()
-try { $disks = @(Get-Disk | Sort-Object Number) } catch { Write-Host ('SKIP  per-disk steps  (Get-Disk failed here: ' + $_.Exception.Message + ')') }
+# Viper's identify probe, one disk at a time (this is the step that opens a disk and sends ATA/NVMe commands). The disks
+# come from Viper's own list, not Get-Disk: the LiberNT CD has no Storage module.
+$disks = @([regex]::Matches($diskText, 'DISK (\d+) (\S*)') | ForEach-Object { [pscustomobject]@{ Number = [int]$_.Groups[1].Value; BusType = $_.Groups[2].Value } })
+if (-not $disks.Count) { Write-Host 'SKIP  per-disk steps  (the disk list above gave no disk)' }
 foreach ($d in $disks) {
     $n = [int]$d.Number
     $tag = ('disk ' + $n + ' (' + [string]$d.BusType + ')')
