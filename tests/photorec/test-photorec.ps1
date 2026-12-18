@@ -88,6 +88,13 @@ $fj = [pscustomobject]@{ Out = $Work; Log = (Join-Path $Work 'none.log'); Starte
                          Last = [pscustomobject]@{ State = 'nospace'; Phase = 'end'; Pass = 1; Sector = 0; Total = 0; Files = 3; Elapsed = 5; Dest = '' } }
 Check ((Get-PrResult $fj).Full) 'state=nospace is "the target is full" (1438A)'
 
+Write-Host 'Partition list of an MBR disk (cylinder head sector columns, from the LiberNT CD run of 18 Dec 2026)'
+$mbr = Join-Path $Work 'mbr-photorec.log'
+[System.IO.File]::WriteAllText($mbr, (@('Partition table type: Intel', ' No partition             0   0  1   130 138  8    2097152 [Whole disk]',
+    ' 1 P FAT16 >32M              0  32 33    76 157 17    1228800', ' 2 P FAT16 >32M             76 157 18   130 138  8     866304 [CARD]', '     FAT32, blocksize=4096, 443 MB / 423 MiB') -join "`n"))
+$mp = @(Read-PrPartitions -Path $mbr)
+Check ($mp.Count -eq 2 -and $mp[0].Type -eq 'FAT16 >32M' -and $mp[0].Size -eq 1228800 -and $mp[1].Label -eq 'CARD' -and $mp[1].Size -eq 866304 -and $mp[1].Fs -eq 'FAT32') 'MBR list: type, size, label and file system are read from the cylinder head sector lines' (($mp | ForEach-Object { $_.Type + '|' + $_.Size + '|' + $_.Label + '|' + $_.Fs }) -join ' ; ')
+
 # ---------------------------------------------------------------------------------------------------------------------
 # The real PhotoRec
 # ---------------------------------------------------------------------------------------------------------------------
