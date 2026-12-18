@@ -225,7 +225,7 @@ function Find-PxInstalls {
         if (-not $r.EndsWith('\')) { $r += '\' }
         $l = $(if ($r.Length -eq 3) { $r.Substring(0, 1).ToUpperInvariant() } else { '' })
         if (Test-Path -LiteralPath (Join-Path $r 'Windows')) { $list += (New-PxTarget $r $l) }
-        return , $list
+        return $list
     }
     foreach ($l in @(Get-PxLocalLetters)) {
         $ok = $false
@@ -235,7 +235,7 @@ function Find-PxInstalls {
         if ("$($l):" -eq (Find-PxStick)) { continue }   # the IanitorPE stick itself
         $list += (New-PxTarget "$($l):\" $l)
     }
-    return , $list
+    return $list
 }
 
 # ---------------------------------------------------------------- background work (one at a time) --------------------

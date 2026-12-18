@@ -1060,6 +1060,7 @@ function Set-LgView([string]$Plain) {
     $w = New-Object System.Windows.Forms.RichTextBox
     $w.Font = $rtb.Font; $w.ForeColor = $IanitorTheme.Text; $w.WordWrap = $false; $w.DetectUrls = $false
     $w.Text = $Plain
+    $w.SelectAll(); $w.SelectionColor = $IanitorTheme.Text   # an RTF with no colour is drawn black by the box, dark on the dark window
     $m = Get-LgMarks $Plain
     # the newest lines are coloured first-hand: the view opens at the end
     for ($i = [Math]::Max(0, $m.ErrIdx.Count - $LgColourCap); $i -lt $m.ErrIdx.Count; $i++) { $w.Select($m.ErrIdx[$i], $m.ErrLen[$i]); $w.SelectionColor = $IanitorTheme.Bad }
