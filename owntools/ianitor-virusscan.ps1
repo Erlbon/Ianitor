@@ -671,32 +671,45 @@ function Get-VsScanRoots {
     }
 }
 
+function Stop-VsCount {
+    if ($script:VsCount) { $script:VsCount.Stop = $true }
+    if ($script:VsCountPs) {
+        try { [void]$script:VsCountPs.BeginStop($null, $null) } catch { }
+        try { $script:VsCountPs.Dispose() } catch { }
+        $script:VsCountPs = $null
+    }
+}
+
 function Start-VsCount([string[]]$Roots, $Ex) {
     # counts files (and bytes) of the scan in a background runspace, so the bar can show a percentage
+    Stop-VsCount
     $script:VsCount = [hashtable]::Synchronized(@{ Files = 0; Bytes = [long]0; Done = $false; Stop = $false })
     $ps = [PowerShell]::Create()
     [void]$ps.AddScript({
         param($Roots, $DirRx, $FileRx, $Sync)
-        $dirs = New-Object System.Collections.Stack
-        foreach ($r in $Roots) { $dirs.Push($r) }
-        $drx = @($DirRx | ForEach-Object { New-Object regex ($_, 'IgnoreCase') })
-        $frx = @($FileRx | ForEach-Object { New-Object regex ($_, 'IgnoreCase') })
-        while ($dirs.Count -and -not $Sync.Stop) {
-            $d = $dirs.Pop()
-            try {
-                $di = New-Object System.IO.DirectoryInfo $d
-                foreach ($f in $di.EnumerateFiles()) {
-                    $skip = $false; foreach ($x in $frx) { if ($x.IsMatch($f.FullName)) { $skip = $true } }
-                    if (-not $skip) { $Sync.Files++; $Sync.Bytes += $f.Length }
-                }
-                foreach ($s in $di.EnumerateDirectories()) {
-                    if ($s.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-                    $skip = $false; foreach ($x in $drx) { if ($x.IsMatch($s.FullName)) { $skip = $true } }
-                    if (-not $skip) { $dirs.Push($s.FullName) }
-                }
-            } catch { }
+        try {
+            $dirs = New-Object System.Collections.Stack
+            foreach ($r in $Roots) { $dirs.Push($r) }
+            $drx = @($DirRx | ForEach-Object { New-Object regex ($_, 'IgnoreCase') })
+            $frx = @($FileRx | ForEach-Object { New-Object regex ($_, 'IgnoreCase') })
+            while ($dirs.Count -and -not $Sync.Stop) {
+                $d = $dirs.Pop()
+                try {
+                    $di = New-Object System.IO.DirectoryInfo $d
+                    foreach ($f in $di.EnumerateFiles()) {
+                        $skip = $false; foreach ($x in $frx) { if ($x.IsMatch($f.FullName)) { $skip = $true } }
+                        if (-not $skip) { $Sync.Files++; $Sync.Bytes += $f.Length }
+                    }
+                    foreach ($s in $di.EnumerateDirectories()) {
+                        if ($s.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+                        $skip = $false; foreach ($x in $drx) { if ($x.IsMatch($s.FullName)) { $skip = $true } }
+                        if (-not $skip) { $dirs.Push($s.FullName) }
+                    }
+                } catch { }
+            }
+        } finally {
+            $Sync.Done = $true
         }
-        $Sync.Done = $true
     }).AddArgument($Roots).AddArgument($Ex.Dirs).AddArgument($Ex.Files).AddArgument($script:VsCount)
     $script:VsCountPs = $ps
     [void]$ps.BeginInvoke()
@@ -923,7 +936,7 @@ function Complete-VsScan {
     $code = -1; try { $code = $script:VsProc.ExitCode } catch { }
     try { $script:VsProc.Dispose() } catch { }
     $script:VsProc = $null
-    if ($script:VsCount) { $script:VsCount.Stop = $true }
+    Stop-VsCount
     $script:VsBar.Style = 'Continuous'
     $sum = Get-VsSummary $script:VsLog
     $script:VsHits = Read-VsHits $script:VsLog $script:VsTarget.Root
@@ -1326,6 +1339,6 @@ $form.Add_FormClosing({
     if ($script:VsProc) { Stop-VsTree $script:VsProc }
     # 275: a signature update running when the window closes is ended too (it would keep writing into the stick's db)
     if ($script:VsFresh) { Stop-VsTree $script:VsFresh }
-    if ($script:VsCount) { $script:VsCount.Stop = $true }
+    Stop-VsCount
 })
 [void]$form.ShowDialog()

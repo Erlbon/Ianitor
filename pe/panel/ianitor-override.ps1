@@ -41,7 +41,7 @@ foreach ($f in @(Get-ChildItem -LiteralPath $over -File -ErrorAction SilentlyCon
             [void][System.Management.Automation.Language.Parser]::ParseInput([IO.File]::ReadAllText($f.FullName), [ref]$null, [ref]$perr)
             if ($perr.Count) { Write-Ov ("SKIP {0}: does not parse ({1})" -f $f.Name, $perr[0].Message); continue }
         }
-        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $sys $f.Name) -Force
+        Copy-Item -LiteralPath $f.FullName -Destination (Join-Path $sys $f.Name) -Force -ErrorAction Stop
         Write-Ov ("copied {0} -> System32" -f $f.Name); $copied.Add($f.Name)
     } catch { Write-Ov ("FAILED {0}: {1}" -f $f.Name, $_.Exception.Message) }
 }
@@ -56,8 +56,8 @@ foreach ($pair in @(
     $src = Join-Path $over $pair[0]
     if (Test-Path -LiteralPath $src) {
         try {
-            New-Item -ItemType Directory -Force -Path (Split-Path $pair[1]) | Out-Null
-            Copy-Item -LiteralPath $src -Destination $pair[1] -Force
+            New-Item -ItemType Directory -Force -Path (Split-Path $pair[1]) -ErrorAction Stop | Out-Null
+            Copy-Item -LiteralPath $src -Destination $pair[1] -Force -ErrorAction Stop
             Write-Ov ("copied {0} -> profile" -f $pair[0]); $copied.Add($pair[0])
         } catch { Write-Ov ("FAILED {0}: {1}" -f $pair[0], $_.Exception.Message) }
     }
