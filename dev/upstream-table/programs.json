@@ -357,6 +357,23 @@
    "ahead_note": ""
   },
   {
+   "id": "winapp2-community-rules",
+   "group": "Desktop and PEroxide",
+   "program": "Winapp2 (community cleaning rules, PEroxide)",
+   "repo": "MoscaDotTo/Winapp2",
+   "repo_note": "",
+   "ours_ref": "f967330",
+   "compare_ref": null,
+   "manifest_token": "f967330a",
+   "ours_label": "git f967330 (Winapp2.ini 261121, 21 Nov 2026)",
+   "patches": [
+    "None: the file is used unchanged. peroxide/peroxide.py offers only the rules its safety filter admits (P7)."
+   ],
+   "sent": [],
+   "issues_read": "No.",
+   "ahead_note": ""
+  },
+  {
    "id": "python-embeddable-inside-the-peroxide-en",
    "group": "Desktop and PEroxide",
    "program": "Python (embeddable, inside the PEroxide engine)",
@@ -523,6 +540,7 @@
   "crystaldiskinfo",
   "peroxide-engine",
   "peroxide-source",
+  "winapp2",
   "clamav",
   "clamav-source",
   "lhm",

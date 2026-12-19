@@ -116,6 +116,13 @@
       "note": "Shipped beside the engine on every stick, with the repo's peroxide folder (our patch set) in ianitor\\peroxide\\source\\peroxide."
     },
     {
+      "id": "winapp2", "name": "PEroxide community rules (Winapp2)", "licence": "CC-BY-SA-4.0 (the winapp2 project)", "closed": false, "default": true,
+      "url": "https://raw.githubusercontent.com/MoscaDotTo/Winapp2/f967330a5cf0e701954fb51726e85722d0d36487/Winapp2.ini",
+      "sha256": "bf106ca3b4205e6b1b18f802cbaae430b67a5cd6591cf64dc293757ec78f60e9", "size": 1829879, "unpack": "copy",
+      "pe": null, "stick": "ianitorpe\\peroxide\\engine\\app", "page": "https://github.com/MoscaDotTo/Winapp2",
+      "note": "Winapp2.ini version 261121, unchanged, licence and credit in its header. It goes beside peroxide.py, which offers only the rules its safety filter admits (P7), all unticked. An engine built before P7 ignores it."
+    },
+    {
       "id": "clamav", "name": "Virus scan (ClamAV 1.4.7)", "licence": "GPL-2.0", "closed": false, "default": true,
       "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/clamav.zip",
       "sha256": "ef5a7fa84530152644f01359e8c122d558271392d4de38c5a7431367a971934d", "size": 19845706, "unpack": "zip",

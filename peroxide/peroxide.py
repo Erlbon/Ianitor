@@ -8,12 +8,12 @@ PEROXIDE PATCH SET (all here, nothing in BleachBit's own files is edited):
   P2  Guard: every BleachBit command must name a path that resolves INSIDE the target root. Commands with no
       path (registry, recycle bin via the shell, DNS, clipboard, external programs such as taskkill/explorer,
       shell refresh) and paths that leave the target (junctions, the PE's own folders) are blocked and reported.
-  P3  Allow list: only the space-only options in ALLOWED (73A). system.updates (it deletes Windows.old and the
-      whole SoftwareDistribution and calls the PE's service manager), system.recycle_bin (the PE's bins),
+  P3  Allow list: only the space-only options in ALLOWED (73A) and the community rules P7 admits.
+      system.updates (it deletes Windows.old and the whole SoftwareDistribution and calls the PE's service manager), system.recycle_bin (the PE's bins),
       system.clipboard, system.dns_cache, system.muicache, system.memory_dump (the front-end offers the
       Minidump reader first), privacy items (cookies, history, passwords, sessions) are never run.
   P4  Our own cleaner file peroxide_extra.xml: update download cache, Delivery Optimization, CBS/DISM logs,
-      shader caches, recycle bin of the target drive, NVIDIA installer leftovers.
+      shader caches, recycle bin of the target drive, NVIDIA installer leftovers, developer and Teams caches.
   P5  Per profile: one child process per user profile (by SID), with the environment aimed at that profile
       and the target Windows; the parent merges the results and drops paths already counted.
   P6  A locked file is SKIPPED, never scheduled. BleachBit's Command.Delete falls back to
@@ -21,6 +21,11 @@ PEROXIDE PATCH SET (all here, nothing in BleachBit's own files is edited):
       that would book the delete in the PE's own registry (PendingFileRenameOperations of the RAM disk), not in
       the offline Windows, so it would never happen and the item would be reported as deleted. We replace that
       function with one that records the path; the item is reported as skipped (n_deleted 0, size 0).
+  P7  Community rules from a Winapp2.ini beside this file (CC BY-SA 4.0, github.com/MoscaDotTo/Winapp2), only
+      those winapp2_ok admits: cache, temp, log and crash dump folders inside app data, nothing that sounds
+      personal, no registry keys, never through a link. All unticked. No Winapp2.ini: no community rules.
+      The filter's idea and word lists are ported from Kestrel's Winapp2.cs (MIT, (c) 2026 mustafamelihcetin,
+      github.com/mustafamelihcetin/kestrel-app).
 
 Usage (python -I):
   peroxide.py list                         JSON list of the allowed options (id, cleaner, label, note, default)
@@ -32,13 +37,17 @@ Usage (python -I):
      --live runs against the running OS (keeps BleachBit's is_process_running check, uses the live environment,
      and skips .NET single-file extraction folders under Temp\.net so running .NET apps are never broken).
 """
+import configparser
 import json
 import os
+import re
 import subprocess
 import sys
+import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+WINAPP2 = os.path.join(HERE, 'Winapp2.ini')
 
 # P3: the space-only options PEroxide may run, with the front-end's grouping and default tick.
 # Format: option id -> (group, default_on, note). Anything not listed here never runs.
@@ -51,6 +60,12 @@ ALLOWED = {
     'peroxide.recycle_bin': ('Windows', False, "Recycle Bin (people's deleted files; you cannot get them back)"),
     'peroxide.shader_cache': ('Programs', True, 'Graphics shader caches (rebuilt by the driver)'),
     'peroxide.nvidia_installer': ('Programs', False, 'NVIDIA installer leftovers; a driver reinstall downloads them again'),
+    'peroxide.npm_cache': ('Programs', False, 'npm cache (developers; downloaded again, needs a network)'),
+    'peroxide.nuget_cache': ('Programs', True, 'NuGet web cache (installed packages are kept)'),
+    'peroxide.pip_cache': ('Programs', False, 'pip (Python) cache (developers; downloaded or built again)'),
+    'peroxide.yarn_cache': ('Programs', False, 'Yarn cache (developers; downloaded again, needs a network)'),
+    'peroxide.gradle_cache': ('Programs', False, 'Gradle caches (developers; a large download again)'),
+    'peroxide.teams_cache': ('Programs', True, 'Microsoft Teams cache'),
     'windows_explorer.thumbnails': ('Windows', True, 'Thumbnail cache (rebuilt by Explorer)'),
     'windows_defender.temp': ('Windows', True, 'Defender temporary files and old definition downloads'),
     'windows_defender.backup': ('Windows', False, "Defender's old virus definitions (kept to roll back)"),
@@ -105,6 +120,80 @@ ALLOWED = {
     'pidgin.cache': ('Programs', True, 'Pidgin cache'),
     'teamviewer.logs': ('Programs', True, 'TeamViewer logs'),
 }
+
+
+# ------------------------------------------------------------------ P7: community rules ------------------------------
+# The filter below is ported from Kestrel's Winapp2.cs (github.com/mustafamelihcetin/kestrel-app), under this licence:
+#
+#   MIT License
+#
+#   Copyright (c) 2026 mustafamelihcetin
+#
+#   Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated
+#   documentation files (the "Software"), to deal in the Software without restriction, including without limitation
+#   the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and
+#   to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+#
+#   The above copyright notice and this permission notice shall be included in all copies or substantial portions
+#   of the Software.
+#
+#   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO
+#   THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+#   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF
+#   CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+#   DEALINGS IN THE SOFTWARE.
+
+# a cache, temp, log or dump folder, by one folder name in its path
+W2_CACHE = re.compile(r'cache|thumbnail|temporary|minidump|crash[ _-]?(dump|report|pad|log)|(debug|error)[ _-]?logs?'
+                      r'|(^|[ _-])(logs?|temp|tmp|dumps?)$|^(temp|tmp|logs?)[ _-]files?$|^crash(es)?$')
+# these say "cache" and are not: a Store app's LocalCache holds its whole profile, Package Cache holds installers
+W2_NOT_CACHE = ('localcache', 'package cache')
+W2_PERSONAL = re.compile(r'download|save|backup|cookie|history|session|password|bookmark|favorite|recent|mru|login'
+                         r'|profile|document|setting|config|chat|messenger|message|mail|visited|wallet|vault|autofill', re.I)
+# app data only, and at least one named folder deep
+W2_ROOT = re.compile(r'^%(LocalAppData|AppData|LocalLowAppData|ProgramData|CommonAppData|Temp)%\\([^\\*?].*)$', re.I)
+
+
+def winapp2_ok(name, rule):
+    """True when a Winapp2 section (name, its lower-cased keys) may be offered. One bad FileKey drops the rule."""
+    if W2_PERSONAL.search(name) or 'warning' in rule:
+        return False
+    file_keys = [v.strip() for k, v in rule.items() if k.startswith('filekey')]
+    for v in file_keys:
+        parts = v.split('|')
+        m = W2_ROOT.match(parts[0])
+        # no other variable, no way up, no path inside the file pattern
+        if not m or W2_PERSONAL.search(v) or v.count('%') != 2 or '$' in v or '..' in v or '\\' in ''.join(parts[1:]):
+            return False
+        folders = m.group(2).lower().split('\\')
+        if m.group(1).lower() != 'temp' and not any(W2_CACHE.search(f) for f in folders if f not in W2_NOT_CACHE):
+            return False
+    return bool(file_keys)
+
+
+def winapp2_cleaners():
+    """The admitted rules as BleachBit cleaners {id: Cleaner}."""
+    if not os.path.isfile(WINAPP2):
+        return {}
+    from bleachbit.Bootstrap import bootstrap
+    bootstrap()
+    from bleachbit import Winapp
+    try:
+        ini = Winapp.Winapp(WINAPP2, load_now=False)
+    except (configparser.Error, UnicodeError):
+        return {}   # a damaged file costs the community rules, never the built-in items
+    for name in ini.parser.sections():
+        if not winapp2_ok(name, ini.parser[name]):
+            ini.parser.remove_section(name)
+            continue
+        for key in ini.parser.options(name):
+            if key.startswith('regkey'):   # 71B
+                ini.parser.remove_option(name, key)
+    # BleachBit would ask the registry of the running system (the PE's) whether the app is there; a rule whose folders
+    # are missing finds nothing anyway
+    ini.detect = lambda section: True
+    list(ini.load_sections())
+    return {c.id: c for c in ini.get_cleaners()}
 
 
 def target_env(target, profile):
@@ -187,6 +276,13 @@ def child(argv):
             dir_ok[d] = ok
         return ok
 
+    def through_link(p):
+        d = os.path.dirname(os.path.abspath(strip_ext(p)))
+        return os.path.normcase(os.path.realpath(d)) != os.path.normcase(d)
+
+    # Winapp2's own name for this folder; BleachBit does not set it
+    os.environ['LocalLowAppData'] = os.environ['USERPROFILE'] + r'\AppData\LocalLow'
+
     from bleachbit.Bootstrap import bootstrap
     bootstrap()
     from bleachbit import Cleaner, Worker
@@ -253,7 +349,8 @@ def child(argv):
         note_item(operation_option)
         # P2: refuse anything that does not name a path inside the target
         p = getattr(cmd, 'path', None)
-        if not inside(p):
+        # P7: a community rule stays in the folder it names: a link could lead from a cache to someone's documents
+        if not inside(p) or (operation_option.startswith('winapp2_') and through_link(p)):
             blocked.append([operation_option, str(cmd)[:300]])
             return
         yield from orig_execute(self, Recorder(cmd, operation_option), operation_option)
@@ -261,9 +358,13 @@ def child(argv):
     Worker.Worker.execute = guarded_execute
 
     list(Cleaner.register_cleaners())
+    community = winapp2_cleaners()
+    Cleaner.backends.update(community)
+    admitted = set(c + '.' + i for c in community for i, _name in community[c].get_options())
     ops = {}
-    for o in [x for x in opts_csv.split(',') if x]:
-        if o not in ALLOWED:
+    # community rules run last: a path that a built-in item also finds is counted under the built-in one
+    for o in sorted((x for x in opts_csv.split(',') if x), key=lambda x: x.startswith('winapp2_')):
+        if o not in ALLOWED and o not in admitted:
             blocked.append([o, 'not on the PEroxide allow list'])
             continue
         c, i = o.split('.', 1)
@@ -301,7 +402,13 @@ def child(argv):
 
 def list_options():
     # straight from the allow list: BleachBit itself would hide cleaners whose folders do not exist in the PE
-    return [{'id': oid, 'group': g, 'default': on, 'note': note} for oid, (g, on, note) in ALLOWED.items()]
+    options = [{'id': oid, 'group': g, 'default': on, 'note': note} for oid, (g, on, note) in ALLOWED.items()]
+    # BleachBit keeps its settings in APPDATA unless told otherwise
+    os.environ.setdefault('BLEACHBIT_TEST_OPTIONS_DIR', os.path.join(tempfile.gettempdir(), 'ianitor-peroxide', 'options'))
+    for cid, cleaner in winapp2_cleaners().items():
+        options += [{'id': cid + '.' + oid, 'group': 'Community rules (Winapp2)', 'default': False,
+                     'note': name + ' (community rule)'} for oid, name in cleaner.get_options()]
+    return options
 
 
 def run(args):

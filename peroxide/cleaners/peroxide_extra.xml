@@ -49,4 +49,46 @@
     <action command="delete" search="walk.all" path="%ProgramData%\NVIDIA Corporation\Installer2"/>
     <action command="delete" search="walk.all" path="%ProgramFiles%\NVIDIA Corporation\Installer2"/>
   </option>
+  <option id="npm_cache">
+    <label>npm cache</label>
+    <description>Delete npm's download cache and logs</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\npm-cache\_cacache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\npm-cache\_logs"/>
+    <action command="delete" search="walk.all" path="%AppData%\npm-cache\_cacache"/>
+    <action command="delete" search="walk.all" path="%AppData%\npm-cache\_logs"/>
+  </option>
+  <option id="nuget_cache">
+    <label>NuGet web cache</label>
+    <description>Delete NuGet's v3-cache; installed packages are kept</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\NuGet\v3-cache"/>
+  </option>
+  <option id="pip_cache">
+    <label>pip cache</label>
+    <description>Delete Python pip's download and build cache</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\pip\cache"/>
+  </option>
+  <option id="yarn_cache">
+    <label>Yarn cache</label>
+    <description>Delete Yarn's download cache</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Yarn\Cache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Yarn\Berry\cache"/>
+  </option>
+  <option id="gradle_cache">
+    <label>Gradle caches</label>
+    <description>Delete Gradle's caches; a build downloads them again</description>
+    <action command="delete" search="walk.all" path="%UserProfile%\.gradle\caches"/>
+  </option>
+  <option id="teams_cache">
+    <label>Microsoft Teams cache</label>
+    <description>Delete Teams cache folders (new and classic); sign-in and settings are kept</description>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Cache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Code Cache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\GPUCache"/>
+    <action command="delete" search="walk.all" path="%LocalAppData%\Packages\MSTeams_8wekyb3d8bbwe\LocalCache\Microsoft\MSTeams\EBWebView\*\Service Worker\CacheStorage"/>
+    <action command="delete" search="walk.all" path="%AppData%\Microsoft\Teams\Cache"/>
+    <action command="delete" search="walk.all" path="%AppData%\Microsoft\Teams\Code Cache"/>
+    <action command="delete" search="walk.all" path="%AppData%\Microsoft\Teams\GPUCache"/>
+    <action command="delete" search="walk.all" path="%AppData%\Microsoft\Teams\Service Worker\CacheStorage"/>
+    <action command="delete" search="walk.all" path="%AppData%\Microsoft\Teams\tmp"/>
+  </option>
 </cleaner>

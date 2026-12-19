@@ -18,6 +18,15 @@ $Target = ''
 function Get-PxLocalLetters { return @() }
 Check (@(Find-PxInstalls).Count -eq 0) 'PEroxide: no Windows found -> no targets (so the "No installed Windows" message shows)'
 
+# PEroxide: "Tick all" leaves the community rules as they are; "Untick all" clears everything
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-peroxide.ps1' 'Set-PxAllTicks')))
+function Update-PxTicked { }
+$script:PxRowChecks = @('system.tmp', 'winapp2_x.cache' | ForEach-Object { [pscustomobject]@{ Checked = $false; Tag = [pscustomobject]@{ Id = $_ } } })
+Set-PxAllTicks $true
+Check ($script:PxRowChecks[0].Checked -and -not $script:PxRowChecks[1].Checked) 'PEroxide: Tick all leaves the community rules unticked'
+$script:PxRowChecks[1].Checked = $true; Set-PxAllTicks $false
+Check (-not ($script:PxRowChecks[0].Checked -or $script:PxRowChecks[1].Checked)) 'PEroxide: Untick all clears the community rules too'
+
 # 2. Logs: text with no colour of its own is given the theme text colour in the RTF
 $w = New-Object System.Windows.Forms.RichTextBox
 $w.Text = 'plain line'
