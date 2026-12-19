@@ -27,6 +27,21 @@ Check ($script:PxRowChecks[0].Checked -and -not $script:PxRowChecks[1].Checked) 
 $script:PxRowChecks[1].Checked = $true; Set-PxAllTicks $false
 Check (-not ($script:PxRowChecks[0].Checked -or $script:PxRowChecks[1].Checked)) 'PEroxide: Untick all clears the community rules too'
 
+# PEroxide: pointing at a result row lists the example paths, so a community rule can be judged before it is ticked
+foreach ($n in 'Show-PxItems', 'Clear-PxItems', 'Set-PxItemWidth', 'Get-PxOptText', 'Format-PxSize') {
+    . ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-peroxide.ps1' $n)))
+}
+. (Join-Path $repo 'owntools\IanitorTheme.ps1'); . (Join-Path $repo 'owntools\IanitorCommon.ps1')
+function Set-PxLabel { }
+function Write-PxLog { }
+$script:PxTip = New-Object System.Windows.Forms.ToolTip
+$script:PxOptMeta = @{}
+$script:PxCards = @([pscustomobject]@{ Width = 800 })
+$script:PxJunkItems = New-Object System.Windows.Forms.FlowLayoutPanel
+Show-PxItems ('{"options":{"a.cache":{"bytes":2,"files":2,"sample":["D:\\x\\one","D:\\x\\two"]},"b.cache":{"bytes":1,"files":1,"sample":[]}},"blocked":{}}' | ConvertFrom-Json)
+Check ($script:PxTip.GetToolTip($script:PxRowChecks[0]) -eq "For example:`r`nD:\x\one`r`nD:\x\two") 'PEroxide: a result row lists its example paths'
+Check ($script:PxTip.GetToolTip($script:PxRowChecks[1]) -eq '') 'PEroxide: no example paths -> no tooltip'
+
 # 2. Logs: text with no colour of its own is given the theme text colour in the RTF
 $w = New-Object System.Windows.Forms.RichTextBox
 $w.Text = 'plain line'
