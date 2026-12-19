@@ -41,7 +41,8 @@ $script:V_NAME_LEN = 0x10
 $script:V_LM_LEN   = 0xa0
 $script:V_NT_LEN   = 0xac
 $script:V_DATA     = 0xcc
-$script:F_ACB_OFF  = 0x38
+$script:F_ACB_OFF   = 0x38
+$script:F_BADPW_OFF = 0x40   # bad-password count, 2 bytes (winreg-kb: F offset 0x40)
 
 # ---- hive state ------------------------------------------------------------
 # $script:H = @{ Bytes = [byte[]]; Len = int; Root = uint32 }
@@ -58,11 +59,15 @@ function Wr32([int]$o, [uint32]$v) {
 # Resolve a cell offset to @{ Foff; Len } (data after the 4-byte size), bounds-checked.
 function Get-CellData([uint32]$celloff) {
     if ($celloff -eq 0 -or $celloff -eq [uint32]::MaxValue) { return $null }
-    [int]$foff = 0x1000 + [int]$celloff
-    if ($foff + 4 -gt $script:H.Len) { return $null }
+    # 64-bit math: a uint32 celloff cast straight to [int] throws when it is above Int32.MaxValue.
+    [int64]$foff64 = 0x1000 + [int64]$celloff
+    if ($foff64 + 4 -gt $script:H.Len) { return $null }
+    [int]$foff = [int]$foff64
     [int]$sz = [BitConverter]::ToInt32($script:H.Bytes, $foff)
-    [int]$asz = [math]::Abs($sz)
-    if ($asz -lt 4 -or $foff + $asz -gt $script:H.Len) { return $null }
+    # a cell's size is negative when allocated, positive (or 0) when free; [int]::MinValue has no positive Abs.
+    if ($sz -ge 0 -or $sz -eq [int]::MinValue) { return $null }
+    [int]$asz = -$sz
+    if ($asz -lt 4 -or ($foff64 + $asz) -gt $script:H.Len) { return $null }
     return @{ Foff = $foff + 4; Len = $asz - 4 }
 }
 
@@ -303,6 +308,10 @@ function Clear-AcbBit($acct, [int]$bit) {
     [int]$acb = [BitConverter]::ToUInt16($script:H.Bytes, $f.Foff + $script:F_ACB_OFF)
     $acb = $acb -band (-bnot $bit)
     Wr16 ($f.Foff + $script:F_ACB_OFF) ([uint16]($acb -band 0xffff))
+    # unlocking also clears the bad-password count, so one more mistyped password does not re-lock it at once
+    if ($bit -eq $script:ACB_AUTOLOCK -and $f.Len -ge ($script:F_BADPW_OFF + 2)) {
+        Wr16 ($f.Foff + $script:F_BADPW_OFF) 0
+    }
 }
 
 function Format-Account($a) {
@@ -353,7 +362,12 @@ function Invoke-Main {
         if ([uint32]::TryParse($typed, [ref]$dec) -and ($accts | Where-Object { $_.Rid -eq $dec })) { $Rid = '{0:x}' -f $dec }
         else { $Rid = $typed -replace '^0[xX]', '' }
     }
-    [uint32]$ridv = [Convert]::ToUInt32($Rid, 16)
+    try {
+        [uint32]$ridv = [Convert]::ToUInt32($Rid, 16)
+    } catch {
+        Write-Host "  '$Rid' is not a RID from the list above."
+        return 1
+    }
     $acct = $accts | Where-Object { $_.Rid -eq $ridv } | Select-Object -First 1
     if ($null -eq $acct) { Write-Error "RID $Rid not found"; return 1 }
 

@@ -80,6 +80,7 @@ for ($i = 0; $i -lt 0x14; $i++) { $V[0xcc + $nameU.Length + $i] = 0xAA }   # fak
 
 $F = New-Object byte[] 0x50
 [Array]::Copy((U16 (0x0001 -bor 0x0400)), 0, $F, 0x38, 2)   # ACB: disabled + locked
+[Array]::Copy((U16 5), 0, $F, 0x40, 2)                      # bad-password count (nonzero: Unlock should reset it)
 
 # ---- second account: a Microsoft-linked, enabled user (RID 000003E9) ----
 $V2 = New-Object byte[] 0x100
@@ -125,7 +126,9 @@ $nkRoot = New-Nk 'ROOT'    0x20 1 $lfRoot 0 $NONE
 [int]$used = 0x20 + $cells.Count
 [int]$binSize = 0x1000
 [int]$free = $binSize - $used
+[uint32]$freeCellOff = $NONE   # the "none" sentinel also means "no free cell was written"
 if ($free -ge 8) {
+    $freeCellOff = [uint32]$used
     $cells.AddRange([BitConverter]::GetBytes([int32]$free))
     for ($i = 4; $i -lt $free; $i++) { $cells.Add(0) }
 }
@@ -155,3 +158,4 @@ if ($sum -eq 0) { $sum = 1 } elseif ($sum -eq 0xffffffff) { $sum = 0xfffffffe }
 
 [System.IO.File]::WriteAllBytes($Out, $file)
 Write-Host "wrote $Out ($($file.Length) bytes); root nk at 0x$('{0:x}' -f $nkRoot), RID 000001F4"
+[pscustomobject]@{ RootNk = $nkRoot; FreeCellOffset = $freeCellOff }
