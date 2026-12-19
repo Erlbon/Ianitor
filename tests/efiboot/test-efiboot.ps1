@@ -242,6 +242,25 @@ description             Windows Boot Manager
     $fail3 = Invoke-EfiPlanChanges -State $st -Ops (Get-EfiPlanChanges $st $p3) -Map @{} -Runner $runner -Writer $writer
     Check 'no bcdedit ids: order refused, nothing run' ($fail3.Count -eq 1 -and $rec.Count -eq 0)
 
+    # ---- direct UEFI NVRAM path (no bcdedit.exe, LiberNT / 2607A2)
+    $rec.Clear(); $writes.Clear()
+    $failDir = Invoke-EfiPlanChanges -State $st -Ops $ops -Map @{} -Runner $runner -Writer $writer -Direct
+    Check 'direct NVRAM: plan carried out without failures and without bcdedit' ($failDir.Count -eq 0 -and ($rec -join ' | ') -eq 'write Boot0001 | write Boot0004 | write BootOrder | write BootNext') (($failDir -join '; ') + ' :: ' + ($rec -join ' | '))
+    Check 'direct NVRAM: delete writes empty bytes to Boot0004' ($writes['Boot0004'].Length -eq 0)
+    Check 'direct NVRAM: BootOrder matches expected 0,3,1' ((ConvertTo-EbHex $writes['BootOrder']) -eq (ConvertTo-EbHex (ConvertTo-EfiBootOrderBytes @(0, 3, 1))))
+    Check 'direct NVRAM: BootNext matches expected Boot0000' ((ConvertTo-EbHex $writes['BootNext']) -eq (ConvertTo-EbHex ([BitConverter]::GetBytes([uint16]0))))
+    $rec.Clear(); $writes.Clear()
+    $clrOps = @([pscustomobject]@{ Op = 'clearnext'; Number = $null; Value = $null; Text = 'Clear one-time start' })
+    $failClr = Invoke-EfiPlanChanges -State $st -Ops $clrOps -Map @{} -Runner $runner -Writer $writer -Direct
+    Check 'direct NVRAM: clearnext writes empty bytes to BootNext' ($failClr.Count -eq 0 -and ($rec -join '|') -eq 'write BootNext' -and $writes['BootNext'].Length -eq 0) ($rec -join '|')
+    $rec.Clear(); $writes.Clear()
+    $guardOps = @(
+        [pscustomobject]@{ Op = 'active'; Number = 3; Value = $false; Text = 'Turn off Boot0003' },
+        [pscustomobject]@{ Op = 'delete'; Number = 3; Value = $null; Text = 'Delete Boot0003' }
+    )
+    $failGuard = Invoke-EfiPlanChanges -State $st -Ops $guardOps -Map @{} -Runner $runner -Writer $writer -Direct
+    Check 'direct NVRAM: BootCurrent (3) cannot be turned off or deleted' ($failGuard.Count -eq 2 -and $rec.Count -eq 0) (($failGuard -join '; ') + ' :: ' + ($rec -join '|'))
+
     # read-back check
     $after = [ordered]@{}
     foreach ($k in $s.Raw.Keys) { $after[$k] = $s.Raw[$k] }

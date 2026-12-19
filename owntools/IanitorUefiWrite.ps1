@@ -115,11 +115,15 @@ function Get-EfiBcdMap {
 
 function Invoke-EfiPlanChanges {
     # carries out Get-EfiPlanChanges' list. -Runner { param($Exe, [string[]]$ArgList) -> exit code } runs bcdedit
-    # (Boot repair passes its Invoke-Logged; tests pass a recorder). Returns the list of what failed ('' list = all done).
-    param($State, $Ops, $Map, [scriptblock]$Runner, [switch]$DryRun, [scriptblock]$Log = { param($t) }, [scriptblock]$Writer)
+    # (Boot repair passes its Invoke-Logged; tests pass a recorder). -Direct writes UEFI variables directly via
+    # $Writer (SetFirmwareEnvironmentVariableExW) when bcdedit.exe is absent (LiberNT / 2607A2).
+    # Returns the list of what failed ('' list = all done).
+    param($State, $Ops, $Map, [scriptblock]$Runner, [switch]$DryRun, [scriptblock]$Log = { param($t) }, [scriptblock]$Writer, [switch]$Direct)
     if (-not $Writer) { $Writer = { param($Name, $Bytes) Write-UwVariable -Name $Name -Bytes $Bytes -DryRun:$DryRun -Log $Log } }
     $bcd = Join-Path $env:SystemRoot 'System32\bcdedit.exe'
     $fail = New-Object System.Collections.Generic.List[string]
+    $hasOrderOp = [bool](@($Ops | Where-Object { $_.Op -eq 'order' }).Count)
+    $deleted = New-Object System.Collections.Generic.List[int]
     # turn off / on first (our own write, one bit), then deletes, then the order, then the one-time start
     foreach ($op in @($Ops | Where-Object { $_.Op -eq 'active' })) {
         if (-not $op.Value -and $null -ne $State.Current -and $op.Number -eq $State.Current) {
@@ -138,7 +142,10 @@ function Invoke-EfiPlanChanges {
             $fail.Add($op.Text + ': refused (cannot delete the entry that started this PC)')
             continue
         }
-        if ($Map.ContainsKey($op.Number)) {
+        if ($Direct) {
+            $r = & $Writer (Format-EbBootName $op.Number) ([byte[]]@())
+            if ($r -ne 0) { $fail.Add($op.Text + ': Windows error ' + $r) } else { $deleted.Add([int]$op.Number) }
+        } elseif ($Map.ContainsKey($op.Number)) {
             $r = & $Runner $bcd @('/delete', $Map[$op.Number])
             if ($r -ne 0) { $fail.Add($op.Text + ': bcdedit exit ' + $r) }
         } else {
@@ -147,7 +154,19 @@ function Invoke-EfiPlanChanges {
             if ($r -ne 0) { $fail.Add($op.Text + ': Windows error ' + $r) }
         }
     }
+    if ($Direct -and -not $hasOrderOp -and $deleted.Count -gt 0 -and $State.Order) {
+        $kept = @($State.Order | Where-Object { $deleted -notcontains [int]$_ })
+        if ($kept.Count -ne @($State.Order).Count) {
+            $r = & $Writer 'BootOrder' (ConvertTo-EfiBootOrderBytes $kept)
+            if ($r -ne 0) { $fail.Add('BootOrder (after delete): Windows error ' + $r) }
+        }
+    }
     foreach ($op in @($Ops | Where-Object { $_.Op -eq 'order' })) {
+        if ($Direct) {
+            $r = & $Writer 'BootOrder' (ConvertTo-EfiBootOrderBytes $op.Value)
+            if ($r -ne 0) { $fail.Add('New boot order: Windows error ' + $r) }
+            continue
+        }
         $ids = @()
         foreach ($n in $op.Value) { if ($Map.ContainsKey($n)) { $ids += $Map[$n] } else { $ids = $null; break } }
         if (-not $ids) { $fail.Add('New boot order: an entry has no bcdedit id, order not changed'); continue }
@@ -155,6 +174,12 @@ function Invoke-EfiPlanChanges {
         if ($r -ne 0) { $fail.Add('New boot order: bcdedit exit ' + $r) }
     }
     foreach ($op in @($Ops | Where-Object { $_.Op -eq 'next' -or $_.Op -eq 'clearnext' })) {
+        if ($Direct) {
+            $nb = if ($op.Op -eq 'clearnext') { [byte[]]@() } else { [BitConverter]::GetBytes([uint16]$op.Number) }
+            $r = & $Writer 'BootNext' $nb
+            if ($r -ne 0) { $fail.Add($op.Text + ': Windows error ' + $r) }
+            continue
+        }
         if ($op.Op -eq 'clearnext') { $r = & $Runner $bcd @('/deletevalue', '{fwbootmgr}', 'bootsequence') }
         elseif ($Map.ContainsKey($op.Number)) { $r = & $Runner $bcd @('/set', '{fwbootmgr}', 'bootsequence', $Map[$op.Number]) }
         else { $fail.Add($op.Text + ': not in the boot order, bcdedit cannot pick it'); continue }
