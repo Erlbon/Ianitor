@@ -1281,7 +1281,9 @@ function New-TdDiskSection {
 function Show-TdView {
     $list = $script:List
     $list.SuspendLayout()
+    $oldControls = @($list.Controls)
     $list.Controls.Clear()
+    foreach ($oc in $oldControls) { try { $oc.Dispose() } catch { } }
     $script:ProgressRow = $null; $script:ProgressBar = $null
     $w = (Get-TdCardWidth) - 28
     $p = $script:Td.Cur

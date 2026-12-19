@@ -135,6 +135,11 @@ function Read-BdeExactBytes([System.IO.Stream]$Stream, [int64]$Offset, [int]$Cou
         $got += $n
     }
     if ($got -lt 512) { return $null }
+    if ($got -lt $Count) {
+        $out = New-Object byte[] $got
+        [Array]::Copy($buf, 0, $out, 0, $got)
+        return $out
+    }
     return $buf
 }
 
@@ -169,8 +174,11 @@ function Read-BdeBootSector([byte[]]$Sector) {
         [int]$spc = $Sector[0x0D]
         [uint64]$lcn = [BitConverter]::ToUInt64($Sector, 0x38)
         if ($bps -ge 512 -and $spc -gt 0 -and $lcn -gt 0) {
-            [int64]$voff = [int64]$lcn * $bps * $spc
-            if ($voff -ge 0x1000) { $offsets.Add($voff) }
+            [uint64]$clusterBytes = [uint64]$bps * [uint64]$spc
+            if ($lcn -le ([uint64][int64]::MaxValue / $clusterBytes)) {
+                [int64]$voff = [int64]($lcn * $clusterBytes)
+                if ($voff -ge 0x1000) { $offsets.Add($voff) }
+            }
         }
     }
     return , $offsets.ToArray()
@@ -202,8 +210,11 @@ function Read-BdeMetadataBlock([byte[]]$Block) {
         default { ('0x{0:X8}' -f $encMethod) }
     }
 
-    $end = [Math]::Min($Block.Length, [int](0x40 + $metaSize))
-    $pos = [int](0x40 + $hdrSize)
+    [int64]$pos64 = 0x40L + [int64]$hdrSize
+    if ($pos64 -gt $Block.Length) { return $null }
+    [int64]$end64 = [Math]::Min([int64]$Block.Length, 0x40L + [int64]$metaSize)
+    $end = [int]$end64
+    $pos = [int]$pos64
 
     $keyIds = New-Object 'System.Collections.Generic.List[string]'
     $fullIds = New-Object 'System.Collections.Generic.List[string]'
@@ -266,10 +277,12 @@ function Get-IanitorBitLockerInfo([string]$Letter) {
 
         $meta = $null
         foreach ($off in $offsets) {
-            $blk = Read-BdeExactBytes $fs $off 65536
-            if ($null -eq $blk) { continue }
-            $meta = Read-BdeMetadataBlock $blk
-            if ($null -ne $meta) { break }
+            try {
+                $blk = Read-BdeExactBytes $fs $off 65536
+                if ($null -eq $blk) { continue }
+                $meta = Read-BdeMetadataBlock $blk
+                if ($null -ne $meta) { break }
+            } catch { continue }
         }
 
         return [pscustomobject]@{
@@ -311,6 +324,7 @@ function Find-IanitorBitLockerVolumes {
 function Find-LockedVolume {
     if ($ForceBitLocker) { return @('Z') }
     if (Test-Path -LiteralPath $script:BdeManageExe) {
+        $ErrorActionPreference = 'Continue'
         try { $out = (& $script:BdeManageExe -status 2>&1 | Out-String) } catch { return @() }
         return @(ConvertFrom-BdeStatus $out)
     }
@@ -320,6 +334,7 @@ function Find-LockedVolume {
 function Get-RecoveryKeyId([string]$Letter) {
     $drv = $Letter.TrimEnd(':', '\').ToUpperInvariant()
     if (Test-Path -LiteralPath $script:BdeManageExe) {
+        $ErrorActionPreference = 'Continue'
         try { $out = (& $script:BdeManageExe -protectors -get ($drv + ':') 2>&1 | Out-String) } catch { return @() }
         return @(ConvertFrom-BdeProtectors $out)
     }

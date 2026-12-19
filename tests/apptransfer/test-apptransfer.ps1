@@ -154,7 +154,7 @@ $when = [datetime]'2026-12-06T23:50:00'
 $rows = @($r4.Rows)
 $unk = Row $r4 'Some Unknown Tool'
 $inst = Join-Path $tmp 'Setup Tool.exe'; [IO.File]::WriteAllText($inst, 'MZ test')
-Set-IatPicked -Row $unk -File $inst -Args ''
+Set-IatPicked -Row $unk -File $inst -SilentArgs ''
 Check ($unk.manager -eq 'local' -and $unk.id -eq 'installers\Setup Tool.exe' -and $unk.match -eq 'picked' -and $unk.interactive -and $unk.ticked) 'a picked installer: local, picked, interactive without switches, ticked (1381C)'
 # 2442: two picked installers with the same file name from different folders get different names in the hand-off
 $dirA = Join-Path $tmp 'fromA'; $dirB = Join-Path $tmp 'fromB'
@@ -162,10 +162,11 @@ New-Item -ItemType Directory -Path $dirA, $dirB | Out-Null
 [IO.File]::WriteAllText((Join-Path $dirA 'setup.exe'), 'MZ A'); [IO.File]::WriteAllText((Join-Path $dirB 'setup.exe'), 'MZ B')
 $rowA = New-IatRow ([pscustomobject]@{ Name = 'Tool A'; Version = '1'; Publisher = ''; User = $null }) $null $null 'none' '' ''
 $rowB = New-IatRow ([pscustomobject]@{ Name = 'Tool B'; Version = '1'; Publisher = ''; User = $null }) $null $null 'none' '' ''
-Set-IatPicked -Row $rowA -File (Join-Path $dirA 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
-Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
+Set-IatPicked -Row $rowA -File (Join-Path $dirA 'setup.exe') -SilentArgs '/S' -Rows @($rowA, $rowB)
+Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -SilentArgs '/S' -Rows @($rowA, $rowB)
+Check ($rowA.args -eq '/S' -and -not $rowA.interactive) 'picked installer keeps silent switches and is not interactive' ($rowA.args + ' / ' + $rowA.interactive)
 Check ($rowA.id -eq 'installers\setup.exe' -and $rowB.id -eq 'installers\2-setup.exe') 'two picked setup.exe: the second is installers\2-setup.exe (2442)' ($rowA.id + ' / ' + $rowB.id)
-Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -Args '/S' -Rows @($rowA, $rowB)
+Set-IatPicked -Row $rowB -File (Join-Path $dirB 'setup.exe') -SilentArgs '/S' -Rows @($rowA, $rowB)
 Check ($rowB.id -eq 'installers\2-setup.exe') 'picking again for the same row keeps its own name (2442)' $rowB.id
 $svD = Save-IatHandoff -Folder (Join-Path $tmp 'dupe-out') -Base 'dupe' -Handoff ([pscustomobject]@{ x = 1 }) -Rows @($rowA, $rowB) -When $when
 Check ($svD.Ok -and (Get-Content -LiteralPath (Join-Path $svD.Folder 'installers\setup.exe') -Raw) -eq 'MZ A' -and (Get-Content -LiteralPath (Join-Path $svD.Folder 'installers\2-setup.exe') -Raw) -eq 'MZ B') 'both installers are in the hand-off, neither overwritten (2442)' $svD.Problem

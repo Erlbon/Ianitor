@@ -18,6 +18,14 @@ $script:UwNative = $null
 $script:UwFwBootMgr = '{a5a30fa2-3d06-4e9f-b5f4-a01df9d1fcba}'   # bcdedit's {fwbootmgr}
 $script:UwAttr = 7                                                # NON_VOLATILE | BOOTSERVICE_ACCESS | RUNTIME_ACCESS
 
+function Test-UwLiveSystem {
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) {
+        $liveMod = Join-Path $PSScriptRoot 'IanitorLive.ps1'
+        if (Test-Path -LiteralPath $liveMod) { try { . $liveMod } catch { } }
+    }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
+
 function Initialize-UwNative {
     if ($script:UwNative) { return $script:UwNative }
     $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUefiWrite'), 'Run')
@@ -41,6 +49,10 @@ function Write-UwVariable {
     $len = 0; if ($Bytes) { $len = $Bytes.Length }
     & $Log ('> firmware write ' + $Name + ' (' + $(if ($len) { "$len bytes" } else { 'delete' }) + ')')
     if ($DryRun) { & $Log '  (dry run: not written)'; return 0 }
+    if (-not (Test-UwLiveSystem)) {
+        & $Log '  refused: firmware writes only run from a live Ianitor system (use -DryRun on a normal Windows PC)'
+        return -1
+    }
     $t = Initialize-UwNative
     if (Get-Command Enable-UvPrivilege -ErrorAction SilentlyContinue) { [void](Enable-UvPrivilege) }
     $ok = $t::SetFirmwareEnvironmentVariableExW($Name, $Guid, $Bytes, [uint32]$len, $Attributes)
@@ -57,6 +69,9 @@ function Get-EfiBcdMap {
     param($State, [string]$Text)
     if (-not $PSBoundParameters.ContainsKey('Text')) {
         $exe = Join-Path $env:SystemRoot 'System32\bcdedit.exe'
+        if (-not (Test-Path -LiteralPath $exe)) {
+            return [pscustomobject]@{ Ok = $false; Error = 'This live system does not include Windows bcdedit.exe, so UEFI boot entries cannot be changed here.'; Map = @{} }
+        }
         $ErrorActionPreference = 'Continue'
         try { $Text = (& $exe /enum firmware /v 2>&1 | ForEach-Object { [string]$_ }) -join "`n" }
         catch { return [pscustomobject]@{ Ok = $false; Error = 'bcdedit could not be run: ' + $_.Exception.Message; Map = @{} } }
@@ -90,7 +105,7 @@ function Get-EfiBcdMap {
         $n = $order[$i]; $g = $fw.Order[$i]
         $want = ''; if ($byNum.ContainsKey($n) -and $byNum[$n].Option) { $want = $byNum[$n].Option.Description.Trim() }
         $have = ''; if ($desc.ContainsKey($g)) { $have = $desc[$g].Trim() }
-        if ($want -and $have -and $want -ne $have) {
+        if ($want -ne $have -and ($want -or $have)) {
             return [pscustomobject]@{ Ok = $false; Error = ('Place ' + ($i + 1) + ': the firmware says "' + $want + '", bcdedit says "' + $have + '": not matched, nothing will be written.'); Map = @{} }
         }
         $map[$n] = $g
@@ -107,6 +122,10 @@ function Invoke-EfiPlanChanges {
     $fail = New-Object System.Collections.Generic.List[string]
     # turn off / on first (our own write, one bit), then deletes, then the order, then the one-time start
     foreach ($op in @($Ops | Where-Object { $_.Op -eq 'active' })) {
+        if (-not $op.Value -and $null -ne $State.Current -and $op.Number -eq $State.Current) {
+            $fail.Add($op.Text + ': refused (cannot turn off the entry that started this PC)')
+            continue
+        }
         $name = Format-EbBootName $op.Number
         if (-not $State.Raw.Contains($name)) { $fail.Add($name + ': not read, not changed'); continue }
         $b = [byte[]]$State.Raw[$name].Clone()
@@ -115,6 +134,10 @@ function Invoke-EfiPlanChanges {
         if ($r -ne 0) { $fail.Add($op.Text + ': Windows error ' + $r) }
     }
     foreach ($op in @($Ops | Where-Object { $_.Op -eq 'delete' })) {
+        if ($null -ne $State.Current -and $op.Number -eq $State.Current) {
+            $fail.Add($op.Text + ': refused (cannot delete the entry that started this PC)')
+            continue
+        }
         if ($Map.ContainsKey($op.Number)) {
             $r = & $Runner $bcd @('/delete', $Map[$op.Number])
             if ($r -ne 0) { $fail.Add($op.Text + ': bcdedit exit ' + $r) }

@@ -405,7 +405,7 @@ $bPick.Add_Click({
         $dlg.Title = 'The installer for ' + $r.name
         $dlg.Filter = 'Installers (*.exe;*.msi)|*.exe;*.msi|All files (*.*)|*.*'
         if ($dlg.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
-            Set-IatPicked -Row $r -File $dlg.FileName -Args $swBox.Text -Rows @($st.Res.Rows)
+            Set-IatPicked -Row $r -File $dlg.FileName -SilentArgs $swBox.Text -Rows @($st.Res.Rows)
             & $fill
             $status.ForeColor = $IanitorTheme.TextDim; $status.Text = $r.name + ': ' + $dlg.FileName + ' is copied into the list''s folder when you save.'
         }

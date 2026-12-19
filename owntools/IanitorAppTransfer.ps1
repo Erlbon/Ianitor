@@ -307,12 +307,12 @@ function New-IatRow($P, $Pinget, $W11ppi, [string]$Match, [string]$Note, [string
 
 function Set-IatPicked {
     # an installer file picked by hand for a row (1381C): it becomes a "local" package, match "picked", ticked.
-    # $Args: its silent switches; none = interactive (run last, "needs you").
+    # $SilentArgs: its silent switches; none = interactive (run last, "needs you").
     # $Rows: the other rows of the list (2442): two picked files with the same name (setup.exe from two folders) must
     # not land on one name in the hand-off's installers folder, so the later one becomes installers\2-setup.exe.
-    param($Row, [string]$File, [string]$Args = '', $Rows = @())
+    param($Row, [string]$File, [string]$SilentArgs = '', $Rows = @())
     $Row.file = $File
-    $Row.args = ([string]$Args).Trim()
+    $Row.args = ([string]$SilentArgs).Trim()
     $Row.interactive = (-not $Row.args)
     $leaf = [System.IO.Path]::GetFileName($File)
     $taken = @{}

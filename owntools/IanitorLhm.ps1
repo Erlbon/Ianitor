@@ -22,7 +22,13 @@ $script:LhmDir      = $null
 $script:LhmSetup    = $null
 $script:LhmProc     = $null
 
-function Test-IanitorInPe { return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WinPE') }
+function Test-IanitorInPe {
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) {
+        $liveMod = Join-Path $PSScriptRoot 'IanitorLive.ps1'
+        if (Test-Path -LiteralPath $liveMod) { try { . $liveMod } catch { } }
+    }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
 
 function Find-IanitorLhm {
     # sets $script:LhmDir / $script:LhmSetup; returns $true when the lib is found

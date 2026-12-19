@@ -173,11 +173,11 @@ function Get-Value([uint32]$key, [string]$name) {
     $kf = Get-NkFoff $key
     if ($null -eq $kf) { return $null }
     $b = $script:H.Bytes
-    [int]$vcount = Rd32 ($kf + 0x24)
+    [uint32]$vcount = Rd32 ($kf + 0x24)
     $vlistoff = Rd32 ($kf + 0x28)
     if ($vcount -eq 0 -or $vcount -gt 0x10000) { return $null }
     $vl = Get-CellData $vlistoff
-    if ($null -eq $vl -or $vcount * 4 -gt $vl.Len) { return $null }
+    if ($null -eq $vl -or ([int64]$vcount * 4) -gt $vl.Len) { return $null }
     for ($i = 0; $i -lt $vcount; $i++) {
         $vkoff = [BitConverter]::ToUInt32($b, $vl.Foff + $i * 4)
         $vc = Get-CellData $vkoff
@@ -241,7 +241,19 @@ function Save-Hive([string]$path) {
         while (Test-Path -LiteralPath $bak) { $bak = "$path.samreset-$stamp-$n.bak"; $n++ }
     }
     Copy-Item -LiteralPath $path -Destination $bak      # backup the file as it is on disk now
-    [System.IO.File]::WriteAllBytes($path, $script:H.Bytes)
+    $tmp = "$path.samreset.tmp"
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($tmp, [System.IO.FileMode]::Create, [System.IO.FileAccess]::Write, [System.IO.FileShare]::None)
+        $fs.Write($script:H.Bytes, 0, $script:H.Bytes.Length)
+        $fs.Flush($true)
+        $fs.Dispose(); $fs = $null
+        [System.IO.File]::Replace($tmp, $path, [System.Management.Automation.Language.NullString]::Value)
+    } catch {
+        if ($fs) { try { $fs.Dispose() } catch { } }
+        if (Test-Path -LiteralPath $tmp) { try { Remove-Item -LiteralPath $tmp -Force } catch { } }
+        throw
+    }
     return $bak
 }
 
@@ -266,11 +278,11 @@ function Get-Accounts([uint32]$users) {
         $v = Get-Value $k.Ref 'V'
         if ($null -ne $v -and $v.Len -ge 0xb0) {
             $b = $script:H.Bytes; $vf = $v.Foff
-            [int]$noff = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_OFF)
-            [int]$nlen = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_LEN)
+            [uint32]$noff = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_OFF)
+            [uint32]$nlen = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_LEN)
             [uint32]$ntlen = [BitConverter]::ToUInt32($b, $vf + $script:V_NT_LEN)
-            if ($script:V_DATA + $noff + $nlen -le $v.Len) {
-                $a.Name = [System.Text.Encoding]::Unicode.GetString($b, $vf + $script:V_DATA + $noff, $nlen)
+            if (([int64]$script:V_DATA + [int64]$noff + [int64]$nlen) -le $v.Len) {
+                $a.Name = [System.Text.Encoding]::Unicode.GetString($b, $vf + $script:V_DATA + [int]$noff, [int]$nlen)
             }
             $a.Blank = ($ntlen -eq 0)
         }
@@ -345,7 +357,7 @@ function Invoke-Main {
     if ($users -eq 0) { Write-Error "not a SAM hive (no SAM\Domains\Account\Users)"; return 1 }
 
     Write-Host "Local accounts in ${HivePath}:"
-    $accts = Get-Accounts $users
+    $accts = @(Get-Accounts $users)
     foreach ($a in $accts) { Write-Host (Format-Account $a) }
     if ($accts.Count -eq 0) { Write-Host "  (none found)"; return 1 }
 
