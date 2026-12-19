@@ -460,8 +460,9 @@ function Get-PrGate {
 # The run
 # ---------------------------------------------------------------------------
 
+$script:PrCannotSave = 'Cannot save there: the disk is read-only or gone. Press Change and pick another disk.'
 function Stop-PrRefused([string]$Why) {
-    # shown in step 5 next to the Dig button: the note line at the top is scrolled out of view there
+    # shown beside the Dig button: a line above it pushed the button off screen, the note line at the top is scrolled away
     $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Note = ''; $script:Pr.DigWhy = $Why
     Show-PrView
@@ -478,9 +479,8 @@ function Start-PrDig {
     $out = $script:Pr.Target
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'ss'); $script:Pr.Target = $out }
     try { New-Item -ItemType Directory -Force -Path $out | Out-Null }
-    catch { Stop-PrRefused ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); return }
-    $bad = Test-PrTargetWritable $out
-    if ($bad) { Stop-PrRefused ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); return }
+    catch { Stop-PrRefused $script:PrCannotSave; return }
+    if (Test-PrTargetWritable $out) { Stop-PrRefused $script:PrCannotSave; return }
     $script:Pr.Note = ''; $script:Pr.DigWhy = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Job = Start-PrJob -Exe $script:Exe -Device (Get-PrDev $p) -Command $cmd -Out $out -Work $script:Work
     Add-Member -InputObject $script:Pr.Job -NotePropertyName What -NotePropertyValue $(if ($script:Pr.Where -le 0) { 'the whole disk' } else { 'partition ' + $script:Pr.Where }) -Force
@@ -711,11 +711,11 @@ function Show-PrView {
         }
         if ($gate) { $c.Controls.Add((New-PrRow -Icon 'info' -Text $gate -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
         elseif (-not $res) { $c.Controls.Add((New-PrRow -Icon '' -Text 'PhotoRec reads every sector of the place you chose once. On a big disk that takes hours; you can stop it, and the files found so far stay.' -Color $IanitorTheme.TextDim -Width $w)) }
-        if ($script:Pr.DigWhy) { $c.Controls.Add((New-PrRow -Icon 'warn' -Text $script:Pr.DigWhy -Color $IanitorTheme.Bad -Width $w)) }
         $br = New-PrButtonRow
         $b = New-PrButton $(if ($res) { 'Dig again' } else { 'Dig' }) 'carve'; $b.Enabled = (-not $gate -and -not $busy)
         if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
         $b.Add_Click({ Start-PrDig }); $br.Controls.Add($b)
+        if ($script:Pr.DigWhy) { $br.Controls.Add((New-PrRow -Icon 'warn' -Text $script:Pr.DigWhy -Color $IanitorTheme.Bad -Width ($w - $b.Width - 16))) }
         $c.Controls.Add($br)
     }
     $list.Controls.Add($c)
@@ -904,10 +904,12 @@ if ($RenderPng -or $RenderAll) {
                 $script:Pr.Target = Join-Path $blocker 'sub'
                 Show-PrView; Invoke-PrScrollTo 3; [System.Windows.Forms.Application]::DoEvents()
                 @(& $walk $script:List)[0].PerformClick(); [System.Windows.Forms.Application]::DoEvents()
+                $walkDig = { param($c) foreach ($k in @($c.Controls)) { if ($k -is [System.Windows.Forms.Button] -and $k.Text -eq 'Dig') { $k }; if ($k.Controls.Count) { & $walkDig $k } } }
                 $rows = { param($c) foreach ($k in @($c.Controls)) { if ($k.Text -eq $script:Pr.DigWhy) { $k }; if ($k.Controls.Count) { & $rows $k } } }
                 $row = @(& $rows $script:List)[0]
                 $sum.RefusedNote = $script:Pr.DigWhy; $sum.RefusedKeptResult = [bool]$script:Pr.Result
-                $sum.RefusedInView = [bool]($row -and $root.ClientRectangle.Contains($root.RectangleToClient($row.RectangleToScreen($row.ClientRectangle))))
+                $seen = { param($k) [bool]($k -and $root.ClientRectangle.Contains($root.RectangleToClient($k.RectangleToScreen($k.ClientRectangle)))) }
+                $sum.RefusedInView = ((& $seen $row) -and (& $seen @(& $walkDig $script:List)[0]))
             }
             [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
             Show-PrView; [System.Windows.Forms.Application]::DoEvents(); Invoke-PrScrollTo 3
