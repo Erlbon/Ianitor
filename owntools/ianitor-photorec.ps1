@@ -26,8 +26,8 @@
                           ReadUnc, Wear, Image, Size}]
     -RenderPng <png> [-RenderState <state>] [-RenderPatient N] [-TestWidth W] [-TestHeight H]   draw one state, exit
     -RenderAll <folder>   every state to <folder>\photorec-<state>.png in ONE process (needs -Images)
-    -AutoJob dig|stop     (with -Images -RenderPng) digs with the real PhotoRec through the window (stop: stops it
-                          after the first files) and writes <png>.json with what happened
+    -AutoJob dig|stop|again     (with -Images -RenderPng) digs with the real PhotoRec through the window (stop: stops it
+                          after the first files; again: digs into a chosen folder, clicks "Dig again" and records the target) and writes <png>.json with what happened
     -PhotoRec <exe> -WorkDir <dir> -TargetDir <dir>
 
   Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorHealth.ps1, IanitorWipe.ps1,
@@ -44,7 +44,7 @@ param(
     [int]$RenderPatient = -1,
     [int]$TestWidth = 0,
     [int]$TestHeight = 0,
-    [ValidateSet('', 'dig', 'stop')]
+    [ValidateSet('', 'dig', 'stop', 'again')]
     [string]$AutoJob = '',
     [string]$PhotoRec,
     [string]$WorkDir,
@@ -704,7 +704,7 @@ function Show-PrView {
         $br = New-PrButtonRow
         $b = New-PrButton $(if ($res) { 'Dig again' } else { 'Dig' }) 'carve'; $b.Enabled = (-not $gate -and -not $busy)
         if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
-        $b.Add_Click({ if ($script:Pr.Result) { Set-PrDefaultTarget }; Start-PrDig }); $br.Controls.Add($b)
+        $b.Add_Click({ Start-PrDig }); $br.Controls.Add($b)
         $c.Controls.Add($br)
     }
     $list.Controls.Add($c)
@@ -865,6 +865,8 @@ if ($RenderPng -or $RenderAll) {
             $script:Pr.FreeOnly = $false
             # stop: the whole disk with everything, a run long enough to be stopped while it digs
             if ($AutoJob -eq 'stop') { $script:Pr.Where = 0; $script:Pr.Everything = $true }
+            if ($AutoJob -eq 'again') { $script:Pr.Target = Join-Path $script:Work 'chosen\PhotoRec-chosen' }
+            $firstTarget = $script:Pr.Target
             Start-PrDig
             if ($AutoJob -eq 'stop') {
                 $until = (Get-Date).AddSeconds(60)
@@ -873,11 +875,18 @@ if ($RenderPng -or $RenderAll) {
                 Stop-PrDig
             }
             Invoke-PrWait
+            if ($AutoJob -eq 'again') {
+                Show-PrView; [System.Windows.Forms.Application]::DoEvents()
+                $walk = { param($c) foreach ($k in @($c.Controls)) { if ($k -is [System.Windows.Forms.Button] -and $k.Text -eq 'Dig again') { $k }; if ($k.Controls.Count) { & $walk $k } } }
+                $btn = @(& $walk $script:List)[0]
+                if ($btn) { $btn.PerformClick(); Invoke-PrWait }
+            }
             $r = $script:Pr.Result
             $sum = [ordered]@{ Total = $(if ($r) { $r.Total } else { -1 }); Stopped = $(if ($r) { $r.Stopped } else { $false }); Error = $(if ($r) { $r.Error } else { '' })
                                Out = $(if ($r) { $r.Out } else { '' }); Sorted = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Moved } else { 0 })
                                Kinds = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Kinds } else { $null }); Note = $script:Pr.Note }
             if ($AutoJob -eq 'stop') { $sum.FoundAtStop = $foundAtStop }
+            if ($AutoJob -eq 'again') { $sum.FirstTarget = $firstTarget; $sum.AgainTarget = $script:Pr.Target }
             [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
             Show-PrView; [System.Windows.Forms.Application]::DoEvents(); Invoke-PrScrollTo 3
             Save-PrRender $RenderPng

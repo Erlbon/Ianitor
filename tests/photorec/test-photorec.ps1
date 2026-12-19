@@ -290,6 +290,10 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -PhotoRec $PhotoRec -WorkDir $wd -RenderPng $auto2 -RenderPatient 1 -AutoJob stop 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto2 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Stopped -and $sum.Total -ge 1 -and -not $sum.Error) 'through the window: Stop, the files found so far stay' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    $auto3 = Join-Path $png 'auto-again.png'
+    $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -PhotoRec $PhotoRec -WorkDir $wd -RenderPng $auto3 -RenderPatient 1 -AutoJob again 2>&1 | Out-String
+    $sum = $null; try { $sum = Get-Content -LiteralPath ($auto3 + '.json') -Raw | ConvertFrom-Json } catch { }
+    Check ($sum -and $sum.Total -ge 1 -and -not $sum.Error -and (Split-Path -Parent ([string]$sum.AgainTarget)) -eq (Split-Path -Parent ([string]$sum.FirstTarget)) -and ([string]$sum.AgainTarget) -like '*chosen*') 'through the window: "Dig again" keeps the folder the files were sent to, not the default one' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
 }
 
 Write-Host ''
