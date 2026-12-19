@@ -205,6 +205,9 @@ Windows then removes the partition devices (VHDX write test run 1).
   (a VM round); speed on a big disk; an E01 made by EnCase or FTK Imager.
 - The 95 minutes between configure's start and end in attempt 2 are not explained (attempt 1's configure took 6
   minutes; not checked whether the laptop slept).
+- Since 19 Dec 2026 `tools-manifest.json` pins a second build of the same source by the same steps, the one made for
+  Spoke-Generalmajor (same four sizes, other hashes). With it `tests\effigi\test-effigi-e01.ps1` passed 56 of 56
+  checks on image files, and the four programs made and read back E01 and Ex01 on a LiberNT live CD (amd64, BIOS, VM).
 
 ## Rebuild checklist
 
