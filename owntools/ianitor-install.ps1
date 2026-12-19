@@ -87,18 +87,23 @@ function Invoke-Install {
             }
         } catch { Say ('Mount-DiskImage failed: ' + $_.Exception.Message) }
         if (-not $letter) {
-            Say 'second try: diskpart attach vdisk ...'
-            $dp = Join-Path $env:SystemDrive 'ianitor-attach.txt'
-            [IO.File]::WriteAllText($dp, "select vdisk file=`"$InstallIso`"`r`nattach vdisk readonly`r`n", [Text.Encoding]::ASCII)
-            # 285: only a drive letter that is NEW after the attach is the ISO; another mounted ISO or a patient's
-            # unpacked installer (setup.exe + sources\install.*) on a drive that was there before is never taken
-            $before = @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })
-            & diskpart.exe /s $dp | Out-Host
-            for ($w = 0; $w -lt 10 -and -not $letter; $w++) {
-                Start-Sleep -Seconds 1
-                foreach ($l in @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })) {
-                    if ($l -in $before -or $l -eq 'X' -or "$($l):" -eq $st) { continue }
-                    if ((Test-Path "$($l):\setup.exe") -and ((Test-Path "$($l):\sources\install.wim") -or (Test-Path "$($l):\sources\install.esd"))) { $letter = $l; break }
+            $dpExe = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+            if (-not (Test-Path -LiteralPath $dpExe)) {
+                Say 'second try skipped: this live system does not include Windows diskpart.exe'
+            } else {
+                Say 'second try: diskpart attach vdisk ...'
+                $dp = Join-Path $env:SystemDrive 'ianitor-attach.txt'
+                [IO.File]::WriteAllText($dp, "select vdisk file=`"$InstallIso`"`r`nattach vdisk readonly`r`n", [Text.Encoding]::ASCII)
+                # 285: only a drive letter that is NEW after the attach is the ISO; another mounted ISO or a patient's
+                # unpacked installer (setup.exe + sources\install.*) on a drive that was there before is never taken
+                $before = @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })
+                & $dpExe /s $dp | Out-Host
+                for ($w = 0; $w -lt 10 -and -not $letter; $w++) {
+                    Start-Sleep -Seconds 1
+                    foreach ($l in @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpper() } } catch { })) {
+                        if ($l -in $before -or $l -eq 'X' -or "$($l):" -eq $st) { continue }
+                        if ((Test-Path "$($l):\setup.exe") -and ((Test-Path "$($l):\sources\install.wim") -or (Test-Path "$($l):\sources\install.esd"))) { $letter = $l; break }
+                    }
                 }
             }
         }

@@ -55,17 +55,7 @@ function Find-SdStick {
 }
 
 function Get-SdLockedDrives {
-    $ErrorActionPreference = 'Continue'
-    $exe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
-    if (-not (Test-Path $exe)) { return @() }
-    try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
-    $locked = @(); $cur = $null
-    foreach ($line in ($out -split "`r?`n")) {
-        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
-        if ($m.Success) { $cur = $m.Groups[1].Value; continue }
-        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
-    }
-    return @($locked | Select-Object -Unique)
+    return @(Get-IanitorLockedDrives)
 }
 
 function Find-SdTargets {

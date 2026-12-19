@@ -294,7 +294,7 @@ function Get-FgAtaInfo {
     }
     if ($info.DcoSupported) {
         $d = Invoke-FgAta -Handle $Handle -Command 0xB1 -Features 0xC2 -DataIn 512  # DEVICE CONFIGURATION IDENTIFY
-        if ($d.Ok) { $info.DcoSectors = [BitConverter]::ToUInt64($d.Data, 6) + 1 }    # words 3-6: max LBA
+        if ($d.Ok) { $info.DcoSectors = ([BitConverter]::ToUInt64($d.Data, 6) -band [uint64]0x0000FFFFFFFFFFFF) + 1 }  # words 3-5: 48-bit max LBA
     }
     return $info
 }
@@ -478,7 +478,7 @@ function Get-FgMethods {
     # 133A order: Sanitize crypto > Sanitize block > Format/Secure Erase crypto(enhanced) > plain.
     param($Disk)
     $fw = @(); $blocked = @{}; $notes = @()
-    $isFlash = ($Disk.Media -eq 'SSD' -or $Disk.Bus -eq 'NVMe' -or $Disk.Media -eq 'SCM')
+    $isFlash = ($Disk.Media -eq 'SSD' -or $Disk.Bus -eq 'NVMe' -or $Disk.Media -eq 'SCM' -or ($Disk.Nvme -and $Disk.Nvme.Ok))
     if ($Disk.Nvme -and $Disk.Nvme.Ok) {
         $n = $Disk.Nvme
         if ($n.SanitizeCrypto) { $fw += 'nvme-sanitize-crypto' }
@@ -557,6 +557,15 @@ function Get-FgProbe {
         $h = Open-FgDevice -Path ('\\.\PhysicalDrive' + $Disk.Number)
         if ($Disk.Bus -eq 'NVMe') { $res.Nvme = Get-FgNvmeInfo -Handle $h }
         elseif ($Disk.Bus -in @('SATA', 'ATA', 'RAID')) { $res.Ata = Get-FgAtaInfo -Handle $h }
+        elseif ($Disk.Bus -in @('SCSI', 'Unknown')) {
+            # LiberNT (IanitorStorageStandIn) reports NVMe and SATA/AHCI drives as SCSI: try NVMe identify first, then ATA
+            $n = Get-FgNvmeInfo -Handle $h
+            if ($n -and $n.Ok) { $res.Nvme = $n }
+            else {
+                $a = Get-FgAtaInfo -Handle $h
+                if ($a -and $a.Ok) { $res.Ata = $a }
+            }
+        }
         elseif ($Disk.Bus -eq 'USB') {
             # most USB boxes refuse ATA pass-through; try once, quietly
             $a = Get-FgAtaInfo -Handle $h; if ($a.Ok) { $res.Ata = $a }

@@ -901,3 +901,29 @@ function Register-IanitorErrorCatch {
         })
     }
 }
+
+function Get-IanitorLockedDrives {
+    # BitLocker volumes locked on this PC: manage-bde.exe where present, else ianitor-bitlocker.ps1 raw -FVE-FS- scan (LiberNT / 2607A2).
+    $ErrorActionPreference = 'Continue'
+    $exe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
+    if (Test-Path -LiteralPath $exe) {
+        try {
+            $out = (& $exe -status 2>&1 | Out-String)
+            $locked = @(); $cur = $null
+            foreach ($line in ($out -split "`r?`n")) {
+                $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
+                if ($m.Success) { $cur = $m.Groups[1].Value; continue }
+                if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
+            }
+            return @($locked | Select-Object -Unique)
+        } catch { return @() }
+    }
+    $bde = Join-Path $PSScriptRoot 'ianitor-bitlocker.ps1'
+    if (Test-Path -LiteralPath $bde) {
+        try {
+            . $bde -DefineOnly
+            return @(Find-IanitorBitLockerVolumes | ForEach-Object { $_.Drive } | Select-Object -Unique)
+        } catch { return @() }
+    }
+    return @()
+}
