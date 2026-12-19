@@ -30,7 +30,7 @@ $windowFiles = @(
     'owntools\ianitor-wifi.ps1', 'owntools\ianitor-winrepair.ps1',
     'footgun\ianitor-footgun.ps1', 'ianitor-builder.ps1', 'pe\panel\ianitor-menu.ps1'
 )
-$notWindows = @('owntools\ianitor-bitlocker.ps1')   # a console tool (Write-Host/Read-Host), like samreset.ps1; no window
+$notWindows = @('owntools\ianitor-bitlocker.ps1', 'owntools\ianitor-install.ps1')   # console tools (Write-Host/Read-Host), like samreset.ps1; no window
 $onList = @($windowFiles | ForEach-Object { ($_ -replace '/', '\').ToLowerInvariant() }) + @($notWindows)
 foreach ($f in @(Get-ChildItem -LiteralPath (Join-Path $repo 'owntools') -Filter 'ianitor-*.ps1')) {
     Check ($onList -contains ('owntools\' + $f.Name.ToLowerInvariant())) ('on the window list (or listed as not a window): ' + $f.Name) 'add it to $windowFiles in this test'
