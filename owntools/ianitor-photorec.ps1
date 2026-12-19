@@ -460,7 +460,7 @@ function Get-PrGate {
 # The run
 # ---------------------------------------------------------------------------
 
-$script:PrCannotSave = 'Cannot save there: the disk is read-only or gone. Press Change and pick another disk.'
+$script:PrCannotSave = 'Cannot save there. Press Change and pick another disk.'
 function Stop-PrRefused([string]$Why) {
     # shown beside the Dig button: a line above it pushed the button off screen, the note line at the top is scrolled away
     $script:Pr.Result = $null; $script:Pr.Sorted = $null
