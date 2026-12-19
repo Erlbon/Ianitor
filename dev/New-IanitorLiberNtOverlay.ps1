@@ -29,8 +29,9 @@ Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
 
 function Copy-OverlayTree([string]$From, [string]$To) {
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $To) | Out-Null
-    Copy-Item -LiteralPath $From -Destination $To -Recurse
+    # the contents, not the folder: two tools can share a destination, and Copy-Item would nest the second one in it
+    New-Item -ItemType Directory -Force -Path $To | Out-Null
+    Get-ChildItem -LiteralPath $From -Force | Copy-Item -Destination $To -Recurse -Force
 }
 if ($ToolsCache) {
     . (Join-Path $repo 'IanitorBuild.ps1')
