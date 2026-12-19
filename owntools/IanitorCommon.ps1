@@ -681,7 +681,8 @@ function Select-IanitorFolder {
     $nl = New-IanitorLabel -Text $(if ($Note) { $Note } else { 'Choose a drive and a folder, or type the path. Press New folder to make a folder inside the one you chose.' }) -Dim
     $nl.MaximumSize = New-Object System.Drawing.Size(570, 0); $nl.Location = New-Object System.Drawing.Point(14, 36); $f.Controls.Add($nl)
     $il = New-Object System.Windows.Forms.ImageList; $il.ImageSize = New-Object System.Drawing.Size(16, 16); $il.ColorDepth = 'Depth32Bit'
-    $il.Images.Add('drive', (New-IanitorPickIcon 'drive')); $il.Images.Add('folder', (New-IanitorPickIcon 'folder'))
+    $ilDrive = New-IanitorPickIcon 'drive'; $ilFolder = New-IanitorPickIcon 'folder'
+    $il.Images.Add('drive', $ilDrive); $il.Images.Add('folder', $ilFolder)
     $tv = New-Object System.Windows.Forms.TreeView
     $tv.Location = New-Object System.Drawing.Point(14, 76); $tv.Size = New-Object System.Drawing.Size(572, 330); $tv.Anchor = 'Top, Bottom, Left, Right'
     $tv.BackColor = $IanitorTheme.SlateDark; $tv.ForeColor = $IanitorTheme.Text; $tv.LineColor = $IanitorTheme.Line; $tv.BorderStyle = 'FixedSingle'
@@ -770,17 +771,27 @@ function Select-IanitorFolder {
             $tv.SelectedNode = $cur; $cur.EnsureVisible(); $tb.Text = $Start
         }.GetNewClosure())
     }
-    if ($RenderPng) {
-        $f.Add_Shown({
-            [System.Windows.Forms.Application]::DoEvents()
-            $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height); $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
-            $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $f.Close()
-        }.GetNewClosure())
-        [void]$f.ShowDialog(); $f.Dispose(); return $null
+    try {
+        if ($RenderPng) {
+            $f.Add_Shown({
+                [System.Windows.Forms.Application]::DoEvents()
+                $bmp = New-Object System.Drawing.Bitmap($f.Width, $f.Height); $f.DrawToBitmap($bmp, (New-Object System.Drawing.Rectangle(0, 0, $f.Width, $f.Height)))
+                $bmp.Save($RenderPng, [System.Drawing.Imaging.ImageFormat]::Png); $bmp.Dispose(); $f.Close()
+            }.GetNewClosure())
+            [void]$f.ShowDialog(); return $null
+        }
+        if ($Owner) { [void]$f.ShowDialog($Owner) } else { [void]$f.ShowDialog() }
+        return $st.Path
+    } finally {
+        foreach ($btn in @($bNew, $bOk, $bNo)) {
+            if ($btn -and $btn.Image) { $img = $btn.Image; $btn.Image = $null; try { $img.Dispose() } catch { } }
+        }
+        try { $tv.ImageList = $null } catch { }
+        try { $il.Dispose() } catch { }
+        try { $ilDrive.Dispose() } catch { }
+        try { $ilFolder.Dispose() } catch { }
+        try { $f.Dispose() } catch { }
     }
-    if ($Owner) { [void]$f.ShowDialog($Owner) } else { [void]$f.ShowDialog() }
-    $f.Dispose()
-    return $st.Path
 }
 
 # ---------------------------------------------------------------------------------------------------------------------

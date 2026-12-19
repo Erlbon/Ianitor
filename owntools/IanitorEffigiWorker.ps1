@@ -1140,7 +1140,7 @@ try {
                 $code = $null; try { $code = $proc.ExitCode } catch { }
                 $err = ''; foreach ($x in @(($base + '.err.txt'), ($base + '.out.txt'))) { try { $err += [IO.File]::ReadAllText($x) } catch { } }
                 [void](Update-Progress $plan $map)
-                Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + (($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ' } else { '' }))
+                Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + ((($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ') } else { '' }))
                 if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The To disk stays hidden from Windows until the copy is finished.' }
                 if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The From disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
                 if ($code -ne 0) { Exit-EfJob 'failed' ('The copy stopped with an error on ' + $a.Name + '. Open the log for the details, then pick the same two disks again to go on.') }

@@ -736,7 +736,7 @@ function Get-FgCountText($St, [int]$Left) {
 }
 
 function Add-FgCountdownRows($St, [int]$W) {
-    $big = New-Object System.Drawing.Font('Calibri', 16, [System.Drawing.FontStyle]::Bold)
+    $big = $IanitorTheme.HeadFont
     $row = New-FgRow -Icon 'clock' -Text (Get-FgCountText $St 10) -Color $IanitorTheme.Amber -Width $W -Font $big
     $St.UiCount = $row.Tag
     Add-FgToCard $St $row

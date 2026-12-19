@@ -790,7 +790,8 @@ function Invoke-Act([hashtable]$Entry) {
                 $af.FormBorderStyle = 'FixedDialog'; $af.MaximizeBox = $false; $af.MinimizeBox = $false
                 $af.ClientSize = New-Object System.Drawing.Size(560, 300)
                 $af.BackColor = $Col.Win; $af.ForeColor = $Col.WinText
-                $af.Font = New-Object System.Drawing.Font($Family, 11)   # the panel's own Calibri (private font collection)
+                $afFont = New-Object System.Drawing.Font($Family, 11)   # the panel's own Calibri (private font collection)
+                $af.Font = $afFont
                 $al = New-Object System.Windows.Forms.Label
                 $al.Text = $about; $al.UseMnemonic = $false; $al.Location = New-Object System.Drawing.Point(20, 16)
                 $al.Size = New-Object System.Drawing.Size(520, 220); $af.Controls.Add($al)
@@ -798,9 +799,15 @@ function Invoke-Act([hashtable]$Entry) {
                 $ab.Text = 'Close';$ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
                 $ab.FlatStyle = 'Flat'; $ab.FlatAppearance.BorderSize = 0; $ab.DialogResult = 'OK'
                 $ab.BackColor = $Col.Amber; $ab.ForeColor = $(if ($PanelTheme -eq 'light') { $Col.Dark } else { (C 18 23 31) })
-                $ab.Region = New-Object System.Drawing.Region((New-CutPath 0 0 110 32 4))
+                $abPath = New-CutPath 0 0 110 32 4
+                $abReg = New-Object System.Drawing.Region($abPath); $abPath.Dispose()
+                $ab.Region = $abReg
                 $af.Controls.Add($ab); $af.AcceptButton = $ab; $af.CancelButton = $ab
-                [void]$af.ShowDialog($Ui.Form); $af.Dispose()
+                try { [void]$af.ShowDialog($Ui.Form) } finally {
+                    $ab.Region = $null; try { $abReg.Dispose() } catch { }
+                    try { $af.Dispose() } catch { }
+                    try { $afFont.Dispose() } catch { }
+                }
             }
             else { Write-Host $about }
         }
