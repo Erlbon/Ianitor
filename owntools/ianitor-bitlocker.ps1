@@ -328,7 +328,7 @@ function Find-LockedVolume {
         try { $out = (& $script:BdeManageExe -status 2>&1 | Out-String) } catch { return @() }
         return @(ConvertFrom-BdeStatus $out)
     }
-    return @(Find-IanitorBitLockerVolumes | ForEach-Object { $_.Drive })
+    return @(Find-IanitorBitLockerVolumes | Where-Object { -not $_.HasClearKey } | ForEach-Object { $_.Drive })
 }
 
 function Get-RecoveryKeyId([string]$Letter) {
@@ -403,24 +403,31 @@ function Invoke-Unlock {
     if ($how -eq '1') {
         $key = $null
         while (-not $key) {
-            $raw = Read-Host '  Recovery key (48 digits, dashes optional)'
+            # Read-Host -AsSecureString keeps the 48-digit recovery key off the screen and out of console scrollback
+            $sec = Read-Host '  Recovery key (48 digits, dashes optional; input is hidden)' -AsSecureString
+            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+            try { $raw = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+            finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
             $key = ConvertTo-RecoveryKey $raw
+            $raw = $null
             if (-not $key) {
-                $nd = ($raw -replace '[^0-9]', '').Length
-                Write-Host ("  That is {0} digits; the key has 48. Type it again (dashes and spaces are fine)." -f $nd) -ForegroundColor Yellow
-                if (-not $raw.Trim()) { break }
+                if ($sec.Length -eq 0) { break }
+                Write-Host '  That was not 48 digits. Type it again (dashes and spaces are fine), or press Enter to cancel.' -ForegroundColor Yellow
             }
         }
         if (-not $key) { Write-Host '  No key typed. Nothing was changed.'; Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return }
         $r = & $script:BdeManageExe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
+        $code = $LASTEXITCODE
+        $key = $null
     } else {
         # -Password with no value makes manage-bde prompt for it itself (not echoed), so this script never holds it
         Write-Host '  Type the password when asked (it is not shown):'
         $r = & $script:BdeManageExe -unlock ($drv + ':') -Password 2>&1 | Out-String
+        $code = $LASTEXITCODE
     }
     Write-Host ''
     Write-Host ($r.Trim())
-    if ($r -match 'successfully unlocked|unlocked\.') {
+    if ($code -eq 0) {
         Write-Host ("  {0}: is unlocked. Open it in Dossier." -f $drv) -ForegroundColor Green
     } else {
         Write-Host ("  Could not unlock {0}:. Check the key or password, then start Unlock BitLocker again." -f $drv) -ForegroundColor Yellow

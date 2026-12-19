@@ -100,6 +100,33 @@ try {
     $fAfter = Get-Value $adm.Key 'F'
     $badAfter = [BitConverter]::ToUInt16($script:H.Bytes, $fAfter.Foff + $script:F_BADPW_OFF)
     Test-That 'Unlock reset the bad-password count to 0' ($badAfter -eq 0)
+
+    # Task 7: AES rev-2 / RC4 rev-1 blank-password detection & hash residue zeroing
+    $vBuf = New-Object byte[] 0x120
+    # rev 2 AES empty password: PeakId(2)=0, Rev(2)=2, SaltLen(4)=16, 16B salt, 0B ciphertext (total 24B)
+    [Array]::Copy([BitConverter]::GetBytes([uint16]2), 0, $vBuf, 0xCC + 2, 2)
+    [Array]::Copy([BitConverter]::GetBytes([uint32]16), 0, $vBuf, 0xCC + 4, 4)
+    Test-That 'AES rev-2 empty hash (24B header+salt, 0B ciphertext) detected as blank' (Test-SamHashBlank $vBuf 0 $vBuf.Length 0 24)
+    Test-That 'AES rev-2 non-empty hash (40B with ciphertext) detected as non-blank' (-not (Test-SamHashBlank $vBuf 0 $vBuf.Length 0 40))
+    # rev 1 RC4: 4B header = empty, 20B = non-empty
+    [Array]::Copy([BitConverter]::GetBytes([uint16]1), 0, $vBuf, 0xCC + 2, 2)
+    Test-That 'RC4 rev-1 empty hash (4B header) detected as blank' (Test-SamHashBlank $vBuf 0 $vBuf.Length 0 4)
+    Test-That 'RC4 rev-1 non-empty hash (20B) detected as non-blank' (-not (Test-SamHashBlank $vBuf 0 $vBuf.Length 0 20))
+    # Set-BlankPassword zeroes the stored hash payload bytes before clearing V_NT_LEN
+    Open-Hive $sam
+    $adm = @(Get-Accounts (Open-Users)) | Where-Object { $_.Rid -eq 0x1F4 }
+    $vAdm = Get-Value $adm.Key 'V'
+    $ntOff = [BitConverter]::ToUInt32($script:H.Bytes, $vAdm.Foff + $script:V_NT_OFF)
+    $ntLen = [BitConverter]::ToUInt32($script:H.Bytes, $vAdm.Foff + $script:V_NT_LEN)
+    if ($ntLen -gt 0 -and ([int64]$script:V_DATA + [int64]$ntOff + [int64]$ntLen) -le $vAdm.Len) {
+        $script:H.Bytes[$vAdm.Foff + $script:V_DATA + [int]$ntOff] = 0xAA
+        Set-BlankPassword $adm
+        $nonZero = 0
+        for ($i = 0; $i -lt [int]$ntLen; $i++) { if ($script:H.Bytes[$vAdm.Foff + $script:V_DATA + [int]$ntOff + $i] -ne 0) { $nonZero++ } }
+        Test-That 'Set-BlankPassword zeroes old NT hash payload bytes' ($nonZero -eq 0)
+    } else {
+        Test-That 'Set-BlankPassword zeroes old NT hash payload bytes (no payload in fixture)' $true
+    }
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }

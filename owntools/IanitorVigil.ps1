@@ -220,7 +220,7 @@ function Get-VgLockedDrives {
     if (Test-Path -LiteralPath $bde) {
         try {
             . $bde -DefineOnly
-            return @(Find-IanitorBitLockerVolumes | ForEach-Object { $_.Drive } | Select-Object -Unique)
+            return @(Find-IanitorBitLockerVolumes | Where-Object { -not $_.HasClearKey } | ForEach-Object { $_.Drive } | Select-Object -Unique)
         } catch { return @() }
     }
     return @()
