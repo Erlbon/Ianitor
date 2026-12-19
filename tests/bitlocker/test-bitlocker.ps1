@@ -165,12 +165,61 @@ try {
     $script:BdeManageExe = $origManage
 }
 
+# ---- Task 2: read-only BitLocker rescue helpers (bdeexport.exe) ------------------------------------------------
+Check (Test-BdeRescueTarget 'E:\rescue-C.img' 'C') '7c Test-BdeRescueTarget accepts an absolute file path on another drive'
+Check (-not (Test-BdeRescueTarget 'C:\rescue-C.img' 'C')) '7d Test-BdeRescueTarget rejects the locked source drive itself'
+Check (-not (Test-BdeRescueTarget 'X:\rescue-C.img' 'C')) '7e Test-BdeRescueTarget rejects the X: RAM disk'
+Check (-not (Test-BdeRescueTarget 'rescue-C.img' 'C')) '7f Test-BdeRescueTarget rejects a relative path'
+Check (-not (Test-BdeRescueTarget 'E:\' 'C')) '7g Test-BdeRescueTarget rejects a bare drive root with no file name'
+
+$mockDir = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-bde-test-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force -Path $mockDir | Out-Null
+try {
+    $mockCmd = Join-Path $mockDir 'mock-bdeexport.cmd'
+    # Mock exe echoes its command-line args, reads one line from stdin, emits UNLOCKED + PCT lines, and exits 0.
+    @(
+        '@echo off',
+        'set /p SECRET=',
+        'echo ARGS:%*',
+        'echo SECRET_LEN_OK:%SECRET:~0,6%',
+        'echo UNLOCKED SIZE=1048576 METHOD=0x8005',
+        'echo PCT 50 524288 1048576',
+        'echo PCT 100 1048576 1048576',
+        'exit /b 0'
+    ) -join "`r`n" | Set-Content -LiteralPath $mockCmd -Encoding Ascii
+
+    $origExport = $script:BdeExportExe
+    $script:BdeExportExe = $mockCmd
+    try {
+        Check ((Find-BdeExportExe) -eq $mockCmd) '7h Find-BdeExportExe returns $script:BdeExportExe when present'
+        $pcts = New-Object 'System.Collections.Generic.List[int]'
+        $testKey = '111111-222222-333333-444444-555555-666666-777777-888888'
+        $r = Invoke-BdeRescueExport -ExePath $mockCmd -SourcePath '\\.\C:' -DestPath 'E:\rescue-C.img' -Mode Recovery -Secret $testKey -OnProgress {
+            param($pct, $done, $total)
+            $pcts.Add($pct)
+        }
+        Check ($r.Code -eq 0) '7i Invoke-BdeRescueExport returns exit code 0 on mock success' ("code=$($r.Code)")
+        Check ($r.Out -match 'ARGS:--recovery-stdin') '7j Invoke-BdeRescueExport passes --recovery-stdin flag'
+        Check ($r.Out -notmatch '111111-222222') '7k Invoke-BdeRescueExport never puts the recovery key on the command line'
+        Check ($r.Out -match 'SECRET_LEN_OK:111111') '7l Invoke-BdeRescueExport delivers the secret over stdin'
+        Check (($pcts -join ',') -eq '50,100') '7m Invoke-BdeRescueExport streams PCT progress callbacks' ($pcts -join ',')
+    } finally {
+        $script:BdeExportExe = $origExport
+    }
+} finally {
+    Remove-Item -LiteralPath $mockDir -Recurse -Force -ErrorAction SilentlyContinue
+}
+
 # ---- parse and ASCII check of the file itself ---------------------------------------------------------------
 $p = Join-Path $repo 'owntools\ianitor-bitlocker.ps1'
 $bytes = [IO.File]::ReadAllBytes($p)
 Check (-not @($bytes | Where-Object { $_ -gt 127 }).Count) '8a ianitor-bitlocker.ps1 is ASCII'
 $err = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$err)
 Check ($null -eq $err -or $err.Count -eq 0) '8b ianitor-bitlocker.ps1 parses with no errors' ($err -join '; ')
+$cSrc = Join-Path $repo 'bitlocker\source\bdeexport.c'
+Check ((Test-Path -LiteralPath $cSrc) -and -not @([IO.File]::ReadAllBytes($cSrc) | Where-Object { $_ -gt 127 }).Count) '8c bitlocker\source\bdeexport.c exists and is ASCII'
+$bTxt = Join-Path $repo 'bitlocker\source\BUILD.txt'
+Check ((Test-Path -LiteralPath $bTxt) -and -not @([IO.File]::ReadAllBytes($bTxt) | Where-Object { $_ -gt 127 }).Count) '8d bitlocker\source\BUILD.txt exists and is ASCII'
 
 ''
 '{0} passed, {1} failed' -f $script:ok, $script:fail

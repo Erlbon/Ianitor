@@ -1,0 +1,81 @@
+bdeexport.exe - read-only BitLocker rescue helper for Ianitor (LiberNT / WinPE)
+================================================================================
+
+Purpose
+-------
+LiberNT does not ship Microsoft manage-bde.exe or fvevol.sys. bdeexport.exe is
+a small, standalone Win64 console executable built statically against upstream
+libyal/libbde (LGPL-3.0-or-later) that opens a BitLocker volume read-only
+(\\.\C: or a raw image file), unlocks it with a 48-digit recovery password or
+user passphrase passed on stdin, and writes the decrypted volume image to a
+destination file on another drive.
+
+It requires no kernel filesystem driver (no Dokan, no WinFsp, no FUSE) and
+imports only KERNEL32.dll and the Windows Universal CRT (api-ms-win-crt-*).
+
+Upstream Source
+---------------
+  Project:  libyal/libbde (https://github.com/libyal/libbde)
+  Release:  20260916 (alpha)
+  Archive:  libbde-alpha-20260916.tar.gz
+  Size:     1718339 bytes
+  SHA-256:  22a27c81f7e8a513235c18d642889b690fefd34aa5ee687929103be62246da68
+  Patches:  none (upstream builds cleanly as-is under MSYS2 UCRT64)
+  Licence:  LGPL-3.0-or-later (see bitlocker/licenses/libbde/COPYING.LESSER)
+
+Ianitor Source
+--------------
+  bitlocker/source/bdeexport.c  (LGPL-3.0-or-later)
+
+How to Build (MSYS2 UCRT64 on Windows x64)
+------------------------------------------
+1. Open an MSYS2 UCRT64 shell (MSYSTEM=UCRT64) with gcc and make installed:
+     pacman -S --needed mingw-w64-ucrt-x86_64-gcc make
+
+2. Unpack libbde-alpha-20260916.tar.gz into a scratch directory and build
+   libbde statically (no libfuse, no openssl, no nls, wide-character support):
+     tar -xzf libbde-alpha-20260916.tar.gz
+     cd libbde-20260916
+     ./configure --enable-static --disable-shared \
+                 --without-libfuse --without-openssl \
+                 --disable-nls --enable-wide-character-type
+     make -j8
+
+3. Compile and statically link bdeexport.c against the built archives:
+     gcc -O2 -Wall -Wextra -DLIBBDE_HAVE_WIDE_CHARACTER_TYPE \
+         -Iinclude -Icommon \
+         -Ilibcerror -Ilibclocale -Ilibcnotify -Ilibcdata -Ilibcsplit \
+         -Ilibuna -Ilibcfile -Ilibcpath -Ilibbfio -Ilibfdatetime -Ilibfguid \
+         <repo>/bitlocker/source/bdeexport.c \
+         libbde/.libs/libbde.a \
+         libfguid/.libs/libfguid.a \
+         libfdatetime/.libs/libfdatetime.a \
+         libbfio/.libs/libbfio.a \
+         libcpath/.libs/libcpath.a \
+         libcfile/.libs/libcfile.a \
+         libuna/.libs/libuna.a \
+         libcsplit/.libs/libcsplit.a \
+         libcdata/.libs/libcdata.a \
+         libcnotify/.libs/libcnotify.a \
+         libclocale/.libs/libclocale.a \
+         libcerror/.libs/libcerror.a \
+         -static -o bdeexport.exe
+     strip bdeexport.exe
+
+4. Verify zero MSYS2/MinGW runtime DLL dependencies:
+     objdump -p bdeexport.exe | grep "DLL Name:"
+   Expected imports: KERNEL32.dll and api-ms-win-crt-*.dll only.
+
+Reference Build Verification (2026-12-19, MSYS2 UCRT64)
+-------------------------------------------------------
+  bdeexport.exe:
+    Size:     931328 bytes
+    SHA-256:  c6d155f004ed6695ace670f7e16066888d34c4ec3c08e198934f3b252c226cef
+    Imports:  KERNEL32.dll + Universal CRT (api-ms-win-crt-*) only
+
+Placement on the Ianitor Stick
+------------------------------
+Do not commit compiled binaries to git. Place bdeexport.exe in:
+  <stick>\ianitorpe\bitlocker\bdeexport.exe
+or alongside owntools\bitlocker\bdeexport.exe. ianitor-bitlocker.ps1 discovers
+it automatically when manage-bde.exe is absent.

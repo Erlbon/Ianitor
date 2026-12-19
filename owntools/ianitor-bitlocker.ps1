@@ -43,6 +43,7 @@ $ErrorActionPreference = 'Stop'
 
 $script:BdeSys = Join-Path $env:SystemRoot 'System32'
 $script:BdeManageExe = Join-Path $script:BdeSys 'manage-bde.exe'
+$script:BdeExportExe = $null
 
 # FVE metadata entry & VMK protection constants (libyal/libbde BDE format document)
 $script:FVE_ENTRY_VMK     = 0x0002
@@ -343,6 +344,103 @@ function Get-RecoveryKeyId([string]$Letter) {
     return @()
 }
 
+function Find-BdeExportExe {
+    # Locate the standalone libbde rescue helper (bdeexport.exe) when manage-bde.exe is absent (LiberNT).
+    if ($script:BdeExportExe -and (Test-Path -LiteralPath $script:BdeExportExe)) { return $script:BdeExportExe }
+    $parent = Split-Path -Parent $PSScriptRoot
+    $candidates = @(
+        (Join-Path $PSScriptRoot 'bitlocker\bdeexport.exe'),
+        (Join-Path $PSScriptRoot 'effigi\bdeexport.exe'),
+        (Join-Path $parent 'bitlocker\bdeexport.exe')
+    )
+    foreach ($c in $candidates) {
+        if ($c -and (Test-Path -LiteralPath $c)) { return $c }
+    }
+    foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
+        try {
+            $p = Join-Path $d.Name 'ianitorpe\bitlocker\bdeexport.exe'
+            if (Test-Path -LiteralPath $p) { return $p }
+        } catch {}
+    }
+    return $null
+}
+
+function Test-BdeRescueTarget([string]$DestPath, [string]$SourceDrive) {
+    # Rescue output must be an absolute file path on a separate drive (never X: RAM disk, never the locked source drive).
+    if ([string]::IsNullOrWhiteSpace($DestPath)) { return $false }
+    $trimmed = $DestPath.Trim()
+    $m = [regex]::Match($trimmed, '^([A-Za-z]):\\(.+)$')
+    if (-not $m.Success) { return $false }
+    $dstDrv = $m.Groups[1].Value.ToUpperInvariant()
+    $srcDrv = $SourceDrive.TrimEnd(':', '\').ToUpperInvariant()
+    if ($dstDrv -eq 'X') { return $false }
+    if ($srcDrv -and $dstDrv -eq $srcDrv) { return $false }
+    $rel = $m.Groups[2].Value.TrimEnd('\')
+    if ([string]::IsNullOrWhiteSpace($rel)) { return $false }
+    return $true
+}
+
+function Invoke-BdeRescueExport {
+    param(
+        [Parameter(Mandatory)][string]$ExePath,
+        [Parameter(Mandatory)][string]$SourcePath,
+        [string]$DestPath = '',
+        [ValidateSet('Recovery','Password')][string]$Mode = 'Recovery',
+        [Parameter(Mandatory)][string]$Secret,
+        [switch]$VerifyOnly,
+        [scriptblock]$OnProgress
+    )
+    # Secret is delivered strictly on stdin (never in process command-line arguments).
+    $flag = if ($Mode -eq 'Password') { '--password-stdin' } else { '--recovery-stdin' }
+    $argList = New-Object 'System.Collections.Generic.List[string]'
+    $argList.Add($flag)
+    if ($VerifyOnly) {
+        $argList.Add('--verify-only')
+        $argList.Add(('"{0}"' -f ($SourcePath -replace '"', '\"')))
+    } else {
+        $argList.Add(('"{0}"' -f ($SourcePath -replace '"', '\"')))
+        $argList.Add(('"{0}"' -f ($DestPath -replace '"', '\"')))
+    }
+
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $ExePath
+    $psi.Arguments = ($argList -join ' ')
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $psi.CreateNoWindow = $true
+
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
+    $outLines = New-Object 'System.Collections.Generic.List[string]'
+    $errText = ''
+    $code = -1
+    try {
+        [void]$proc.Start()
+        $errTask = $proc.StandardError.ReadToEndAsync()
+        $proc.StandardInput.WriteLine($Secret)
+        $proc.StandardInput.Flush()
+        $proc.StandardInput.Close()
+        while ($null -ne ($line = $proc.StandardOutput.ReadLine())) {
+            $outLines.Add($line)
+            if ($OnProgress -and $line -match '^PCT\s+(\d+)\s+(\d+)\s+(\d+)') {
+                & $OnProgress ([int]$Matches[1]) ([int64]$Matches[2]) ([int64]$Matches[3])
+            }
+        }
+        $proc.WaitForExit()
+        $errText = $errTask.GetAwaiter().GetResult()
+        $code = $proc.ExitCode
+    } finally {
+        $proc.Dispose()
+    }
+    return [pscustomobject]@{
+        Code = $code
+        Out  = ($outLines -join "`n")
+        Err  = $errText
+    }
+}
+
 # ---- console: unlock -----------------------------------------------------------------------------------------
 
 function Invoke-Unlock {
@@ -389,10 +487,75 @@ function Invoke-Unlock {
                 Write-Host '  Note: this drive has a Clear-Key protector (BitLocker is suspended / waiting for activation).' -ForegroundColor Yellow
             }
         }
+        $bdeExport = Find-BdeExportExe
+        if (-not $bdeExport) {
+            Write-Host ''
+            Write-Host '  This live system does not include Windows manage-bde.exe, and bdeexport.exe' -ForegroundColor Yellow
+            Write-Host '  was not found (place it in ianitorpe\bitlocker\bdeexport.exe for read-only' -ForegroundColor Yellow
+            Write-Host '  rescue on LiberNT). Use the Key ID above to verify the recovery key, or' -ForegroundColor Yellow
+            Write-Host '  unlock from a WinPE build.' -ForegroundColor Yellow
+            Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+        }
         Write-Host ''
-        Write-Host '  This live system does not include Windows manage-bde.exe, so it cannot' -ForegroundColor Yellow
-        Write-Host '  unlock BitLocker drives directly yet. Use the Key ID above to verify' -ForegroundColor Yellow
-        Write-Host '  the recovery key, or unlock from a WinPE build.' -ForegroundColor Yellow
+        Write-Host '  Read-only BitLocker rescue (libbde / bdeexport):' -ForegroundColor Cyan
+        Write-Host '  Decrypts the volume to a raw image file on another drive without modifying'
+        Write-Host '  the locked drive. Open the resulting .img file with 7-Zip or another PC.'
+        Write-Host ''
+        Write-Host '  1. Recovery key (48 digits) -> save decrypted image'
+        Write-Host '  2. Password -> save decrypted image'
+        Write-Host '  3. Cancel'
+        $how = Read-Host '  Choose (1, 2, or 3)'
+        if ($how -ne '1' -and $how -ne '2') {
+            Write-Host '  Cancelled. Nothing was changed.'
+            Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+        }
+        $mode = if ($how -eq '2') { 'Password' } else { 'Recovery' }
+        $secret = $null
+        if ($mode -eq 'Recovery') {
+            while (-not $secret) {
+                $sec = Read-Host '  Recovery key (48 digits, dashes optional; input is hidden)' -AsSecureString
+                $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+                try { $raw = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+                finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+                $secret = ConvertTo-RecoveryKey $raw
+                $raw = $null
+                if (-not $secret) {
+                    if ($sec.Length -eq 0) { break }
+                    Write-Host '  That was not 48 digits. Type it again (dashes and spaces are fine), or press Enter to cancel.' -ForegroundColor Yellow
+                }
+            }
+        } else {
+            $sec = Read-Host '  BitLocker password (input is hidden)' -AsSecureString
+            $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+            try { $secret = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr) }
+            finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr) }
+        }
+        if ([string]::IsNullOrEmpty($secret)) {
+            Write-Host '  No key or password typed. Nothing was changed.'
+            Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+        }
+        $dest = Read-Host ("  Destination image file on ANOTHER drive (e.g. E:\rescue-{0}.img)" -f $drv)
+        if (-not (Test-BdeRescueTarget $dest $drv)) {
+            $secret = $null
+            Write-Host ("  Invalid destination path. Must be an absolute file path on a drive other than X: and {0}:." -f $drv) -ForegroundColor Yellow
+            Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+        }
+        Write-Host ("  Decrypting \\.\{0}: -> {1} ..." -f $drv, $dest)
+        $res = Invoke-BdeRescueExport -ExePath $bdeExport -SourcePath ("\\.\{0}:" -f $drv) -DestPath $dest.Trim() -Mode $mode -Secret $secret -OnProgress {
+            param($pct, $done, $total)
+            Write-Host ("`r  Progress: {0,3}% ({1:N0} / {2:N0} MB)" -f $pct, ($done / 1MB), ($total / 1MB)) -NoNewline
+        }
+        $secret = $null
+        Write-Host ''
+        if ($res.Code -eq 0) {
+            Write-Host ("  Done. Decrypted volume image saved to: {0}" -f $dest.Trim()) -ForegroundColor Green
+        } elseif ($res.Code -eq 2) {
+            Write-Host ("  Could not unlock {0}:. Check the recovery key or password and try again." -f $drv) -ForegroundColor Yellow
+            if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
+        } else {
+            Write-Host ("  Rescue export failed (exit {0})." -f $res.Code) -ForegroundColor Yellow
+            if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
+        }
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
     }
 
