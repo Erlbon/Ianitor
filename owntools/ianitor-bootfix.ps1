@@ -790,23 +790,31 @@ function Invoke-EbApply {
             [void][System.Windows.Forms.MessageBox]::Show('The backup could not be saved, so nothing was changed.', 'Boot repair', 'OK', 'Error'); return
         }
     }
-    # bcdedit's ids for the entries (550C); a mismatch between bcdedit and the firmware writes nothing
+    # bcdedit's ids for the entries (550C); on a live system without bcdedit.exe (LiberNT / 2607A2), write UEFI variables
+    # directly via SetFirmwareEnvironmentVariableExW instead of failing.
     $needMap = [bool](@($ops | Where-Object { $_.Op -ne 'active' }).Count)
+    $hasBcd = Test-Path -LiteralPath (Join-Path $Sys 'bcdedit.exe')
+    $direct = $false
     $map = @{}
     if ($needMap) {
-        $m = $null
-        if ($Sample) { $m = [pscustomobject]@{ Ok = $false; Error = 'made-up PC'; Map = @{} } } else { $m = Get-EfiBcdMap -State $s }
-        if ($m.Ok) { $map = $m.Map }
-        elseif ($dry) {
-            Write-FixLog ('(dry run) bcdedit ids not read (' + $m.Error + '); shown as {id of Boot####}')
-            foreach ($n in $s.Order) { $map[$n] = '{id of ' + (Format-EbBootName $n) + '}' }
+        if (-not $hasBcd -and -not $Sample) {
+            $direct = $true
+            Write-FixLog 'firmware entries: bcdedit.exe is not on this live system; writing UEFI firmware variables directly'
         } else {
-            Write-FixLog ('bcdedit and the firmware do not agree: ' + $m.Error)
-            [void][System.Windows.Forms.MessageBox]::Show($m.Error, 'Boot repair - nothing changed', 'OK', 'Warning'); return
+            $m = $null
+            if ($Sample) { $m = [pscustomobject]@{ Ok = $false; Error = 'made-up PC'; Map = @{} } } else { $m = Get-EfiBcdMap -State $s }
+            if ($m.Ok) { $map = $m.Map }
+            elseif ($dry) {
+                Write-FixLog ('(dry run) bcdedit ids not read (' + $m.Error + '); shown as {id of Boot####}')
+                foreach ($n in $s.Order) { $map[$n] = '{id of ' + (Format-EbBootName $n) + '}' }
+            } else {
+                Write-FixLog ('bcdedit and the firmware do not agree: ' + $m.Error)
+                [void][System.Windows.Forms.MessageBox]::Show($m.Error, 'Boot repair - nothing changed', 'OK', 'Warning'); return
+            }
         }
     }
     $runner = { param($Exe, [string[]]$ArgList) if ($dry) { Write-FixLog ('> ' + $Exe + ' ' + ($ArgList -join ' ')); Write-FixLog '  (dry run: not started)'; 0 } else { Invoke-Logged $Exe $ArgList } }
-    $fail = Invoke-EfiPlanChanges -State $s -Ops $ops -Map $map -Runner $runner -DryRun:$dry -Log { param($t) Write-FixLog $t }
+    $fail = Invoke-EfiPlanChanges -State $s -Ops $ops -Map $map -Runner $runner -DryRun:$dry -Direct:$direct -Log { param($t) Write-FixLog $t }
     if ($dry) { Write-FixLog 'firmware entries: dry run done, nothing written'; Save-LogToStick; return }
     # read back what the firmware really holds now
     $want = $pl
