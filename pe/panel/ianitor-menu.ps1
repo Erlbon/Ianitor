@@ -460,7 +460,7 @@ $Tools = @{
     # small raised amber "i" (Mark). A build without our window keeps the bare console tile.
     'testdisk'   = $(if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-testdisk.ps1')) {
                         $h = New-OwnTool 'TestDisk' 'ianitor-testdisk.ps1' 'Find lost partitions and make a disk start again'
-                        $h.Status = 'beta'; $h.Missing = 'a VM round (1396B)'; $h.Mark = 'i'; $h
+                        $h.Status = 'beta'; $h.Missing = 'a VM round'; $h.Mark = 'i'; $h
                     } else {
                         @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
                            Desc = 'Find lost partitions and make a disk start again' }
@@ -479,10 +479,10 @@ $Tools = @{
     # afterwards"). Beta until a VM round has run it.
     'diskspace'  = (& { $h = New-OwnTool 'Disk space' 'ianitor-diskspace.ps1' 'What fills a disk: a map of every folder and file'; $h.Status = 'beta'; $h.Missing = 'a VM round'; $h })
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
-                      Desc = 'Is the disk healthy? Shows good, caution or bad from the disk''s own health data' }
+                      Desc = 'Is the disk healthy? Shows good, caution or bad' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
     # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk Generalmajor" - "Disks" said nothing on a tab called Disks
-    'diskshw'    = (New-OwnTool 'Disk Generalmajor' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health; opens every disk tool with the disk chosen')
+    'diskshw'    = (New-OwnTool 'Disk Generalmajor' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health and the disk tools')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
@@ -512,24 +512,24 @@ $Tools = @{
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
     'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, the old Windows folder and crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Scan a Windows for viruses with ClamAV; quarantine with undo'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # Vigil (2506-2515, 9 Dec 2026): our window over vigil.exe (Spoke-Vigil); read only. Beside the Startup doctor, which stays its own tool (2514A).
-    'vigil'      = (& { $h = New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors'; $h.Status = 'beta'; $h.Missing = 'a VM round on a real Windows'; $h })
+    'vigil'      = (& { $h = New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
     # Wi-Fi, Web browser, Tailscale, Remote desktop, PuTTY and VNC viewer have no tile: Wi-Fi is Roda's top bar item,
     # the others are Roda's Programs menu (the builder writes that menu itself, Build-Ianitor.ps1).
     # Viper (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
     # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Viper" (the badge cut the long name).
-    'footgun'    = (& { $h = New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test on a scratch disk'; $h })
+    'footgun'    = (& { $h = New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test'; $h })
     # Fake drive check (800A-807B): no tile since 1210A/1211A (Erlend 4 Dec 2026, "more a practical afterthought than a
     # main function"). Disk Generalmajor opens it from a USB stick or SD card's card ("Fake drive check..." button).
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
     # the second try. Beta until a real formatted disk has been read in the PE (raw disk reads untested).
-    'unformat'   = (& { $h = New-OwnTool 'Salvage (recover formatted disk)' 'ianitor-unformat.ps1' 'Get the files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a real formatted disk in the PE'; $h })
+    'unformat'   = (& { $h = New-OwnTool 'Salvage' 'ianitor-unformat.ps1' 'Files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a test on a real disk'; $h })
     # Effigi, Copy to a new disk (card 504, 860: Data retrieval tab): a failing disk's used space onto a new disk with
     # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
-    'effigi'     = (& { $h = New-OwnTool 'Effigi' 'ianitor-effigi.ps1' 'Copy one disk onto another'; $h.Status = 'beta'; $h.Missing = 'test 2b (real read errors) and the timeout test (526A)'; $h })
+    'effigi'     = (& { $h = New-OwnTool 'Effigi' 'ianitor-effigi.ps1' 'Copy one disk onto another'; $h.Status = 'beta'; $h.Missing = 'a real failing disk'; $h })
     'w11di'     = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
     # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
@@ -828,7 +828,7 @@ function Update-Rows {
                 $rows += @{ Title = $t.Name; Sub = $t.Desc; Act = $act; Tool = $t; Group = $gi }
             }
         }
-        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu (Esc)'; Act = 'hide' })
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu'; Act = 'hide' })
     } elseif ($Ui.Screen -eq 'keyboard') {
         foreach ($k in $Keyboards) {
             $t = $k.Name; if ($k.Code -eq $Ui.Kbd) { $t += '   (now)' }
