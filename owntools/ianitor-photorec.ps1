@@ -324,7 +324,7 @@ $script:PrSmallPixels = 100000
 $script:PrSmallText = 'Skip small pictures: icons and thumbnails (under 100,000 pixels, jpg and png)'
 
 $script:Pr = @{ Patients = @(); Cur = $null; Step = 'idle'; SmartOk = $false; Where = -1; FreeOnly = $true; Kinds = @{}; Everything = $false; SkipSmall = $true
-                Target = ''; TargetWhy = ''; Job = $null; Result = $null; Sorted = $null; Note = ''; NoteBad = $false }
+                Target = ''; TargetWhy = ''; Job = $null; Result = $null; Sorted = $null; Note = ''; NoteBad = $false; DigWhy = '' }
 
 function Reset-PrKinds { $script:Pr.Kinds = @{}; foreach ($k in $script:PrKindRows) { $script:Pr.Kinds[$k.Key] = [bool]$k.On }; $script:Pr.Everything = $false; $script:Pr.SkipSmall = $true }
 Reset-PrKinds
@@ -389,12 +389,12 @@ function Select-PrTarget {
     if ($why) { $script:Pr.Note = $why; $script:Pr.NoteBad = $true; Show-PrView; return }
     $name = $(if ($p.Kind -eq 'image') { [System.IO.Path]::GetFileNameWithoutExtension($p.Source) } else { 'Disk' + $p.Number })
     $script:Pr.Target = Join-Path $f ('PhotoRec-' + (Get-PrSafeId $name) + '-' + (Get-Date -Format 'ddMM-HHmm')); $script:Pr.TargetWhy = ''
-    $script:Pr.Note = ''; Show-PrView
+    $script:Pr.Note = ''; $script:Pr.DigWhy = ''; Show-PrView
 }
 
 function Reset-PrPatient {
     $script:Pr.Step = 'idle'; $script:Pr.Job = $null; $script:Pr.SmartOk = $false; $script:Pr.Result = $null; $script:Pr.Sorted = $null
-    $script:Pr.Note = ''; $script:Pr.NoteBad = $false
+    $script:Pr.Note = ''; $script:Pr.NoteBad = $false; $script:Pr.DigWhy = ''
     Reset-PrKinds
     $p = $script:Pr.Cur
     if ($p -and -not @($p.Refuse).Count) {
@@ -460,9 +460,17 @@ function Get-PrGate {
 # The run
 # ---------------------------------------------------------------------------
 
+$script:PrCannotSave = 'Cannot save there. Press Change and pick another disk.'
+function Stop-PrRefused([string]$Why) {
+    # shown beside the Dig button: a line above it pushed the button off screen, the note line at the top is scrolled away
+    $script:Pr.Result = $null; $script:Pr.Sorted = $null
+    $script:Pr.Note = ''; $script:Pr.DigWhy = $Why
+    Show-PrView
+}
+
 function Start-PrDig {
     $why = Get-PrGate
-    if ($why) { $script:Pr.Note = $why; $script:Pr.NoteBad = $true; Show-PrView; return }
+    if ($why) { Stop-PrRefused $why; return }
     $p = $script:Pr.Cur
     $q = Get-PrChosenPart
     $free = ($script:Pr.FreeOnly -and (Test-PrFreeSpaceOk $q))
@@ -471,10 +479,9 @@ function Start-PrDig {
     $out = $script:Pr.Target
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'ss'); $script:Pr.Target = $out }
     try { New-Item -ItemType Directory -Force -Path $out | Out-Null }
-    catch { $script:Pr.Note = ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); $script:Pr.NoteBad = $true; Show-PrView; return }
-    $bad = Test-PrTargetWritable $out
-    if ($bad) { $script:Pr.Note = ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); $script:Pr.NoteBad = $true; Show-PrView; return }
-    $script:Pr.Note = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
+    catch { Stop-PrRefused $script:PrCannotSave; return }
+    if (Test-PrTargetWritable $out) { Stop-PrRefused $script:PrCannotSave; return }
+    $script:Pr.Note = ''; $script:Pr.DigWhy = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Job = Start-PrJob -Exe $script:Exe -Device (Get-PrDev $p) -Command $cmd -Out $out -Work $script:Work
     Add-Member -InputObject $script:Pr.Job -NotePropertyName What -NotePropertyValue $(if ($script:Pr.Where -le 0) { 'the whole disk' } else { 'partition ' + $script:Pr.Where }) -Force
     Add-Member -InputObject $script:Pr.Job -NotePropertyName Free -NotePropertyValue $free -Force
@@ -708,6 +715,7 @@ function Show-PrView {
         $b = New-PrButton $(if ($res) { 'Dig again' } else { 'Dig' }) 'carve'; $b.Enabled = (-not $gate -and -not $busy)
         if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
         $b.Add_Click({ Start-PrDig }); $br.Controls.Add($b)
+        if ($script:Pr.DigWhy) { $br.Controls.Add((New-PrRow -Icon 'warn' -Text $script:Pr.DigWhy -Color $IanitorTheme.Bad -Width ($w - $b.Width - 16))) }
         $c.Controls.Add($br)
     }
     $list.Controls.Add($c)
@@ -889,7 +897,20 @@ if ($RenderPng -or $RenderAll) {
                                Out = $(if ($r) { $r.Out } else { '' }); Sorted = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Moved } else { 0 })
                                Kinds = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Kinds } else { $null }); Note = $script:Pr.Note }
             if ($AutoJob -eq 'stop') { $sum.FoundAtStop = $foundAtStop }
-            if ($AutoJob -eq 'again') { $sum.FirstTarget = $firstTarget; $sum.AgainTarget = $script:Pr.Target }
+            if ($AutoJob -eq 'again') {
+                $sum.FirstTarget = $firstTarget; $sum.AgainTarget = $script:Pr.Target
+                # then a dig that is refused (the target lies under a file), from the bottom of the page
+                $blocker = Join-Path $script:Work 'not-a-folder.txt'; [System.IO.File]::WriteAllText($blocker, 'x')
+                $script:Pr.Target = Join-Path $blocker 'sub'
+                Show-PrView; Invoke-PrScrollTo 3; [System.Windows.Forms.Application]::DoEvents()
+                @(& $walk $script:List)[0].PerformClick(); [System.Windows.Forms.Application]::DoEvents()
+                $walkDig = { param($c) foreach ($k in @($c.Controls)) { if ($k -is [System.Windows.Forms.Button] -and $k.Text -eq 'Dig') { $k }; if ($k.Controls.Count) { & $walkDig $k } } }
+                $rows = { param($c) foreach ($k in @($c.Controls)) { if ($k.Text -eq $script:Pr.DigWhy) { $k }; if ($k.Controls.Count) { & $rows $k } } }
+                $row = @(& $rows $script:List)[0]
+                $sum.RefusedNote = $script:Pr.DigWhy; $sum.RefusedKeptResult = [bool]$script:Pr.Result
+                $seen = { param($k) [bool]($k -and $root.ClientRectangle.Contains($root.RectangleToClient($k.RectangleToScreen($k.ClientRectangle)))) }
+                $sum.RefusedInView = ((& $seen $row) -and (& $seen @(& $walkDig $script:List)[0]))
+            }
             [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
             Show-PrView; [System.Windows.Forms.Application]::DoEvents(); Invoke-PrScrollTo 3
             Save-PrRender $RenderPng
