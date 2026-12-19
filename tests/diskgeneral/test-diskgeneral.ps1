@@ -412,7 +412,7 @@ $code = [IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorDisks.ps1'))
 Check '8a no Format-DmSize and no own N0/N1 size format in IanitorDisks.ps1 (1506)' ($code -notmatch 'Format-DmSize' -and $code -notmatch "\{0:N[01]\} (GB|MB|TB)")
 Check '8b the old refusal words are gone (1507)' ($code -notmatch 'cannot be wiped from here' -and $code -notmatch 'No media in this drive' -and $code -notmatch 'the check would fill it' -and $code -notmatch 'was not changed\. ')
 $menu = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
-Check '8c the tile says where to start (1515)' ($menu.Contains("'Start here: disks, partitions, health; opens every disk tool with the disk chosen'"))
+Check '8c the tile says where to start (1515)' ($menu.Contains("'Start here: disks, partitions, health and the disk tools'"))
 
 # ASCII and parse of the files this part changed
 foreach ($f in @('owntools\IanitorDisks.ps1', 'owntools\ianitor-disks-hardware.ps1', 'pe\panel\ianitor-menu.ps1', 'tests\diskgeneral\test-diskgeneral.ps1')) {
