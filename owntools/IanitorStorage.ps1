@@ -77,7 +77,10 @@ function Get-IanitorStorageProblem {
 
 function Get-IanitorDriverLogPath {
     $dir = $null
-    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
+    if (Get-Command Get-IanitorCaseDir -ErrorAction SilentlyContinue) {
+        try { $dir = Get-IanitorCaseDir } catch { }
+    }
+    if (-not $dir -and (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue)) {
         try { $s = Find-IanitorStick; if ($s) { $dir = $s + '\ianitorpe\logs' } } catch { }
     }
     if (-not $dir) { $dir = Join-Path $env:SystemRoot 'Temp' }
