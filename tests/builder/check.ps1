@@ -209,6 +209,11 @@ Check 'folder source: a file is copied in place, a missing one says so' ((Copy-I
 $engTxt = [IO.File]::ReadAllText((Join-Path $here 'Build-Ianitor.ps1'))
 $rawReads = @([regex]::Matches($engTxt, '(?m)^.*&\s*\$seven\b.*\$image\b.*$') | ForEach-Object { $_.Value.Trim() })
 Check 'engine: no 7-Zip read of the Windows source outside the helpers that know a folder source' ($rawReads.Count -eq 0) ($rawReads -join ' | ')
+# the engine copies own scripts by name: one the panel starts or loads and the list misses is a dead tile on the stick
+$panelTxt = [IO.File]::ReadAllText((Join-Path $here 'pe\panel\ianitor-menu.ps1'))
+$notCopied = @([regex]::Matches($panelTxt, '(?i)ianitor[-a-z0-9]*\.ps1') | ForEach-Object { $_.Value } | Sort-Object -Unique |
+    Where-Object { (Test-Path -LiteralPath (Join-Path $here ('owntools\' + $_))) -and $engTxt -notmatch [regex]::Escape($_) })
+Check 'engine: every own script the panel names goes into the build' ($notCopied.Count -eq 0) ($notCopied -join ', ')
 Check 'Wi-Fi packages: vwifibus found by pattern, the newest'((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
 # the services' keys without one PC's own state (rule fix, job 4 check: 31 blocks slipped through the old two drops)
 $rg = Join-Path $Work 'regcheck'; New-Item -ItemType Directory -Force -Path $rg | Out-Null
