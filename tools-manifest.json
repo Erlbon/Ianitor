@@ -319,6 +319,39 @@
       "stick": "ianitorpe\\pwsh7",
       "page": "https://github.com/PowerShell/PowerShell",
       "note": "PowerShell 7 side track, step 3 (Erlend 7 Dec 2026): 2390B on the stick's data partition, never boot.wim; 2391A all of it, as Microsoft ships it (about 258 MB unpacked, its LICENSE.txt and ThirdPartyNotices.txt inside); 2392A unticked by default, any build may carry it; 2393A a console only (Programs, More: Consoles, and the desktop: PowerShell 7, through owntools\\ianitor-pwsh7.ps1). Windows PowerShell 5.1 stays the shell of the panel and the tools until step 4. Hash = GitHub's own sha256 digest of the release asset."
+    },
+    {
+      "id": "bdeexport",
+      "name": "BitLocker read-only rescue (libbde / bdeexport)",
+      "licence": "LGPL-3.0-or-later",
+      "closed": false,
+      "default": true,
+      "ianitorBuild": "Ianitor's own static MSYS2 UCRT64 build of upstream libyal/libbde (20260916) with bitlocker\\source\\bdeexport.c",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-20/bdeexport.exe",
+      "sha256": "c6d155f004ed6695ace670f7e16066888d34c4ec3c08e198934f3b252c226cef",
+      "size": 931328,
+      "unpack": "copy",
+      "pe": null,
+      "stick": "ianitorpe\\bitlocker",
+      "page": "https://github.com/libyal/libbde",
+      "note": "Task 2 (20 Dec 2026): standalone Win64 static build of libyal/libbde 20260916 + bitlocker\\source\\bdeexport.c for read-only BitLocker rescue on LiberNT when manage-bde.exe is absent. Imports KERNEL32.dll and Universal CRT only (no MSYS2 runtime, no kernel filesystem driver). Placed on the stick in ianitorpe\\bitlocker\\bdeexport.exe; owntools\\ianitor-bitlocker.ps1 discovers it automatically."
+    },
+    {
+      "id": "bdeexport-source",
+      "name": "libbde 20260916 source (LGPL Corresponding Source for bdeexport)",
+      "licence": "LGPL-3.0-or-later",
+      "closed": false,
+      "default": true,
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-20/libbde-alpha-20260916.tar.gz",
+      "sha256": "22a27c81f7e8a513235c18d642889b690fefd34aa5ee687929103be62246da68",
+      "size": 1718339,
+      "unpack": "copy",
+      "pe": null,
+      "stick": "ianitorpe\\bitlocker\\source",
+      "page": "https://github.com/libyal/libbde/releases/tag/20260916",
+      "sourceOf": "bdeexport",
+      "subName": "its source (LGPL): libbde 20260916",
+      "note": "Upstream libbde-alpha-20260916.tar.gz mirrored on tools-2026-12-20 alongside bdeexport.exe; zero upstream patches, Ianitor's bdeexport.c and BUILD.txt live in bitlocker\\source."
     }
   ]
 }
