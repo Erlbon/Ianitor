@@ -228,6 +228,14 @@ try {
     $gone = @($lst | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ov ($_ -split '=', 2)[1])) })
     Check ($gone.Count -eq 0) 'every listed source exists, relative to the list' ($gone -join ', ')
     Check ([IO.File]::ReadAllText((Join-Path $ov 'livecd-run.inf')).Contains('CurrentVersion\Run","Ianitor"')) 'the Run entry that starts it'
+    # two manifest entries can name one folder (effigi-qemu and effigi-ewf): the second must land beside the first
+    . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') 'Copy-OverlayTree')))
+    $one = Join-Path $tmp 'tool1'; $two = Join-Path $tmp 'tool2'; $to = Join-Path $tmp 'shared\tool'
+    [void](New-Item -ItemType Directory -Path (Join-Path $one 'sub'), $two)
+    foreach ($f in (Join-Path $one 'a.exe'), (Join-Path $one 'sub\c.dll'), (Join-Path $two 'b.exe')) { [IO.File]::WriteAllText($f, 'x') }
+    Copy-OverlayTree $one $to; Copy-OverlayTree $two $to
+    $miss = @('a.exe', 'b.exe', 'sub\c.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $to $_)) })
+    Check ($miss.Count -eq 0) 'two tools into one folder: side by side, none nested' ($miss -join ', ')
 } finally {
     $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
