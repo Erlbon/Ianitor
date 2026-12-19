@@ -460,9 +460,17 @@ function Get-PrGate {
 # The run
 # ---------------------------------------------------------------------------
 
+function Stop-PrRefused([string]$Why) {
+    # the previous dig's result goes, and the page scrolls up: the note is at the top, the Dig button further down
+    $script:Pr.Result = $null; $script:Pr.Sorted = $null
+    $script:Pr.Note = $Why; $script:Pr.NoteBad = $true
+    Show-PrView
+    $root.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
+}
+
 function Start-PrDig {
     $why = Get-PrGate
-    if ($why) { $script:Pr.Note = $why; $script:Pr.NoteBad = $true; Show-PrView; return }
+    if ($why) { Stop-PrRefused $why; return }
     $p = $script:Pr.Cur
     $q = Get-PrChosenPart
     $free = ($script:Pr.FreeOnly -and (Test-PrFreeSpaceOk $q))
@@ -471,9 +479,9 @@ function Start-PrDig {
     $out = $script:Pr.Target
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'ss'); $script:Pr.Target = $out }
     try { New-Item -ItemType Directory -Force -Path $out | Out-Null }
-    catch { $script:Pr.Note = ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); $script:Pr.NoteBad = $true; Show-PrView; return }
+    catch { Stop-PrRefused ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); return }
     $bad = Test-PrTargetWritable $out
-    if ($bad) { $script:Pr.Note = ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); $script:Pr.NoteBad = $true; Show-PrView; return }
+    if ($bad) { Stop-PrRefused ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); return }
     $script:Pr.Note = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Job = Start-PrJob -Exe $script:Exe -Device (Get-PrDev $p) -Command $cmd -Out $out -Work $script:Work
     Add-Member -InputObject $script:Pr.Job -NotePropertyName What -NotePropertyValue $(if ($script:Pr.Where -le 0) { 'the whole disk' } else { 'partition ' + $script:Pr.Where }) -Force
@@ -889,7 +897,17 @@ if ($RenderPng -or $RenderAll) {
                                Out = $(if ($r) { $r.Out } else { '' }); Sorted = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Moved } else { 0 })
                                Kinds = $(if ($script:Pr.Sorted) { $script:Pr.Sorted.Kinds } else { $null }); Note = $script:Pr.Note }
             if ($AutoJob -eq 'stop') { $sum.FoundAtStop = $foundAtStop }
-            if ($AutoJob -eq 'again') { $sum.FirstTarget = $firstTarget; $sum.AgainTarget = $script:Pr.Target }
+            if ($AutoJob -eq 'again') {
+                $sum.FirstTarget = $firstTarget; $sum.AgainTarget = $script:Pr.Target
+                # then a dig that is refused (the target lies under a file), from the bottom of the page
+                $blocker = Join-Path $script:Work 'not-a-folder.txt'; [System.IO.File]::WriteAllText($blocker, 'x')
+                $script:Pr.Target = Join-Path $blocker 'sub'
+                Show-PrView; Invoke-PrScrollTo 3; [System.Windows.Forms.Application]::DoEvents()
+                $sum.ScrollBefore = -$root.AutoScrollPosition.Y
+                Start-PrDig; [System.Windows.Forms.Application]::DoEvents()
+                $sum.ScrollRefused = -$root.AutoScrollPosition.Y
+                $sum.RefusedNote = $script:Pr.Note; $sum.RefusedKeptResult = [bool]$script:Pr.Result
+            }
             [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
             Show-PrView; [System.Windows.Forms.Application]::DoEvents(); Invoke-PrScrollTo 3
             Save-PrRender $RenderPng
