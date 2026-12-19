@@ -25,6 +25,8 @@ param(
 
 Set-StrictMode -Version 2.0
 $ErrorActionPreference = 'Stop'
+$script:StickFound = $null
+$script:StickAt = $null
 
 function Find-Stick {
     # 300: the stick's data drive ('E:'), or $null. The same rule as Find-IanitorStick in IanitorCommon.ps1 (this
@@ -103,10 +105,10 @@ function Invoke-Install {
         if ($letter) {
             Say "the ISO is $($letter):"
             $setup = "$($letter):\setup.exe"
-            $ans = Join-Path $st 'iso\autounattend.xml'
-            if ($st -and (Test-Path -LiteralPath $ans)) { $argv += '/unattend:' + (Q $ans) } else { Say 'no iso\autounattend.xml on the stick: Setup asks everything' }
-            $oem = Join-Path $st 'iso\oem'
-            if ($st -and (Test-Path -LiteralPath $oem)) { $argv += '/m:' + (Q $oem) }
+            $ans = if ($st) { Join-Path $st 'iso\autounattend.xml' } else { $null }
+            if ($ans -and (Test-Path -LiteralPath $ans)) { $argv += '/unattend:' + (Q $ans) } else { Say 'no iso\autounattend.xml on the stick: Setup asks everything' }
+            $oem = if ($st) { Join-Path $st 'iso\oem' } else { $null }
+            if ($oem -and (Test-Path -LiteralPath $oem)) { $argv += '/m:' + (Q $oem) }
         } else { Say 'the ISO could not be attached (no drive with setup.exe and sources\install.*)' }
     }
     if ($setup -and (Test-Path -LiteralPath $setup)) {

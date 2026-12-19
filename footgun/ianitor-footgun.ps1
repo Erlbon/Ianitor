@@ -127,29 +127,33 @@ function New-FgLogoBitmap {
     $big = 8 * $Size; $b = New-Object System.Drawing.Bitmap($big, $big)
     $g = [System.Drawing.Graphics]::FromImage($b); $g.SmoothingMode = 'AntiAlias'; $g.PixelOffsetMode = 'HighQuality'
     $g.ScaleTransform($big / 100.0, $big / 100.0)
-    $slate = [System.Drawing.Color]::FromArgb(255, 0x17, 0x1C, 0x27); $dark = New-Object System.Drawing.SolidBrush $slate
+    $slate = [System.Drawing.Color]::FromArgb(255, 0x17, 0x1C, 0x27)
     $amT = [System.Drawing.Color]::FromArgb(255, 0xF6, 0xC7, 0x6A); $amB = [System.Drawing.Color]::FromArgb(255, 0xE8, 0xA3, 0x3D)
     $teT = [System.Drawing.Color]::FromArgb(255, 0x48, 0xF0, 0xD4); $teB = [System.Drawing.Color]::FromArgb(255, 0x1A, 0xAE, 0xB8)
-    $g.FillRectangle($dark, 0, 0, 100, 100)
     $cx = 50.0; $cy = 69.0; $r = 30.0
-    $disc = New-Object System.Drawing.Drawing2D.LinearGradientBrush ((New-Object System.Drawing.PointF(0, ($cy - $r))), (New-Object System.Drawing.PointF(0, ($cy + $r))), $amT, $amB)
-    $g.FillEllipse($disc, [single]($cx - $r), [single]($cy - $r), [single](2 * $r), [single](2 * $r))
-    $g.FillEllipse($dark, [single]($cx - 7), [single]($cy - 7), 14.0, 14.0)
-    $g.FillEllipse((New-Object System.Drawing.SolidBrush $amT), [single]($cx - 4.8), [single]($cy - 4.8), 9.6, 9.6)
-    $g.FillEllipse($dark, [single]($cx - 2.4), [single]($cy - 2.4), 4.8, 4.8)
-    # the head, seen from the front: local points (u across, v down) scaled by 1.35 and set at the top of the disc
     $s = 1.35; $top = 10.0
-    $mk = { param($flat) $o = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'; for ($i = 0; $i -lt $flat.Count; $i += 2) { $o.Add((New-Object System.Drawing.PointF([single]($cx + $flat[$i] * $s), [single]($top + $flat[$i + 1] * $s)))) }; , $o.ToArray() }
-    $g.FillPolygon($dark, (& $mk @(-22, 8, -12, -4, 12, -4, 22, 8, 16, 27, 7, 37, -7, 37, -16, 27)))
+    $dark = New-Object System.Drawing.SolidBrush $slate
+    $disc = New-Object System.Drawing.Drawing2D.LinearGradientBrush ((New-Object System.Drawing.PointF(0, ($cy - $r))), (New-Object System.Drawing.PointF(0, ($cy + $r))), $amT, $amB)
     $head = New-Object System.Drawing.Drawing2D.LinearGradientBrush ((New-Object System.Drawing.PointF(0, $top)), (New-Object System.Drawing.PointF(0, ($top + 33 * $s))), $teT, $teB)
-    $g.FillPolygon($head, (& $mk @(-18, 8, -10, 0, 10, 0, 18, 8, 13, 24, 5, 33, -5, 33, -13, 24)))
     $eye = New-Object System.Drawing.SolidBrush $amT
-    foreach ($sg in -1, 1) {
-        $g.FillEllipse($dark, [single]($cx + ($sg * 8.5 - 3.2) * $s), [single]($top + 8 * $s), [single](6.4 * $s), [single](8.5 * $s))
-        $g.FillEllipse($eye, [single]($cx + ($sg * 8.5 - 1.4) * $s), [single]($top + 10.5 * $s), [single](2.8 * $s), [single](4.4 * $s))
+    try {
+        $g.FillRectangle($dark, 0, 0, 100, 100)
+        $g.FillEllipse($disc, [single]($cx - $r), [single]($cy - $r), [single](2 * $r), [single](2 * $r))
+        $g.FillEllipse($dark, [single]($cx - 7), [single]($cy - 7), 14.0, 14.0)
+        $g.FillEllipse($eye, [single]($cx - 4.8), [single]($cy - 4.8), 9.6, 9.6)
+        $g.FillEllipse($dark, [single]($cx - 2.4), [single]($cy - 2.4), 4.8, 4.8)
+        # the head, seen from the front: local points (u across, v down) scaled by 1.35 and set at the top of the disc
+        $mk = { param($flat) $o = New-Object 'System.Collections.Generic.List[System.Drawing.PointF]'; for ($i = 0; $i -lt $flat.Count; $i += 2) { $o.Add((New-Object System.Drawing.PointF([single]($cx + $flat[$i] * $s), [single]($top + $flat[$i + 1] * $s)))) }; , $o.ToArray() }
+        $g.FillPolygon($dark, (& $mk @(-22, 8, -12, -4, 12, -4, 22, 8, 16, 27, 7, 37, -7, 37, -16, 27)))
+        $g.FillPolygon($head, (& $mk @(-18, 8, -10, 0, 10, 0, 18, 8, 13, 24, 5, 33, -5, 33, -13, 24)))
+        foreach ($sg in -1, 1) {
+            $g.FillEllipse($dark, [single]($cx + ($sg * 8.5 - 3.2) * $s), [single]($top + 8 * $s), [single](6.4 * $s), [single](8.5 * $s))
+            $g.FillEllipse($eye, [single]($cx + ($sg * 8.5 - 1.4) * $s), [single]($top + 10.5 * $s), [single](2.8 * $s), [single](4.4 * $s))
+        }
+        $g.FillEllipse($dark, [single]($cx - 4.2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s)); $g.FillEllipse($dark, [single]($cx + 2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s))
+    } finally {
+        $dark.Dispose(); $disc.Dispose(); $head.Dispose(); $eye.Dispose(); $g.Dispose()
     }
-    $g.FillEllipse($dark, [single]($cx - 4.2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s)); $g.FillEllipse($dark, [single]($cx + 2 * $s), [single]($top + 26 * $s), [single](2.2 * $s), [single](2.6 * $s))
-    $g.Dispose()
     $bmp = New-Object System.Drawing.Bitmap($Size, $Size); $g2 = [System.Drawing.Graphics]::FromImage($bmp)
     $g2.InterpolationMode = 'HighQualityBicubic'; $g2.PixelOffsetMode = 'HighQuality'
     $g2.DrawImage($b, 0, 0, $Size, $Size); $g2.Dispose(); $b.Dispose()
@@ -889,8 +893,13 @@ function Invoke-FgMakeUsable([int]$Num) {
     if ($busy) { Set-FgStatus ('Disk ' + $Num + ' was not changed. ' + $busy) -Bad; return }
     if ($d.Fake) { $st.Note = 'Test disk: a real disk would now get GPT + an empty NTFS partition.'; Build-FgCard $st; Update-FgLayout; return }
     try {
+        $cur = @(Get-FgDisks -NoProbe -NoHive | Where-Object { $_.Number -eq $Num })[0]
+        if (-not $cur) { Set-FgStatus ('Disk ' + $Num + ' is no longer present. Nothing was done.') -Bad; return }
+        if (@($cur.Refuse).Count -gt 0) { Set-FgStatus ('Disk ' + $Num + ' is now refused (' + (@($cur.Refuse) -join '; ') + '). Nothing was done.') -Bad; return }
+        if ($cur.UniqueId -ne $d.UniqueId -or $cur.Serial -ne $d.Serial -or $cur.Size -ne $d.Size -or $cur.Model -ne $d.Model -or $cur.Bus -ne $d.Bus) {
+            Set-FgStatus ('Disk ' + $Num + ' is not the wiped disk any more. Nothing was done.') -Bad; return
+        }
         $now = Get-Disk -Number $Num
-        if ($now.UniqueId -ne $d.UniqueId) { Set-FgStatus ('Disk ' + $Num + ' is not the wiped disk any more. Nothing was done.') -Bad; return }
         if ($now.OperationalStatus -match 'Offline') { Set-Disk -Number $Num -IsOffline $false }
         if ($now.PartitionStyle -eq 'RAW') { Initialize-Disk -Number $Num -PartitionStyle GPT }
         $np = New-Partition -DiskNumber $Num -UseMaximumSize -AssignDriveLetter
@@ -1003,7 +1012,27 @@ function Update-FgLayout {
 $fw = 900; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
 $form = New-IanitorForm -Title 'Ianitor - Viper (disk wiper)' -Width $fw -Height $fh   # 1209 (Erlend 4 Dec)
 $form.MinimumSize = New-Object System.Drawing.Size(560, 420)
-try { $form.Icon = [System.Drawing.Icon]::FromHandle((New-FgLogoBitmap 32).GetHicon()) } catch { }
+try {
+    $icoBmp = New-FgLogoBitmap 32
+    $pngMs = New-Object System.IO.MemoryStream
+    $icoMs = New-Object System.IO.MemoryStream
+    try {
+        $icoBmp.Save($pngMs, [System.Drawing.Imaging.ImageFormat]::Png)
+        $pngBytes = $pngMs.ToArray()
+        $bw = New-Object System.IO.BinaryWriter($icoMs)
+        $bw.Write([uint16]0); $bw.Write([uint16]1); $bw.Write([uint16]1)
+        $bw.Write([byte]32); $bw.Write([byte]32); $bw.Write([byte]0); $bw.Write([byte]0)
+        $bw.Write([uint16]1); $bw.Write([uint16]32)
+        $bw.Write([uint32]$pngBytes.Length); $bw.Write([uint32]22)
+        $bw.Write($pngBytes); $bw.Flush()
+        $icoMs.Position = 0
+        $oldIco = $form.Icon
+        $form.Icon = New-Object System.Drawing.Icon($icoMs)
+        if ($oldIco) { $oldIco.Dispose() }
+    } finally {
+        $icoBmp.Dispose(); $pngMs.Dispose(); $icoMs.Dispose()
+    }
+} catch { }
 $script:FgForm = $form
 $page = New-IanitorScrollPage -Form $form
 $script:FgRoot = $page.Root

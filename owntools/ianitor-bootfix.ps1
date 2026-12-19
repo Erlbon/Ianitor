@@ -98,6 +98,7 @@ function Find-StickRoot {
 
 function Get-LockedDrives {
     # BitLocker volumes the PE cannot read yet (en-US manage-bde output, as the panel parses it)
+    $ErrorActionPreference = 'Continue'
     $exe = Join-Path $Sys 'manage-bde.exe'
     if (-not (Test-Path $exe)) { return @() }
     try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
@@ -111,10 +112,13 @@ function Get-LockedDrives {
 }
 
 function Get-WindowsInstalls {
-    # every drive with \Windows\System32\config\SYSTEM, except X: (this PE) and the stick
+    # every drive with \Windows\System32\config\SYSTEM, except X: (this PE), the stick, and the running host's own drive
     $list = @()
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    $sysDrv = if ($env:SystemDrive) { $env:SystemDrive.TrimEnd('\').ToUpper() } else { '' }
     foreach ($l in [char[]]'CDEFGHIJKLMNOPQRSTUVWYZ') {
         $root = "$($l):"
+        if (-not $live -and $sysDrv -and $root -eq $sysDrv) { continue }
         # the config folder + the kernel (the SYSTEM hive itself is locked on a running Windows, which only matters for
         # tests on a normal PC; in the PE nothing has it open)
         if (-not ((Test-Path "$root\Windows\System32\config" -ErrorAction SilentlyContinue) -and
@@ -179,6 +183,9 @@ function Get-BfBootsect {
 
 function Get-BfRebuildPlan($i, [string]$Fw) {
     # 1560A: where bcdboot writes and with which /f, or why it cannot be done on this PC
+    if (-not (Test-Path -LiteralPath (Join-Path $Sys 'bcdboot.exe'))) {
+        return @{ Ok = $false; Why = 'This live system does not include Windows bcdboot.exe, so boot files cannot be rebuilt here.' }
+    }
     if ($Fw -eq 'UEFI') {
         if (-not $i.Esp) { return @{ Ok = $false; Why = 'No EFI partition was found on this disk.' } }
         return @{ Ok = $true; Mode = 'UEFI'; Part = $i.Esp; PartName = 'EFI partition'; OldBcd = 'EFI\Microsoft\Boot\BCD'; Flag = 'UEFI' }
@@ -222,6 +229,11 @@ function Save-BfMbr($i) {
 function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
     Write-FixLog ('> ' + $Exe + ' ' + ($ArgList -join ' '))
     if ($DryRun) { Write-FixLog '  (dry run: not started)'; return 0 }
+    if (-not $Exe -or (-not (Test-Path -LiteralPath $Exe) -and -not (Get-Command -Name $Exe -CommandType Application -ErrorAction SilentlyContinue))) {
+        Write-FixLog ('  not found on this system: ' + $Exe)
+        Write-FixLog '  exit -1'
+        return -1
+    }
     # 282: under 'Stop' the first stderr line of a native program throws in PowerShell 5.1, and the rest of its words
     # and its exit code are lost - exactly what is needed when a repair fails
     $ErrorActionPreference = 'Continue'
@@ -260,23 +272,28 @@ function Invoke-Rebuild($i) {
     # bcdboot needs the boot partition as a drive letter; give it one for the run and take it away after.
     # UEFI: the EFI partition (/f UEFI). 1560A, BIOS / MBR: the active partition (/f BIOS), then the MBR start code with
     # bootsect when the stick has it; the same backup-first steps (old BCD, and the first sector before bootsect)
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    if (-not $DryRun -and -not $live) { Write-FixLog 'rebuild: refused outside a live Ianitor system (use -DryRun on a normal Windows PC)'; return $false }
     $plan = Get-BfRebuildPlan $i $Firmware
     if (-not $plan.Ok) { Write-FixLog ('rebuild: ' + $plan.Why); return $false }
     $esp = $plan.Part
     $what = $plan.PartName
-    $letter = if ($esp.DriveLetter) { [string]$esp.DriveLetter } else { '' }
+    $letter = if ($esp.DriveLetter -and ([string]$esp.DriveLetter) -match '^[A-Za-z]$') { [string]$esp.DriveLetter } else { '' }
     $added = $false
     try {
         if (-not $letter) {
             if ($DryRun) { $letter = 'S'; Write-FixLog "(dry run) would give the $what a drive letter, shown as S:" }
             else {
                 Add-PartitionAccessPath -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber -AssignDriveLetter -ErrorAction Stop
-                $letter = [string](Get-Partition -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber).DriveLetter
-                $added = $true
-                Write-FixLog "the $what got drive letter $($letter):"
+                $dl = (Get-Partition -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber).DriveLetter
+                $letter = if ($dl -and ([string]$dl) -match '^[A-Za-z]$') { [string]$dl } else { '' }
+                if ($letter) {
+                    $added = $true
+                    Write-FixLog "the $what got drive letter $($letter):"
+                }
             }
         }
-        if (-not $letter) { Write-FixLog "could not give the $what a drive letter: nothing done"; return $false }
+        if (-not $letter -or $letter -notmatch '^[A-Za-z]$') { Write-FixLog "could not give the $what a drive letter: nothing done"; return $false }
         Save-OldBcd $i $letter $plan.OldBcd
         $bootsect = ''
         if ($plan.Mode -eq 'BIOS') {
@@ -339,6 +356,8 @@ function Get-BfChkdskWords($V, [string]$Letter) {
 
 function Start-BfChkdsk($i) {
     if ($script:BfChk) { Write-FixLog 'check disk: one is already running, wait for it to finish'; return $false }
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    if (-not $DryRun -and -not $live) { Write-FixLog 'check disk: refused outside a live Ianitor system (use -DryRun on a normal Windows PC)'; return $false }
     $letter = $i.Letter.TrimEnd(':')
     Write-FixLog ('> chkdsk ' + $letter + ': /f /x   (runs inside this window, no separate console; /f alone if this chkdsk does not know /x)')
     if ($DryRun) { Write-FixLog '  (dry run: not started)'; return $true }
@@ -765,6 +784,11 @@ function Invoke-EbApply {
     $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair - firmware boot entries', 'YesNo', 'Warning')
     if ($r -ne 'Yes') { Write-FixLog 'firmware entries: cancelled'; return }
     $dry = ($DryRun -or $Sample)
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    if (-not $dry -and -not $live) {
+        Write-FixLog 'firmware entries: refused outside a live Ianitor system (use -DryRun on a normal Windows PC)'
+        [void][System.Windows.Forms.MessageBox]::Show('Firmware boot entries can only be changed from a live Ianitor system. Nothing was written.', 'Boot repair', 'OK', 'Warning'); return
+    }
     Write-FixLog ('firmware entries: ' + (($ops | ForEach-Object { $_.Text }) -join '; ') + $(if ($Sample) { ' (made-up PC: nothing is written)' } else { '' }))
     # 555B: backup first - the boot order and every entry this change touches
     $touch = @($ops | Where-Object { $null -ne $_.Number } | ForEach-Object { Format-EbBootName $_.Number })
@@ -842,6 +866,11 @@ function Invoke-EbRestore {
            "`r`n`r`nEntries made after the backup stay. The entries as they are now are saved first."
     if ([System.Windows.Forms.MessageBox]::Show($msg, 'Restore firmware boot entries', 'YesNo', 'Warning') -ne 'Yes') { Write-FixLog 'restore: cancelled'; return }
     $dry = ($DryRun -or $Sample)
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    if (-not $dry -and -not $live) {
+        Write-FixLog 'restore: refused outside a live Ianitor system (use -DryRun on a normal Windows PC)'
+        [void][System.Windows.Forms.MessageBox]::Show('Firmware boot entries can only be restored from a live Ianitor system. Nothing was written.', 'Boot repair', 'OK', 'Warning'); return
+    }
     Write-FixLog ('restore from ' + $pick.Path)
     if (-not $dry) {
         try { $p = Save-EfiBackup (ConvertTo-EfiBackup $script:Eb.State 'full' $script:Eb.Pc) $script:Eb.BackupDir; Write-FixLog ('entries before the restore saved: ' + $p) }

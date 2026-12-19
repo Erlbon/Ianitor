@@ -1240,7 +1240,7 @@ try {
     # 256: ianitor-override.ps1 replaces PE scripts from any drive's \ianitorpe\override at boot. That is the developer
     # loop (Run-IanitorVm.ps1 -Override), so it is baked in only when the settings ask for it (Options.DevOverride,
     # the builder's Developer section); a user's build never runs it.
-    $bootFiles = @('ianitor-menu.ps1', 'ianitor-menu.cmd', 'ianitor-isotest.cmd', 'ianitor-dllprobe.ps1', 'ianitor-dllprobe.txt', 'ianitor-notae.ps1', 'ianitor-check.ps1')
+    $bootFiles = @('ianitor-menu.ps1', 'IanitorShellHost.ps1', 'ianitor-menu.cmd', 'ianitor-isotest.cmd', 'ianitor-dllprobe.ps1', 'ianitor-dllprobe.txt', 'ianitor-notae.ps1', 'ianitor-check.ps1')
     if ($devOverride) { $bootFiles += 'ianitor-override.ps1' }
     foreach ($f in $bootFiles) {
         Write-CrlfFile (Join-Path $sys32 $f) (Test-IbScript (Join-Path $src.Panel $f))

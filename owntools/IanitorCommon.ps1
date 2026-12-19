@@ -242,6 +242,10 @@ function Set-IanitorCut($Button) {
         $path = New-IanitorCutPath 0 0 $Button.Width $Button.Height $IanitorButtonCut
         $Button.Region = New-Object System.Drawing.Region($path); $path.Dispose()
     }
+    $Button.Add_Disposed({
+        param($snd, $ev)
+        if ($snd.Region) { $r = $snd.Region; $snd.Region = $null; $r.Dispose() }
+    })
 }
 
 function New-IanitorCard {

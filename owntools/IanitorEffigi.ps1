@@ -111,6 +111,10 @@ function Invoke-EfNative {
     # a native tool, output captured; never a terminating error from its stderr. Returns @{ Code; Out (lines); Text }
     param([string]$Exe, [string[]]$Arguments, [string]$WorkDir = '')
     $ErrorActionPreference = 'Continue'
+    if (-not $Exe -or (-not (Test-Path -LiteralPath $Exe) -and -not (Get-Command -Name $Exe -CommandType Application -ErrorAction SilentlyContinue))) {
+        $msg = 'Tool not found on this system: ' + $Exe
+        return @{ Code = -1; Out = @($msg); Text = $msg }
+    }
     if ($WorkDir) { Push-Location -LiteralPath $WorkDir }
     try { $o = @(& $Exe @Arguments 2>&1 | ForEach-Object { [string]$_ }); $c = $LASTEXITCODE }
     finally { if ($WorkDir) { Pop-Location } }
@@ -225,9 +229,10 @@ function Read-EffigiTable {
         $g = New-Object byte[] 16; [Array]::Copy($hdrBuf, $hdrOff + 56, $g, 0, 16); $r.DiskGuid = ([Guid]::new($g)).ToString().ToUpper()
         $entLba = [BitConverter]::ToUInt64($hdrBuf, $hdrOff + 72)
         $n = [BitConverter]::ToUInt32($hdrBuf, $hdrOff + 80); $es = [BitConverter]::ToUInt32($hdrBuf, $hdrOff + 84)
-        if ($es -lt 128 -or $n -gt 4096) { throw ('The partition table of this disk looks wrong (' + $n + ' entries of ' + $es + ' bytes).') }
+        if ($es -lt 128 -or $es -gt 4096 -or ($es % 8) -ne 0 -or $n -gt 4096) { throw ('The partition table of this disk looks wrong (' + $n + ' entries of ' + $es + ' bytes).') }
         $r.EntryCount = [int]$n; $r.EntrySize = [int]$es
-        $ent = Read-EfBytes $Target ([long]$entLba * $Sector) ([int]($n * $es))
+        $entBytes = [int]([math]::Ceiling(([double]$n * $es) / $Sector) * $Sector)
+        $ent = Read-EfBytes $Target ([long]$entLba * $Sector) $entBytes
         $parts = @(); $win = 0
         for ($i = 0; $i -lt $n; $i++) {
             $o = $i * $es
@@ -236,6 +241,7 @@ function Read-EffigiTable {
             if ($type -eq '00000000-0000-0000-0000-000000000000') { continue }
             $pg = New-Object byte[] 16; [Array]::Copy($ent, $o + 16, $pg, 0, 16)
             $first = [BitConverter]::ToUInt64($ent, $o + 32); $lastL = [BitConverter]::ToUInt64($ent, $o + 40)
+            if ($lastL -lt $first) { continue }
             $attr = [BitConverter]::ToUInt64($ent, $o + 48)
             $name = ([Text.Encoding]::Unicode.GetString($ent, $o + 56, 72)).TrimEnd([char]0)
             $win++
@@ -1221,8 +1227,12 @@ function Invoke-EfBcdboot {
         # the copied boot list points at the OLD disk's partitions (new IDs after sgdisk -G): bcdboot keeps every entry
         # it finds, so the copy got a second "Windows 11" that fails with 0xc000000e (VM test 4 Dec). The old list is
         # moved to the copy folder first, and /c makes bcdboot carry nothing over: a fresh list with only the copy.
-        $mv = Move-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder
         $exe = Join-Path $env:SystemRoot 'System32\bcdboot.exe'
+        if (-not (Test-Path -LiteralPath $exe)) {
+            & $Add 'Start files written' $false 'skipped: this live system does not include Windows bcdboot.exe (the copy''s old boot list was left untouched)' ('bcdboot.exe not found at ' + $exe)
+            return
+        }
+        $mv = Move-EfOldBcd -SystemRoot ($sl + ':\') -Firmware $fw -Folder $Folder
         $x = Invoke-EfNative $exe @(($wl + ':\Windows'), '/s', ($sl + ':'), '/f', $fw, '/c')
         $back = ''
         # 2436: bcdboot failed: the copy must not be left with no boot list, so the old one goes back

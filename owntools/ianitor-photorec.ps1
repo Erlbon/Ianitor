@@ -572,7 +572,9 @@ function Open-PrEffigi {
 function Show-PrView {
     $list = $script:List
     $list.SuspendLayout()
+    $oldControls = @($list.Controls)
     $list.Controls.Clear()
+    foreach ($oc in $oldControls) { try { $oc.Dispose() } catch { } }
     $script:ProgressRow = $null; $script:ProgressBar = $null
     $w = (Get-PrCardWidth) - 28
     $p = $script:Pr.Cur

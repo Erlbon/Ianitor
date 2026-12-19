@@ -29,6 +29,8 @@ try {
     $script:Codes = @{ bcdboot = 0; bootsect = 0 }
     $script:BackupOk = $true
     $script:Stick = $null
+    $script:MockLive = $true
+    function Test-IanitorLive { return $script:MockLive }
     function Write-FixLog([string]$T) { $script:LogL.Add($T) }
     function Find-StickRoot { return $script:Stick }
     function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
@@ -49,6 +51,8 @@ try {
     $actNoLetter = [pscustomobject]@{ DiskNumber = 1; PartitionNumber = 1; Size = 500MB; DriveLetter = '' }
     $esp = [pscustomobject]@{ DiskNumber = 2; PartitionNumber = 1; Size = 100MB; DriveLetter = 'F' }
     $bootsectExe = Join-Path $Sys 'bootsect.exe'
+    $bcdbootExe = Join-Path $Sys 'bcdboot.exe'
+    [System.IO.File]::WriteAllText($bcdbootExe, 'x')
 
     Write-Host '1. The plan'
     $p = Get-BfRebuildPlan (New-Install 'MBR' $act $null) 'BIOS'
@@ -131,6 +135,26 @@ try {
     Check (-not ($b -match '(?i)bootsect')) 'no build file copies bootsect.exe: a stock stick does the BCD part and says so'
     $src = [System.IO.File]::ReadAllText($win)
     Check (-not ($src.Contains('cannot rebuild boot files on this PC'))) 'the old "cannot rebuild boot files on this PC" line is gone'
+
+    Write-Host '6. No bcdboot.exe (2607A2 / LiberNT)'
+    Remove-Item -LiteralPath $bcdbootExe -Force
+    $pNoBcd = Get-BfRebuildPlan (New-Install 'GPT' $null $esp) 'UEFI'
+    Check (-not $pNoBcd.Ok -and $pNoBcd.Why -like '*bcdboot.exe*') 'no bcdboot.exe: plan refused in plain words' $pNoBcd.Why
+    Reset-Case; $Firmware = 'UEFI'
+    $okNoBcd = Invoke-Rebuild (New-Install 'GPT' $null $esp)
+    Check ($okNoBcd -eq $false -and $script:Evt.Count -eq 0) 'no bcdboot.exe: rebuild runs nothing' ($script:Evt -join ' | ')
+    . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Invoke-Logged')))
+    $null = & cmd.exe /c exit 0
+    $missCode = Invoke-Logged (Join-Path $Sys 'bcdboot.exe') @('D:\Windows', '/s', 'F:', '/f', 'UEFI')
+    Check ($missCode -eq -1) 'Invoke-Logged missing exe returns -1 (never stale LASTEXITCODE 0)' ('got ' + $missCode)
+
+    Write-Host '7. Outside live system (fail closed)'
+    [System.IO.File]::WriteAllText($bcdbootExe, 'x')
+    $script:MockLive = $false
+    Reset-Case; $Firmware = 'UEFI'
+    $okNotLive = Invoke-Rebuild (New-Install 'GPT' $null $esp)
+    Check ($okNotLive -eq $false -and $script:Evt.Count -eq 0) 'outside live system: rebuild refuses and runs nothing' ($script:Evt -join ' | ')
+    $script:MockLive = $true
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('failures: ' + $script:fails)
 exit $script:fails

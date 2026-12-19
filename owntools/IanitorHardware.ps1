@@ -119,7 +119,13 @@ function Get-HwWindowsFound {
     return $out
 }
 
-function Test-HwInPe { return (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\WinPE') }
+function Test-HwInPe {
+    if (-not (Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue)) {
+        $liveMod = Join-Path $PSScriptRoot 'IanitorLive.ps1'
+        if (Test-Path -LiteralPath $liveMod) { try { . $liveMod } catch { } }
+    }
+    try { return [bool](Test-IanitorWinLiveSystem) } catch { return $false }
+}
 
 function Get-HwRunning {
     if (Test-HwInPe) {

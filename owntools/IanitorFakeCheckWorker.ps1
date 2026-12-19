@@ -210,12 +210,25 @@ switch ([string]$script:Wj.Mode) {
         }
         $sp = Join-Path (Split-Path -Parent $script:Wj.StatusPath) 'fix-diskpart.txt'
         [System.IO.File]::WriteAllText($sp, $plan.Script, [System.Text.Encoding]::ASCII)
+        $dpExe = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+        if (-not (Test-Path -LiteralPath $dpExe)) {
+            $text = 'This live system does not include Windows diskpart.exe, so the partition cannot be rewritten here.'
+            Write-Log $text
+            $script:St.Result = @{ Ok = $false; Text = $text }
+            Save-Report $script:Wj.Probe $null $text
+            Stop-Job 'failed' $text
+        }
         Write-Log 'running diskpart'
-        $out = & diskpart.exe /s $sp 2>&1 | Out-String
-        Write-Log ('diskpart exit ' + $LASTEXITCODE)
-        $ok = ($LASTEXITCODE -eq 0 -and $out -match 'successfully formatted')
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = 'Continue'
+        try {
+            $out = & $dpExe /s $sp 2>&1 | Out-String
+            $dpExit = $LASTEXITCODE
+        } finally { $ErrorActionPreference = $prevEap }
+        Write-Log ('diskpart exit ' + $dpExit)
+        $ok = ($dpExit -eq 0 -and $out -match 'successfully formatted')
         $text = $(if ($ok) { ('One ' + $plan.FileSystem + ' partition of ' + $plan.SizeMB + ' MB, label ' + $plan.Label + '. The drive still says its false size; only the partition is the real size.') }
-                  else { ('diskpart did not finish (exit ' + $LASTEXITCODE + '): ' + (($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' ')) })
+                  else { ('diskpart did not finish (exit ' + $dpExit + '): ' + (($out -split "`r?`n" | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' ')) })
         $script:St.Result = @{ Ok = $ok; Text = $text }
         Save-Report $script:Wj.Probe $null $text
         Stop-Job $(if ($ok) { 'done' } else { 'failed' }) $text
