@@ -106,6 +106,9 @@ Check ($p2 -and $p2.Fs -eq 'NTFS' -and $p2.Label -eq 'NEWVOL' -and $p2.Start -eq
 Check ((Test-PrFreeSpaceOk $p2) -and -not (Test-PrFreeSpaceOk @($pl.Parts | Where-Object { $_.No -eq 1 })[0])) 'free space only: on NTFS yes, on the reserved partition no (1435C)'
 
 Check ((Join-PrArgs @('/cmd', '\\.\PhysicalDrive0', 'C:\a b\img', 'D:\x\')) -eq '/cmd \\.\PhysicalDrive0 "C:\a b\img" D:\x\') 'command line: a device name is not quoted (msys would eat a backslash), a path with a space is'
+$wd0 = Join-Path $runs 'writable'; New-Item -ItemType Directory -Force -Path $wd0 | Out-Null
+$blocker = Join-Path $runs 'not-a-folder.txt'; Set-Content -LiteralPath $blocker -Value 'x'
+Check (((Test-PrTargetWritable $wd0) -eq '') -and (@(Get-ChildItem -LiteralPath $wd0 -Force).Count -eq 0) -and ((Test-PrTargetWritable (Join-Path $blocker 'sub')) -ne '')) 'target check: a writable folder passes and stays clean, a folder that cannot be written is named'
 $hang = Join-Path $runs 'hang.cmd'
 [System.IO.File]::WriteAllText($hang, "@ping -n 30 127.0.0.1 >nul`r`n")
 $sw = [System.Diagnostics.Stopwatch]::StartNew()
