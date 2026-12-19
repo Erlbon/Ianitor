@@ -306,6 +306,13 @@ function Get-PrKindOfExt([string]$Ext) {
     return 'other'
 }
 
+function Test-PrTargetWritable([string]$Dir) {
+    # '' when a file can be written in $Dir, else why not. PhotoRec itself says nothing when it finds no file to write.
+    $f = Join-Path $Dir ('.ianitor-write-test-' + [guid]::NewGuid().ToString('N'))
+    try { [System.IO.File]::WriteAllText($f, 'x'); Remove-Item -LiteralPath $f -Force; return '' }
+    catch { return $_.Exception.Message }
+}
+
 function Get-PrResult($J) {
     # when Update-PrJob says done: what it found and how it ended. Full = the target filled up (1438A).
     $files = @(Get-PrFoundFiles $J.Out)

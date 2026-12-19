@@ -472,6 +472,8 @@ function Start-PrDig {
     if (Test-Path -LiteralPath $out) { $out = $out + '-' + (Get-Date -Format 'ss'); $script:Pr.Target = $out }
     try { New-Item -ItemType Directory -Force -Path $out | Out-Null }
     catch { $script:Pr.Note = ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); $script:Pr.NoteBad = $true; Show-PrView; return }
+    $bad = Test-PrTargetWritable $out
+    if ($bad) { $script:Pr.Note = ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); $script:Pr.NoteBad = $true; Show-PrView; return }
     $script:Pr.Note = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Job = Start-PrJob -Exe $script:Exe -Device (Get-PrDev $p) -Command $cmd -Out $out -Work $script:Work
     Add-Member -InputObject $script:Pr.Job -NotePropertyName What -NotePropertyValue $(if ($script:Pr.Where -le 0) { 'the whole disk' } else { 'partition ' + $script:Pr.Where }) -Force
@@ -660,6 +662,7 @@ function Show-PrView {
     if ($script:Pr.Target) {
         $c.Controls.Add((New-PrRow -Icon 'folder' -Text $script:Pr.Target -Bold -Color $IanitorTheme.WhiteWarm -Width $w))
         $fs = Get-PrTargetFree
+        if ($fs -eq 0) { $c.Controls.Add((New-PrRow -Icon 'warn' -Text 'There is no free space here (a full or read-only disk, such as the CD). Press Change and pick another disk.' -Bold -Color $IanitorTheme.Amber -Width $w)) }
         $c.Controls.Add((New-PrRow -Icon '' -Text ($(if ($fs -ge 0) { (Format-PrSize $fs) + ' free there. ' } else { '' }) + 'PhotoRec can find more than that; if the place fills up it stops, and the files saved so far stay.') -Color $IanitorTheme.TextDim -Width $w))
     } else {
         $c.Controls.Add((New-PrRow -Icon 'info' -Text $(if ($script:Pr.TargetWhy) { $script:Pr.TargetWhy } else { 'Choose where the files go.' }) -Width $w))
