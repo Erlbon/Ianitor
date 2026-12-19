@@ -315,6 +315,30 @@ function Start-LogCopy {
     $Ui.CopyProc = [System.Diagnostics.Process]::Start($si)
 }
 
+function Get-MemoryStatus {
+    # kernel32!GlobalMemoryStatusEx(IntPtr lpBuffer) -> bool, bound once with Reflection.Emit (no compiler in live env).
+    # Replaces synchronous Get-CimInstance Win32_OperatingSystem on the UI thread (sub-ms, no WMI stalls).
+    # MEMORYSTATUSEX is 64 bytes: dwLength at 0, ullTotalPhys at 8, ullAvailPhys at 16.
+    if (-not $Ui.MemStat) {
+        $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorMemStat'), 'Run')
+        $tb = $asm.DefineDynamicModule('IanitorMemStat').DefineType('MemStat', 'Public, Class')
+        $m = $tb.DefinePInvokeMethod('GlobalMemoryStatusEx', 'kernel32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+            [Reflection.CallingConventions]::Standard, [bool], [Type[]]@([IntPtr]),
+            [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+        $m.SetImplementationFlags('PreserveSig')
+        $Ui.MemStat = $tb.CreateType().GetMethod('GlobalMemoryStatusEx')
+    }
+    $buf = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
+    try {
+        [Runtime.InteropServices.Marshal]::WriteInt32($buf, 0, 64)
+        $ok = [bool]$Ui.MemStat.Invoke($null, @($buf))
+        if (-not $ok) { return $null }
+        $total = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 8)
+        $avail = [Runtime.InteropServices.Marshal]::ReadInt64($buf, 16)
+        return @{ TotalMB = ($total / 1MB); FreeMB = ($avail / 1MB) }
+    } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($buf) }
+}
+
 function Start-Fallback {
     # the cmd menu, in its own window; when it closes, the panel is tried again
     Write-MenuLog 'fallback: ianitor-menu.cmd'
