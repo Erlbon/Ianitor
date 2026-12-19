@@ -149,6 +149,22 @@ $script:ForceBitLocker = $true
 Check (((Find-LockedVolume) -join ',') -eq 'Z') '7a -ForceBitLocker makes Find-LockedVolume report the fake Z: drive'
 $script:ForceBitLocker = $false
 
+# ---- Task 7: HasClearKey (suspended) volumes excluded from raw Find-LockedVolume ------------------------------
+$origManage = $script:BdeManageExe
+$script:BdeManageExe = 'C:\no-such-manage-bde-for-test\manage-bde.exe'
+function Find-IanitorBitLockerVolumes {
+    return @(
+        [pscustomobject]@{ Drive = 'D'; HasClearKey = $false },
+        [pscustomobject]@{ Drive = 'E'; HasClearKey = $true }
+    )
+}
+try {
+    $rawLocked = @(Find-LockedVolume)
+    Check (($rawLocked -join ',') -eq 'D') '7b raw Find-LockedVolume skips HasClearKey (suspended) volumes' ($rawLocked -join ',')
+} finally {
+    $script:BdeManageExe = $origManage
+}
+
 # ---- parse and ASCII check of the file itself ---------------------------------------------------------------
 $p = Join-Path $repo 'owntools\ianitor-bitlocker.ps1'
 $bytes = [IO.File]::ReadAllBytes($p)

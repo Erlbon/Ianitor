@@ -38,7 +38,9 @@ $script:ACB_AUTOLOCK = 0x0400
 # V-structure descriptor field offsets (see DESIGN.md)
 $script:V_NAME_OFF = 0x0c
 $script:V_NAME_LEN = 0x10
+$script:V_LM_OFF   = 0x9c
 $script:V_LM_LEN   = 0xa0
+$script:V_NT_OFF   = 0xa8
 $script:V_NT_LEN   = 0xac
 $script:V_DATA     = 0xcc
 $script:F_ACB_OFF   = 0x38
@@ -269,6 +271,26 @@ function Test-HexRid([string]$name) {
     return ($name -match '^[0-9A-Fa-f]{8}$')
 }
 
+function Test-SamHashBlank([byte[]]$Bytes, [int]$Voff, [int]$Vlen, [uint32]$HashOff, [uint32]$HashLen) {
+    # Windows SAM V-value NT hash entries:
+    # - length 0: blanked (e.g. by samreset or chntpw)
+    # - revision 1 (legacy RC4): 4-byte header + 16-byte hash; length <= 4 means empty password
+    # - revision 2 (Win10 1607+ / Win11 AES): 8-byte header (PeakId, Rev=2, DataOffset/SaltLen) + Salt + ciphertext;
+    #   when the password is empty, length == 8 + SaltLen (typically 24 bytes, 0 ciphertext bytes).
+    if ($HashLen -eq 0) { return $true }
+    if (([int64]$script:V_DATA + [int64]$HashOff + [int64]$HashLen) -gt $Vlen) { return $false }
+    $hStart = $Voff + $script:V_DATA + [int]$HashOff
+    if ($HashLen -ge 4) {
+        [uint16]$rev = [BitConverter]::ToUInt16($Bytes, $hStart + 2)
+        if ($rev -eq 1) { return ($HashLen -le 4) }
+        if ($rev -eq 2 -and $HashLen -ge 8) {
+            [uint32]$saltLen = [BitConverter]::ToUInt32($Bytes, $hStart + 4)
+            return ([int64]$HashLen -le (8L + [int64]$saltLen))
+        }
+    }
+    return $false
+}
+
 function Get-Accounts([uint32]$users) {
     $accts = @()
     foreach ($k in Get-Subkeys $users) {
@@ -280,11 +302,12 @@ function Get-Accounts([uint32]$users) {
             $b = $script:H.Bytes; $vf = $v.Foff
             [uint32]$noff = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_OFF)
             [uint32]$nlen = [BitConverter]::ToUInt32($b, $vf + $script:V_NAME_LEN)
+            [uint32]$ntoff = [BitConverter]::ToUInt32($b, $vf + $script:V_NT_OFF)
             [uint32]$ntlen = [BitConverter]::ToUInt32($b, $vf + $script:V_NT_LEN)
             if (([int64]$script:V_DATA + [int64]$noff + [int64]$nlen) -le $v.Len) {
                 $a.Name = [System.Text.Encoding]::Unicode.GetString($b, $vf + $script:V_DATA + [int]$noff, [int]$nlen)
             }
-            $a.Blank = ($ntlen -eq 0)
+            $a.Blank = Test-SamHashBlank $b $vf $v.Len $ntoff $ntlen
         }
         # Microsoft/Azure-linked accounts carry an InternetUserName value (the email).
         $iu = Get-Value $k.Ref 'InternetUserName'
@@ -309,8 +332,16 @@ function Set-BlankPassword($acct) {
     $v = Get-Value $acct.Key 'V'
     if ($null -eq $v) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
     if ($v.Len -lt 0xb0) { throw "The account file (SAM) of this Windows cannot be read. It may be damaged. Nothing was changed." }
+    # Zero the old stored LM/NT hash payload bytes before clearing their lengths, so old encrypted hash bytes are not left as residue.
+    foreach ($pair in @(@($script:V_LM_OFF, $script:V_LM_LEN), @($script:V_NT_OFF, $script:V_NT_LEN))) {
+        [uint32]$hoff = Rd32 ($v.Foff + $pair[0])
+        [uint32]$hlen = Rd32 ($v.Foff + $pair[1])
+        if ($hlen -gt 0 -and ([int64]$script:V_DATA + [int64]$hoff + [int64]$hlen) -le $v.Len) {
+            [Array]::Clear($script:H.Bytes, $v.Foff + $script:V_DATA + [int]$hoff, [int]$hlen)
+        }
+    }
     Wr32 ($v.Foff + $script:V_LM_LEN) 0      # clear LM and NT stored-hash lengths
-    Wr32 ($v.Foff + $script:V_NT_LEN) 0      # nothing else is touched
+    Wr32 ($v.Foff + $script:V_NT_LEN) 0
 }
 
 function Clear-AcbBit($acct, [int]$bit) {
@@ -417,6 +448,7 @@ function Invoke-Main {
     }
     $bak = Save-Hive $HivePath
     Write-Host "done. Backup written to $bak"
+    Write-Host "  Note: $bak holds the original account file; delete it once you confirm Windows signs in."
     return 0
 }
 
