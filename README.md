@@ -146,6 +146,8 @@ Windows image, the tools' own download links (`tools-manifest.json`) or local fo
 
 - Windows PE, DISM and the ADK: Microsoft, from your own installation.
 - pinget: Devolutions, MIT.
+- PEroxide's community rules are [Winapp2](https://github.com/MoscaDotTo/Winapp2) (CC BY-SA 4.0); the filter that
+  decides which are offered comes from [Kestrel](https://github.com/mustafamelihcetin/kestrel-app) (MIT).
 - PEroxide is built on BleachBit (GPL-3.0-or-later); Virus scan runs ClamAV (GPL-2.0); the sensors use
   LibreHardwareMonitorLib (MPL-2.0) and PawnIO (GPL-2.0); Salvage (recover formatted disk) is built on RecuperaBit
   (Andrea Lazzarotto, GPL-3.0-or-later).

@@ -582,7 +582,8 @@ $script:PxRowChecks = @()
 
 if ($script:PxEngine) {
     try {
-        $j = & (Join-Path $script:PxEngine 'python.exe') -I (Join-Path $script:PxEngine 'app\peroxide.py') list 2>$null | Out-String | ConvertFrom-Json
+        # Continue: under Stop, one warning on BleachBit's stderr would throw and leave the window without any item
+        $j = & { $ErrorActionPreference = 'Continue'; & (Join-Path $script:PxEngine 'python.exe') -I (Join-Path $script:PxEngine 'app\peroxide.py') list 2>$null } | Out-String | ConvertFrom-Json
         foreach ($o in @($j)) { $script:PxOptMeta[$o.id] = $o }
     } catch { }
 }
@@ -673,8 +674,10 @@ foreach ($c in @($script:PxDumpText, $script:PxDumpNote, $script:PxDumpRow)) { $
 
 foreach ($s in @($s1, $s2, $s3, $s4, $s5)) { $script:PxList.Controls.Add($s.Card) }
 
+$w2Credit = ''
+if (@($script:PxOptMeta.Keys | Where-Object { $_ -like 'winapp2_*' }).Count) { $w2Credit = 'Community rules: Winapp2 (CC BY-SA 4.0, github.com/MoscaDotTo/Winapp2). ' }
 $btnClose = Add-IanitorPageFoot -Page $page -Form $form -Credit ('PEroxide: a 64-bit offline fork of BleachBit 6.0.6 (GPL-3.0-or-later, (c) Andrew Ziem), with ' +
-    'Ianitor''s patch set; source and licence on the stick in \ianitorpe\peroxide. Shut Windows down fully first and unlock BitLocker. ' +
+    'Ianitor''s patch set; source and licence on the stick in \ianitorpe\peroxide. ' + $w2Credit + 'Shut Windows down fully first and unlock BitLocker. ' +
     'Log: ' + (Get-PxLogDir))
 $btnLog = New-IanitorButton -Text 'Open the log' -Width 120 -Height 30
 $btnLog.Add_Click({ Open-PxLog }); $page.Foot.Controls.Add($btnLog)

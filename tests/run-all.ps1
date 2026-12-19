@@ -16,6 +16,7 @@
                loader, DISM, power; 2600-2607)
     peroxide   tests\peroxide\locked_file_test.py (needs the prototype engine folder in the environment variable
                IANITOR_PEROXIDE_ENGINE; without it the test says SKIP)
+    peroxiderules tests\peroxide\winapp2_caches_test.py (community rules and developer caches; same engine folder)
   A test that says SKIP (no ADK, no python, no engine folder) is counted and listed; with -RequireAll (the main PC's
   hook: git config ianitor.requireAll true) a skipped test or group fails the run, as does a missing test file.
   Prints PASS / FAIL / SKIP per test and a summary; exit code = number of failures. ASCII only.
@@ -51,7 +52,8 @@ $tests = @(
     @{ Name = 'picker'; File = 'tests\common\test-folderpicker.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'toolfixes'; File = 'tests\common\test-tool-fixes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
-    @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
+    @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 },
+    @{ Name = 'peroxiderules'; File = 'tests\peroxide\winapp2_caches_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
 )
 if ($Only) { $Only = @($Only | ForEach-Object { $_ -split ',' }); $tests = @($tests | Where-Object { $Only -contains $_.Name }) }
 
