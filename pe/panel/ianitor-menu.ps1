@@ -273,7 +273,10 @@ function Invoke-Unlock {
     Write-Host ''
     Write-Host '  Unlock a BitLocker drive' -ForegroundColor Cyan
     Write-Host '  ------------------------'
-    $locked = @(Find-LockedVolume | Where-Object { $_ -ne 'Z' })
+    # the filter strips the fake 'Z' -ForceBitLocker hands back for testing; a real locked drive lettered Z: must not
+    # be dropped the same way, so it only runs when -ForceBitLocker is the reason 'Z' showed up.
+    $locked = @(Find-LockedVolume)
+    if ($ForceBitLocker) { $locked = @($locked | Where-Object { $_ -ne 'Z' }) }
     if (-not $locked) {
         Write-Host '  No locked BitLocker drive found. Nothing to unlock.' -ForegroundColor Yellow
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
