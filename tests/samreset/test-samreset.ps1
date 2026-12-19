@@ -3,7 +3,8 @@
 
   Checks: a clean hive opens and lists; a hive whose sequence numbers differ is refused with nothing written (265);
   Blank then Enable on the same hive both work, the first backup stays the untouched original and the second gets a
-  time stamp (261).
+  time stamp (261); Get-CellData refuses a too-large offset and a free (not allocated) cell instead of throwing or
+  misreading it; Unlock also resets the bad-password count; a typed RID that is not hex is refused, not thrown.
 
   Usage: powershell -NoProfile -ExecutionPolicy Bypass -File tests\samreset\test-samreset.ps1
   Exit code 0 = all passed.
@@ -20,7 +21,7 @@ try {
     . (Join-Path $repo 'samreset\samreset.ps1') -DefineOnly
     $ErrorActionPreference = 'Stop'
     $sam = Join-Path $work 'SAM'
-    & (Join-Path $PSScriptRoot 'make-test-hive.ps1') -Out $sam | Out-Null
+    $info = & (Join-Path $PSScriptRoot 'make-test-hive.ps1') -Out $sam | Where-Object { $_ -is [pscustomobject] }
     $orig = [System.IO.File]::ReadAllBytes($sam)
 
     # clean hive
@@ -31,6 +32,13 @@ try {
     $live = $accts | Where-Object { $_.Rid -eq 0x3E9 }
     Test-That 'Administrator is disabled and locked' ($adm.Disabled -and $adm.Locked)
     Test-That 'liveuser is a Microsoft account' ($live.MsLinked -and $live.MsName -eq 'user@example.com')
+
+    # Get-CellData hardening: a celloff too large to cast to [int] must fail closed, not throw
+    $threw = $false
+    try { [void](Get-CellData ([uint32]3000000000)) } catch { $threw = $true }
+    Test-That 'a too-large cell offset is refused, not thrown' (-not $threw)
+    # the trailing free cell (positive size = not allocated) must not be read as a cell
+    Test-That 'a free cell is refused' ($null -eq (Get-CellData $info.FreeCellOffset))
 
     # 265: sequence numbers differ -> refused, file untouched
     $dirty = Join-Path $work 'SAM-dirty'
@@ -47,6 +55,11 @@ try {
     $after = [System.IO.File]::ReadAllBytes($dirty)
     Test-That 'dirty hive left byte-for-byte as it was' ([Convert]::ToBase64String($after) -eq [Convert]::ToBase64String($d))
     Test-That 'no backup written for the dirty hive' (-not (Test-Path -LiteralPath ($dirty + '.samreset.bak')))
+
+    # a typed RID that is not hex (and not a listed decimal RID) is refused, not an unhandled exception
+    $cliBadRid = & (Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })) -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'samreset\samreset.ps1') -HivePath $sam -Rid 'zz' -Enable -Yes 2>&1 | Out-String
+    Test-That 'an invalid RID is refused (exit 1)' ($LASTEXITCODE -eq 1)
+    Test-That 'invalid RID message is plain, not a stack trace' ($cliBadRid -like '*not a RID*' -and $cliBadRid -notlike '*Exception*')
 
     # 261: Blank, then Enable on the same hive
     Open-Hive $sam
@@ -72,6 +85,21 @@ try {
     # a third save in the same second gets its own name
     $bak3 = Save-Hive $sam
     Test-That 'third backup does not overwrite the second' ($bak3 -ne $bak2 -and (Test-Path -LiteralPath $bak2))
+
+    # Unlock also resets the bad-password count, so one more mistyped password does not re-lock the account at once
+    Open-Hive $sam
+    $adm = @(Get-Accounts (Open-Users)) | Where-Object { $_.Rid -eq 0x1F4 }
+    $fBefore = Get-Value $adm.Key 'F'
+    $badBefore = [BitConverter]::ToUInt16($script:H.Bytes, $fBefore.Foff + $script:F_BADPW_OFF)
+    Test-That 'Administrator has a nonzero bad-password count before Unlock' ($badBefore -gt 0)
+    Clear-AcbBit $adm $script:ACB_AUTOLOCK
+    [void](Save-Hive $sam)
+    Open-Hive $sam
+    $adm = @(Get-Accounts (Open-Users)) | Where-Object { $_.Rid -eq 0x1F4 }
+    Test-That 'Administrator is unlocked' (-not $adm.Locked)
+    $fAfter = Get-Value $adm.Key 'F'
+    $badAfter = [BitConverter]::ToUInt16($script:H.Bytes, $fAfter.Foff + $script:F_BADPW_OFF)
+    Test-That 'Unlock reset the bad-password count to 0' ($badAfter -eq 0)
 } finally {
     Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 }
