@@ -257,10 +257,10 @@ function Get-DsColor($Item, [int]$I) {
 }
 
 function Show-DsBlock($G, [System.Drawing.RectangleF]$R, $Item, [System.Drawing.Color]$Fill, [System.Drawing.Color]$Edge, [int]$Depth, [string]$Name = '', $Target = $null) {
-    # one block: rounded 4 px, a 2 px edge, the name in bold and the size under it (on one line when it is low).
+    # one block: corners cut 4 px, a 2 px edge, the name in bold and the size under it (on one line when it is low).
     # $Name: a chain's 'A \ B \ C' (2516A); $Target: where a click goes (the chain's last folder).
     if ($R.Width -lt 2 -or $R.Height -lt 2) { return }
-    $path = New-IanitorRoundPath $R.X $R.Y $R.Width $R.Height 4
+    $path = New-IanitorCutPath $R.X $R.Y $R.Width $R.Height 4
     $br = New-Object System.Drawing.SolidBrush($Fill); $G.FillPath($br, $path); $br.Dispose()
     $pen = New-Object System.Drawing.Pen($Edge, 2); $G.DrawPath($pen, $path); $pen.Dispose()
     if ($script:DsPick) {
@@ -391,7 +391,7 @@ function Show-DsLists($G, [System.Drawing.Rectangle]$Area) {
         $hr = New-Object System.Drawing.Rectangle(0, $y, $w, $rowH)
         $bw = 120; $brc = New-Object System.Drawing.Rectangle(($w - $bw), ($y + 1), ($bw - 1), ($rowH - 3))
         [System.Windows.Forms.TextRenderer]::DrawText($G, $script:DsPick.Title, $IanitorTheme.UiFont, (New-Object System.Drawing.Rectangle(0, $y, ($w - $bw - 4), $rowH)), $IanitorTheme.TextDim, $fl)
-        $bp = New-IanitorRoundPath $brc.X $brc.Y $brc.Width $brc.Height 8
+        $bp = New-IanitorCutPath $brc.X $brc.Y $brc.Width $brc.Height 4
         $bb = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateRise); $G.FillPath($bb, $bp); $bb.Dispose()
         $bpen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $G.DrawPath($bpen, $bp); $bpen.Dispose(); $bp.Dispose()
         $G.DrawImage($script:DsBackIcon, ($brc.X + 6), ($brc.Y + [int](($brc.Height - 16) / 2)))

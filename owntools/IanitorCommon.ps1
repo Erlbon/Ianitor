@@ -147,20 +147,20 @@ function New-IanitorButton {
     $b.FlatAppearance.BorderSize = 1
     $b.FlatAppearance.MouseOverBackColor = $IanitorTheme.SlateSel
     $b.FlatAppearance.MouseDownBackColor = $IanitorTheme.SlateDark
-    Set-IanitorRounded $b
+    Set-IanitorCut $b
     return $b
 }
 
-# rounded buttons (Erlend, 2 Dec 2026, 227A: "every button", 8 px like the panel's tiles and RodaPE's bars)
-$IanitorButtonRadius = 8
+# every button has its corners cut at 45 degrees, not rounded (Roda's design rules; 227A: "every button")
+$IanitorButtonCut = 4
 
-function New-IanitorRoundPath([float]$X, [float]$Y, [float]$W, [float]$H, [float]$R) {
+function New-IanitorCutPath([float]$X, [float]$Y, [float]$W, [float]$H, [float]$Cut) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-    if (-not ($R -gt 0)) { $R = 8 }   # a tool that dot-sourced this inside a function cannot see $IanitorButtonRadius
-    $d = [Math]::Min(2 * $R, [Math]::Min($W, $H))
-    $p.AddArc($X, $Y, $d, $d, 180, 90); $p.AddArc($X + $W - $d, $Y, $d, $d, 270, 90)
-    $p.AddArc($X + $W - $d, $Y + $H - $d, $d, $d, 0, 90); $p.AddArc($X, $Y + $H - $d, $d, $d, 90, 90)
-    $p.CloseFigure()
+    if (-not ($Cut -gt 0)) { $Cut = 4 }   # a tool that dot-sourced this inside a function cannot see $IanitorButtonCut
+    $c = [Math]::Min($Cut, [Math]::Min($W, $H) / 2)
+    $P2 = [System.Drawing.PointF]
+    $p.AddPolygon([System.Drawing.PointF[]]@($P2::new($X + $c, $Y), $P2::new($X + $W - $c, $Y), $P2::new($X + $W, $Y + $c), $P2::new($X + $W, $Y + $H - $c),
+        $P2::new($X + $W - $c, $Y + $H), $P2::new($X + $c, $Y + $H), $P2::new($X, $Y + $H - $c), $P2::new($X, $Y + $c)))
     return , $p
 }
 
@@ -214,15 +214,15 @@ function Show-IanitorGreyedButton($Button, $G) {
     [System.Windows.Forms.TextRenderer]::DrawText($G, $Button.Text, $Button.Font, $r, $off, $flags)
 }
 
-function Set-IanitorRounded($Button) {
-    # WinForms has no corner radius: the button is clipped to a rounded shape (Region, kept in step with its size) and
+function Set-IanitorCut($Button) {
+    # WinForms draws square buttons: the button is clipped to the cut shape (Region, kept in step with its size) and
     # its border is drawn smooth on top, in FlatAppearance.BorderColor - so a caller that turns the border amber (a
     # primary or selected button) still works. A button with no border colour (tabs) gets the shape only.
     $Button.FlatAppearance.BorderSize = 0
     $Button.Add_SizeChanged({
         param($snd, $ev)
         if ($snd.Width -lt 4 -or $snd.Height -lt 4) { return }
-        $path = New-IanitorRoundPath 0 0 $snd.Width $snd.Height $IanitorButtonRadius
+        $path = New-IanitorCutPath 0 0 $snd.Width $snd.Height $IanitorButtonCut
         $old = $snd.Region; $snd.Region = New-Object System.Drawing.Region($path); $path.Dispose()
         if ($old) { $old.Dispose() }
     })
@@ -234,12 +234,12 @@ function Set-IanitorRounded($Button) {
         if (-not $snd.Enabled) { return }   # a greyed button has no edge at all (3 Dec, Erlend A; before: Line, never amber)
         $ev.Graphics.SmoothingMode = 'AntiAlias'
         $pen = New-Object System.Drawing.Pen($c, 1)
-        $path = New-IanitorRoundPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonRadius
+        $path = New-IanitorCutPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonCut
         $ev.Graphics.DrawPath($pen, $path); $pen.Dispose(); $path.Dispose()
     })
     # the shape for the size it has now (SizeChanged only fires on a change)
     if ($Button.Width -ge 4 -and $Button.Height -ge 4) {
-        $path = New-IanitorRoundPath 0 0 $Button.Width $Button.Height $IanitorButtonRadius
+        $path = New-IanitorCutPath 0 0 $Button.Width $Button.Height $IanitorButtonCut
         $Button.Region = New-Object System.Drawing.Region($path); $path.Dispose()
     }
 }
@@ -308,14 +308,12 @@ function Get-IanitorDiskKind {
 }
 
 function Invoke-IanitorDiskBadge {
-    # the badge for Get-IanitorDiskKind (Erlend 4 Dec: text, not pictures): the short name in a rounded box, the same in
+    # the badge for Get-IanitorDiskKind (Erlend 4 Dec: text, not pictures): the short name in a cut-corner box, the same in
     # every language. Drawn in the rectangle ($X, $Y, $W, $H).
     param($G, [string]$Text, [float]$X, [float]$Y, [float]$W, [float]$H, $Color = $null)
     if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
     $old = $G.SmoothingMode; $G.SmoothingMode = 'AntiAlias'
-    $r = [float]6; $path = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $path.AddArc($X, $Y, $r, $r, 180, 90); $path.AddArc(($X + $W - $r), $Y, $r, $r, 270, 90)
-    $path.AddArc(($X + $W - $r), ($Y + $H - $r), $r, $r, 0, 90); $path.AddArc($X, ($Y + $H - $r), $r, $r, 90, 90); $path.CloseFigure()
+    $path = New-IanitorCutPath $X $Y $W $H 3
     $pen = New-Object System.Drawing.Pen($Color, 1.5); $G.DrawPath($pen, $path)
     $f = New-Object System.Drawing.Font('Segoe UI', 9, [System.Drawing.FontStyle]::Bold); $b = New-Object System.Drawing.SolidBrush($Color)
     $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'

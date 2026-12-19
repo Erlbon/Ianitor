@@ -33,7 +33,9 @@ Keys are shortcuts only; no function key is ever the only way to do something.
 
 ## Look and words
 - Palette: slate #171C27, slate-dark #12171F, slate-rise #1E2535, line #313B4F, amber #E8A33D, text #E6E9EF, greyed
-  text #A5ACBA. Calibri. An icon on everything (it helps technicians with weak English). Buttons rounded 8 px.
+  text #A5ACBA. Calibri. An icon on everything (it helps technicians with weak English). Corners cut at 45 degrees, never rounded; thin double lines
+  after headings and round a panel; what can be pressed looks raised; amber means selection, status or an alert, not
+  decoration (Roda's design rules, 19 Dec 2026).
 - Ianitor = the project; IanitorPE = the rescue stick. Nothing of ours is named after the shell Roda was forked from.
 - Docs, window text and commit messages follow `docs\STYLE.md` (plain English, the STE writing rules, the terms list).
 

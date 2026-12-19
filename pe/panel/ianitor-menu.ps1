@@ -768,7 +768,7 @@ function Invoke-Act([hashtable]$Entry) {
                      "Intel Rapid Storage Technology (F6 or VMD version) from the PC maker.`r`n`r`n" +
                      "For every start: put the driver folder in the stick's ianitorpe\drivers\storage folder. It is loaded at boot."
             if ($Ui.Form) {
-                # a small Ianitor window with a rounded OK (227A: every button rounded), not the square message box
+                # a small Ianitor window with a cut-corner button like every other, not the square message box
                 $af = New-Object System.Windows.Forms.Form
                 $af.Text = 'Ianitor - Disk controller driver'; $af.StartPosition = 'CenterScreen'; $af.TopMost = $true
                 $af.FormBorderStyle = 'FixedDialog'; $af.MaximizeBox = $false; $af.MinimizeBox = $false
@@ -782,7 +782,7 @@ function Invoke-Act([hashtable]$Entry) {
                 $ab.Text = 'Close';$ab.Size = New-Object System.Drawing.Size(110, 32); $ab.Location = New-Object System.Drawing.Point(430, 252)
                 $ab.FlatStyle = 'Flat'; $ab.FlatAppearance.BorderSize = 0; $ab.DialogResult = 'OK'
                 $ab.BackColor = $Col.Amber; $ab.ForeColor = $(if ($PanelTheme -eq 'light') { $Col.Dark } else { (C 18 23 31) })
-                $ab.Region = New-Object System.Drawing.Region((New-RoundPath 0 0 110 32 8))
+                $ab.Region = New-Object System.Drawing.Region((New-CutPath 0 0 110 32 4))
                 $af.Controls.Add($ab); $af.AcceptButton = $ab; $af.CancelButton = $ab
                 [void]$af.ShowDialog($Ui.Form); $af.Dispose()
             }
@@ -900,11 +900,13 @@ if ($PanelTheme -eq 'light') {
     # Ianitor Light's colours (Roda Themes\Ianitor Light.xaml): white panel, gold #8A6410 (852A), #1D2330 text
     $Col = @{ Text = (C 29 35 48); Amber = (C 138 100 16); Grey = (C 99 107 125); Dim = (C 122 130 148); Dark = (C 255 255 255)
               Panel = (C 255 255 255); PanelLine = (C 185 191 204); Row = (C 245 246 250); RowLine = (C 217 221 231); RowSel = (C 236 223 189)
-              KeyBox = (C 217 221 231); Banner = (C 138 100 16 26); Win = (C 255 255 255); WinText = (C 29 35 48) }
+              KeyBox = (C 217 221 231); Banner = (C 138 100 16 26); Win = (C 255 255 255); WinText = (C 29 35 48)
+              Face0 = (C 255 255 255); Face1 = (C 234 237 243); Lit = (C 255 255 255); Shade = (C 0 0 0 45) }
 } else {
     $Col = @{ Text = (C 236 235 230); Amber = (C 232 163 61); Grey = (C 154 163 178); Dim = (C 95 104 120); Dark = (C 23 28 39)
               Panel = (C 16 20 29 250); PanelLine = (C 60 68 84); Row = (C 255 255 255 14); RowLine = (C 70 78 94); RowSel = (C 232 163 61 38)
-              KeyBox = (C 60 68 84); Banner = (C 232 163 61 30); Win = (C 23 28 39); WinText = (C 230 233 239) }
+              KeyBox = (C 60 68 84); Banner = (C 232 163 61 30); Win = (C 23 28 39); WinText = (C 230 233 239)
+              Face0 = (C 255 255 255 36); Face1 = (C 255 255 255 5); Lit = (C 255 255 255 60); Shade = (C 0 0 0 150) }
 }
 Write-MenuLog ('theme: ' + $PanelTheme)
 
@@ -913,12 +915,34 @@ function New-F([double]$Size, [switch]$Bold) {
     $st = if ($Bold -and $BoldOk) { [System.Drawing.FontStyle]::Bold } else { [System.Drawing.FontStyle]::Regular }
     New-Object System.Drawing.Font $Family, ([single]($Size * (Get-Scale))), $st, ([System.Drawing.GraphicsUnit]::Pixel)
 }
-function New-RoundPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$r) {
+# the look from Roda's design rules: corners cut at 45 degrees, not rounded; what can be pressed looks raised, lit from
+# above; thin double lines mark structure
+function New-CutPath([single]$x, [single]$y, [single]$w, [single]$h, [single]$c) {
     $p = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $d = 2 * $r
-    $p.AddArc($x, $y, $d, $d, 180, 90); $p.AddArc($x + $w - $d, $y, $d, $d, 270, 90)
-    $p.AddArc($x + $w - $d, $y + $h - $d, $d, $d, 0, 90); $p.AddArc($x, $y + $h - $d, $d, $d, 90, 90)
-    $p.CloseFigure(); $p
+    $P2 = [System.Drawing.PointF]
+    $p.AddPolygon([System.Drawing.PointF[]]@($P2::new($x + $c, $y), $P2::new($x + $w - $c, $y), $P2::new($x + $w, $y + $c), $P2::new($x + $w, $y + $h - $c),
+        $P2::new($x + $w - $c, $y + $h), $P2::new($x + $c, $y + $h), $P2::new($x, $y + $h - $c), $P2::new($x, $y + $c)))
+    $p
+}
+# $tint: a brush over the face (selected, or the open tab); a tinted button has no highlight line
+function Show-Button([System.Drawing.Graphics]$g, $path, $r, [single]$s, $border, $tint) {
+    $face = New-Object System.Drawing.Drawing2D.LinearGradientBrush ([System.Drawing.PointF]::new(0, $r.Y - 1)), ([System.Drawing.PointF]::new(0, $r.Y + $r.Height + 1)), $Col.Face0, $Col.Face1
+    $g.FillPath($face, $path); $face.Dispose()
+    if ($tint) { $g.FillPath($tint, $path) }
+    $x0 = [single]($r.X + 7 * $s); $x1 = [single]($r.X + $r.Width - 7 * $s)
+    $shade = New-Object System.Drawing.Pen $Col.Shade, ([single](2 * $s)); $y = [single]($r.Y + $r.Height + 2 * $s)
+    $g.DrawLine($shade, $x0, $y, $x1, $y); $shade.Dispose()
+    $g.DrawPath($border, $path)
+    if (-not $tint) {
+        $lit = New-Object System.Drawing.Pen $Col.Lit, ([single]$s); $y = [single]($r.Y + 2 * $s)
+        $g.DrawLine($lit, $x0, $y, $x1, $y); $lit.Dispose()
+    }
+}
+# two thin lines from $x to the panel's right padding
+function Show-Rule([System.Drawing.Graphics]$g, [single]$x, [single]$y, [single]$s) {
+    $pen = New-Object System.Drawing.Pen $Col.PanelLine, $s
+    foreach ($dy in 0, (4 * $s)) { $g.DrawLine($pen, $x, [single]($y + $dy), [single]($Ui.Pw - 24 * $s), [single]($y + $dy)) }
+    $pen.Dispose()
 }
 $MeasureBmp = New-Object System.Drawing.Bitmap 1, 1
 $MeasureG = [System.Drawing.Graphics]::FromImage($MeasureBmp)
@@ -1191,9 +1215,9 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
     foreach ($tg in $Ui.TabGeo) {
         $t = $tg[0]; $r = $tg[1]
         $on = ($t -eq $Ui.Tab); $hover = ($Ui.Sel -eq 1000 + $t)
-        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (9 * $s)
-        $g.FillPath($(if ($on) { $brush.Amber } else { $brush.Row }), $rp)
-        if ($hover -and -not $on) { $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s))), $rp) }
+        $rp = New-CutPath $r.X $r.Y $r.Width $r.Height (4.5 * $s)
+        $pen = if ($on -or $hover) { New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s)) } else { New-Object System.Drawing.Pen $Col.RowLine, ([single]$s) }
+        Show-Button $g $rp $r $s $pen $(if ($on) { $brush.Amber })
         $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
         $g.DrawString($tg[2], $F.Tab, $(if ($on) { $brush.Dark } else { $brush.Text }), $r, $sf)
     }
@@ -1202,28 +1226,29 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         if (-not $gg[0]) {   # a tab's own line (856A): the subtitle alone, no "- "
             $g.DrawString($gg[1], $F.GSub, $brush.Grey, [single]$pad, [single]($gg[2] + 2 * $s)); continue
         }
-        $g.DrawString($gg[0], $F.GHead, $brush.Amber, [single]$pad, [single]$gg[2])
+        $g.DrawString($gg[0], $F.GHead, $brush.Text, [single]$pad, [single]$gg[2])
+        $hx = $pad + $MeasureG.MeasureString($gg[0], $F.GHead).Width + 8 * $s
         if ($gg[1]) {
-            $hx = $pad + $MeasureG.MeasureString($gg[0], $F.GHead).Width + 8 * $s
             $g.DrawString(('- ' + $gg[1]), $F.GSub, $brush.Grey, [single]$hx, [single]($gg[2] + 2 * $s))
+            $hx += $MeasureG.MeasureString(('- ' + $gg[1]), $F.GSub).Width + 8 * $s
         }
+        Show-Rule $g $hx ($gg[2] + 8 * $s) $s
     }
     foreach ($rg in $Ui.RowGeo) {
         $i = $rg[0]; $r = $rg[1]; $row = $Ui.Rows[$i]; $sel = ($i -eq $Ui.Sel)
         $status = Get-ToolStatus $row.Tool   # 'ready' | 'beta' | 'planned'
         $plan = ($status -eq 'planned')      # a planned tool: dashed, dimmed, marked "planned", starts nothing
-        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (12 * $s)
-        if (-not $plan) { $g.FillPath($(if ($sel) { $brush.RowSel } else { $brush.Row }), $rp) }
+        $rp = New-CutPath $r.X $r.Y $r.Width $r.Height (6 * $s)
         $pen = if ($sel) { New-Object System.Drawing.Pen $Col.Amber, ([single](3 * $s)) } else { New-Object System.Drawing.Pen $Col.RowLine, ([single](2 * $s)) }
-        if ($plan) { $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
-        $g.DrawPath($pen, $rp)
+        if ($plan) { $pen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash; $g.DrawPath($pen, $rp) }
+        else { Show-Button $g $rp $r $s $pen $(if ($sel) { $brush.RowSel }) }
         $ib = 44 * $s; $ix = $r.X + 14 * $s; $iy = $r.Y + 14 * $s
         if ($Ui.Compact) { $ib = 36 * $s; $iy = $r.Y + ($r.Height - $ib) / 2 }   # 857C: the smaller tile, icon centred
         $icon = if ($plan) { $null } else { Get-ToolIcon $row.Tool }
         if ($icon) { $g.DrawImage($icon, [single]$ix, [single]$iy, [single]$ib, [single]$ib) }
         else {
             $boxB = if ($plan) { $brush.Row } elseif ($row.Tool.Own) { $brush.Amber } else { $brush.KeyBox }
-            $g.FillPath($boxB, (New-RoundPath $ix $iy $ib $ib (8 * $s)))
+            $g.FillPath($boxB, (New-CutPath $ix $iy $ib $ib (4 * $s)))
             $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
             $letB = if ($plan) { $brush.Dim } elseif ($row.Tool.Own) { $brush.Dark } else { $brush.Text }
             $g.DrawString($row.Title.Substring(0, 1), $F.IKey, $letB, [System.Drawing.RectangleF]::new($ix, $iy + 1 * $s, $ib, $ib), $sf)
@@ -1251,7 +1276,7 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
                 $tr = [System.Drawing.RectangleF]::new($bx, $iy + $ib + 8 * $s, $tagW, 18 * $s)
             }
             $bpen = New-Object System.Drawing.Pen $badgeCol, ([single](1 * $s)); if ($plan) { $bpen.DashStyle = [System.Drawing.Drawing2D.DashStyle]::Dash }
-            $g.DrawPath($bpen, (New-RoundPath $tr.X $tr.Y $tr.Width $tr.Height (6 * $s))); $bpen.Dispose()
+            $g.DrawPath($bpen, (New-CutPath $tr.X $tr.Y $tr.Width $tr.Height (3 * $s))); $bpen.Dispose()
             $sf2 = New-Object System.Drawing.StringFormat; $sf2.Alignment = 'Center'; $sf2.LineAlignment = 'Center'
             $badgeBrush = New-Object System.Drawing.SolidBrush $badgeCol
             $g.DrawString($status, $bf, $badgeBrush, $tr, $sf2); $badgeBrush.Dispose()
@@ -1378,9 +1403,10 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     $g.SmoothingMode = 'AntiAlias'; $g.TextRenderingHint = 'AntiAlias'; $g.InterpolationMode = 'HighQualityBicubic'
     $F = $Ui.Fonts
     $brush = @{}; foreach ($k in $Col.Keys) { $brush[$k] = New-Object System.Drawing.SolidBrush $Col[$k] }
-    $path = New-RoundPath (1 * $s) (1 * $s) ($Ui.Pw - 2 * $s) ($Ui.Ph - 2 * $s) (16 * $s)
+    $path = New-CutPath (1 * $s) (1 * $s) ($Ui.Pw - 2 * $s) ($Ui.Ph - 2 * $s) (8 * $s)
     $g.FillPath($brush.Panel, $path)
     $g.DrawPath((New-Object System.Drawing.Pen $Col.PanelLine, ([single](2 * $s))), $path)
+    $g.DrawPath((New-Object System.Drawing.Pen $Col.PanelLine, ([single]$s)), (New-CutPath (7 * $s) (7 * $s) ($Ui.Pw - 14 * $s) ($Ui.Ph - 14 * $s) (6 * $s)))
     $install = $Ui.Screen -eq 'install'
     $nr = $Ui.Rows.Count
     if ($Ui.Screen -eq 'tools') {
@@ -1400,7 +1426,9 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     }
     $kbd = $Ui.Screen -eq 'keyboard'
     if ($install -or $kbd) {
-        $g.DrawString($(if ($kbd) { 'Keyboard' } else { 'Install Windows' }), $F.Head, $brush.Text, [single]($pad - 2 * $s), [single]($pad - 4 * $s))
+        $head = if ($kbd) { 'Keyboard' } else { 'Install Windows' }
+        $g.DrawString($head, $F.Head, $brush.Text, [single]($pad - 2 * $s), [single]($pad - 4 * $s))
+        Show-Rule $g ($pad + (Measure-W $head $F.Head) + 14 * $s) ($pad + 12 * $s) $s
         $sub = if ($kbd) { $KbdSubText }
                elseif ($Ui.Stick -and $nr -eq 0) { 'No Windows installers on this stick.' }     # 306: plain words, no paths
                elseif ($Ui.Stick) { "Installers on the stick $($Ui.Stick)" } else { 'The stick was not found.' }
@@ -1415,14 +1443,13 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
     foreach ($rg in $Ui.RowGeo) {
         $i = $rg[0]; $r = $rg[1]; $row = $Ui.Rows[$i]
         $sel = ($i -eq $Ui.Sel)
-        $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (12 * $s)
-        $g.FillPath($(if ($sel) { $brush.RowSel } else { $brush.Row }), $rp)
+        $rp = New-CutPath $r.X $r.Y $r.Width $r.Height (6 * $s)
         $pen = if ($sel) { New-Object System.Drawing.Pen $Col.Amber, ([single](3 * $s)) } else { New-Object System.Drawing.Pen $Col.RowLine, ([single](2 * $s)) }
-        $g.DrawPath($pen, $rp)
+        Show-Button $g $rp $r $s $pen $(if ($sel) { $brush.RowSel })
         $small = $install -or $kbd -or $Ui.Strip
         $kb = if ($small) { 38 * $s } else { 44 * $s }
         $ky = $r.Y + ($r.Height - $kb) / 2
-        $g.FillPath($(if ($sel) { $brush.Amber } else { $brush.KeyBox }), (New-RoundPath ($r.X + 16 * $s) $ky $kb $kb (8 * $s)))
+        $g.FillPath($(if ($sel) { $brush.Amber } else { $brush.KeyBox }), (New-CutPath ($r.X + 16 * $s) $ky $kb $kb (4 * $s)))
         $kf = if ($small) { $F.IKey } else { $F.Key }
         $sf = New-Object System.Drawing.StringFormat; $sf.Alignment = 'Center'; $sf.LineAlignment = 'Center'
         $g.DrawString($row.Key, $kf, $(if ($sel) { $brush.Dark } else { $brush.Text }),
@@ -1457,9 +1484,9 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         $g.DrawString($Ui.Rows[$Ui.Sel].Sub, $F.ISub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 26 * $s), $clip)
     }
     if ($Ui.Strip -and $Ui.BannerGeo) {
-        # 307: the storage banner: an amber-edged box with a warning mark, two lines, and its two rounded buttons
+        # 307: the storage banner: an amber-edged box with a warning mark, two lines, and its two buttons
         $bg = $Ui.BannerGeo
-        $bp = New-RoundPath $bg.X $bg.Y $bg.Width $bg.Height (12 * $s)
+        $bp = New-CutPath $bg.X $bg.Y $bg.Width $bg.Height (6 * $s)
         $g.FillPath((New-Object System.Drawing.SolidBrush $Col.Banner), $bp)
         $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](2 * $s))), $bp)
         $mx = $bg.X + 14 * $s; $my = $bg.Y + 14 * $s; $mw = 30 * $s
@@ -1475,9 +1502,8 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         foreach ($lg in $Ui.LinkGeo) {
             if (-not $lg[3]) { continue }
             $i = $lg[0]; $r = $lg[1]; $sel = ($i -eq $Ui.Sel)
-            $rp = New-RoundPath $r.X $r.Y $r.Width $r.Height (8 * $s)
-            $g.FillPath($(if ($sel) { $brush.Amber } else { $brush.Row }), $rp)
-            $g.DrawPath((New-Object System.Drawing.Pen $Col.Amber, ([single](1.5 * $s))), $rp)
+            $rp = New-CutPath $r.X $r.Y $r.Width $r.Height (4 * $s)
+            Show-Button $g $rp $r $s (New-Object System.Drawing.Pen $Col.Amber, ([single](1.5 * $s))) $(if ($sel) { $brush.Amber })
             $sfb = New-Object System.Drawing.StringFormat; $sfb.Alignment = 'Center'; $sfb.LineAlignment = 'Center'
             $g.DrawString($Ui.Links[$i - $nr].Text, $F.Link, $(if ($sel) { $brush.Dark } else { $brush.Text }), $r, $sfb)
         }
