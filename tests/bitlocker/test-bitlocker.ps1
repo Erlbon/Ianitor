@@ -1,0 +1,161 @@
+# test-bitlocker.ps1 - unit tests for owntools\ianitor-bitlocker.ps1's pure parsers (synthetic byte buffers and
+# sample manage-bde text; never a real volume). Exit 0 = all passed.
+$ErrorActionPreference = 'Stop'
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+$script:ok = 0; $script:fail = 0
+function Check([bool]$Pass, [string]$Name, [string]$Detail = '') {
+    if ($Pass) { $script:ok++; '{0,-4} {1}' -f 'OK', $Name } else { $script:fail++; '{0,-4} {1}  {2}' -f 'FAIL', $Name, $Detail }
+}
+
+. (Join-Path $repo 'owntools\ianitor-bitlocker.ps1') -DefineOnly
+
+# ---- byte-buffer helpers ---------------------------------------------------------------------------------------
+function U16([int]$v) { [BitConverter]::GetBytes([uint16]$v) }
+function U32([uint32]$v) { [BitConverter]::GetBytes([uint32]$v) }
+function U64([uint64]$v) { [BitConverter]::GetBytes([uint64]$v) }
+
+function New-BootSector {
+    # a minimal 512-byte boot sector: "-FVE-FS-" at 0x03, one valid metadata offset at 0xB0 (sector-aligned, >= 0x1000)
+    $s = New-Object byte[] 512
+    [Array]::Copy([System.Text.Encoding]::ASCII.GetBytes('-FVE-FS-'), 0, $s, 0x03, 8)
+    [Array]::Copy((U64 0x4000), 0, $s, 0xB0, 8)
+    return , $s
+}
+
+function New-MetadataBlock {
+    param([uint32]$EncMethod = 0x8005, [guid]$VolGuid = ([guid]::NewGuid()), [array]$VmkEntries = @())
+    # header: "-FVE-FS-" @0, metadata size @0x40 (4B), header size @0x48 (4B, must be >= 0x30), volume GUID @0x50 (16B),
+    # encryption method @0x64 (4B). Entries start right after the header (0x40 + header size).
+    $hdrSize = 0x30
+    $entryBytes = New-Object 'System.Collections.Generic.List[byte]'
+    foreach ($e in $VmkEntries) { $entryBytes.AddRange([byte[]]$e) }
+    $blkLen = 0x40 + $hdrSize + $entryBytes.Count
+    $b = New-Object byte[] ([Math]::Max($blkLen, 0x70))
+    [Array]::Copy([System.Text.Encoding]::ASCII.GetBytes('-FVE-FS-'), 0, $b, 0, 8)
+    [Array]::Copy((U32 ([uint32]($hdrSize + $entryBytes.Count))), 0, $b, 0x40, 4)
+    [Array]::Copy((U32 $hdrSize), 0, $b, 0x48, 4)
+    [Array]::Copy($VolGuid.ToByteArray(), 0, $b, 0x50, 16)
+    [Array]::Copy((U32 $EncMethod), 0, $b, 0x64, 4)
+    if ($entryBytes.Count -gt 0) { [Array]::Copy($entryBytes.ToArray(), 0, $b, 0x40 + $hdrSize, $entryBytes.Count) }
+    return , $b
+}
+
+function New-VmkEntry([int]$ProtectionType, [guid]$KeyGuid) {
+    # generic entry header: size (2B incl. itself), type (2B, 0x0002=VMK), value type (2B, 0x0008), version (2B)
+    # payload: key-identifier GUID (16B), FILETIME (8B), unknown (2B), protection type (2B)
+    $payload = New-Object byte[] 28
+    [Array]::Copy($KeyGuid.ToByteArray(), 0, $payload, 0, 16)
+    [Array]::Copy((U16 $ProtectionType), 0, $payload, 26, 2)
+    $hdr = (U16 (8 + $payload.Length)) + (U16 0x0002) + (U16 0x0008) + (U16 1)
+    return , ($hdr + $payload)
+}
+
+# ---- Test-FveSig / Read-BdeBootSector ---------------------------------------------------------------------------
+$sec = New-BootSector
+Check (Test-FveSig $sec 0x03) '1a the -FVE-FS- signature is found at offset 3'
+Check (-not (Test-FveSig $sec 0x00)) '1b a wrong offset does not match'
+Check (-not (Test-FveSig (New-Object byte[] 4) 0x03)) '1c a too-short buffer does not match (no out-of-range read)'
+
+$offs = Read-BdeBootSector $sec
+Check ($null -ne $offs -and $offs.Count -eq 1 -and $offs[0] -eq 0x4000) '2a one valid Win7+ metadata offset is read (0xB0)'
+
+$badSec = New-BootSector
+[Array]::Copy((U64 513), 0, $badSec, 0xB0, 8)   # not sector-aligned: must be skipped
+Check ((Read-BdeBootSector $badSec).Count -eq 0) '2b a metadata offset that is not sector-aligned is skipped'
+
+$noSig = New-Object byte[] 512
+Check ($null -eq (Read-BdeBootSector $noSig)) '2c no -FVE-FS- signature: returns null, not a Vista guess'
+
+# Vista (v1) fallback: cluster number at 0x38, bytes/sector at 0x0B, sectors/cluster at 0x0D
+$vSec = New-Object byte[] 512
+[Array]::Copy([System.Text.Encoding]::ASCII.GetBytes('-FVE-FS-'), 0, $vSec, 0x03, 8)
+[Array]::Copy((U16 512), 0, $vSec, 0x0B, 2)
+$vSec[0x0D] = 8
+[Array]::Copy((U64 4), 0, $vSec, 0x38, 8)
+$vOffs = Read-BdeBootSector $vSec
+Check ($null -ne $vOffs -and $vOffs.Count -eq 1 -and $vOffs[0] -eq (4 * 512 * 8)) '2d Vista-era fallback: cluster number converted to a byte offset'
+
+# ---- Read-BdeMetadataBlock --------------------------------------------------------------------------------------
+$noMetaSig = New-Object byte[] 0x70
+Check ($null -eq (Read-BdeMetadataBlock $noMetaSig)) '3a no -FVE-FS- signature on the metadata block: returns null'
+
+$vg = [guid]::NewGuid()
+$plainBlock = New-MetadataBlock -EncMethod 0x8005 -VolGuid $vg
+$meta = Read-BdeMetadataBlock $plainBlock
+Check ($null -ne $meta) '3b a well-formed block with no VMK entries parses'
+Check ($meta.VolumeGuid -eq $vg.ToString('D').ToUpperInvariant()) '3c the volume GUID is read from the right offset (0x50)'
+Check ($meta.Encryption -eq 'AES-XTS-256') '3d the encryption-method value 0x8005 is named AES-XTS-256'
+
+# the width regression this file fixed: the encryption-method field is 4 bytes (absolute offset 0x64), not 2. A
+# value whose upper 16 bits are non-zero must NOT be read as if only the lower 16 bits existed.
+$wideBlock = New-MetadataBlock -EncMethod 0x00018005 -VolGuid $vg
+$wideMeta = Read-BdeMetadataBlock $wideBlock
+Check ($wideMeta.Encryption -ne 'AES-XTS-256') '3e encryption method is read as 4 bytes, not truncated to the low 16 bits'
+Check ($wideMeta.Encryption -eq '0x00018005') '3f an unrecognised (here: synthetic) 4-byte encryption method is reported in full'
+
+# a RecoveryPassword VMK entry: its Key ID (first 8 hex chars of the key-identifier GUID) is extracted
+$kg = [guid]::Parse('ABCDEF12-3456-7890-ABCD-EF1234567890')
+$rpBlock = New-MetadataBlock -VmkEntries @((New-VmkEntry 0x0800 $kg))
+$rpMeta = Read-BdeMetadataBlock $rpBlock
+Check ($rpMeta.Protectors -contains 'RecoveryPassword') '4a a RecoveryPassword protector entry is recognised'
+Check ($rpMeta.KeyIds.Count -eq 1 -and $rpMeta.KeyIds[0] -eq $kg.ToString('D').ToUpperInvariant().Substring(0, 8)) '4b its Key ID is the key-identifier GUID''s first 8 characters'
+Check (-not $rpMeta.HasClearKey) '4c a RecoveryPassword-only block is not flagged Clear-Key'
+
+# a ClearKey VMK entry (suspended BitLocker): flagged, and contributes no Key ID
+$ckBlock = New-MetadataBlock -VmkEntries @((New-VmkEntry 0x0000 ([guid]::NewGuid())))
+$ckMeta = Read-BdeMetadataBlock $ckBlock
+Check ($ckMeta.HasClearKey) '4d a ClearKey protector entry is flagged (suspended / waiting for activation)'
+Check ($ckMeta.KeyIds.Count -eq 0) '4e a ClearKey entry alone yields no recovery Key ID'
+
+# several protectors on one volume: TPM + RecoveryPassword together
+$kg2 = [guid]::NewGuid()
+$multiBlock = New-MetadataBlock -VmkEntries @((New-VmkEntry 0x0100 ([guid]::NewGuid())), (New-VmkEntry 0x0800 $kg2))
+$multiMeta = Read-BdeMetadataBlock $multiBlock
+Check ($multiMeta.Protectors -contains 'TPM' -and $multiMeta.Protectors -contains 'RecoveryPassword') '4f TPM and RecoveryPassword protectors are both read from the same block'
+Check ($multiMeta.KeyIds.Count -eq 1 -and $multiMeta.KeyIds[0] -eq $kg2.ToString('D').ToUpperInvariant().Substring(0, 8)) '4g only the RecoveryPassword entry contributes a Key ID'
+
+# ---- manage-bde text converters ---------------------------------------------------------------------------------
+$statusText = @'
+Volume C: []
+    [OS Volume]
+    Lock Status:    Unlocked
+
+Volume D: [Data]
+    Lock Status:    Locked
+
+Volume Z: []
+    Lock Status:    Locked
+'@
+$locked = ConvertFrom-BdeStatus $statusText
+Check (($locked -join ',') -eq 'D,Z') '5a only the locked volumes are returned, unlocked ones are skipped'
+
+$protText = @'
+    Numerical Password:
+      ID: {12345678-ABCD-1234-ABCD-1234567890AB}
+      Password:
+
+    TPM:
+      ID: {ABCDEF12-0000-0000-0000-000000000000}
+'@
+$ids = ConvertFrom-BdeProtectors $protText
+Check (($ids -join ',') -eq '12345678') '5b the Key ID is the first 8 characters of the Numerical Password protector''s ID, other protectors ignored'
+
+Check ((ConvertTo-RecoveryKey '123456-123456-123456-123456-123456-123456-123456-123456') -eq '123456-123456-123456-123456-123456-123456-123456-123456') '6a a 48-digit key with dashes normalises unchanged'
+Check ((ConvertTo-RecoveryKey '123456123456123456123456123456123456123456123456') -eq '123456-123456-123456-123456-123456-123456-123456-123456') '6b a 48-digit key with no separators is grouped into 8x6'
+Check ($null -eq (ConvertTo-RecoveryKey '12345')) '6c a short key is rejected (null), not padded or guessed'
+
+# ---- the -ForceBitLocker test path (no real volume I/O) ---------------------------------------------------------
+$script:ForceBitLocker = $true
+Check (((Find-LockedVolume) -join ',') -eq 'Z') '7a -ForceBitLocker makes Find-LockedVolume report the fake Z: drive'
+$script:ForceBitLocker = $false
+
+# ---- parse and ASCII check of the file itself ---------------------------------------------------------------
+$p = Join-Path $repo 'owntools\ianitor-bitlocker.ps1'
+$bytes = [IO.File]::ReadAllBytes($p)
+Check (-not @($bytes | Where-Object { $_ -gt 127 }).Count) '8a ianitor-bitlocker.ps1 is ASCII'
+$err = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($p, [ref]$null, [ref]$err)
+Check ($null -eq $err -or $err.Count -eq 0) '8b ianitor-bitlocker.ps1 parses with no errors' ($err -join '; ')
+
+''
+'{0} passed, {1} failed' -f $script:ok, $script:fail
+if ($script:fail) { exit 1 } else { exit 0 }
