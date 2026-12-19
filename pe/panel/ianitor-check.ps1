@@ -55,12 +55,16 @@ if ($stick -and (Test-Path "$stick\EFI\Microsoft\Boot\BCD") -and ((Test-Path "$s
 if (-not $bootPart) { foreach ($l in [char[]]'DEFGHIJKLMNOPQRSTUVWYZ') { if ((Test-Path "$($l):\EFI\Microsoft\Boot\BCD") -and (Test-Path "$($l):\w11ppi\boot.wim")) { $bootPart = "$($l):"; break } } }
 if ($bootPart) {
     $bcd = Join-Path $sys 'bcdedit.exe'
-    $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{memdiag}' 2>&1 | Out-String
-    Add-Line ("{memdiag} in the stick's menu (exit $LASTEXITCODE):")
-    foreach ($ln in ($r.Trim() -split "`r?`n")) { Add-Line ('  ' + $ln) }
-    $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{bootmgr}' 2>&1 | Out-String
-    Add-Line ("{bootmgr} (exit $LASTEXITCODE):")
-    foreach ($ln in ($r.Trim() -split "`r?`n")) { Add-Line ('  ' + $ln) }
+    if (Test-Path -LiteralPath $bcd) {
+        $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{memdiag}' 2>&1 | Out-String
+        Add-Line ("{memdiag} in the stick's menu (exit $LASTEXITCODE):")
+        foreach ($ln in ($r.Trim() -split "`r?`n")) { Add-Line ('  ' + $ln) }
+        $r = & $bcd /store "$bootPart\EFI\Microsoft\Boot\BCD" /enum '{bootmgr}' 2>&1 | Out-String
+        Add-Line ("{bootmgr} (exit $LASTEXITCODE):")
+        foreach ($ln in ($r.Trim() -split "`r?`n")) { Add-Line ('  ' + $ln) }
+    } else {
+        Add-Line 'bcdedit.exe is not on this live system; stick boot menu check skipped'
+    }
 } else { Add-Line 'the stick boot partition has NO drive letter (no stick drive with \EFI\Microsoft\Boot\BCD + \sources\boot.wim, no drive with \EFI\Microsoft\Boot\BCD + \w11ppi\boot.wim)' }
 
 Add-Head 'keyboard'

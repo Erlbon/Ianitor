@@ -29,21 +29,29 @@ if not defined ISO (
 rem 285: the drives that are there BEFORE the attach; only a new letter can be the ISO
 for %%d in (C D E F G H I J K L M N O P Q R S T U V W Y Z) do if exist %%d:\ set WAS_%%d=1
 set M=
+set PS_EXE=powershell.exe
+if not exist "%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" (
+  if exist "%SystemDrive%\pwsh\pwsh.exe" (set "PS_EXE=%SystemDrive%\pwsh\pwsh.exe") else (set "PS_EXE=pwsh.exe")
+)
 echo [1] PowerShell Mount-DiskImage "!ISO!" >> %LOG%
-powershell -NoProfile -Command "try { $v = Mount-DiskImage -ImagePath '!ISO!' -PassThru -ErrorAction Stop | Get-Volume; $v.DriveLetter } catch { 'ERROR ' + $_.Exception.Message }" > X:\iso-letter.txt 2>&1
-type X:\iso-letter.txt >> %LOG%
+"%PS_EXE%" -NoProfile -Command "try { $v = Mount-DiskImage -ImagePath '!ISO!' -PassThru -ErrorAction Stop | Get-Volume; $v.DriveLetter } catch { 'ERROR ' + $_.Exception.Message }" > "%SystemDrive%\iso-letter.txt" 2>&1
+type "%SystemDrive%\iso-letter.txt" >> %LOG%
 call :findsetup
 if defined M goto run
-echo [2] diskpart attach vdisk >> %LOG%
-(
-  echo select vdisk file="!ISO!"
-  echo attach vdisk readonly
-  echo list volume
-) > X:\iso-attach.txt
-diskpart /s X:\iso-attach.txt >> %LOG% 2>&1
-timeout /t 3 >nul
-call :findsetup
-if defined M goto run
+if not exist "%SystemRoot%\System32\diskpart.exe" (
+  echo [2] diskpart.exe not present on this live system; skipped >> %LOG%
+) else (
+  echo [2] diskpart attach vdisk >> %LOG%
+  (
+    echo select vdisk file="!ISO!"
+    echo attach vdisk readonly
+    echo list volume
+  ) > "%SystemDrive%\iso-attach.txt"
+  "%SystemRoot%\System32\diskpart.exe" /s "%SystemDrive%\iso-attach.txt" >> %LOG% 2>&1
+  timeout /t 3 >nul
+  call :findsetup
+  if defined M goto run
+)
 echo no NEW drive with setup.exe and sources\install.* found after both tries >> %LOG%
 goto showlog
 :run

@@ -75,18 +75,8 @@ function Get-VsPaths {
 }
 
 function Get-VsLockedDrives {
-    # BitLocker volumes the PE cannot read yet (en-US manage-bde output, as Windows repair parses it)
-    $ErrorActionPreference = 'Continue'
-    $exe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
-    if (-not (Test-Path $exe)) { return @() }
-    try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
-    $locked = @(); $cur = $null
-    foreach ($line in ($out -split "`r?`n")) {
-        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
-        if ($m.Success) { $cur = $m.Groups[1].Value; continue }
-        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
-    }
-    return @($locked | Select-Object -Unique)
+    # BitLocker volumes the live system cannot read yet (manage-bde.exe or raw -FVE-FS- fallback on LiberNT)
+    return @(Get-IanitorLockedDrives)
 }
 
 function Find-VsTargets {

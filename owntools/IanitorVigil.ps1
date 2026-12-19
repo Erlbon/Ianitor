@@ -200,18 +200,30 @@ function Get-VgLetters {
 }
 
 function Get-VgLockedDrives {
-    # drives BitLocker has locked (manage-bde -status): they cannot be read until unlocked
+    # drives BitLocker has locked (manage-bde -status or raw -FVE-FS- fallback on LiberNT): they cannot be read until unlocked
+    if (Get-Command Get-IanitorLockedDrives -ErrorAction SilentlyContinue) { return @(Get-IanitorLockedDrives) }
     $ErrorActionPreference = 'Continue'
     $exe = Join-Path $env:SystemRoot 'System32\manage-bde.exe'
-    if (-not (Test-Path $exe)) { return @() }
-    try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
-    $locked = @(); $cur = $null
-    foreach ($line in ($out -split "`r?`n")) {
-        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
-        if ($m.Success) { $cur = $m.Groups[1].Value; continue }
-        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
+    if (Test-Path -LiteralPath $exe) {
+        try {
+            $out = (& $exe -status 2>&1 | Out-String)
+            $locked = @(); $cur = $null
+            foreach ($line in ($out -split "`r?`n")) {
+                $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
+                if ($m.Success) { $cur = $m.Groups[1].Value; continue }
+                if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
+            }
+            return @($locked | Select-Object -Unique)
+        } catch { return @() }
     }
-    return @($locked | Select-Object -Unique)
+    $bde = Join-Path $PSScriptRoot 'ianitor-bitlocker.ps1'
+    if (Test-Path -LiteralPath $bde) {
+        try {
+            . $bde -DefineOnly
+            return @(Find-IanitorBitLockerVolumes | ForEach-Object { $_.Drive } | Select-Object -Unique)
+        } catch { return @() }
+    }
+    return @()
 }
 
 function Find-VgTargets {

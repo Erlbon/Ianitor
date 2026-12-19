@@ -49,6 +49,10 @@ function Find-Pwsh7Exe {
             if ([System.IO.File]::Exists($p)) { return $p }
         } catch { }
     }
+    if ($PSVersionTable.PSEdition -eq 'Core' -and $PSHOME) {
+        $self = Join-Path $PSHOME 'pwsh.exe'
+        if ([System.IO.File]::Exists($self)) { return $self }
+    }
     return $null
 }
 
