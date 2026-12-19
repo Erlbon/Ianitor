@@ -1,0 +1,439 @@
+<#
+  ianitor-bitlocker.ps1 - BitLocker detection, Key ID reader and the console unlock flow.
+
+  Dual backend (2607A2, no live-system assumption):
+    - manage-bde.exe present (WinPE-SecureStartup): status, protector Key IDs, and unlock with a 48-digit
+      recovery key or a password, all through manage-bde's own text output.
+    - manage-bde.exe absent (a LiberNT live CD has no WinPE-SecureStartup): a read-only raw-volume fallback.
+      Opens \\.\<drive>: with GENERIC_READ only, reads the boot sector's "-FVE-FS-" signature and the FVE
+      metadata block it points to, and pulls out the VMK entries' Key IDs and protector types. Never writes
+      to a volume and never decrypts anything. Field layout follows the public libyal/libbde BDE format
+      documentation (a community reverse-engineering writeup, not a Microsoft spec); a few fields that
+      document itself marks "Unknown" are not read here.
+      Not covered (left for later, not guessed at): BitLocker-To-Go (FAT32/exFAT removable drives, a
+      different on-disk layout) and a locked volume with no drive letter assigned (unconfirmed whether
+      LiberNT's mountmgr assigns one the way WinPE does; untested without a LiberNT boot to check against).
+      The Windows-Vista-era (v1) boot sector's cluster-to-byte-offset fallback is likewise unconfirmed
+      against the format document; it is kept only because a wrong guess there just fails the "-FVE-FS-"
+      check on the block it points to and reports "unknown", never a wrong answer.
+
+  ianitor-menu.ps1 dot-sources this with -DefineOnly (and -ForceBitLocker:$ForceBitLocker, so its own
+  switch of the same name is not overwritten by the dot-source's own param block) for Find-LockedVolume,
+  Get-RecoveryKeyId and ConvertFrom-BdeStatus; its 'bitlocker' tile runs this file directly for the console
+  unlock flow, and Start-LockCheck runs it with -StatusOnly for the periodic re-check when manage-bde.exe
+  is absent. Same engine/front-end split as samreset.ps1 and ianitor-accountunlock.ps1.
+
+  Usage:
+    .\ianitor-bitlocker.ps1                   # console: list locked drives, unlock one
+    .\ianitor-bitlocker.ps1 -StatusOnly       # manage-bde -status-shaped text (for Start-LockCheck's file)
+    .\ianitor-bitlocker.ps1 -Drive C          # one drive's raw metadata (Key ID, encryption, protectors)
+    .\ianitor-bitlocker.ps1 -ForceBitLocker    # test: pretend drive Z: is locked; no real volume I/O
+    . .\ianitor-bitlocker.ps1 -DefineOnly     # load functions only (ianitor-menu.ps1, tests)
+#>
+[CmdletBinding()]
+param(
+    [string]$Drive = '',
+    [switch]$StatusOnly,
+    [switch]$ForceBitLocker,
+    [switch]$DefineOnly
+)
+
+Set-StrictMode -Version 2.0
+$ErrorActionPreference = 'Stop'
+
+$script:BdeSys = Join-Path $env:SystemRoot 'System32'
+$script:BdeManageExe = Join-Path $script:BdeSys 'manage-bde.exe'
+
+# FVE metadata entry & VMK protection constants (libyal/libbde BDE format document)
+$script:FVE_ENTRY_VMK     = 0x0002
+$script:FVE_VAL_VMK       = 0x0008
+$script:PROT_CLEAR_KEY    = 0x0000
+$script:PROT_TPM          = 0x0100
+$script:PROT_EXTERNAL_KEY = 0x0200
+$script:PROT_TPM_PIN      = 0x0500
+$script:PROT_RECOVERY_PW  = 0x0800
+$script:PROT_PASSPHRASE   = 0x2000
+
+$script:BdeCreateFile = $null
+
+# ---- shared parsers (manage-bde output, and the technician's typed key) ------------------------------------
+
+function ConvertFrom-BdeStatus([string]$Out) {
+    # the letters whose "Lock Status" is Locked, from manage-bde -status (or this file's own -StatusOnly) output
+    $locked = @(); $cur = $null
+    foreach ($line in ($Out -split "`r?`n")) {
+        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
+        if ($m.Success) { $cur = $m.Groups[1].Value.ToUpperInvariant(); continue }
+        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
+    }
+    return @($locked | Select-Object -Unique)
+}
+
+function ConvertFrom-BdeProtectors([string]$Out) {
+    # the Key IDs (first 8 characters of each "Numerical Password" protector's ID) from manage-bde -protectors -get
+    $ids = @(); $inNum = $false
+    foreach ($line in ($Out -split "`r?`n")) {
+        if ($line -match '^\s*Numerical Password\s*:?\s*$') { $inNum = $true; continue }
+        if ($line -match '^\s*\S.*:\s*$' -and $line -notmatch '^\s*ID\s*:') { $inNum = $false }   # the next protector's heading
+        if ($inNum) {
+            $m = [regex]::Match($line, '^\s*ID\s*:\s*\{?([0-9A-Fa-f]{8})-')
+            if ($m.Success) { $ids += $m.Groups[1].Value.ToUpperInvariant(); $inNum = $false }
+        }
+    }
+    return @($ids | Select-Object -Unique)
+}
+
+function ConvertTo-RecoveryKey([string]$Text) {
+    # the key as the tech types it (with or without dashes or spaces) into manage-bde's form (8 groups of six
+    # digits, dashes between); $null when it is not 48 digits
+    $d = ($Text -replace '[^0-9]', '')
+    if ($d.Length -ne 48) { return $null }
+    return ((0..7 | ForEach-Object { $d.Substring($_ * 6, 6) }) -join '-')
+}
+
+# ---- raw-volume fallback (read-only; no manage-bde.exe) -----------------------------------------------------
+
+function Get-BdeCreateFileMethod {
+    # no C# compiler in a live system: bind kernel32!CreateFileW with Reflection.Emit (same pattern as
+    # Get-SpiMethod in ianitor-menu.ps1, for user32!SystemParametersInfoW)
+    if ($script:BdeCreateFile) { return $script:BdeCreateFile }
+    $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly(
+        (New-Object Reflection.AssemblyName 'IanitorBdeIo'), 'Run')
+    $tb = $asm.DefineDynamicModule('IanitorBdeIo').DefineType('BdeIo', 'Public, Class')
+    $m = $tb.DefinePInvokeMethod(
+        'CreateFileW', 'kernel32.dll',
+        [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+        [Reflection.CallingConventions]::Standard,
+        [Microsoft.Win32.SafeHandles.SafeFileHandle],
+        [Type[]]@([string], [uint32], [uint32], [IntPtr], [uint32], [uint32], [IntPtr]),
+        [Runtime.InteropServices.CallingConvention]::Winapi,
+        [Runtime.InteropServices.CharSet]::Unicode)
+    $m.SetImplementationFlags('PreserveSig')
+    $script:BdeCreateFile = $tb.CreateType().GetMethod('CreateFileW')
+    return $script:BdeCreateFile
+}
+
+function Open-RawVolumeReadOnly([string]$DevicePath) {
+    $fn = Get-BdeCreateFileMethod
+    # GENERIC_READ = 0x80000000, FILE_SHARE_READ|WRITE|DELETE = 7, OPEN_EXISTING = 3; never a write access request
+    $h = $fn.Invoke($null, @(
+        [string]$DevicePath, [uint32]0x80000000, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero
+    ))
+    if ($null -eq $h -or $h.IsInvalid) { return $null }
+    return (New-Object System.IO.FileStream $h, ([System.IO.FileAccess]::Read), 4096)
+}
+
+function Read-BdeExactBytes([System.IO.Stream]$Stream, [int64]$Offset, [int]$Count) {
+    # raw volume reads must be sector-aligned in both offset and length
+    if ($Offset -lt 0 -or ($Offset % 512) -ne 0) { return $null }
+    [void]$Stream.Seek($Offset, [System.IO.SeekOrigin]::Begin)
+    $buf = New-Object byte[] $Count
+    $got = 0
+    while ($got -lt $Count) {
+        $n = $Stream.Read($buf, $got, $Count - $got)
+        if ($n -le 0) { break }
+        $got += $n
+    }
+    if ($got -lt 512) { return $null }
+    return $buf
+}
+
+function Test-FveSig([byte[]]$Buf, [int]$Offset) {
+    # ASCII "-FVE-FS-"
+    if ($null -eq $Buf -or ($Offset + 8) -gt $Buf.Length) { return $false }
+    return (
+        $Buf[$Offset]     -eq 0x2D -and $Buf[$Offset + 1] -eq 0x46 -and
+        $Buf[$Offset + 2] -eq 0x56 -and $Buf[$Offset + 3] -eq 0x45 -and
+        $Buf[$Offset + 4] -eq 0x2D -and $Buf[$Offset + 5] -eq 0x46 -and
+        $Buf[$Offset + 6] -eq 0x53 -and $Buf[$Offset + 7] -eq 0x2D
+    )
+}
+
+# Pure byte parser for a 512+ byte boot sector. Returns an array of FVE metadata block offsets to try, or $null.
+function Read-BdeBootSector([byte[]]$Sector) {
+    if (-not (Test-FveSig $Sector 0x03)) { return $null }
+
+    $offsets = New-Object 'System.Collections.Generic.List[int64]'
+    # Windows 7 / 8 / 10 / 11 NTFS BitLocker: three redundant 64-bit FVE metadata offsets at 0xB0, 0xB8, 0xC0
+    foreach ($pos in @(0xB0, 0xB8, 0xC0)) {
+        if ($pos + 8 -le $Sector.Length) {
+            [uint64]$off = [BitConverter]::ToUInt64($Sector, $pos)
+            if ($off -ge 0x1000 -and $off -le [int64]::MaxValue -and ($off % 512) -eq 0) { $offsets.Add([int64]$off) }
+        }
+    }
+    # Windows Vista (v1): one metadata-block cluster number at 0x38. The byte-offset formula below is this
+    # file's own best-effort conversion, not confirmed against the format document; a wrong value just makes
+    # Read-BdeMetadataBlock's own "-FVE-FS-" check fail on that block (caught by its caller), never a wrong read.
+    if ($offsets.Count -eq 0 -and $Sector.Length -ge 0x40) {
+        [int]$bps = [BitConverter]::ToUInt16($Sector, 0x0B)
+        [int]$spc = $Sector[0x0D]
+        [uint64]$lcn = [BitConverter]::ToUInt64($Sector, 0x38)
+        if ($bps -ge 512 -and $spc -gt 0 -and $lcn -gt 0) {
+            [int64]$voff = [int64]$lcn * $bps * $spc
+            if ($voff -ge 0x1000) { $offsets.Add($voff) }
+        }
+    }
+    return , $offsets.ToArray()
+}
+
+# Pure byte parser for a 64 KB FVE metadata block.
+function Read-BdeMetadataBlock([byte[]]$Block) {
+    if (-not (Test-FveSig $Block 0x00)) { return $null }
+    if ($Block.Length -lt 0x70) { return $null }
+
+    [uint32]$metaSize = [BitConverter]::ToUInt32($Block, 0x40)
+    [uint32]$hdrSize  = [BitConverter]::ToUInt32($Block, 0x48)
+    if ($hdrSize -lt 0x30 -or $metaSize -lt $hdrSize) { return $null }
+
+    $volGuidBytes = New-Object byte[] 16
+    [Array]::Copy($Block, 0x50, $volGuidBytes, 0, 16)
+    $volGuid = (New-Object Guid (, $volGuidBytes)).ToString('D').ToUpperInvariant()
+
+    # the encryption-method field is 4 bytes (metadata-header relative offset 36, absolute 0x64); reading it
+    # as 2 bytes would silently drop its upper half, which the format document does not say is always zero
+    [uint32]$encMethod = [BitConverter]::ToUInt32($Block, 0x64)
+    $encName = switch ($encMethod) {
+        0x8000 { 'AES-CBC-128 + Diffuser' }
+        0x8001 { 'AES-CBC-256 + Diffuser' }
+        0x8002 { 'AES-CBC-128' }
+        0x8003 { 'AES-CBC-256' }
+        0x8004 { 'AES-XTS-128' }
+        0x8005 { 'AES-XTS-256' }
+        default { ('0x{0:X8}' -f $encMethod) }
+    }
+
+    $end = [Math]::Min($Block.Length, [int](0x40 + $metaSize))
+    $pos = [int](0x40 + $hdrSize)
+
+    $keyIds = New-Object 'System.Collections.Generic.List[string]'
+    $fullIds = New-Object 'System.Collections.Generic.List[string]'
+    $protectors = New-Object 'System.Collections.Generic.List[string]'
+    $hasClearKey = $false
+
+    while ($pos + 8 -le $end) {
+        [int]$entrySize = [BitConverter]::ToUInt16($Block, $pos)
+        [int]$entryType = [BitConverter]::ToUInt16($Block, $pos + 2)
+        [int]$valueType = [BitConverter]::ToUInt16($Block, $pos + 4)
+        if ($entrySize -lt 8 -or ($pos + $entrySize) -gt $end) { break }
+
+        # VMK entry payload: +0x00 key-identifier GUID (16B), +0x10 FILETIME (8B), +0x18 unknown (2B),
+        # +0x1A protection type (2B)
+        if ($entryType -eq $script:FVE_ENTRY_VMK -and $valueType -eq $script:FVE_VAL_VMK -and $entrySize -ge 36) {
+            $pay = $pos + 8
+            $gBytes = New-Object byte[] 16
+            [Array]::Copy($Block, $pay, $gBytes, 0, 16)
+            $gStr = (New-Object Guid (, $gBytes)).ToString('D').ToUpperInvariant()
+            [uint16]$ptype = [BitConverter]::ToUInt16($Block, $pay + 0x1A)
+
+            switch ($ptype) {
+                $script:PROT_CLEAR_KEY    { $hasClearKey = $true; $protectors.Add('ClearKey') }
+                $script:PROT_TPM          { $protectors.Add('TPM') }
+                $script:PROT_EXTERNAL_KEY { $protectors.Add('ExternalKey') }
+                $script:PROT_TPM_PIN      { $protectors.Add('TPM+PIN') }
+                $script:PROT_PASSPHRASE   { $protectors.Add('Password') }
+                $script:PROT_RECOVERY_PW  {
+                    $protectors.Add('RecoveryPassword')
+                    $fullIds.Add($gStr)
+                    $keyIds.Add($gStr.Substring(0, 8))
+                }
+                default { $protectors.Add(('0x{0:X4}' -f $ptype)) }
+            }
+        }
+        $pos += $entrySize
+    }
+
+    return [pscustomobject]@{
+        VolumeGuid  = $volGuid
+        Encryption  = $encName
+        HasClearKey = $hasClearKey
+        KeyIds      = @($keyIds | Select-Object -Unique)
+        FullKeyIds  = @($fullIds | Select-Object -Unique)
+        Protectors  = @($protectors | Select-Object -Unique)
+    }
+}
+
+function Get-IanitorBitLockerInfo([string]$Letter) {
+    $drv = $Letter.TrimEnd(':', '\').ToUpperInvariant()
+    if ($drv -notmatch '^[A-Z]$') { return $null }
+    $fs = $null
+    try {
+        $fs = Open-RawVolumeReadOnly ("\\.\$drv" + ':')
+        if ($null -eq $fs) { return $null }
+
+        $boot = Read-BdeExactBytes $fs 0 4096
+        $offsets = Read-BdeBootSector $boot
+        if ($null -eq $offsets) { return $null }
+
+        $meta = $null
+        foreach ($off in $offsets) {
+            $blk = Read-BdeExactBytes $fs $off 65536
+            if ($null -eq $blk) { continue }
+            $meta = Read-BdeMetadataBlock $blk
+            if ($null -ne $meta) { break }
+        }
+
+        return [pscustomobject]@{
+            Drive       = $drv
+            IsBitLocker = $true
+            VolumeGuid  = if ($meta) { $meta.VolumeGuid } else { '' }
+            Encryption  = if ($meta) { $meta.Encryption } else { 'unknown' }
+            HasClearKey = if ($meta) { $meta.HasClearKey } else { $false }
+            KeyIds      = if ($meta) { $meta.KeyIds } else { @() }
+            FullKeyIds  = if ($meta) { $meta.FullKeyIds } else { @() }
+            Protectors  = if ($meta) { $meta.Protectors } else { @() }
+        }
+    } catch {
+        return $null
+    } finally {
+        if ($fs) { $fs.Dispose() }
+    }
+}
+
+function Find-IanitorBitLockerVolumes {
+    $found = @()
+    $drives = @(try { [System.IO.DriveInfo]::GetDrives() } catch { })
+    foreach ($d in $drives) {
+        try {
+            $l = $d.Name.Substring(0, 1).ToUpperInvariant()
+            if ($l -eq 'X') { continue }   # the live system's own boot drive, never BitLocker
+            if ($d.DriveType -eq [System.IO.DriveType]::Network -or
+                $d.DriveType -eq [System.IO.DriveType]::CDRom -or
+                $d.DriveType -eq [System.IO.DriveType]::NoRootDirectory) { continue }
+            $info = Get-IanitorBitLockerInfo $l
+            if ($info) { $found += $info }
+        } catch { }
+    }
+    return $found
+}
+
+# ---- unified entry points: manage-bde.exe first, the raw scan when it is absent -----------------------------
+
+function Find-LockedVolume {
+    if ($ForceBitLocker) { return @('Z') }
+    if (Test-Path -LiteralPath $script:BdeManageExe) {
+        try { $out = (& $script:BdeManageExe -status 2>&1 | Out-String) } catch { return @() }
+        return @(ConvertFrom-BdeStatus $out)
+    }
+    return @(Find-IanitorBitLockerVolumes | ForEach-Object { $_.Drive })
+}
+
+function Get-RecoveryKeyId([string]$Letter) {
+    $drv = $Letter.TrimEnd(':', '\').ToUpperInvariant()
+    if (Test-Path -LiteralPath $script:BdeManageExe) {
+        try { $out = (& $script:BdeManageExe -protectors -get ($drv + ':') 2>&1 | Out-String) } catch { return @() }
+        return @(ConvertFrom-BdeProtectors $out)
+    }
+    $info = Get-IanitorBitLockerInfo $drv
+    if ($info) { return @($info.KeyIds) }
+    return @()
+}
+
+# ---- console: unlock -----------------------------------------------------------------------------------------
+
+function Invoke-Unlock {
+    $ErrorActionPreference = 'Continue'
+    $host.UI.RawUI.WindowTitle = 'Ianitor - Unlock BitLocker'
+    $hasManageBde = Test-Path -LiteralPath $script:BdeManageExe
+
+    Write-Host ''
+    Write-Host '  Unlock a BitLocker drive' -ForegroundColor Cyan
+    Write-Host '  ------------------------'
+
+    # -ForceBitLocker's 'Z' is a fake drive for the panel's own tile-rendering test, not a real volume; trying
+    # to unlock it for real would just fail against manage-bde, so the test here shows "nothing to unlock"
+    # instead, the same way it would on a real machine with nothing locked.
+    $locked = if ($ForceBitLocker) { @() } else { @(Find-LockedVolume) }
+    if (-not $locked) {
+        Write-Host '  No locked BitLocker drive found. Nothing to unlock.' -ForegroundColor Yellow
+        Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+    }
+
+    $drv = $locked[0]
+    if ($locked.Count -gt 1) {
+        for ($i = 0; $i -lt $locked.Count; $i++) { Write-Host ("  {0}. {1}:" -f ($i + 1), $locked[$i]) }
+        $pick = Read-Host '  Which drive (number)'
+        $n = 0; if ([int]::TryParse($pick, [ref]$n) -and $n -ge 1 -and $n -le $locked.Count) { $drv = $locked[$n - 1] }
+    }
+
+    Write-Host ("  Drive {0}: is locked." -f $drv)
+    # which key is wanted (its Key ID, the first 8 characters of the protector's ID) and where to find it. A
+    # customer with a Microsoft account may have several keys online; the right one has this ID.
+    $ids = @(Get-RecoveryKeyId $drv)
+    if ($ids.Count) {
+        foreach ($kid in $ids) { Write-Host ("  Key ID: {0}  (use the recovery key that has this ID)" -f $kid) -ForegroundColor Yellow }
+    } else { Write-Host '  Key ID: not readable from this drive.' }
+    Write-Host '  Personal PC:     aka.ms/myrecoverykey'
+    Write-Host '  Work or school:  aka.ms/aadrecoverykey'
+
+    if (-not $hasManageBde) {
+        $info = Get-IanitorBitLockerInfo $drv
+        if ($info) {
+            Write-Host ("  Encryption:      {0}" -f $info.Encryption)
+            if ($info.Protectors.Count) { Write-Host ("  Protectors:      {0}" -f ($info.Protectors -join ', ')) }
+            if ($info.HasClearKey) {
+                Write-Host '  Note: this drive has a Clear-Key protector (BitLocker is suspended / waiting for activation).' -ForegroundColor Yellow
+            }
+        }
+        Write-Host ''
+        Write-Host '  This live system does not include Windows manage-bde.exe, so it cannot' -ForegroundColor Yellow
+        Write-Host '  unlock BitLocker drives directly yet. Use the Key ID above to verify' -ForegroundColor Yellow
+        Write-Host '  the recovery key, or unlock from a WinPE build.' -ForegroundColor Yellow
+        Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
+    }
+
+    Write-Host ''
+    Write-Host '  1. Recovery key (48 digits)'
+    Write-Host '  2. Password'
+    $how = Read-Host '  How to unlock (1 or 2)'
+    if ($how -eq '1') {
+        $key = $null
+        while (-not $key) {
+            $raw = Read-Host '  Recovery key (48 digits, dashes optional)'
+            $key = ConvertTo-RecoveryKey $raw
+            if (-not $key) {
+                $nd = ($raw -replace '[^0-9]', '').Length
+                Write-Host ("  That is {0} digits; the key has 48. Type it again (dashes and spaces are fine)." -f $nd) -ForegroundColor Yellow
+                if (-not $raw.Trim()) { break }
+            }
+        }
+        if (-not $key) { Write-Host '  No key typed. Nothing was changed.'; Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return }
+        $r = & $script:BdeManageExe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
+    } else {
+        # -Password with no value makes manage-bde prompt for it itself (not echoed), so this script never holds it
+        Write-Host '  Type the password when asked (it is not shown):'
+        $r = & $script:BdeManageExe -unlock ($drv + ':') -Password 2>&1 | Out-String
+    }
+    Write-Host ''
+    Write-Host ($r.Trim())
+    if ($r -match 'successfully unlocked|unlocked\.') {
+        Write-Host ("  {0}: is unlocked. Open it in Dossier." -f $drv) -ForegroundColor Green
+    } else {
+        Write-Host ("  Could not unlock {0}:. Check the key or password, then start Unlock BitLocker again." -f $drv) -ForegroundColor Yellow
+    }
+    Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host)
+}
+
+# ---- entry point ------------------------------------------------------------------------------------------
+
+if (-not $DefineOnly) {
+    if ($StatusOnly) {
+        # manage-bde -status-shaped text, so ianitor-menu.ps1's own ConvertFrom-BdeStatus parses both the same way
+        foreach ($d in @(Find-LockedVolume)) {
+            Write-Output ("Volume {0}:" -f $d)
+            Write-Output '    Lock Status: Locked'
+        }
+    } elseif ($Drive) {
+        $v = Get-IanitorBitLockerInfo $Drive
+        if ($null -eq $v) {
+            Write-Host ("{0}: not a BitLocker volume (or unreadable)." -f $Drive.TrimEnd(':', '\').ToUpperInvariant())
+        } else {
+            $ids = if ($v.KeyIds.Count) { $v.KeyIds -join ', ' } else { '(none)' }
+            $ck  = if ($v.HasClearKey) { ' [CLEAR-KEY / SUSPENDED]' } else { '' }
+            Write-Host ("{0}: BitLocker ({1}){2}" -f $v.Drive, $v.Encryption, $ck)
+            Write-Host ("    Key ID(s):  {0}" -f $ids)
+            Write-Host ("    Protectors: {0}" -f ($v.Protectors -join ', '))
+        }
+    } else {
+        Invoke-Unlock
+    }
+}

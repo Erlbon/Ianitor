@@ -26,7 +26,6 @@ param(
     [switch]$Boot,
     [string]$InstallFolder = '',
     [string]$InstallIso = '',
-    [switch]$Unlock,
     [switch]$ForceBitLocker,
     [switch]$ForceStorage,      # test: show the storage-driver banner (307) as if a disk controller had no driver
     [string]$RenderPng = '',
@@ -174,57 +173,19 @@ function Find-GrubEntry {
     return $null
 }
 
-function Find-LockedVolume {
-    # drive letters of BitLocker volumes whose Lock Status is Locked (the panicked-admin case: an encrypted disk the
-    # PE cannot read yet). manage-bde + repair-bde come from WinPE-SecureStartup, already in the build. The PE is en-US,
-    # so the English "Lock Status: Locked" line is parsed; note kept in findings if a non-English PE is ever built.
-    if ($ForceBitLocker) { return @('Z') }
-    $exe = Join-Path $Sys 'manage-bde.exe'
-    if (-not (Test-Path $exe)) { return @() }
-    try { $out = (& $exe -status 2>&1 | Out-String) } catch { return @() }
-    return @(ConvertFrom-BdeStatus $out)
-}
 
-function ConvertFrom-BdeStatus([string]$Out) {
-    # the letters whose "Lock Status" is Locked, from manage-bde -status output
-    $locked = @(); $cur = $null
-    foreach ($line in ($Out -split "`r?`n")) {
-        $m = [regex]::Match($line, '^\s*Volume\s+([A-Za-z]):')
-        if ($m.Success) { $cur = $m.Groups[1].Value.ToUpper(); continue }
-        if ($cur -and $line -match 'Lock Status:\s*Locked') { $locked += $cur; $cur = $null }
-    }
-    return @($locked | Select-Object -Unique)
+# 2607A2: BitLocker detection, Key IDs and the console unlock flow are one file, owntools\ianitor-bitlocker.ps1 (the
+# engine/front-end split samreset.ps1 and ianitor-accountunlock.ps1 use), so the raw -FVE-FS- fallback it carries for
+# a live system with no manage-bde.exe (a LiberNT live CD) is not duplicated here. -ForceBitLocker:$ForceBitLocker is
+# passed explicitly: dot-sourcing a script rebinds ITS OWN declared parameters in the caller's scope, which would
+# otherwise overwrite this script's own $ForceBitLocker with the dot-sourced file's unset (false) default.
+$BdeScript = @((Join-Path $env:SystemRoot 'Web\Ianitor\ianitor-bitlocker.ps1'),
+               (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\ianitor-bitlocker.ps1')) |
+    Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+if ($BdeScript) {
+    try { . $BdeScript -DefineOnly -ForceBitLocker:$ForceBitLocker } catch { Write-MenuLog ('ianitor-bitlocker.ps1: ' + $_.Exception.Message) }
 }
-
-function Get-RecoveryKeyId([string]$Drive) {
-    # 312: the Key IDs (first 8 characters of each "Numerical Password" protector's ID) of a drive, from
-    # manage-bde -protectors -get. These can be read while the drive is locked.
-    $exe = Join-Path $Sys 'manage-bde.exe'
-    if (-not (Test-Path $exe)) { return @() }
-    try { $out = (& $exe -protectors -get ($Drive.TrimEnd(':') + ':') 2>&1 | Out-String) } catch { return @() }
-    return @(ConvertFrom-BdeProtectors $out)
-}
-
-function ConvertFrom-BdeProtectors([string]$Out) {
-    $ids = @(); $inNum = $false
-    foreach ($line in ($Out -split "`r?`n")) {
-        if ($line -match '^\s*Numerical Password\s*:?\s*$') { $inNum = $true; continue }
-        if ($line -match '^\s*\S.*:\s*$' -and $line -notmatch '^\s*ID\s*:') { $inNum = $false }   # the next protector's heading
-        if ($inNum) {
-            $m = [regex]::Match($line, '^\s*ID\s*:\s*\{?([0-9A-Fa-f]{8})-')
-            if ($m.Success) { $ids += $m.Groups[1].Value.ToUpper(); $inNum = $false }
-        }
-    }
-    return @($ids | Select-Object -Unique)
-}
-
-function ConvertTo-RecoveryKey([string]$Text) {
-    # 312: the key as the tech types it - with or without dashes or spaces - into manage-bde's form (8 groups of six
-    # digits, dashes between); $null when it is not 48 digits
-    $d = ($Text -replace '[^0-9]', '')
-    if ($d.Length -ne 48) { return $null }
-    return ((0..7 | ForEach-Object { $d.Substring($_ * 6, 6) }) -join '-')
-}
+Set-StrictMode -Off
 
 function Start-LockCheck {
     # 312: re-read the locked volumes WITHOUT holding up the window: manage-bde -status runs hidden into a file, and the
@@ -233,11 +194,17 @@ function Start-LockCheck {
     if ($Ui.LockProc -and -not $Ui.LockProc.HasExited) { return }
     if ($Ui.LockAt -and ([DateTime]::Now - $Ui.LockAt).TotalSeconds -lt 5) { return }
     $exe = Join-Path $Sys 'manage-bde.exe'
-    if (-not (Test-Path $exe)) { return }
+    $Ui.LockFile = Join-Path $env:TEMP 'ianitor-bde-status.txt'
+    # Update-LockCheck needs no change for the -StatusOnly branch: it emits the same "Volume X:" / "Lock Status:
+    # Locked" text ConvertFrom-BdeStatus already parses, so both sources land in the same file in the same shape.
+    if (Test-Path -LiteralPath $exe) {
+        $cmdArgs = '/c ""' + $exe + '" -status > "' + $Ui.LockFile + '" 2>&1"'
+    } elseif ($BdeScript) {
+        $cmdArgs = '/c ""' + $PsExe + '" -NoProfile -ExecutionPolicy Bypass -File "' + $BdeScript + '" -StatusOnly > "' + $Ui.LockFile + '" 2>&1"'
+    } else { return }
     try {
-        $Ui.LockFile = Join-Path $env:TEMP 'ianitor-bde-status.txt'
         $si = New-Object System.Diagnostics.ProcessStartInfo (Join-Path $Sys 'cmd.exe')
-        $si.Arguments = '/c ""' + $exe + '" -status > "' + $Ui.LockFile + '" 2>&1"'
+        $si.Arguments = $cmdArgs
         $si.UseShellExecute = $false; $si.CreateNoWindow = $true
         $Ui.LockProc = [System.Diagnostics.Process]::Start($si)
         $Ui.LockAt = [DateTime]::Now
@@ -261,71 +228,6 @@ function Update-LockCheck {
             Update-Rows; Update-Layout
         }
     } catch { Write-MenuLog ('BitLocker re-check: ' + $_.Exception.Message) }
-}
-
-# ======================================================================================================================
-# Unlock mode: runs in its own console window, started by the panel. Reads a recovery key or password and unlocks.
-# ======================================================================================================================
-function Invoke-Unlock {
-    $ErrorActionPreference = 'Continue'
-    $host.UI.RawUI.WindowTitle = 'Ianitor - Unlock BitLocker'
-    $exe = Join-Path $Sys 'manage-bde.exe'
-    Write-Host ''
-    Write-Host '  Unlock a BitLocker drive' -ForegroundColor Cyan
-    Write-Host '  ------------------------'
-    # the filter strips the fake 'Z' -ForceBitLocker hands back for testing; a real locked drive lettered Z: must not
-    # be dropped the same way, so it only runs when -ForceBitLocker is the reason 'Z' showed up.
-    $locked = @(Find-LockedVolume)
-    if ($ForceBitLocker) { $locked = @($locked | Where-Object { $_ -ne 'Z' }) }
-    if (-not $locked) {
-        Write-Host '  No locked BitLocker drive found. Nothing to unlock.' -ForegroundColor Yellow
-        Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
-    }
-    $drv = $locked[0]
-    if ($locked.Count -gt 1) {
-        for ($i = 0; $i -lt $locked.Count; $i++) { Write-Host ("  {0}. {1}:" -f ($i + 1), $locked[$i]) }
-        $pick = Read-Host '  Which drive (number)'
-        $n = 0; if ([int]::TryParse($pick, [ref]$n) -and $n -ge 1 -and $n -le $locked.Count) { $drv = $locked[$n - 1] }
-    }
-    Write-Host ("  Drive {0}: is locked." -f $drv)
-    # 312: which key is wanted (its Key ID, the first 8 characters of the protector's ID) and where to find it. A
-    # customer with a Microsoft account may have several keys online; the right one has this ID.
-    $ids = @(Get-RecoveryKeyId $drv)
-    if ($ids.Count) {
-        foreach ($kid in $ids) { Write-Host ("  Key ID: {0}  (use the recovery key that has this ID)" -f $kid) -ForegroundColor Yellow }
-    } else { Write-Host '  Key ID: not readable from this drive.' }
-    Write-Host '  Personal PC:     aka.ms/myrecoverykey'
-    Write-Host '  Work or school:  aka.ms/aadrecoverykey'
-    Write-Host ''
-    Write-Host '  1. Recovery key (48 digits)'
-    Write-Host '  2. Password'
-    $how = Read-Host '  How to unlock (1 or 2)'
-    if ($how -eq '1') {
-        $key = $null
-        while (-not $key) {
-            $raw = Read-Host '  Recovery key (48 digits, dashes optional)'
-            $key = ConvertTo-RecoveryKey $raw
-            if (-not $key) {
-                $nd = ($raw -replace '[^0-9]', '').Length
-                Write-Host ("  That is {0} digits; the key has 48. Type it again (dashes and spaces are fine)." -f $nd) -ForegroundColor Yellow
-                if (-not $raw.Trim()) { break }
-            }
-        }
-        if (-not $key) { Write-Host '  No key typed. Nothing was changed.'; Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return }
-        $r = & $exe -unlock ($drv + ':') -RecoveryPassword $key 2>&1 | Out-String
-    } else {
-        # -Password with no value makes manage-bde prompt for it itself (not echoed), so the panel never holds it
-        Write-Host '  Type the password when asked (it is not shown):'
-        $r = & $exe -unlock ($drv + ':') -Password 2>&1 | Out-String
-    }
-    Write-Host ''
-    Write-Host ($r.Trim())
-    if ($r -match 'successfully unlocked|unlocked\.') {
-        Write-Host ("  {0}: is unlocked. Open it in Dossier." -f $drv) -ForegroundColor Green
-    } else {
-        Write-Host ("  Could not unlock {0}:. Check the key or password, then start Unlock BitLocker again." -f $drv) -ForegroundColor Yellow
-    }
-    Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host)
 }
 
 # ======================================================================================================================
@@ -401,7 +303,6 @@ function Invoke-Install {
 }
 
 if ($InstallFolder -or $InstallIso) { Invoke-Install; return }
-if ($Unlock) { Invoke-Unlock; return }
 
 # ======================================================================================================================
 # The panel
@@ -904,7 +805,8 @@ function Invoke-Act([hashtable]$Entry) {
             # 279: through cmd's start, so it gets its OWN visible console (started directly it would inherit this hidden
             # panel's console and its Read-Host would wait where nobody sees it). start /wait keeps cmd alive until the
             # console closes, so the panel knows when to re-check the locked volumes (312).
-            $a = @('/c', 'start', '"Ianitor - Unlock BitLocker"', '/wait', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Me + '"'), '-Unlock')
+            if (-not $BdeScript) { $Ui.Message = 'Unlock BitLocker is not in this build.'; break }
+            $a = @('/c', 'start', '"Ianitor - Unlock BitLocker"', '/wait', ('"' + $ps + '"'), '-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $BdeScript + '"'))
             if ($ForceBitLocker) { $a += '-ForceBitLocker' }
             if (Start-Thing 'Unlock BitLocker' (Join-Path $Sys 'cmd.exe') $a $home_) {
                 $Ui.UnlockProc = $Ui.LastProc
