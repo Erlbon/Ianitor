@@ -35,6 +35,7 @@ Keys are shortcuts only; no function key is ever the only way to do something.
 - Palette: slate #171C27, slate-dark #12171F, slate-rise #1E2535, line #313B4F, amber #E8A33D, text #E6E9EF, greyed
   text #A5ACBA. Calibri. An icon on everything (it helps technicians with weak English). Buttons rounded 8 px.
 - Ianitor = the project; IanitorPE = the rescue stick. Nothing of ours is named after the shell Roda was forked from.
+- Docs, window text and commit messages follow `docs\STYLE.md` (plain English, the STE writing rules, the terms list).
 
 ## Versions
 Date + daily release number, only on releases: "2026-12-05#01" in the app, tag `v2026-12-05-01`, made with

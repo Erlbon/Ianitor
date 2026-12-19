@@ -1,0 +1,13 @@
+# Ianitor's names (docs/STYLE.md, Terms). Add a line here when a name changes.
+# The names shared by every Erlbon repository are in the Erlbon style (Erlbon/.github).
+extends: substitution
+message: "Use '%s', not '%s' (docs/STYLE.md, Terms)."
+level: warning
+ignorecase: false
+swap:
+  Disk General: Disk Generalmajor
+  Footgun: Viper
+  Ianitor PE: IanitorPE
+  Ianitor-PE: IanitorPE
+  Bitlocker: BitLocker
+  USB-stick: USB stick
