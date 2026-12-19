@@ -579,6 +579,8 @@ $script:PxReaderOpened = $false
 $script:PxWrapLabels = @()
 $script:PxCards = @()
 $script:PxRowChecks = @()
+$script:PxTip = New-Object System.Windows.Forms.ToolTip
+$script:PxTip.AutoPopDelay = 30000   # the default 5 s is too short to read five paths
 
 if ($script:PxEngine) {
     try {
@@ -626,7 +628,7 @@ foreach ($c in @($script:PxOtherUsers, $script:PxHiveWarn)) { $c.Visible = $fals
 # 2. caches and temporary files (the engine)
 $s2 = New-PxSection 'broom' 'Caches and temporary files'
 $script:PxJunkInfo = New-PxText ('Browser and program caches, temporary files of Windows and of each user, old logs, the Windows Update ' +
-    'download cache and shader caches. Windows and the programs make again what they need. The Recycle Bin is listed too, but not ticked: it holds files people deleted.') -Dim
+    'download cache and shader caches. Windows and the programs make again what they need. The Recycle Bin is listed too, but not ticked: it holds files people deleted. Point at an item to see some of its files.') -Dim
 $script:PxJunkRow = New-PxRow
 $btnLook = New-PxButton '&Look for junk (no changes)' { Start-PxPreview } -Primary
 $btnClean = New-PxButton '&Clean the ticked items...' { Start-PxClean }
@@ -813,7 +815,7 @@ function Set-PxButtons {
 function Set-PxJunkStatus([string]$Text, [string]$Kind) { Set-PxLabel $script:PxJunkStatus $Text $Kind; Update-PxLayout }
 
 function Clear-PxItems {
-    $script:PxJunkItems.Controls.Clear(); $script:PxRowChecks = @()
+    $script:PxJunkItems.Controls.Clear(); $script:PxRowChecks = @(); $script:PxTip.RemoveAll()
     Set-PxLabel $script:PxJunkSkipped '' 'dim'
 }
 
@@ -888,6 +890,7 @@ function Show-PxItems($Res) {
         $meta = $script:PxOptMeta[$it.Id]
         $cb.Checked = $(if ($meta) { [bool]$meta.default } else { $false })
         $cb.Add_CheckedChanged({ Update-PxTicked })
+        if ($it.Sample.Count) { $script:PxTip.SetToolTip($cb, ((@('For example:') + $it.Sample) -join "`r`n")) }
         $sz = New-IanitorLabel -Text (Format-PxSize $it.Bytes); $sz.ForeColor = $IanitorTheme.Gold
         $row.Controls.Add($cb); $row.Controls.Add($sz)
         Set-PxItemWidth $row $inner
