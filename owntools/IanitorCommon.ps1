@@ -811,7 +811,13 @@ function Get-IanitorErrorLog {
     if ($c.Png) { $dir = Split-Path -Parent $c.Png }
     elseif ($c.LogDir) { $dir = $c.LogDir }
     elseif (Test-IanitorOffscreen) { $dir = '' }   # 2468: a test run never writes onto a real stick: the TEMP folder
-    else { try { $s = Find-IanitorStick; if ($s) { $dir = Join-Path ($s + '\') 'ianitorpe\logs' } } catch { } }
+    else {
+        try {
+            $caseDir = Get-IanitorCaseDir
+            if ($caseDir) { $dir = $caseDir }
+            else { $s = Find-IanitorStick; if ($s) { $dir = Join-Path ($s + '\') 'ianitorpe\logs' } }
+        } catch { }
+    }
     if (-not $dir) { $dir = [System.IO.Path]::GetTempPath() }
     try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } } catch { $dir = [System.IO.Path]::GetTempPath() }
     $c.Log = Join-Path $dir ('ianitor-' + $c.Tool + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt')
@@ -937,4 +943,140 @@ function Get-IanitorLockedDrives {
         } catch { return @() }
     }
     return @()
+}
+
+# ---------------------------------------------------------------------------------------------------------------------
+# Optional per-PC Rescue Case Folder (Task 6): groups a single repair job's logs, reports, and backups under
+# <stick>\ianitorpe\cases\<name>-<timestamp>\ when active, while leaving <stick>\ianitorpe\logs unchanged by default.
+# ---------------------------------------------------------------------------------------------------------------------
+
+function Get-IanitorCaseDir {
+    param([string]$StickRoot = '')
+    # 1. Explicit environment override (set by Start-IanitorCase or a parent process)
+    if (-not [string]::IsNullOrWhiteSpace($env:IANITOR_CASE_DIR)) {
+        $cand = $env:IANITOR_CASE_DIR.Trim()
+        if ($cand -notmatch '\.\.' -and $cand -notmatch '^[Xx]:') { return $cand }
+    }
+    # 2. Session marker on the Ianitor stick: <stick>\ianitorpe\active-case.txt
+    $stick = if ($StickRoot) { $StickRoot.TrimEnd('\') } elseif (-not (Test-IanitorOffscreen)) { try { Find-IanitorStick } catch { $null } } else { $null }
+    if ($stick) {
+        $marker = Join-Path ($stick + '\') 'ianitorpe\active-case.txt'
+        if (Test-Path -LiteralPath $marker) {
+            try {
+                $raw = ([IO.File]::ReadAllText($marker) -split "`r?`n" | Select-Object -First 1).Trim()
+                if ($raw -and $raw -notmatch '\.\.' -and $raw -notmatch '^[Xx]:') {
+                    if ([IO.Path]::IsPathRooted($raw)) { return $raw }
+                    return (Join-Path ($stick + '\') $raw)
+                }
+            } catch { }
+        }
+    }
+    return $null
+}
+
+function Get-IanitorLogDir {
+    param([string]$StickRoot = '', [switch]$Ensure)
+    $dir = Get-IanitorCaseDir -StickRoot $StickRoot
+    if (-not $dir) {
+        $stick = if ($StickRoot) { $StickRoot.TrimEnd('\') } elseif (-not (Test-IanitorOffscreen)) { try { Find-IanitorStick } catch { $null } } else { $null }
+        if ($stick) { $dir = Join-Path ($stick + '\') 'ianitorpe\logs' }
+    }
+    if (-not $dir) { $dir = [IO.Path]::GetTempPath().TrimEnd('\') }
+    if ($Ensure) {
+        try { if (-not (Test-Path -LiteralPath $dir)) { [void](New-Item -ItemType Directory -Path $dir -Force) } }
+        catch { $dir = [IO.Path]::GetTempPath().TrimEnd('\') }
+    }
+    return $dir
+}
+
+function Start-IanitorCase {
+    param([string]$Name = '', [string]$StickRoot = '')
+    $stick = if ($StickRoot) { $StickRoot.TrimEnd('\') } else { try { Find-IanitorStick } catch { $null } }
+    if (-not $stick) { throw 'No Ianitor stick found (pass -StickRoot or insert the Ianitor stick).' }
+    $base = if ([string]::IsNullOrWhiteSpace($Name)) {
+        if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { 'pc' }
+    } else { $Name.Trim() }
+    $safe = [regex]::Replace($base, '[^A-Za-z0-9._-]+', '-').Trim('-')
+    if (-not $safe) { $safe = 'pc' }
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    $rel = Join-Path 'ianitorpe\cases' ($safe + '-' + $stamp)
+    $caseDir = Join-Path ($stick + '\') $rel
+    [void](New-Item -ItemType Directory -Path $caseDir -Force)
+    $infoPath = Join-Path $caseDir 'case-info.txt'
+    $info = @(
+        ('Case:        ' + $safe),
+        ('Started:     ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')),
+        ('Machine:     ' + $(if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { 'unknown' })),
+        ('LiveSystem:  ' + (Test-IanitorLive))
+    ) -join "`r`n"
+    [IO.File]::WriteAllText($infoPath, $info + "`r`n", [Text.Encoding]::ASCII)
+    $marker = Join-Path ($stick + '\') 'ianitorpe\active-case.txt'
+    [void](New-Item -ItemType Directory -Path (Split-Path -Parent $marker) -Force)
+    [IO.File]::WriteAllText($marker, $rel + "`r`n", [Text.Encoding]::ASCII)
+    $env:IANITOR_CASE_DIR = $caseDir
+    return $caseDir
+}
+
+function Stop-IanitorCase {
+    param([string]$StickRoot = '')
+    $env:IANITOR_CASE_DIR = $null
+    $stick = if ($StickRoot) { $StickRoot.TrimEnd('\') } elseif (-not (Test-IanitorOffscreen)) { try { Find-IanitorStick } catch { $null } } else { $null }
+    if ($stick) {
+        $marker = Join-Path ($stick + '\') 'ianitorpe\active-case.txt'
+        if (Test-Path -LiteralPath $marker) { Remove-Item -LiteralPath $marker -Force -ErrorAction SilentlyContinue }
+    }
+}
+
+function Export-IanitorCaseBundle {
+    param(
+        [Parameter(Mandatory)][string]$CaseDir,
+        [string[]]$SourceDirs = @(),
+        [datetime]$Since = ([datetime]::MinValue)
+    )
+    if (-not (Test-Path -LiteralPath $CaseDir)) { [void](New-Item -ItemType Directory -Path $CaseDir -Force) }
+    $fullCase = [IO.Path]::GetFullPath($CaseDir).TrimEnd('\')
+    if (-not $SourceDirs -or $SourceDirs.Count -eq 0) {
+        $stick = try { Find-IanitorStick } catch { $null }
+        if ($stick) { $SourceDirs = @((Join-Path ($stick + '\') 'ianitorpe\logs')) }
+    }
+    $copied = 0
+    foreach ($sd in @($SourceDirs)) {
+        if (-not $sd -or -not (Test-Path -LiteralPath $sd)) { continue }
+        $fullSd = [IO.Path]::GetFullPath($sd).TrimEnd('\')
+        if ($fullSd -ieq $fullCase) { continue }
+        foreach ($f in @(Get-ChildItem -LiteralPath $fullSd -File -ErrorAction SilentlyContinue)) {
+            if ($f.LastWriteTime -lt $Since) { continue }
+            $dest = Join-Path $fullCase $f.Name
+            if (Test-Path -LiteralPath $dest) {
+                $stem = [IO.Path]::GetFileNameWithoutExtension($f.Name)
+                $ext  = [IO.Path]::GetExtension($f.Name)
+                $n = 2
+                while (Test-Path -LiteralPath $dest) {
+                    $dest = Join-Path $fullCase ('{0}-{1}{2}' -f $stem, $n, $ext)
+                    $n++
+                }
+            }
+            Copy-Item -LiteralPath $f.FullName -Destination $dest -Force
+            $copied++
+        }
+    }
+    $allFiles = @(Get-ChildItem -LiteralPath $fullCase -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'INDEX.txt' } | Sort-Object Name)
+    $lines = New-Object 'System.Collections.Generic.List[string]'
+    $lines.Add('Ianitor Rescue Case Index')
+    $lines.Add('=========================')
+    $lines.Add('Folder:   ' + $fullCase)
+    $lines.Add('Exported: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))
+    $lines.Add('Files:    ' + $allFiles.Count)
+    $lines.Add('')
+    foreach ($f in $allFiles) {
+        $lines.Add(('{0}  {1,10} B  {2}' -f $f.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'), $f.Length, $f.Name))
+    }
+    $indexPath = Join-Path $fullCase 'INDEX.txt'
+    [IO.File]::WriteAllText($indexPath, (($lines -join "`r`n") + "`r`n"), [Text.Encoding]::ASCII)
+    return [pscustomobject]@{
+        CaseDir     = $fullCase
+        CopiedCount = $copied
+        TotalFiles  = $allFiles.Count
+        IndexPath   = $indexPath
+    }
 }

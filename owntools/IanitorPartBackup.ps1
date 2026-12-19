@@ -43,7 +43,10 @@ function Get-PbLogPath {
     # where the expert detail goes (card 1007B): <stick>\ianitorpe\logs, else the Windows temp folder
     if ($script:PbLogPath) { return $script:PbLogPath }
     $dir = $null
-    if (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue) {
+    if (Get-Command Get-IanitorCaseDir -ErrorAction SilentlyContinue) {
+        try { $dir = Get-IanitorCaseDir } catch { }
+    }
+    if (-not $dir -and (Get-Command Find-IanitorStick -ErrorAction SilentlyContinue)) {
         try { $st = Find-IanitorStick; if ($st) { $dir = $st + '\ianitorpe\logs' } } catch { }
     }
     if (-not $dir) { $dir = Join-Path $env:SystemRoot 'Temp' }
