@@ -297,7 +297,7 @@ if (-not $NoWindow) {
     $o = & $ps -NoProfile -ExecutionPolicy Bypass -File $window -Images $json -PhotoRec $PhotoRec -WorkDir $wd -RenderPng $auto3 -RenderPatient 1 -AutoJob again 2>&1 | Out-String
     $sum = $null; try { $sum = Get-Content -LiteralPath ($auto3 + '.json') -Raw | ConvertFrom-Json } catch { }
     Check ($sum -and $sum.Total -ge 1 -and -not $sum.Error -and (Split-Path -Parent ([string]$sum.AgainTarget)) -eq (Split-Path -Parent ([string]$sum.FirstTarget)) -and ([string]$sum.AgainTarget) -like '*chosen*') 'through the window: "Dig again" keeps the folder the files were sent to, not the default one' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
-    Check ($sum -and ([string]$sum.RefusedNote) -like '*not-a-folder*' -and -not $sum.RefusedKeptResult -and $sum.ScrollBefore -gt 0 -and $sum.ScrollRefused -eq 0) 'through the window: a refused dig drops the old result and scrolls up to its note' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
+    Check ($sum -and ([string]$sum.RefusedNote) -like '*not-a-folder*' -and -not $sum.RefusedKeptResult -and $sum.RefusedInView) 'through the window: a refused dig drops the old result and says why next to the button' $(if ($sum) { ($sum | ConvertTo-Json -Compress) } else { $o })
 }
 
 Write-Host ''

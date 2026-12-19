@@ -324,7 +324,7 @@ $script:PrSmallPixels = 100000
 $script:PrSmallText = 'Skip small pictures: icons and thumbnails (under 100,000 pixels, jpg and png)'
 
 $script:Pr = @{ Patients = @(); Cur = $null; Step = 'idle'; SmartOk = $false; Where = -1; FreeOnly = $true; Kinds = @{}; Everything = $false; SkipSmall = $true
-                Target = ''; TargetWhy = ''; Job = $null; Result = $null; Sorted = $null; Note = ''; NoteBad = $false }
+                Target = ''; TargetWhy = ''; Job = $null; Result = $null; Sorted = $null; Note = ''; NoteBad = $false; DigWhy = '' }
 
 function Reset-PrKinds { $script:Pr.Kinds = @{}; foreach ($k in $script:PrKindRows) { $script:Pr.Kinds[$k.Key] = [bool]$k.On }; $script:Pr.Everything = $false; $script:Pr.SkipSmall = $true }
 Reset-PrKinds
@@ -389,12 +389,12 @@ function Select-PrTarget {
     if ($why) { $script:Pr.Note = $why; $script:Pr.NoteBad = $true; Show-PrView; return }
     $name = $(if ($p.Kind -eq 'image') { [System.IO.Path]::GetFileNameWithoutExtension($p.Source) } else { 'Disk' + $p.Number })
     $script:Pr.Target = Join-Path $f ('PhotoRec-' + (Get-PrSafeId $name) + '-' + (Get-Date -Format 'ddMM-HHmm')); $script:Pr.TargetWhy = ''
-    $script:Pr.Note = ''; Show-PrView
+    $script:Pr.Note = ''; $script:Pr.DigWhy = ''; Show-PrView
 }
 
 function Reset-PrPatient {
     $script:Pr.Step = 'idle'; $script:Pr.Job = $null; $script:Pr.SmartOk = $false; $script:Pr.Result = $null; $script:Pr.Sorted = $null
-    $script:Pr.Note = ''; $script:Pr.NoteBad = $false
+    $script:Pr.Note = ''; $script:Pr.NoteBad = $false; $script:Pr.DigWhy = ''
     Reset-PrKinds
     $p = $script:Pr.Cur
     if ($p -and -not @($p.Refuse).Count) {
@@ -461,11 +461,10 @@ function Get-PrGate {
 # ---------------------------------------------------------------------------
 
 function Stop-PrRefused([string]$Why) {
-    # the previous dig's result goes, and the page scrolls up: the note is at the top, the Dig button further down
+    # shown in step 5 next to the Dig button: the note line at the top is scrolled out of view there
     $script:Pr.Result = $null; $script:Pr.Sorted = $null
-    $script:Pr.Note = $Why; $script:Pr.NoteBad = $true
+    $script:Pr.Note = ''; $script:Pr.DigWhy = $Why
     Show-PrView
-    $root.AutoScrollPosition = New-Object System.Drawing.Point(0, 0)
 }
 
 function Start-PrDig {
@@ -482,7 +481,7 @@ function Start-PrDig {
     catch { Stop-PrRefused ('The folder ' + $out + ' could not be made: ' + $_.Exception.Message); return }
     $bad = Test-PrTargetWritable $out
     if ($bad) { Stop-PrRefused ('Nothing can be saved in ' + $out + ' (' + $bad + '). It may be a read-only disk such as the CD: press Change and pick another disk.'); return }
-    $script:Pr.Note = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
+    $script:Pr.Note = ''; $script:Pr.DigWhy = ''; $script:Pr.Result = $null; $script:Pr.Sorted = $null
     $script:Pr.Job = Start-PrJob -Exe $script:Exe -Device (Get-PrDev $p) -Command $cmd -Out $out -Work $script:Work
     Add-Member -InputObject $script:Pr.Job -NotePropertyName What -NotePropertyValue $(if ($script:Pr.Where -le 0) { 'the whole disk' } else { 'partition ' + $script:Pr.Where }) -Force
     Add-Member -InputObject $script:Pr.Job -NotePropertyName Free -NotePropertyValue $free -Force
@@ -712,6 +711,7 @@ function Show-PrView {
         }
         if ($gate) { $c.Controls.Add((New-PrRow -Icon 'info' -Text $gate -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
         elseif (-not $res) { $c.Controls.Add((New-PrRow -Icon '' -Text 'PhotoRec reads every sector of the place you chose once. On a big disk that takes hours; you can stop it, and the files found so far stay.' -Color $IanitorTheme.TextDim -Width $w)) }
+        if ($script:Pr.DigWhy) { $c.Controls.Add((New-PrRow -Icon 'warn' -Text $script:Pr.DigWhy -Color $IanitorTheme.Bad -Width $w)) }
         $br = New-PrButtonRow
         $b = New-PrButton $(if ($res) { 'Dig again' } else { 'Dig' }) 'carve'; $b.Enabled = (-not $gate -and -not $busy)
         if ($b.Enabled) { $b.FlatAppearance.BorderColor = $IanitorTheme.Amber }
@@ -903,10 +903,11 @@ if ($RenderPng -or $RenderAll) {
                 $blocker = Join-Path $script:Work 'not-a-folder.txt'; [System.IO.File]::WriteAllText($blocker, 'x')
                 $script:Pr.Target = Join-Path $blocker 'sub'
                 Show-PrView; Invoke-PrScrollTo 3; [System.Windows.Forms.Application]::DoEvents()
-                $sum.ScrollBefore = -$root.AutoScrollPosition.Y
-                Start-PrDig; [System.Windows.Forms.Application]::DoEvents()
-                $sum.ScrollRefused = -$root.AutoScrollPosition.Y
-                $sum.RefusedNote = $script:Pr.Note; $sum.RefusedKeptResult = [bool]$script:Pr.Result
+                @(& $walk $script:List)[0].PerformClick(); [System.Windows.Forms.Application]::DoEvents()
+                $rows = { param($c) foreach ($k in @($c.Controls)) { if ($k.Text -eq $script:Pr.DigWhy) { $k }; if ($k.Controls.Count) { & $rows $k } } }
+                $row = @(& $rows $script:List)[0]
+                $sum.RefusedNote = $script:Pr.DigWhy; $sum.RefusedKeptResult = [bool]$script:Pr.Result
+                $sum.RefusedInView = [bool]($row -and $root.ClientRectangle.Contains($root.RectangleToClient($row.RectangleToScreen($row.ClientRectangle))))
             }
             [System.IO.File]::WriteAllText(($RenderPng + '.json'), ($sum | ConvertTo-Json -Depth 4))
             Show-PrView; [System.Windows.Forms.Application]::DoEvents(); Invoke-PrScrollTo 3
