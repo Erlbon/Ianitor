@@ -308,9 +308,9 @@ $Tools = @{
     # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Licence transfer, Wi-Fi). Exception
     # 1206A: the Viper tile says "Viper"; its window keeps "Viper (disk wiper)" (1209)
     'minidump'   = (New-OwnTool 'Minidump reader' 'ianitor-minidump.ps1' 'Why did Windows crash? Reads the blue-screen reports')
-    'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true
+    'install'    = @{ Name = 'Install Windows'; Act = 'install'; Own = $true; Always = $true; Icon = 'ianitor-install'
                       Desc = 'Install Windows from one of the installers on the stick' }
-    'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'
+    'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'; Icon = 'ianitor-bitlocker'
                       Desc = 'Unlock an encrypted drive with its recovery key or password' }
     # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
     # 1706A (Erlend, 5 Dec 2026): shown only in a developer build (the builder's ShowPlanned switch leaves

@@ -4,7 +4,8 @@
   Same look as the doorway icon (art\make_icon.py): a slate rounded square, the sign in amber with light accents.
     shield Virus scan, broom PEroxide, power plug Startup doctor, chip Hardware, disk Disk Generalmajor, wrench Windows repair,
     boot arrow Boot repair, person Account unlock, key Licence transfer, cracked screen Minidump reader, list Logs,
-    RAM stick Memory test, Wi-Fi waves Wi-Fi.
+    RAM stick Memory test, Wi-Fi waves Wi-Fi, shovel PhotoRec, the doorway with a window Install
+    Windows, open padlock Unlock BitLocker.
   Each sign is drawn on a 100 x 100 grid at 4 times the size and scaled down (smooth edges at 16 px too). Plain 32-bit
   icon images at 16, 24, 32, 48 and 64 px (no PNG inside, as Make-FootgunIcon.ps1), so every icon reader in the PE can
   open them. Dev tool, not shipped. ASCII only.
@@ -37,6 +38,9 @@ $Icons = [ordered]@{
     'ianitor-wifi'           = 'wifi'
     'ianitor-apptransfer'    = 'transfer'
     'ianitor-vigil'          = 'eye'
+    'ianitor-photorec'       = 'shovel'
+    'ianitor-install'        = 'install'
+    'ianitor-bitlocker'      = 'unlock'
 }
 
 function New-Pen([System.Drawing.Color]$C, [single]$W) {
@@ -53,6 +57,12 @@ function New-RoundRect([single]$X, [single]$Y, [single]$W, [single]$H, [single]$
     $p.CloseFigure(); return $p
 }
 function Pt([single]$X, [single]$Y) { [System.Drawing.PointF]::new($X, $Y) }
+function New-Arch([single]$L, [single]$T, [single]$R, [single]$B) {
+    # a door: a half circle on straight sides
+    $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+    $p.AddArc($L, $T, $R - $L, $R - $L, 180, 180); $p.AddLine((Pt $R ($T + ($R - $L) / 2)), (Pt $R $B)); $p.AddLine((Pt $R $B), (Pt $L $B))
+    $p.CloseFigure(); return $p
+}
 
 function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
     # draws one sign on the 100 x 100 grid (the caller has scaled the graphics)
@@ -176,6 +186,44 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $p.CloseFigure()
             $G.FillPath($amber, $p)
             $G.FillEllipse($light, 40, 17, 10, 10)
+        }
+        'shovel' {
+            # PhotoRec digs files back out: a shovel, with a photograph coming up off its blade
+            $G.DrawLine((New-Pen $LightC 9), (Pt 86 14), (Pt 50 50))
+            $G.DrawLine((New-Pen $LightC 9), (Pt 77 8), (Pt 92 23))
+            $st = $G.Save()
+            $G.TranslateTransform(36, 66); $G.RotateTransform(45)
+            $p = New-Object System.Drawing.Drawing2D.GraphicsPath
+            $p.AddLine((Pt -20 -18), (Pt 20 -18)); $p.AddLine((Pt 20 -18), (Pt 20 6))
+            $p.AddBezier((Pt 20 6), (Pt 18 20), (Pt 8 28), (Pt 0 32))
+            $p.AddBezier((Pt 0 32), (Pt -8 28), (Pt -18 20), (Pt -20 6))
+            $p.CloseFigure()
+            $G.FillPath($amber, $p)
+            $G.Restore($st)
+            $G.FillPath((New-Brush $PaleC), (New-RoundRect 6 10 40 34 4))
+            $G.FillRectangle($slate, 11, 15, 30, 24)
+            $G.FillEllipse($light, 30, 18, 7, 7)
+            $G.FillPolygon($amber, [System.Drawing.PointF[]]@((Pt 11 39), (Pt 21 24), (Pt 28 33), (Pt 32 29), (Pt 41 39)))
+        }
+        'install' {
+            # Install Windows (Erlend, 19 Dec 2026): the Ianitor doorway (art\make_icon.py) with a window of four small
+            # panes in it; framed and on a sill, so it is a window and not Microsoft's mark
+            $G.FillPath($amber, (New-Arch 18 4 82 96))
+            $G.FillPath($slate, (New-Arch 26 12 74 96))
+            $lit = New-Object System.Drawing.Drawing2D.LinearGradientBrush (Pt 0 16), (Pt 0 96), $LightC, ([System.Drawing.Color]::FromArgb(255, 0xFF, 0xF6, 0xE2))
+            $G.FillPath($lit, (New-Arch 30 16 70 96))
+            $G.FillRectangle($slate, 34, 36, 32, 34)
+            foreach ($x in 38, 52) { foreach ($y in 40, 55) { $G.FillRectangle((New-Brush $PaleC), $x, $y, 10, 11) } }
+            $G.FillRectangle($slate, 31, 70, 38, 5)
+        }
+        'unlock' {
+            # Unlock BitLocker: a padlock with its shackle out of the body
+            $sh = New-Pen $LightC 10
+            $G.DrawArc($sh, 46, 8, 42, 42, 180, 180)
+            $G.DrawLine($sh, (Pt 46 29), (Pt 46 52)); $G.DrawLine($sh, (Pt 88 29), (Pt 88 38))
+            $G.FillPath($amber, (New-RoundRect 12 46 58 46 8))
+            $G.FillEllipse($slate, 34, 57, 14, 14)
+            $G.FillRectangle($slate, 38, 67, 6, 14)
         }
         default { throw "no sign '$Sign'" }
     }
