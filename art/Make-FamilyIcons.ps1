@@ -1,7 +1,8 @@
 <#
   Make-FamilyIcons.ps1 - writes the own icons of three of Disk Generalmajor's tools (Erlend 5 Dec 2026, question 1661A and
   "the fake drive check icon from B"): Fake drive check = a USB stick with a cross (it checks USB drives only),
-  TestDisk-I = Effigi's amber disc with a magnifier cut in, Recover formatted disk = the disc with a recover arrow.
+  TestDisk-I = Effigi's amber disc with a slice being put back (19 Dec 2026: the magnifier it had was too like Find
+  files), Recover formatted disk = the disc with a recover arrow.
   Same slate square, amber and gradient as Effigi's icon (Make-EffigiIcon.ps1). Disk Generalmajor has Make-DiskGeneralIcon.ps1,
   the wiper (Viper) draws its own in footgun\ianitor-footgun.ps1 (New-FgLogoBitmap, written by footgun\Make-FootgunIcon.ps1).
   Disk space (9 Dec 2026, 2480 mockup B/D) = a small treemap: an amber block, a blue one, a lilac one and a grey one,
@@ -23,10 +24,6 @@ function Grad([System.Drawing.Color]$Top, [System.Drawing.Color]$Bottom, [single
 }
 function New-Pen($Col, [single]$W) { $p = New-Object System.Drawing.Pen $Col, $W; $p.StartCap = 'Round'; $p.EndCap = 'Round'; $p.LineJoin = 'Round'; $p }
 function Disc([System.Drawing.Graphics]$G) { $G.FillRectangle($dark, 0, 0, 100, 100); $G.FillEllipse((Grad $AmT $AmB 6 94), (Circle 50 50 42)) }
-function Magnifier([System.Drawing.Graphics]$G, $Col, [single]$X, [single]$Y, [single]$R) {
-    $G.DrawEllipse((New-Pen $Col 7), ($X - $R), ($Y - $R), 2 * $R, 2 * $R)
-    $G.DrawLine((New-Pen $Col 9), ($X + $R * 0.72), ($Y + $R * 0.72), ($X + $R * 1.7), ($Y + $R * 1.7))
-}
 function Arrow([System.Drawing.Graphics]$G, $Col, [single]$X, [single]$Y, [single]$R) {   # a circle arrow, counter-clockwise, head at the top
     $G.DrawArc((New-Pen $Col 7), ($X - $R), ($Y - $R), 2 * $R, 2 * $R, -60, -280)
     $hx = $X + $R * [Math]::Cos(-60 * [Math]::PI / 180); $hy = $Y + $R * [Math]::Sin(-60 * [Math]::PI / 180)
@@ -44,7 +41,12 @@ function Draw-Fake([System.Drawing.Graphics]$G) {   # a USB stick, a cross on it
     $G.FillRectangle((New-Object System.Drawing.SolidBrush (C 0xB8 0xBF 0xCC)), 12, 41, 20, 20)
     $G.DrawLine((New-Pen $BackC 6), 52, 44, 68, 60); $G.DrawLine((New-Pen $BackC 6), 68, 44, 52, 60)
 }
-function Draw-Test([System.Drawing.Graphics]$G) { Disc $G; Magnifier $G $BackC 44 44 17 }
+function Draw-Test([System.Drawing.Graphics]$G) {   # the disc with a slice, the lost partition, on its way back in
+    $G.FillRectangle($dark, 0, 0, 100, 100)
+    $G.FillPie((Grad $AmT $AmB 12 96), 6, 14, 80, 80, 0, 290)
+    $G.FillPie((New-Object System.Drawing.SolidBrush (C 0xE6 0xE9 0xEF)), 14, 6, 80, 80, 290, 70)
+    $G.FillEllipse($dark, (Circle 46 54 9))
+}
 function Draw-Recover([System.Drawing.Graphics]$G) { Disc $G; Arrow $G $BackC 50 52 20 }
 function Draw-Space([System.Drawing.Graphics]$G) {   # the Disk space map: one big amber block, blue, lilac and grey beside it
     $G.FillRectangle($dark, 0, 0, 100, 100)

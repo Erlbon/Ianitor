@@ -121,7 +121,7 @@ function New-TabButton {
     $b.FlatStyle = 'Flat'; $b.FlatAppearance.BorderSize = 0
     $b.FlatAppearance.MouseOverBackColor = $IanitorTheme.SlateSel
     $b.Font = $IanitorTheme.UiFont
-    Set-IanitorRounded $b   # 227A: every button rounded
+    Set-IanitorCut $b   # 227A: every button the same
     $b.Add_Click({ Set-ActiveTab $Name }.GetNewClosure())
     $script:TabButtons[$Name] = $b
     return $b
