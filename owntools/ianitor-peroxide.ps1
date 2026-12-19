@@ -675,7 +675,7 @@ foreach ($c in @($script:PxDumpText, $script:PxDumpNote, $script:PxDumpRow)) { $
 foreach ($s in @($s1, $s2, $s3, $s4, $s5)) { $script:PxList.Controls.Add($s.Card) }
 
 $w2Credit = ''
-if (@($script:PxOptMeta.Keys | Where-Object { $_ -like 'winapp2_*' }).Count) { $w2Credit = 'Community rules: Winapp2 (CC BY-SA 4.0, github.com/MoscaDotTo/Winapp2). ' }
+if (@($script:PxOptMeta.Keys | Where-Object { $_ -like 'winapp2_*' }).Count) { $w2Credit = 'Community rules: Winapp2 (CC BY-SA 4.0, github.com/MoscaDotTo/Winapp2); Tick all does not tick them. ' }
 $btnClose = Add-IanitorPageFoot -Page $page -Form $form -Credit ('PEroxide: a 64-bit offline fork of BleachBit 6.0.6 (GPL-3.0-or-later, (c) Andrew Ziem), with ' +
     'Ianitor''s patch set; source and licence on the stick in \ianitorpe\peroxide. ' + $w2Credit + 'Shut Windows down fully first and unlock BitLocker. ' +
     'Log: ' + (Get-PxLogDir))
@@ -863,7 +863,11 @@ function Update-PxTicked {
     Set-PxButtons
 }
 
-function Set-PxAllTicks([bool]$On) { foreach ($cb in $script:PxRowChecks) { $cb.Checked = $On }; Update-PxTicked }
+function Set-PxAllTicks([bool]$On) {
+    # the community rules are third-party and not checked one by one: each is ticked by hand
+    foreach ($cb in $script:PxRowChecks) { if (-not $On -or $cb.Tag.Id -notlike 'winapp2_*') { $cb.Checked = $On } }
+    Update-PxTicked
+}
 
 function Show-PxItems($Res) {
     Clear-PxItems
