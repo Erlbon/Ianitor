@@ -149,6 +149,66 @@ $script:ForceBitLocker = $true
 Check (((Find-LockedVolume) -join ',') -eq 'Z') '7a -ForceBitLocker makes Find-LockedVolume report the fake Z: drive'
 $script:ForceBitLocker = $false
 
+# ---- Open-RawVolumeReadOnly's actual CreateFileW call (no real volume, but the real P/Invoke arguments) --------
+# GENERIC_READ = 0x80000000 once threw from [uint32]0x80000000 (parses as Int32 -2147483648; a cast from a
+# negative value throws instead of reinterpreting the bits), so Get-IanitorBitLockerInfo's try/catch swallowed
+# it on every real drive and always reported "not a BitLocker volume" - caught only by testing a real locked
+# drive, since every other test here uses synthetic buffers and never calls this function. A bogus drive letter
+# exercises the same CreateFileW call (and must fail cleanly, not throw) without touching a real volume.
+try {
+    $noVol = Open-RawVolumeReadOnly '\\.\~:'
+    Check ($null -eq $noVol) '7n Open-RawVolumeReadOnly on a nonexistent device returns $null, not a thrown error'
+} catch {
+    Check $false '7n Open-RawVolumeReadOnly on a nonexistent device returns $null, not a thrown error' $_.Exception.Message
+}
+$usedLetters = @(try { [System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name.Substring(0, 1).ToUpperInvariant() } } catch { @() })
+$unusedLetter = @('Y', 'X', 'W', 'V', 'U') | Where-Object { $usedLetters -notcontains $_ } | Select-Object -First 1
+if ($unusedLetter) {
+    try {
+        $noInfo = Get-IanitorBitLockerInfo $unusedLetter
+        Check ($null -eq $noInfo) '7o Get-IanitorBitLockerInfo on an unused drive letter returns $null, not a thrown error'
+    } catch {
+        Check $false '7o Get-IanitorBitLockerInfo on an unused drive letter returns $null, not a thrown error' $_.Exception.Message
+    }
+}
+
+# ---- Get-IanitorBitLockerInfo end-to-end against a fake disk (the partition-offset arithmetic) -----------------
+# A real locked drive proved \\.\<drive>: is blocked by Windows' own BitLocker filter driver while locked, so
+# Get-IanitorBitLockerInfo now reads \\.\PhysicalDriveN at the partition's own Get-Partition offset instead, and
+# every subsequent block read adds that same base offset. A synthetic "disk" with a non-zero base is the only
+# way to catch a wrong-offset regression here without a real disk: a base of 0 would hide an "added nothing"
+# bug the real drive would not.
+$fakeBase = [int64]0x6000
+$fakeMetaRel = 0x4000
+$fakeVmk = New-VmkEntry $script:PROT_RECOVERY_PW ([guid]'11111111-2222-3333-4444-555555555555')
+$fakeMetaBlk = New-MetadataBlock -EncMethod 0x8004 -VmkEntries @($fakeVmk)
+# Read-BdeExactBytes requires >= 512 bytes actually read, same as a real boot-sector read; pad past the
+# block's own (short, synthetic) length so the read is not mistaken for a truncated/failed one.
+$fakeDisk = New-Object byte[] ($fakeBase + $fakeMetaRel + [Math]::Max($fakeMetaBlk.Length, 512))
+[Array]::Copy((New-BootSector), 0, $fakeDisk, $fakeBase, 512)
+[Array]::Copy($fakeMetaBlk, 0, $fakeDisk, $fakeBase + $fakeMetaRel, $fakeMetaBlk.Length)
+function Get-Partition {
+    [CmdletBinding()] param([string]$DriveLetter)
+    [pscustomobject]@{ Offset = $fakeBase; DiskNumber = 77 }
+}
+function Open-RawVolumeReadOnly {
+    param([string]$DevicePath)
+    New-Object System.IO.MemoryStream (, $fakeDisk)
+}
+$fakeInfo = Get-IanitorBitLockerInfo 'Q'
+Check ($null -ne $fakeInfo) '9a Get-IanitorBitLockerInfo finds the fake disk through a non-zero partition offset'
+Check ($fakeInfo.Encryption -eq 'AES-XTS-128') '9a Get-IanitorBitLockerInfo reads the encryption method past the offset' $fakeInfo.Encryption
+Check (($fakeInfo.KeyIds -join ',') -eq '11111111') '9b Get-IanitorBitLockerInfo reads the Key ID past the offset' ($fakeInfo.KeyIds -join ',')
+# a real drive with exactly one Key ID failed here: KeyIds = if ($meta) { $meta.KeyIds } else { @() } unwraps a
+# one-element array to its bare element, so .Count (this file runs under Set-StrictMode, inherited from the
+# dot-sourced real file above) threw "The property 'Count' cannot be found on this object" - -Drive's own
+# console output hit this directly; Find-IanitorBitLockerVolumes did not, since Format-Table never touches .Count.
+try {
+    Check ($fakeInfo.KeyIds.Count -eq 1) '9c Get-IanitorBitLockerInfo.KeyIds stays an array for exactly one Key ID, not a bare string'
+} catch {
+    Check $false '9c Get-IanitorBitLockerInfo.KeyIds stays an array for exactly one Key ID, not a bare string' $_.Exception.Message
+}
+
 # ---- Task 7: HasClearKey (suspended) volumes excluded from raw Find-LockedVolume ------------------------------
 $origManage = $script:BdeManageExe
 $script:BdeManageExe = 'C:\no-such-manage-bde-for-test\manage-bde.exe'

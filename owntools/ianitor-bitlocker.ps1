@@ -4,18 +4,25 @@
   Dual backend (2607A2, no live-system assumption):
     - manage-bde.exe present (WinPE-SecureStartup): status, protector Key IDs, and unlock with a 48-digit
       recovery key or a password, all through manage-bde's own text output.
-    - manage-bde.exe absent (a LiberNT live CD has no WinPE-SecureStartup): a read-only raw-volume fallback.
-      Opens \\.\<drive>: with GENERIC_READ only, reads the boot sector's "-FVE-FS-" signature and the FVE
-      metadata block it points to, and pulls out the VMK entries' Key IDs and protector types. Never writes
-      to a volume and never decrypts anything. Field layout follows the public libyal/libbde BDE format
-      documentation (a community reverse-engineering writeup, not a Microsoft spec); a few fields that
-      document itself marks "Unknown" are not read here.
+    - manage-bde.exe absent (a LiberNT live CD has no WinPE-SecureStartup): a read-only raw-disk fallback.
+      Opens \\.\PhysicalDrive<n> with GENERIC_READ only (never the \\.\<drive>: volume path - confirmed on a
+      real locked drive that Windows' own BitLocker filter driver blocks every volume-level read while
+      locked, "This drive is locked by BitLocker Drive Encryption...", regardless of which tool asks; the
+      physical disk underneath does not know a lock exists), reads the partition's boot sector (via
+      Get-Partition's Offset/DiskNumber - the same lookup IanitorPartBackup.ps1 uses) for the "-FVE-FS-"
+      signature and the FVE metadata block it points to, and pulls out the VMK entries' Key IDs and
+      protector types. Never writes to a disk and never decrypts anything. Field layout follows the public
+      libyal/libbde BDE format documentation (a community reverse-engineering writeup, not a Microsoft
+      spec); a few fields that document itself marks "Unknown" are not read here.
       Not covered (left for later, not guessed at): BitLocker-To-Go (FAT32/exFAT removable drives, a
-      different on-disk layout) and a locked volume with no drive letter assigned (unconfirmed whether
-      LiberNT's mountmgr assigns one the way WinPE does; untested without a LiberNT boot to check against).
-      The Windows-Vista-era (v1) boot sector's cluster-to-byte-offset fallback is likewise unconfirmed
-      against the format document; it is kept only because a wrong guess there just fails the "-FVE-FS-"
-      check on the block it points to and reports "unknown", never a wrong answer.
+      different on-disk layout) and a locked volume with no drive letter assigned, so no Get-Partition
+      match (unconfirmed whether LiberNT's mountmgr assigns one the way WinPE does; untested without a
+      LiberNT boot to check against). The Windows-Vista-era (v1) boot sector's cluster-to-byte-offset
+      fallback is likewise unconfirmed against the format document; it is kept only because a wrong guess
+      there just fails the "-FVE-FS-" check on the block it points to and reports "unknown", never a wrong
+      answer. Also unconfirmed: whether LiberNT's own storage stack loads the BitLocker filter driver at
+      all, and whether Get-Partition's Storage module is present in LiberNT's live image - both matter only
+      for this fallback path, since manage-bde.exe's own status/protectors/unlock path does not use either.
 
   ianitor-menu.ps1 dot-sources this with -DefineOnly (and -ForceBitLocker:$ForceBitLocker, so its own
   switch of the same name is not overwritten by the dot-source's own param block) for Find-LockedVolume,
@@ -116,9 +123,11 @@ function Get-BdeCreateFileMethod {
 
 function Open-RawVolumeReadOnly([string]$DevicePath) {
     $fn = Get-BdeCreateFileMethod
-    # GENERIC_READ = 0x80000000, FILE_SHARE_READ|WRITE|DELETE = 7, OPEN_EXISTING = 3; never a write access request
+    # GENERIC_READ = 2147483648 (0x80000000; written in decimal because the hex literal parses as Int32
+    # -2147483648 and [uint32] of a negative value throws instead of reinterpreting the bits - see
+    # IanitorPartBackup.ps1/IanitorProbe.ps1), FILE_SHARE_READ|WRITE|DELETE = 7, OPEN_EXISTING = 3
     $h = $fn.Invoke($null, @(
-        [string]$DevicePath, [uint32]0x80000000, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero
+        [string]$DevicePath, [uint32]2147483648, [uint32]7, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero
     ))
     if ($null -eq $h -or $h.IsInvalid) { return $null }
     return (New-Object System.IO.FileStream $h, ([System.IO.FileAccess]::Read), 4096)
@@ -269,17 +278,26 @@ function Get-IanitorBitLockerInfo([string]$Letter) {
     if ($drv -notmatch '^[A-Z]$') { return $null }
     $fs = $null
     try {
-        $fs = Open-RawVolumeReadOnly ("\\.\$drv" + ':')
+        # \\.\<drive>: is no use here: Windows' own BitLocker filter driver (fvevol.sys) blocks every read
+        # through the volume while it is locked ("This drive is locked by BitLocker Drive Encryption..."),
+        # confirmed on a real locked drive - regardless of which user-mode tool asks, manage-bde.exe included.
+        # That block is a volume-level thing the filter driver enforces; the physical disk underneath it
+        # does not know a lock exists, so reading \\.\PhysicalDriveN at the partition's own byte offset
+        # (same approach as IanitorPartBackup.ps1) gets the same bytes whether the volume is locked or not.
+        $part = Get-Partition -DriveLetter $drv -ErrorAction SilentlyContinue
+        if ($null -eq $part) { return $null }
+        [int64]$base = $part.Offset
+        $fs = Open-RawVolumeReadOnly ('\\.\PhysicalDrive' + $part.DiskNumber)
         if ($null -eq $fs) { return $null }
 
-        $boot = Read-BdeExactBytes $fs 0 4096
+        $boot = Read-BdeExactBytes $fs $base 4096
         $offsets = Read-BdeBootSector $boot
         if ($null -eq $offsets) { return $null }
 
         $meta = $null
         foreach ($off in $offsets) {
             try {
-                $blk = Read-BdeExactBytes $fs $off 65536
+                $blk = Read-BdeExactBytes $fs ($base + $off) 65536
                 if ($null -eq $blk) { continue }
                 $meta = Read-BdeMetadataBlock $blk
                 if ($null -ne $meta) { break }
@@ -292,9 +310,13 @@ function Get-IanitorBitLockerInfo([string]$Letter) {
             VolumeGuid  = if ($meta) { $meta.VolumeGuid } else { '' }
             Encryption  = if ($meta) { $meta.Encryption } else { 'unknown' }
             HasClearKey = if ($meta) { $meta.HasClearKey } else { $false }
-            KeyIds      = if ($meta) { $meta.KeyIds } else { @() }
-            FullKeyIds  = if ($meta) { $meta.FullKeyIds } else { @() }
-            Protectors  = if ($meta) { $meta.Protectors } else { @() }
+            # @(...) around the whole if/else, not just the empty-case branch: an if/else used as an expression
+            # value unwraps a one-element array to its bare element (confirmed on a real drive with exactly one
+            # Key ID - $v.KeyIds.Count then throws under Set-StrictMode, since a bare string has no Count); a
+            # 0- or 2+-element array passes through unchanged, which is what hid this until a real single-ID case.
+            KeyIds      = @(if ($meta) { $meta.KeyIds } else { @() })
+            FullKeyIds  = @(if ($meta) { $meta.FullKeyIds } else { @() })
+            Protectors  = @(if ($meta) { $meta.Protectors } else { @() })
         }
     } catch {
         return $null
@@ -455,7 +477,11 @@ function Invoke-Unlock {
     # -ForceBitLocker's 'Z' is a fake drive for the panel's own tile-rendering test, not a real volume; trying
     # to unlock it for real would just fail against manage-bde, so the test here shows "nothing to unlock"
     # instead, the same way it would on a real machine with nothing locked.
-    $locked = if ($ForceBitLocker) { @() } else { @(Find-LockedVolume) }
+    # @(...) around the whole if/else, not just each branch: an if/else used as an expression value unwraps a
+    # one-element array to its bare element even when each branch is itself @()-wrapped (confirmed directly;
+    # $locked.Count below would then throw under Set-StrictMode for the single-locked-drive case - the common
+    # real one, not the rare multi-drive case the loop below was clearly written to handle).
+    $locked = @(if ($ForceBitLocker) { @() } else { @(Find-LockedVolume) })
     if (-not $locked) {
         Write-Host '  No locked BitLocker drive found. Nothing to unlock.' -ForegroundColor Yellow
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
