@@ -769,7 +769,7 @@ try {
                      'ianitor-unformat.ps1',      # Salvage (recover formatted disk) (808A); its engine is a stick part (recuperabit)
                      'ianitor-testdisk.ps1', 'IanitorTestDisk.ps1',   # TestDisk-I, our window over TestDisk (1390-1398)
                      'ianitor-photorec.ps1', 'IanitorPhotoRec.ps1',   # PhotoRec-I (1430B, 1435-1439); its engine is shared with Salvage (recover formatted disk) (1439A)
-                     'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiWorker.ps1',   # Effigi, Copy to a new disk (504)
+                     'ianitor-effigi.ps1', 'IanitorEffigi.ps1', 'IanitorEffigiFormats.ps1', 'IanitorEffigiWorker.ps1',   # Effigi, Copy to a new disk (504)
                      'ianitor-apptransfer.ps1', 'IanitorAppTransfer.ps1',   # App Transfer, the programs list for W11PPI (1185A)
                      'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1',   # Disk space, our map over gdu (2480 mockup B/D, 2486A)
                      'ianitor-vigil.ps1', 'IanitorVigil.ps1')) {   # Vigil, our window over vigil.exe (Spoke-Vigil, 2506-2515)
@@ -912,7 +912,7 @@ try {
         # Recover formatted disk (808A): the window here; the worker + RecuperaBit go on the stick (needs PEroxide's Python)
         unformat = [bool]($newIn['ianitor-unformat.ps1'] -and (Test-Path -LiteralPath (Join-Path $S.RepoRoot 'recuperabit\ianitor_unformat.py')))
         # Effigi (504): window + engine + worker + the pinned copy tools (IanitorPartBackup / IanitorProbe are helpers above)
-        effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
+        effigi = [bool]($newIn['ianitor-effigi.ps1'] -and $newIn['IanitorEffigi.ps1'] -and $newIn['IanitorEffigiFormats.ps1'] -and $newIn['IanitorEffigiWorker.ps1'] -and $effigiTools)
         # App Transfer (1185A): window + engine. 2446: it loads the offline hives through IanitorCommon (reg load), never IanitorHive.ps1
         apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'])
         # Disk space (2480 mockup B/D, 2483A): window + engine; it reads with gdu, WinDirStat one button away, so at

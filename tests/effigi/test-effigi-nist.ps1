@@ -145,7 +145,7 @@ Check 'DI-RM-02a a clone (disk to disk) was made' ($sA.State -eq 'done' -and (Ge
 # ---- DI-RM-03: work in at least one environment
 $psExe = Join-Path $env:WINDIR 'System32\WindowsPowerShell\v1.0\powershell.exe'
 $allOk = $true
-foreach ($f in @('owntools\IanitorEffigi.ps1', 'owntools\IanitorEffigiWorker.ps1', 'owntools\ianitor-effigi.ps1', 'footgun\IanitorWipe.ps1')) {
+foreach ($f in @('owntools\IanitorEffigi.ps1', 'owntools\IanitorEffigiFormats.ps1', 'owntools\IanitorEffigiWorker.ps1', 'owntools\ianitor-effigi.ps1', 'footgun\IanitorWipe.ps1')) {
     $txt = [IO.File]::ReadAllText((Join-Path $repo $f))
     $e = $null; [void][System.Management.Automation.Language.Parser]::ParseInput($txt, [ref]$null, [ref]$e)
     if ($e.Count -or $txt -match '[^\x00-\x7F]') { $allOk = $false }
