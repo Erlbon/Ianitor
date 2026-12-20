@@ -11,6 +11,8 @@
 #   6. 2604A Windows repair: the DISM steps are skipped with the reason when DISM has no /Image; the others are not
 #   7. the power command: wpeutil where it exists, else shutdown.exe, else none
 #   8. the live CD overlay (dev\New-IanitorLiberNtOverlay.ps1): the start entry and every listed file are there
+#   9. LiberNT runtime parity checks (Task 4): Get-FgProbe SCSI->NVMe/ATA fallback, Get-MemoryStatus P/Invoke,
+#      Get-IanitorLockedDrives manage-bde-absent path, ianitor-pwsh7.ps1 $PSHOME fallback, and VM smoke script parse/ASCII
 # Exit code = number of failures. Scratch only under the system temp folder, removed at the end. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -236,6 +238,61 @@ try {
     Copy-OverlayTree $one $to; Copy-OverlayTree $two $to
     $miss = @('a.exe', 'b.exe', 'sub\c.dll' | Where-Object { -not (Test-Path -LiteralPath (Join-Path $to $_)) })
     Check ($miss.Count -eq 0) 'two tools into one folder: side by side, none nested' ($miss -join ', ')
+
+    Write-Host '9. LiberNT runtime parity & smoke checks (Task 4)'
+    # 9a. Get-FgProbe SCSI -> NVMe -> ATA fallback (LiberNT reports NVMe/SATA drives as SCSI)
+    . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'footgun\IanitorWipe.ps1') 'Get-FgProbe')))
+    $script:t4Opened = 0; $script:t4Nvme = 0; $script:t4Ata = 0; $script:t4NvmeOk = $true
+    function Open-FgDevice([string]$Path) { $script:t4Opened++; return [pscustomobject]@{ Path = $Path } | Add-Member -PassThru -MemberType ScriptMethod -Name Dispose -Value { } }
+    function Get-FgNvmeInfo($Handle) { $script:t4Nvme++; return @{ Ok = $script:t4NvmeOk; Kind = 'NVMe' } }
+    function Get-FgAtaInfo($Handle) { $script:t4Ata++; return @{ Ok = $true; Kind = 'ATA' } }
+    $pVirt = Get-FgProbe ([pscustomobject]@{ Number = 0; Bus = 'File Backed Virtual' })
+    Check ($script:t4Opened -eq 0 -and $null -eq $pVirt.Nvme -and $null -eq $pVirt.Ata) 'Get-FgProbe skips file-backed virtual disks'
+    $script:t4NvmeOk = $true; $script:t4Nvme = 0; $script:t4Ata = 0
+    $pScsiNvme = Get-FgProbe ([pscustomobject]@{ Number = 1; Bus = 'SCSI' })
+    Check ($pScsiNvme.Nvme -and $pScsiNvme.Nvme.Ok -and $script:t4Nvme -eq 1 -and $script:t4Ata -eq 0) 'Get-FgProbe SCSI tries NVMe first and stops on hit'
+    $script:t4NvmeOk = $false; $script:t4Nvme = 0; $script:t4Ata = 0
+    $pScsiAta = Get-FgProbe ([pscustomobject]@{ Number = 2; Bus = 'SCSI' })
+    Check ($null -eq $pScsiAta.Nvme -and $pScsiAta.Ata -and $pScsiAta.Ata.Ok -and $script:t4Nvme -eq 1 -and $script:t4Ata -eq 1) 'Get-FgProbe SCSI falls back to ATA when NVMe identify fails'
+
+    # 9b. Get-MemoryStatus (kernel32!GlobalMemoryStatusEx P/Invoke in pe\panel\IanitorShellHost.ps1)
+    . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'pe\panel\IanitorShellHost.ps1') 'Get-MemoryStatus')))
+    $Ui = @{ MemStat = $null }
+    $ms = Get-MemoryStatus
+    Check ($null -ne $ms -and $ms.TotalMB -gt 0 -and $ms.FreeMB -gt 0 -and $ms.TotalMB -ge $ms.FreeMB) 'Get-MemoryStatus returns positive TotalMB and FreeMB via GlobalMemoryStatusEx' ("Total=$($ms.TotalMB) Free=$($ms.FreeMB)")
+
+    # 9c. Get-IanitorLockedDrives manage-bde-absent fallback does not throw
+    . (Join-Path $own 'IanitorCommon.ps1')
+    $origSysRoot = $env:SystemRoot
+    $ldErr = ''
+    try {
+        $env:SystemRoot = $tmp   # no System32\manage-bde.exe here
+        $ld = @(Get-IanitorLockedDrives)
+    } catch {
+        $ldErr = $_.Exception.Message
+    } finally {
+        $env:SystemRoot = $origSysRoot
+    }
+    Check ([string]::IsNullOrEmpty($ldErr)) 'Get-IanitorLockedDrives falls back cleanly when manage-bde.exe is absent' $ldErr
+
+    # 9d. ianitor-pwsh7.ps1 $PSHOME\pwsh.exe fallback under PowerShell 7
+    $pw7Path = Join-Path $own 'ianitor-pwsh7.ps1'
+    $pw7Src = [IO.File]::ReadAllText($pw7Path)
+    Check ($pw7Src -match 'PSEdition\s*-eq\s*''Core''' -and $pw7Src -match "Join-Path\s+\`$PSHOME\s+'pwsh\.exe'") 'ianitor-pwsh7.ps1 has $PSHOME\pwsh.exe fallback for PowerShell 7 / LiberNT'
+    if ($PSVersionTable.PSEdition -eq 'Core') {
+        $foundPw7 = (& $pw7Path -Find | Out-String).Trim()
+        Check (-not [string]::IsNullOrEmpty($foundPw7) -and (Test-Path -LiteralPath $foundPw7)) 'ianitor-pwsh7.ps1 -Find resolves a real pwsh.exe under PowerShell 7' $foundPw7
+    }
+
+    # 9e. VM smoke script exists, is ASCII, and parses cleanly
+    $smokePath = Join-Path $repo 'dev\Test-IanitorLiberNtSmoke.ps1'
+    Check (Test-Path -LiteralPath $smokePath) 'dev\Test-IanitorLiberNtSmoke.ps1 exists'
+    if (Test-Path -LiteralPath $smokePath) {
+        $sBytes = [IO.File]::ReadAllBytes($smokePath)
+        Check (-not @($sBytes | Where-Object { $_ -gt 127 }).Count) 'dev\Test-IanitorLiberNtSmoke.ps1 is ASCII'
+        $sErr = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($smokePath, [ref]$null, [ref]$sErr)
+        Check ($null -eq $sErr -or $sErr.Count -eq 0) 'dev\Test-IanitorLiberNtSmoke.ps1 parses with no errors' ($sErr -join '; ')
+    }
 } finally {
     $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
