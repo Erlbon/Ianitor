@@ -1536,7 +1536,7 @@ if (-not $created -and -not $RenderPng) {
 
 $Ui.Linux = Find-GrubEntry
 if ($Ui.Linux) { Write-MenuLog "GRUB entry: $($Ui.Linux.Guid) $($Ui.Linux.Desc) store $($Ui.Linux.Store)" } else { Write-MenuLog 'no GRUB entry: no Linux item' }
-$Ui.Locked = Find-LockedVolume
+$Ui.Locked = @(Find-LockedVolume)   # array-safe, matching Update-LockCheck's own $Ui.Locked = $now below
 if ($Ui.Locked) { Write-MenuLog ('BitLocker locked volumes: ' + ($Ui.Locked -join ', ')) } else { Write-MenuLog 'no locked BitLocker volume: no BitLocker item' }
 $Ui.Kbd = Get-StickKeyboard
 
