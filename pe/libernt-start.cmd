@@ -14,6 +14,8 @@ if /i "%SystemDrive%"=="X:" (
 )
 set POWERSHELL_TELEMETRY_OPTOUT=1
 set POWERSHELL_UPDATECHECK=Off
+rem The menus' shortcuts: made here, because LiberNT's shell cannot read ones made on the build PC. Only when the CD has the list.
+if exist "%~dp0shortcuts.txt" start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0libernt-shortcuts.ps1" "%~dp0shortcuts.txt"
 start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemRoot%\System32\ianitor-menu.ps1" -Boot
 echo panel started %time%>> "%LOG%"
 rem LiberNT's userinit starts Setup on every live CD, minutes after login, as its last act before it exits. Only that

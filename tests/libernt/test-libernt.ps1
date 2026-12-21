@@ -230,6 +230,14 @@ try {
     $gone = @($lst | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ov ($_ -split '=', 2)[1])) })
     Check ($gone.Count -eq 0) 'every listed source exists, relative to the list' ($gone -join ', ')
     Check ([IO.File]::ReadAllText((Join-Path $ov 'livecd-run.inf')).Contains('CurrentVersion\Run","Ianitor"')) 'the Run entry that starts it'
+    # LiberNT cannot read shortcuts made on the build PC, so the CD lists them and its start script makes them there
+    Check ($lst -contains 'Ianitor/libernt-shortcuts.ps1=root/Ianitor/libernt-shortcuts.ps1') 'the shortcut script is on the CD'
+    Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('libernt-shortcuts.ps1')) 'the start script runs it'
+    $scTo = Join-Path $tmp 'sc\Programs\Tool.lnk'; $scList = Join-Path $tmp 'shortcuts.txt'
+    [IO.File]::WriteAllLines($scList, [string[]]@($scTo + '|C:\Windows\System32\wscript.exe|//B "a b.vbs" c.ps1|C:\Windows\System32|C:\Windows\System32\wscript.exe,0|7|Show it'))
+    & (Join-Path $repo 'pe\libernt-shortcuts.ps1') -List $scList
+    $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($scTo)
+    Check ($sc.TargetPath -eq 'C:\Windows\System32\wscript.exe' -and $sc.Arguments -eq '//B "a b.vbs" c.ps1' -and $sc.WindowStyle -eq 7 -and $sc.Description -eq 'Show it') 'a listed shortcut is made, with its arguments, window style and text'
     # two manifest entries can name one folder (effigi-qemu and effigi-ewf): the second must land beside the first
     . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') 'Copy-OverlayTree')))
     $one = Join-Path $tmp 'tool1'; $two = Join-Path $tmp 'tool2'; $to = Join-Path $tmp 'shared\tool'

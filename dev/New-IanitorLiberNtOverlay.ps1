@@ -23,7 +23,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
     'art\background.png') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $web }
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
-Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'LICENSE') -Destination $own
+Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
@@ -37,10 +37,11 @@ if ($ToolsCache) {
     . (Join-Path $repo 'IanitorBuild.ps1')
     $manifest = @(Read-IbManifest (Join-Path $repo 'tools-manifest.json'))
     $pf = Join-Path $root 'Program Files'
+    $placed = @{}
     $stick = Join-Path $root 'ianitorpe'
     foreach ($t in $manifest) {
-        # rodape is the PE's own shell and pwsh7 is here already; a source entry or one with no download is not a program
-        if ($t.helper -or $t.sourceOf -or -not $t.url -or $t.id -in 'rodape', 'pwsh7') { continue }
+        # pwsh7 is here already; a source entry or one with no download is not a program
+        if ($t.helper -or $t.sourceOf -or -not $t.url -or $t.id -eq 'pwsh7') { continue }
         $dir = Join-Path $ToolsCache $t.id
         $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$t.url).AbsolutePath))
         Save-IbDownload $t.url $file $t.sha256 ([int64]$t.size)
@@ -62,6 +63,7 @@ if ($ToolsCache) {
             foreach ($f in '7z.exe', '7z.dll') { Copy-Item -LiteralPath (Join-Path $un $f) -Destination $sys }
         } elseif ($t.pe) {
             Copy-OverlayTree (Get-IbPeFrom $t $un) (Join-Path $pf $t.pe.folder)
+            $placed[$t.id] = $true
         } elseif ($t.stick) {
             Copy-OverlayTree $un (Join-Path $root $t.stick)
         } elseif ($t.id -eq 'lhm') {
@@ -73,6 +75,27 @@ if ($ToolsCache) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }
     }
+    # Roda, which the panel starts: the settings it runs with on the stick, so no first-run welcome
+    $rodaLocal = Join-Path $sys 'config\systemprofile\AppData\Local\Roda'
+    New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
+    $rodaSettings = Get-IbRodaSettings
+    $rodaSettings['Theme'] = 'Ianitor'
+    [IO.File]::WriteAllText((Join-Path $rodaLocal 'settings.json'), ($rodaSettings | ConvertTo-Json -Compress))
+    # and its menus, the same as on the stick, with the CD's PowerShell
+    $psExe = 'X:\Ianitor\pwsh\pwsh.exe'
+    $prof = Join-Path $sys 'config\systemprofile'
+    New-Item -ItemType Directory -Force -Path (Join-Path $prof 'AppData\Roaming\Roda') | Out-Null
+    [IO.File]::WriteAllText((Join-Path $web 'ianitor-run.vbs'), (Get-IbRodaLauncher $psExe), [Text.Encoding]::ASCII)
+    # Effigi's copy programs come from a local ianitor-tools build only, so this CD has none of them
+    $newTool = @{ peroxide = $true; virusscan = $true; startupdoctor = $true; hardware = $true; unformat = $true
+        apptransfer = $true; effigi = $false; pwsh7 = $false; vigil = [bool]$placed['vigil']
+        testdisk = [bool]$placed['testdisk']; photorec = [bool]$placed['testdisk']
+        diskspace = [bool]($placed['gdu'] -or $placed['windirstat']) }
+    $rodaDir = Join-Path $pf 'Roda'
+    # (its shortcuts are only listed: LiberNT's shell cannot read ones made here, so libernt-shortcuts.ps1 makes them at the start)
+    $menus = Write-IbRodaMenus -Web $web -RodaDir $rodaDir -Prof $prof -PsExe $psExe -Manifest $manifest -Placed $placed -NewTool $newTool `
+        -Quiet $true -Wifi $false -FindFiles (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe')) -Shell $null
+    [IO.File]::WriteAllLines((Join-Path $own 'shortcuts.txt'), [string[]]$menus.Links)
     # what Build-Ianitor stages beside them on the stick: the id the tools find the stick by, and our own parts
     New-Item -ItemType Directory -Force -Path $stick | Out-Null
     [IO.File]::WriteAllText((Join-Path $stick 'stick.id'), "IanitorPE stick, made by the LiberNT overlay`r`n")
