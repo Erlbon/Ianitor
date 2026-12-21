@@ -29,6 +29,8 @@ function Invoke-Picker([scriptblock[]]$Steps, [hashtable]$Opts) {
         if (-not $f) { return }
         # every picker this test opens must be off screen and invisible, every tick it is open
         if ($f.Opacity -ne 0 -or $f.Left -gt -10000 -or $f.ShowInTaskbar) { $script:OnScreen += ('{0} at {1},{2} opacity {3} taskbar {4}' -f $f.Text, $f.Left, $f.Top, $f.Opacity, $f.ShowInTaskbar) }
+        # without WS_EX_NOACTIVATE, Roda moves it onto a screen, but only when its 3 s scan falls inside the run
+        if (-not ((Get-IanitorWindowApi)::GetWindowLongW($f.Handle, -20) -band 0x08000000)) { $script:OnScreen += ($f.Text + ' can be moved by Roda (no WS_EX_NOACTIVATE)') }
         if ($script:StepAt -ge $script:Steps.Count) { return }
         $s = $script:Steps[$script:StepAt]; $script:StepAt++
         try { & $s $f } catch { $script:Seen += ('step error: ' + $_.Exception.Message) }
