@@ -13,6 +13,7 @@
 #   8. the live CD overlay (dev\New-IanitorLiberNtOverlay.ps1): the start entry and every listed file are there
 #   9. LiberNT runtime parity checks (Task 4): Get-FgProbe SCSI->NVMe/ATA fallback, Get-MemoryStatus P/Invoke,
 #      Get-IanitorLockedDrives manage-bde-absent path, ianitor-pwsh7.ps1 $PSHOME fallback, and VM smoke script parse/ASCII
+#  10. the programs that ship on the stick are found on the CD's own drive too, and a real stick still wins
 # Exit code = number of failures. Scratch only under the system temp folder, removed at the end. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -301,6 +302,37 @@ try {
         $sErr = $null; [void][System.Management.Automation.Language.Parser]::ParseFile($smokePath, [ref]$null, [ref]$sErr)
         Check ($null -eq $sErr -or $sErr.Count -eq 0) 'dev\Test-IanitorLiberNtSmoke.ps1 parses with no errors' ($sErr -join '; ')
     }
+
+    Write-Host '10. Programs on the CD (Find-IanitorPart)'
+    . ([scriptblock]::Create((Get-FunctionText (Join-Path $own 'IanitorCommon.ps1') 'Find-IanitorPart')))
+    foreach ($n in 'Find-PxStick', 'Get-PxLogDir', 'Find-PxEngine') { . ([scriptblock]::Create((Get-FunctionText (Join-Path $own 'ianitor-peroxide.ps1') $n))) }
+    foreach ($n in 'Find-VsStick', 'Get-VsPaths') { . ([scriptblock]::Create((Get-FunctionText (Join-Path $own 'ianitor-virusscan.ps1') $n))) }
+    foreach ($n in 'Get-UfPython', 'Get-UfWorker') { . ([scriptblock]::Create((Get-FunctionText (Join-Path $own 'ianitor-unformat.ps1') $n))) }
+    $cd = Join-Path $tmp 'cd'; $st = Join-Path $tmp 'stick'
+    foreach ($r in $cd, $st) {
+        foreach ($f in 'peroxide\engine\python.exe', 'peroxide\engine\app\peroxide.py', 'recuperabit\ianitor_unformat.py', 'clamav\bin\clamscan.exe', 'clamav\conf\freshclam.conf') {
+            [void](New-Item -ItemType File -Force -Path (Join-Path (Join-Path $r 'ianitorpe') $f))
+        }
+    }
+    $EngineDir = ''; $LogDir = ''; $Engine = ''; $Database = ''; $Python = ''; $Worker = ''
+    $script:t10Stick = $null; $script:t10Live = $true
+    function Find-IanitorStick { return $script:t10Stick }
+    function Test-IanitorLive { return $script:t10Live }
+    function Get-VsLetters { return @() }
+    $sysDrive = $env:SystemDrive
+    try {
+        $env:SystemDrive = $cd
+        Check ((Find-PxEngine) -eq "$cd\ianitorpe\peroxide\engine") 'live CD, no stick: PEroxide finds its engine' (Find-PxEngine)
+        Check ((Get-UfPython) -eq "$cd\ianitorpe\peroxide\engine\python.exe" -and (Get-UfWorker) -eq "$cd\ianitorpe\recuperabit\ianitor_unformat.py") 'live CD, no stick: Salvage finds its engine'
+        $v = Get-VsPaths
+        Check ($v.Bin -eq "$cd\ianitorpe\clamav\bin" -and $v.Conf -and $v.OnCd) 'live CD, no stick: Virus scan finds ClamAV' $v.Bin
+        Check (-not $v.Stick -and (Get-PxLogDir) -eq "$cd\") 'live CD, no stick: the CD is not taken for a stick to save on' (Get-PxLogDir)
+        $script:t10Stick = $st
+        $v = Get-VsPaths
+        Check ((Find-PxEngine) -eq "$st\ianitorpe\peroxide\engine" -and $v.Bin -eq "$st\ianitorpe\clamav\bin" -and -not $v.OnCd) 'live CD with a stick: the stick wins' $v.Bin
+        $script:t10Stick = $null; $script:t10Live = $false
+        Check ($null -eq (Find-IanitorPart 'peroxide\engine')) 'an installed Windows: its own drive is not searched'
+    } finally { $env:SystemDrive = $sysDrive }
 } finally {
     $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

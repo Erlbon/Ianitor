@@ -62,9 +62,14 @@ function Find-VsStick {
 
 function Get-VsPaths {
     $s = Find-VsStick
-    $p = @{ Stick = $s; Bin = $Engine; Db = $Database; Conf = $null; Logs = $LogDir }
-    if (-not $p.Bin -and $s) { $p.Bin = "$s\ianitorpe\clamav\bin" }
-    if (-not $p.Db -and $s) { $p.Db = "$s\ianitorpe\clamav\db" }
+    $p = @{ Stick = $s; Bin = $Engine; Db = $Database; Conf = $null; Logs = $LogDir; OnCd = $false }
+    $cv = $(if ($s) { "$s\ianitorpe\clamav" } else { $null })
+    if (-not $cv -or -not (Test-Path -LiteralPath "$cv\bin\clamscan.exe")) {
+        $exe = Find-IanitorPart 'clamav\bin\clamscan.exe'   # a LiberNT CD carries ClamAV on its own drive
+        if ($exe) { $cv = Split-Path -Parent (Split-Path -Parent $exe); $p.OnCd = $true }
+    }
+    if (-not $p.Bin -and $cv) { $p.Bin = "$cv\bin" }
+    if (-not $p.Db -and $cv) { $p.Db = "$cv\db" }
     if ($p.Bin) {
         foreach ($c in @((Join-Path (Split-Path -Parent $p.Bin) 'conf\freshclam.conf'), (Join-Path $p.Bin 'freshclam.conf'))) {
             if (Test-Path -LiteralPath $c) { $p.Conf = $c; break }
@@ -627,6 +632,9 @@ function Show-VsSigs {
         $script:VsSigText.Text = ('ClamAV is not on this stick (looked for \ianitorpe\clamav\bin\clamscan.exe' +
             $(if ($p.Stick) { ' on ' + $p.Stick } else { '; no IanitorPE stick found' }) + '). Make the stick again in the builder with ClamAV included.')
         $script:VsSigText.ForeColor = $IanitorTheme.Bad
+    } elseif (-not $si.Found -and $p.OnCd) {
+        $script:VsSigText.Text = 'This CD has no virus list. Connect this PC to the internet and press Update signatures below. The list is kept in memory, so it is lost at restart.'
+        $script:VsSigText.ForeColor = $IanitorTheme.Bad
     } elseif (-not $si.Found) {
         $script:VsSigText.Text = ('The virus list on the stick is empty (' + $p.Db + '). Press Update signatures below, or on a PC with ' +
             'internet use "Get virus signatures now" in the Ianitor builder.')
@@ -642,9 +650,11 @@ function Show-VsSigs {
     }
     $net = Test-VsNetwork
     $btnUpdate.Enabled = $haveEngine -and $net -and $p.Conf -and -not $script:VsProc -and -not $script:VsFresh -and -not $script:VsBusy
-    if (-not $net) { $script:VsSigNote.Text = ('No network. Connect this PC, or update the virus list on any PC with internet with ' +
+    if (-not $net -and $p.OnCd) { $script:VsSigNote.Text = 'No network. Connect this PC to the internet first.' }
+    elseif (-not $net) { $script:VsSigNote.Text = ('No network. Connect this PC, or update the virus list on any PC with internet with ' +
                                                 '"Get virus signatures now" in the Ianitor builder.') }
     elseif (-not $p.Conf) { $script:VsSigNote.Text = 'The update settings file is missing on the stick. Make the stick again.' }
+    elseif (-not $script:VsFresh -and -not $si.Found) { $script:VsSigNote.Text = 'The first time, this downloads the whole virus list. It can take a while.' }
     elseif (-not $script:VsFresh) { $script:VsSigNote.Text = 'Downloads only what changed (usually a few MB).' }
     Update-VsLayout
     return ($haveEngine -and $si.Found)
@@ -1250,6 +1260,7 @@ function Get-VsFreshFailureMessage([string]$Kind) {
 function Start-VsUpdate {
     $p = $script:VsPaths
     if ($script:VsProc -or $script:VsFresh -or -not $p.Conf) { return }
+    if (-not (Test-Path -LiteralPath $p.Db)) { try { [void](New-Item -ItemType Directory -Path $p.Db -Force) } catch { } }   # the CD has no db folder
     $psi = New-Object System.Diagnostics.ProcessStartInfo
     $psi.FileName = Join-Path $p.Bin 'freshclam.exe'
     $psi.Arguments = ('"--config-file=' + $p.Conf + '" "--datadir=' + $p.Db + '" "--log=' + (Join-Path $p.Logs 'ianitor-freshclam.txt') + '"')
