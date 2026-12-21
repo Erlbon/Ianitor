@@ -423,6 +423,21 @@ function Find-IanitorStick {
     return $found
 }
 
+function Find-IanitorPart {
+    # the full path of <drive>\ianitorpe\<Rel>, or $null: a program that ships on the stick. The stick comes first, then
+    # the live system's own drive, because a LiberNT CD carries these programs on X:. Only for running programs: what a
+    # tool saves goes to Find-IanitorStick, because X: is memory and is lost at restart.
+    param([string]$Rel)
+    $drives = @(Find-IanitorStick)
+    if (Test-IanitorLive) { $drives += $env:SystemDrive }
+    foreach ($d in $drives) {
+        if (-not $d) { continue }
+        $p = $d + '\ianitorpe\' + $Rel
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+    return $null
+}
+
 function Get-IanitorSavedSession {
     # 265/310: does this Windows hold a saved session in hiberfil.sys (Fast startup, or a real Hibernate)? Windows
     # resuming from it does not know about changes made from the stick, and its file system can be damaged.

@@ -76,11 +76,11 @@ function Get-PxLockedDrives {
 
 function Find-PxEngine {
     # where PEroxide's engine folder is (243A: it lives on the stick, never in boot.wim): -EngineDir, the stick's data
-    # partition, beside us (dev and test runs)
+    # partition or the LiberNT CD, beside us (dev and test runs)
     $cands = @()
     if ($EngineDir) { $cands += $EngineDir }
-    $s = Find-PxStick
-    if ($s) { $cands += "$s\ianitorpe\peroxide\engine" }
+    $s = Find-IanitorPart 'peroxide\engine'
+    if ($s) { $cands += $s }
     if ($PSScriptRoot) { $cands += (Join-Path $PSScriptRoot 'peroxide\engine') }
     foreach ($c in $cands) {
         if ((Test-Path -LiteralPath (Join-Path $c 'python.exe')) -and (Test-Path -LiteralPath (Join-Path $c 'app\peroxide.py'))) { return $c }

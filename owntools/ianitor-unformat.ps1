@@ -106,8 +106,8 @@ function Get-UfStick { $s = $null; try { $s = Find-IanitorStick } catch { }; ret
 
 function Get-UfPython {
     if ($Python) { return $Python }
-    $s = Get-UfStick
-    if ($s) { $p = $s + '\ianitorpe\peroxide\engine\python.exe'; if (Test-Path -LiteralPath $p) { return $p } }
+    $p = Find-IanitorPart 'peroxide\engine\python.exe'
+    if ($p) { return $p }
     $c = Get-Command python.exe -ErrorAction SilentlyContinue
     if ($c) { return $c.Source }
     return ''
@@ -115,8 +115,8 @@ function Get-UfPython {
 
 function Get-UfWorker {
     if ($Worker) { return $Worker }
-    $s = Get-UfStick
-    if ($s) { $p = $s + '\ianitorpe\recuperabit\ianitor_unformat.py'; if (Test-Path -LiteralPath $p) { return $p } }
+    $p = Find-IanitorPart 'recuperabit\ianitor_unformat.py'
+    if ($p) { return $p }
     $p = Join-Path (Split-Path -Parent $PSScriptRoot) 'recuperabit\ianitor_unformat.py'
     if (Test-Path -LiteralPath $p) { return $p }
     return ''
