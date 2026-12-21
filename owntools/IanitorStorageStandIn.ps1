@@ -13,7 +13,8 @@
   The writing commands Ianitor uses (Format-Volume, Initialize-Disk, Set-Disk, ...) get a stand-in too, which changes
   NOTHING and says plainly: "There is no Format-Volume command on this system ...". The buttons stay (every action has
   a button); they explain instead of failing with PowerShell's "not recognized" text.
-  Objects carry IanitorStandIn = $true. Health is never guessed: HealthStatus 'Unknown'.
+  Objects carry IanitorStandIn = $true. Health is never guessed: HealthStatus 'Unknown'. A disk also carries
+  IsLiberNtStick: $true when it holds the LiberNT start CD (Get-IanitorStickDisks refuses it as the IanitorPE stick).
 
   On Windows (and WinPE with the Storage module) this file defines NOTHING. IANITOR_STORAGE_STANDIN=1 forces it (tests).
   PURE LIBRARY: dot-source it at the top level of a script. PowerShell 5.1 and 7, ASCII only. IanitorCommon.ps1 and
@@ -299,7 +300,10 @@ function Get-IssState([switch]$Fresh) {
         if ($c -and $c.BytesPerSector -and -not $g) { try { $sv = [long]$c.BytesPerSector; if ($sv -gt 0 -and $sv -le 65536) { $sector = [int]$sv } } catch { } }
         $table = @{ Style = 'RAW'; Guid = $null; Signature = $null; Parts = @() }
         try { $table = Read-IssTable $h $size $sector } catch { }   # a table that cannot be read: the disk is still listed
-        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Table = $table }
+        # a stick written as an image keeps the CD's label 32 KB in ("CD001" at byte 1, the name at byte 40)
+        $label = Read-IssBytes $h 32768 72 $sector
+        $isStart = ($label -and [Text.Encoding]::ASCII.GetString($label, 1, 5) -ceq 'CD001' -and [Text.Encoding]::ASCII.GetString($label, 40, 32).Trim() -eq 'LiberNT')
+        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Table = $table; IsStart = $isStart }
     }
     $letters = @{}
     if (-not $fake.Count) { $letters = Get-IssLetterMap $disks }   # image files (tests) have no drive letters
@@ -332,6 +336,10 @@ function Get-IssState([switch]$Fresh) {
             }
         }
         $outParts += $parts
+        # a stick with the CD's files copied to it has a drive letter instead
+        foreach ($l in @($parts | Where-Object { $_.DriveLetter -ne [char]0 } | ForEach-Object { [string]$_.DriveLetter })) {
+            if ([System.IO.File]::Exists($l + ':\boot.wim') -and [System.IO.File]::Exists($l + ':\efi\LiberNT\Boot\winload.efi')) { $dk.IsStart = $true }
+        }
         $boot = [bool](@($parts | Where-Object { $_.IsBoot }).Count)
         $outDisks += [pscustomobject]@{
             Number = $dk.Number; FriendlyName = $model; Model = $model; SerialNumber = $serial; Manufacturer = ''; FirmwareVersion = ''
@@ -341,7 +349,7 @@ function Get-IssState([switch]$Fresh) {
             IsOffline = $false; OfflineReason = $null; IsReadOnly = $false; IsSystem = $boot; IsBoot = $boot; IsClustered = $false
             OperationalStatus = 'Online'; HealthStatus = 'Unknown'; NumberOfPartitions = $parts.Count
             LogicalSectorSize = [uint32]$dk.Sector; PhysicalSectorSize = [uint32]$dk.Sector; ProvisioningType = 'Fixed'
-            Location = ''; Path = ('\\.\PhysicalDrive' + $dk.Number); MediaType = 'Unspecified'; IanitorStandIn = $true
+            IsLiberNtStick = $dk.IsStart; Location = ''; Path = ('\\.\PhysicalDrive' + $dk.Number); MediaType = 'Unspecified'; IanitorStandIn = $true
         }
     }
     $script:IssCache = @{ Disks = $outDisks; Parts = $outParts }
