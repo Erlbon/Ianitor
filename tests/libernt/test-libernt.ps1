@@ -162,6 +162,20 @@ try {
         Check ($err -eq ('There is no ' + $w + ' command on this system (it has no Windows Storage module), so nothing was changed.')) ($w + ': changes nothing and says so') $err
     }
     Check ((Get-FileHash -LiteralPath $mbrImg).Hash -eq $mbrHash -and (Get-FileHash -LiteralPath $gptImg).Hash -eq $gptHash) 'the image files are unchanged (read only)'
+    # the stick LiberNT started from: a third disk, the same as disk 1 but with the CD's label; a fourth with another CD's
+    foreach ($nm in 'LiberNT', 'UBUNTU') {
+        $cd = [byte[]]$gpt.Clone()
+        [Array]::Copy([Text.Encoding]::ASCII.GetBytes('CD001'), 0, $cd, 32769, 5)
+        [Array]::Copy([Text.Encoding]::ASCII.GetBytes($nm.PadRight(32)), 0, $cd, 32808, 32)
+        [IO.File]::WriteAllBytes((Join-Path $tmp ($nm + '.img')), $cd)
+    }
+    $env:IANITOR_STORAGE_STANDIN_DISKS = (($mbrImg, $gptImg, (Join-Path $tmp 'LiberNT.img'), (Join-Path $tmp 'UBUNTU.img')) -join ';')
+    $script:IssCache = $null
+    . (Join-Path $own 'IanitorDiskShared.ps1')
+    $f = Get-IanitorStickDisks -StickLetters @() -PeSourceLetter ''
+    Check ((@($f.Stick.Keys) -join ',') -eq '2') 'only the disk with the LiberNT start CD on it is the IanitorPE stick' (@($f.Stick.Keys) -join ',')
+    $ref = & { . (Join-Path $repo 'footgun\IanitorWipe.ps1'); function Test-FgIsPe { $true }; @(Get-FgDisks -NoProbe -NoHive) | ForEach-Object { [string]$_.Number + '=' + (@($_.Refuse) -join ' ') } }
+    Check (($ref -join '|') -match '2=This is the IanitorPE stick\.' -and ($ref -join '|') -notmatch '[013]=This is') 'Viper refuses that disk, and not the others' ($ref -join '|')
     foreach ($n in @('Get-Disk', 'Get-Partition', 'Get-Volume', 'Get-PhysicalDisk', 'Update-HostStorageCache', 'Format-Volume', 'Initialize-Disk', 'New-Partition', 'Set-Disk', 'Remove-Partition',
                      'Resize-Partition', 'Set-Partition', 'Add-PartitionAccessPath', 'Remove-PartitionAccessPath', 'Get-PartitionSupportedSize', 'Mount-DiskImage', 'Dismount-DiskImage',
                      'Get-DiskImage', 'Get-StorageReliabilityCounter')) { Remove-Item -LiteralPath ('Function:\' + $n) -ErrorAction SilentlyContinue }

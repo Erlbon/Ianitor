@@ -320,6 +320,9 @@ function Get-IanitorStickDisks {
             if ($u -eq 'X') { $r.Running[[int]$k] = 'X' }
         }
     }
+    # LiberNT: the stick it started from has no stick.id and often no letter, so the disk reader tells it by what is on it.
+    # LiberNT's own FirmwareBootDevice cannot be used: it said disk 2 for a stick that was disk 1 (QEMU, 21 Dec 2026).
+    if ($script:IssWanted) { foreach ($d in @(Get-IanitorWinDisks)) { if ($d.IsLiberNtStick) { $r.Stick[[int]$d.Number] = '' } } }
     return $r
 }
 
