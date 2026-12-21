@@ -818,6 +818,163 @@ function Read-IbManifest([string]$Path) {
     return @(foreach ($t in $j.tools) { ConvertTo-IbOrdered $t })
 }
 
+function Get-IbRodaSettings {
+    # RodaPE's settings on a live system, the same for the stick and the LiberNT CD
+    return [ordered]@{ IsFirstRun = $false; EnableDynamicDesktop = $false
+        DesktopLabelPosition = 1   # an INTEGER (a string broke the whole file, VM 28 Nov)
+        EnableMenuExtraVolume = $false; EnableMenuExtraActionCenter = $false; EnableMenuExtraSearch = $false
+        TimeFormat = 'ddd d MMM yyyy  HH:mm' }
+}
+
+function Save-IbText([string]$Path, [string]$Text) {
+    # UTF-8 without BOM into the image; with -Plan into <work>\plan\ (to compare with a real build)
+    $enc = New-Object System.Text.UTF8Encoding($false)
+    if (-not $Plan) { [IO.File]::WriteAllText($Path, $Text, $enc); return }
+    $pd = Join-Path $work 'plan'; New-Item -ItemType Directory -Force -Path $pd | Out-Null
+    [IO.File]::WriteAllText((Join-Path $pd (Split-Path $Path -Leaf)), $Text, $enc)
+}
+function Get-IbRodaLauncher([string]$PsExe) {
+    # ianitor-run.vbs: wscript.exe runs a PowerShell script through it with no console window (290)
+    $vbs = @('Rem ianitor-run.vbs - written by Get-IbRodaLauncher (290): starts a PowerShell script with no console window.',
+             'Rem Usage: wscript.exe ianitor-run.vbs <script.ps1> [arguments]',
+             'Option Explicit',
+             'Dim sh, a, i',
+             'If WScript.Arguments.Count < 1 Then WScript.Quit 1',
+             'a = ""',
+             'For i = 1 To WScript.Arguments.Count - 1',
+             '    a = a & " " & Chr(34) & WScript.Arguments(i) & Chr(34)',
+             'Next',
+             'Set sh = CreateObject("WScript.Shell")',
+             ('sh.Run "' + $psExe + ' -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File " & Chr(34) & WScript.Arguments(0) & Chr(34) & a, 0, False'))
+    return (($vbs -join "`r`n") + "`r`n")
+}
+
+function Get-IbOwnArgs([string]$Script, [string]$PsExe, [bool]$Quiet) {
+    # -> @(exe, arguments) for an own script on the live system, windowless when the launcher is there
+    if ($Quiet) { return , @('X:\Windows\System32\wscript.exe', ('//B //NoLogo "X:\Windows\Web\Ianitor\ianitor-run.vbs" "' + $Script + '"')) }
+    return , @($PsExe, ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $Script + '"'))
+}
+
+function Write-IbRodaMenus {
+    # Roda's Programs, About and system menus and their shortcuts, the same for the stick and the LiberNT CD. Paths on X:\
+    # are the live system's; -Web, -RodaDir and -Prof are where they are written now. -Shell is WScript.Shell, or $null
+    # to make no shortcuts (-Plan, and the LiberNT CD). -AlsoAt: more places for "IanitorPE menu.lnk" beside the one in -Web.
+    # -> the menu groups, the own tools' names in them, and the shortcuts as lines
+    param([string]$Web, [string]$RodaDir, [string]$Prof, [string]$PsExe, $Manifest, $Placed, $NewTool,
+          [bool]$Quiet, [bool]$Wifi, [bool]$FindFiles, $Shell, [string[]]$AlsoAt = @())
+    $bs = [string][char]92
+    function Own([string]$Label, [string]$File) { $x = Get-IbOwnArgs ('X:\Windows\Web\Ianitor\' + $File) $PsExe $Quiet; return , @($Label, $x[0], $x[1]) }
+    function Prog([string]$Id, [string]$Label, [string]$ExeArgs) {
+        if (-not $Placed[$Id]) { return $null }
+        $t = @($Manifest | Where-Object { $_.id -eq $Id })[0]
+        return , @($Label, ('X:\Program Files\' + $t.pe.folder + $bs + $t.pe.exe), $ExeArgs)
+    }
+    $menuLnk = 'X:\Windows\Web\Ianitor\IanitorPE menu.lnk'
+    $apps = [ordered]@{
+        # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): the panel's three tabs and their groups, each tool once (1205A).
+        # 225A: Disk Generalmajor and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
+        # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk Generalmajor.
+        'Disks: Check or change the disk' = @((Own 'Disk Generalmajor' 'ianitor-disks-hardware.ps1'),
+                               # 2483A: Disk space after Disk Generalmajor, as on the panel; WinDirStat beside it (its button there)
+                               $(if ($NewTool.diskspace) { (Own 'Disk space' 'ianitor-diskspace.ps1') }),
+                               (Prog 'windirstat' 'WinDirStat' ''),
+                               (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
+                               # 1210A/1211A: no Fake drive check entry; Disk Generalmajor opens it from a USB/SD disk
+                               # 6 Dec 2026, Erlend "a": Partition Expert is gone; Disk Generalmajor does its jobs
+                               # 1398A: "TestDisk-I" in plain text (the menu cannot draw the raised "i")
+                               $(if ($NewTool.testdisk) { (Own 'TestDisk-I' 'ianitor-testdisk.ps1') } else { (Prog 'testdisk' 'TestDisk' '') }),
+                               (Own 'Viper (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
+        'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
+                               # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
+                               $(if ($FindFiles) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
+                               $(if ($NewTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
+                               $(if ($NewTool.unformat) { (Own 'Salvage (recover formatted disk)' 'ianitor-unformat.ps1') }),
+                               # 1430B: our build has no QPhotoRec; "PhotoRec-I" (our window) or the bare console PhotoRec
+                               $(if ($NewTool.photorec) { (Own 'PhotoRec-I' 'ianitor-photorec.ps1') } elseif ($Placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\photorec_win.exe', '') }))
+        'Windows: Make it start and clean it' = @((Own 'Boot repair' 'ianitor-bootfix.ps1'), (Own 'Windows repair' 'ianitor-winrepair.ps1'),
+                               $(if ($NewTool.startupdoctor) { (Own 'Startup doctor' 'ianitor-startupdoctor.ps1') }),
+                               $(if ($NewTool.vigil) { (Own 'Vigil' 'ianitor-vigil.ps1') }),
+                               $(if ($NewTool.virusscan) { (Own 'Virus scan' 'ianitor-virusscan.ps1') }),
+                               $(if ($NewTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
+                               (Own 'Account unlock' 'ianitor-accountunlock.ps1'), @('Registry Editor', 'X:\Windows\regedit.exe'),
+                               (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
+        # 1184J: Rescue record -> Licence mover -> Licence transfer (Erlend 6 Dec 2026 23:39, to match App Transfer);
+        # the IanitorPE menu entry opens the panel (Install Windows is there)
+        'Windows: Put it on again' = @((Own 'Licence transfer' 'ianitor-keyfinder.ps1'),
+                               $(if ($NewTool.apptransfer) { (Own 'App Transfer' 'ianitor-apptransfer.ps1') }),
+                               @('IanitorPE menu', $menuLnk))
+        'Hardware' = @(, $(if ($NewTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }))
+        # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
+        # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
+        'More: Internet' = @()
+        'More: Files' = @(, (Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'))
+        # + PowerShell 7 from the stick when it is in the build (2393A, 7 Dec 2026)
+        'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $PsExe),
+                             $(if ($NewTool.pwsh7) { (Own 'PowerShell 7' 'ianitor-pwsh7.ps1') }))
+        'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
+    }
+    if ($Wifi) { $apps['More: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
+    foreach ($c in @($apps.Keys)) { $apps[$c] = @($apps[$c] | Where-Object { $_ }) }
+    foreach ($c in @($apps.Keys)) { if (@($apps[$c]).Count -eq 0) { $apps.Remove($c) } }
+    # 302: the own tools in this build, by their menu names (for whats-on-this-stick.txt)
+    # (PowerShell 7's launcher is ours, but the program is Microsoft's: it is listed under the other makers' programs)
+    $inMenu = @(foreach ($c in @($apps.Keys)) { foreach ($a in $apps[$c]) { if (([string]$a[1] -match 'wscript\.exe$' -or [string]$a[2] -match 'Web\\Ianitor\\') -and $a[0] -ne 'PowerShell 7') { $a[0] } } })
+    # (-Plan builds the same lists and files, writes the text files to <work>\plan\ and makes no shortcuts)
+    # The shortcuts are made here, or with no -Shell only listed (-> Links, one per line: path|target|arguments|folder|icon|
+    # window style|description) for a system that makes them itself: LiberNT's shell cannot read a shortcut made on a PC
+    # that has no X: (an "Open With" box for "X:\,"), and starts the same shortcut made on LiberNT.
+    $links = New-Object System.Collections.Generic.List[string]
+    function Add-Link([string]$Rel, [string]$Target, [string]$Arguments, [string]$Dir, [string]$Icon, [int]$Style, [string]$Description, [string[]]$Also = @()) {
+        $links.Add(('X:\Windows\Web\Ianitor\' + $Rel + '|' + $Target + '|' + $Arguments + '|' + $Dir + '|' + $Icon + '|' + $Style + '|' + $Description))
+        if (-not $Shell) { return }
+        foreach ($to in @(@((Join-Path $Web $Rel)) + $Also)) {
+            New-Item -ItemType Directory -Force -Path (Split-Path $to) | Out-Null
+            $lnk = $Shell.CreateShortcut($to); $lnk.TargetPath = $Target; $lnk.Arguments = $Arguments; $lnk.WorkingDirectory = $Dir
+            $lnk.IconLocation = $Icon; $lnk.WindowStyle = $Style; $lnk.Description = $Description; $lnk.Save()
+        }
+    }
+    foreach ($c in @($apps.Keys)) {
+        $list = @()
+        foreach ($a in $apps[$c]) {
+            if ($a.Count -ge 3 -and $a[2]) {
+                # Roda does not pass <Target> as arguments (VM 30 Nov): entries with arguments get a real .lnk
+                $base = ($a[0] -replace '[\\/:*?"<>|]', '').Trim()
+                $icon = $a[1] + ',0'; $style = 1
+                if ($a[2] -match 'Web\\Ianitor\\([^\\"]+)\.ps1') {
+                    # the tool's own icon when the build put one beside it (ianitor-footgun.ico), else the doorway
+                    $ownIco = $Matches[1] + '.ico'
+                    $icon = $(if (Test-Path -LiteralPath (Join-Path $Web $ownIco)) { 'X:\Windows\Web\Ianitor\' + $ownIco + ',0' } else { 'X:\Windows\Web\Ianitor\ianitor.ico,0' })
+                    $style = 7
+                }
+                Add-Link ('Programs\' + $base + '.lnk') $a[1] $a[2] (Split-Path $a[1]) $icon $style ''
+                $list += , @($a[0], ('X:\Windows\Web\Ianitor\Programs\' + $base + '.lnk'))
+            } else { $list += , $a }
+        }
+        $apps[$c] = $list
+    }
+    # About is RodaPE's own top-level menu (about-menu.txt), so it leaves the Programs menu
+    $aboutTxt = @('# RodaPE About menu (written by Write-IbRodaMenus): Label|Target|Arguments')
+    foreach ($a in $apps['About']) { $aboutTxt += ($a[0] + '|' + $a[1]) }
+    Save-IbText (Join-Path $RodaDir 'about-menu.txt') (($aboutTxt -join "`r`n") + "`r`n")
+    $apps.Remove('About')
+    # the left-most top-bar button (Erlend, 1 Dec 2026, 173B: the doorway + "Ianitor") opens the system menu; RodaPE
+    # puts the lines of system-menu.txt (same format) at its top
+    Save-IbText (Join-Path $RodaDir 'system-menu.txt') ((@('# RodaPE system menu, top entries (written by Write-IbRodaMenus): Label|Target|Arguments', ('IanitorPE menu|' + $menuLnk)) -join "`r`n") + "`r`n")
+    $esc = { param($s) [Security.SecurityElement]::Escape($s) }
+    $x = @('<CategoryList>')   # NO xml declaration: Roda takes ChildNodes[0] as the root (VM 28 Nov)
+    foreach ($c in $apps.Keys) {
+        $x += ('  <Category Name="' + (& $esc $c) + '" ShowInMenu="True" Type="0">')
+        foreach ($a in $apps[$c]) { $x += ('    <Application AskAlwaysAdmin="False" AlwaysAdmin="False" AllowRunAsAdmin="False"><Name>' + (& $esc $a[0]) + '</Name><Path>' + (& $esc $a[1]) + '</Path><Target></Target></Application>') }
+        $x += '  </Category>'
+    }
+    $x += '  <Category Name="Uncategorized" ShowInMenu="False" Type="2"></Category>'
+    $x += '  <Category Name="Quick Launch" ShowInMenu="False" Type="3">', '  </Category>', '</CategoryList>'
+    Save-IbText (Join-Path $Prof 'AppData\Roaming\Roda\AppConfig.xml') (($x -join "`r`n") + "`r`n")
+    $mx = Get-IbOwnArgs 'X:\Windows\System32\ianitor-menu.ps1' $PsExe $Quiet
+    Add-Link 'IanitorPE menu.lnk' $mx[0] $mx[1] 'X:\Windows\System32' 'X:\Windows\Web\Ianitor\ianitor.ico,0' 7 'Show the IanitorPE menu' $AlsoAt
+    return @{ Menus = @($apps.Keys); Own = $inMenu; Links = @($links) }
+}
+
 function Get-IbPeFrom($Tool, [string]$Dir) {
     # 2480A (9 Dec 2026): the folder of a tool that goes into the PE: pe.from names a subfolder of the download (WinDirStat's
     # 7z holds x64, x86 and arm64; only x64 goes in). A local folder without that subfolder is used as it is.
