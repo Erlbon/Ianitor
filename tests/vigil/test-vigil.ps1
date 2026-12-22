@@ -71,7 +71,9 @@ try {
     Check '1h the build copies the window and its engine (non-fatal)' ($b.Contains("'ianitor-vigil.ps1', 'IanitorVigil.ps1'"))
     Check '1i ... keeps them only when vigil.exe is placed in the PE' ($b.Contains("vigil = [bool](`$newIn['ianitor-vigil.ps1'] -and `$newIn['IanitorVigil.ps1'] -and `$placed['vigil'])") -and $b.Contains("Join-Path `$web 'ianitor-vigil.ps1'"))
     Check '1j ... puts the licence and notices beside vigil.exe' ($b.Contains("if (`$placed['vigil'])") -and $b.Contains("Join-Path `$src.Theming ('vigil\' + `$vf)") -and $b.Contains("Destination (Join-Path `$pf 'Vigil')"))
-    Check '1k the Programs menu has Vigil right after the Startup doctor' ($b -match "\(Own 'Startup doctor' 'ianitor-startupdoctor\.ps1'\) \}\),\s+\`$\(if \(\`$newTool\.vigil\) \{ \(Own 'Vigil' 'ianitor-vigil\.ps1'\) \}\)")
+    $Plan = $true   # Save-IbText then writes the menu files to $work\plan
+    $own = @((Write-IbRodaMenus -Web (Join-Path $work 'web') -RodaDir (Join-Path $work 'roda') -Prof (Join-Path $work 'prof') -PsExe 'powershell.exe' -Manifest $man -Placed @{} -NewTool @{ startupdoctor = $true; vigil = $true }).Own)
+    Check '1k the Programs menu has Vigil right after the Startup doctor' (($own -join '|').Contains('Startup doctor|Vigil|')) ($own -join '|')
     $m = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
     Check '1l the tile "Vigil" opens our window, text "Check a Windows for spying and open doors"' ($m -match "'vigil'\s+= \(& \{ \`$h = New-OwnTool 'Vigil' 'ianitor-vigil\.ps1' 'Check a Windows for spying and open doors'")
     Check '1m ... beside the Startup doctor on the Windows tab; the Startup doctor tile is still there' ($m.Contains("'startupdoc', 'vigil', 'virusscan'") -and $m.Contains("New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1'"))
