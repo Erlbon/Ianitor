@@ -64,7 +64,24 @@ function Set-IanitorOffscreen($Form) {
     $Form.Location = New-Object System.Drawing.Point(-20000, -20000)
     $Form.ShowInTaskbar = $false
     $Form.Opacity = 0
+    # Roda (22 Dec 2026) takes this window as on the screen nearest to it. When that screen is one of Roda's rooms, Roda
+    # moves the window to the middle of another screen, within 3 s. It leaves WS_EX_NOACTIVATE windows alone. Set in Load:
+    # ShowDialog puts WinForms' own styles back after HandleCreated.
+    $Form.Add_Load({ param($s, $e) $api = Get-IanitorWindowApi; [void]$api::SetWindowLongW($s.Handle, -20, ($api::GetWindowLongW($s.Handle, -20) -bor 0x08000000)) })
     $Form.Add_Shown({ param($s, $e) try { $s.Opacity = 0; $s.Location = New-Object System.Drawing.Point(-20000, -20000) } catch { } })
+}
+
+function Get-IanitorWindowApi {
+    # user32's GetWindowLongW and SetWindowLongW, by Reflection.Emit (the PE has no C# compiler for Add-Type)
+    if ($script:IcWindowApi) { return $script:IcWindowApi }
+    $ab = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorWindowApi'), [System.Reflection.Emit.AssemblyBuilderAccess]::Run)
+    $tb = $ab.DefineDynamicModule('IanitorWindowApi').DefineType('IanitorWindowApi', 'Public, Class, Sealed')
+    foreach ($d in @(@('GetWindowLongW', [Type[]]@([IntPtr], [int])), @('SetWindowLongW', [Type[]]@([IntPtr], [int], [int])))) {
+        $m = $tb.DefinePInvokeMethod($d[0], 'user32.dll', 'Public, Static, PinvokeImpl', 'Standard', [int], $d[1], 'Winapi', 'Unicode')
+        $m.SetImplementationFlags('PreserveSig')
+    }
+    $script:IcWindowApi = $tb.CreateType()
+    return $script:IcWindowApi
 }
 
 function Test-IanitorOffscreen {
