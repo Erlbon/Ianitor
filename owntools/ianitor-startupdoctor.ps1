@@ -597,6 +597,13 @@ function Copy-SdLogHidden {
     if (-not $script:SdLog -or -not (Test-Path $script:SdLog)) { Set-SdStatus 'No log yet.' 'warn'; return }
     $r = Copy-IanitorMasked -Text ([IO.File]::ReadAllText($script:SdLog))
     Set-SdStatus $r.Text $(if ($r.Ok) { 'good' } else { 'warn' })
+    if ($r.Ok) {
+        # the status line sits at the foot of this long page, out of sight at 1024 px (first VM round): say it on the button too
+        $btnLogHide.Text = 'Copied, details hidden'
+        $tm = New-Object System.Windows.Forms.Timer; $tm.Interval = 3000
+        $tm.Add_Tick({ $btnLogHide.Text = 'Copy the log, details hidden'; $this.Stop(); $this.Dispose() })
+        $tm.Start()
+    }
 }
 
 function Open-SdLog {
