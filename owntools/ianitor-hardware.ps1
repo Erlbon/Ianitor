@@ -15,6 +15,7 @@
                                                #   Storage Network Sensors)
     ianitor-hardware.ps1 -Probe                # no UI: the report to the console
     ianitor-hardware.ps1 -Save <file>          # no UI: the report to a file
+    ianitor-hardware.ps1 -Json                 # no UI: the model and sensor snapshot as JSON (-Sample for sample values)
     ianitor-hardware.ps1 -RenderPng <file>     # draw one page (-Page) to a PNG and exit
     ianitor-hardware.ps1 -RenderAll <dir>      # draw every page to <dir>\hw-<page>.png and exit
       add -Sample to render SAMPLE values (the mockup's) instead of this machine, with the driver shown as loaded;
@@ -28,6 +29,7 @@ param(
     [ValidateSet('Summary', 'Processor', 'Memory', 'Motherboard', 'SecureBoot', 'Graphics', 'Storage', 'Network', 'Sensors')]
     [string]$Page = 'Summary',
     [switch]$Probe,
+    [switch]$Json,              # 1854A: no UI: the model and the sensor snapshot as JSON on the console, for a script
     [string]$Save,
     [string]$RenderPng,
     [string]$RenderAll,
@@ -53,13 +55,14 @@ $script:HwRender = [bool]($RenderPng -or $RenderAll)
 $script:HwSample = [bool]$Sample
 
 # ---- no-UI modes ----
-if ($Probe -or $Save) {
+if ($Probe -or $Save -or $Json) {
     $m = $(if ($script:HwSample) { Get-HwSampleModel } else { Get-HwModel })
     $snap = @()
     if ($script:HwSample) { $snap = Get-HwSampleSnapshot }
     elseif ((Get-Command Open-IanitorLhm -ErrorAction SilentlyContinue) -and (Get-PawnIoVersion) -and (Find-IanitorLhm)) { Open-IanitorLhm; $snap = @(Get-LhmSnapshot) }
     $txt = Format-HwReport -M $m -Snap $snap
-    if ($Save) {
+    if ($Json) { [pscustomobject]@{ Model = $m; Sensors = $snap } | ConvertTo-Json -Depth 6 }
+    elseif ($Save) {
         $ok = $false; try { $txt | Out-File -FilePath $Save -Encoding UTF8; $ok = $true } catch {}
         if ($ok) { "wrote $Save" } else { "FAILED to write $Save" }
     } else { $txt }
@@ -574,7 +577,8 @@ function Build-HwSummary {
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
     $bS = New-HwButton 'Save report...' 'save'; $bS.Add_Click({ Save-HwReport 'Summary' })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ Copy-HwReport 'Summary' })
-    Add-HwButtonRow $pg @($bR, $bS, $bC)
+    $bH = New-HwButton 'Copy, details hidden' 'copy'; $bH.Add_Click({ Copy-HwReport 'Summary' -Hidden })
+    Add-HwButtonRow $pg @($bR, $bS, $bC, $bH)
     $cr = New-IanitorCredit -Text 'Sensors: LibreHardwareMonitorLib 0.9.6 (MPL-2.0) and PawnIO (GPL-2.0). Summary: WMI, SMBIOS, Storage API.'
     Add-HwItem $pg $cr -Wide -Gap 16
     Update-HwSummaryRows
@@ -647,7 +651,8 @@ function Build-HwProcessor {
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
     $bX = New-HwButton 'Start CPU stress test' 'flame' -Amber; $bX.Add_Click({ Show-HwPage 'Sensors'; Start-HwStress })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ Copy-HwReport 'Processor' })
-    Add-HwButtonRow $pg @($bR, $bX, $bC)
+    $bH = New-HwButton 'Copy, details hidden' 'copy'; $bH.Add_Click({ Copy-HwReport 'Processor' -Hidden })
+    Add-HwButtonRow $pg @($bR, $bX, $bC, $bH)
     Update-HwCpuLive
 }
 
@@ -753,7 +758,8 @@ function Build-HwMemory {
 function Add-HwPageButtons($Pg, [string]$Name) {
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ param($s, $e) Copy-HwReport $script:HwCurrent })
-    Add-HwButtonRow $Pg @($bR, $bC)
+    $bH = New-HwButton 'Copy, details hidden' 'copy'; $bH.Add_Click({ param($s, $e) Copy-HwReport $script:HwCurrent -Hidden })
+    Add-HwButtonRow $Pg @($bR, $bC, $bH)
 }
 
 function Build-HwBoard {
@@ -893,7 +899,8 @@ function Build-HwSensors {
     Add-HwItem $pg $note -Wide -Gap 12
     $bR = New-HwButton 'Refresh' 'refresh'; $bR.Add_Click({ Invoke-HwRefresh })
     $bC = New-HwButton 'Copy as text' 'copy'; $bC.Add_Click({ Copy-HwReport 'Sensors' })
-    Add-HwButtonRow $pg @($bR, $bC)
+    $bH = New-HwButton 'Copy, details hidden' 'copy'; $bH.Add_Click({ Copy-HwReport 'Sensors' -Hidden })
+    Add-HwButtonRow $pg @($bR, $bC, $bH)
     $cr = New-IanitorCredit -Text 'Detailed sensors: LibreHardwareMonitorLib 0.9.6 (MPL-2.0, github.com/LibreHardwareMonitor) with the PawnIO driver (GPL-2.0, pawnio.eu). Thermal zones: ACPI via Windows. Disk temperatures: SMART. Stress: user-mode worker threads.'
     Add-HwItem $pg $cr -Wide -Gap 16
     Update-HwSensorRows
@@ -1114,7 +1121,8 @@ function Get-HwReportText {
     return $txt
 }
 
-function Copy-HwReport([string]$PageName) {
+function Copy-HwReport([string]$PageName, [switch]$Hidden) {
+    if ($Hidden) { $r = Copy-IanitorMasked -Text (Get-HwReportText); Set-HwStatus $PageName $r.Text $(if ($r.Ok) { $IanitorTheme.Good } else { $IanitorTheme.Warn }); return }
     if (Set-IanitorClipboard -Text (Get-HwReportText)) { Set-HwStatus $PageName 'Report copied.' $IanitorTheme.Good }
     else { Set-HwStatus $PageName 'Copying failed (no clipboard here). Use Save instead.' $IanitorTheme.Warn }
 }

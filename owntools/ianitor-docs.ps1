@@ -48,6 +48,10 @@ Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pi
     'Disks (check or change a disk, or get the files off it), Windows (make it start, or put it on again) or Hardware ' +
     '(a part of the PC acts up). Each tile says what its tool is for. Wi-Fi is in the top bar''s network item.')
 
+Add-DocCard 'READ, CHANGE, OPENS' ('The small tag on each tile says what the tool can do. READ: it only looks (it may write ' +
+    'its own logs and reports). CHANGE: it can change a disk or a Windows, and it asks first. OPENS: it starts another program, ' +
+    'or restarts the PC. A tool that does both is tagged by the riskier one.')   # 1850B
+
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 

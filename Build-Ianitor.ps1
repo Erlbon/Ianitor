@@ -729,7 +729,7 @@ try {
              'ianitor-disks-hardware.ps1', 'IanitorDisks.ps1', 'IanitorProbe.ps1', 'IanitorHealth.ps1', 'IanitorSensors.ps1',
              'ianitor-diskman.ps1', 'ianitor-health.ps1', 'ianitor-sensors.ps1', 'ianitor-bootfix.ps1', 'ianitor-aboutpe.ps1',
              'ianitor-docs.ps1', 'ianitor-changelog.ps1', 'ianitor-contact.ps1', 'ianitor-accountunlock.ps1',
-             'ianitor-winrepair.ps1', 'ianitor-logs.ps1', 'ianitor-bitlocker.ps1', 'ianitor-install.ps1')
+             'ianitor-winrepair.ps1', 'ianitor-logs.ps1', 'ianitor-bitlocker.ps1', 'ianitor-install.ps1', 'ianitor-lookpc.ps1')
     foreach ($f in $own) { [void](Test-IbScript (Join-Path $src.OwnTools $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.OwnTools $f) -Destination $web -Force } }
     [void](Test-IbScript (Join-Path $src.Samreset 'samreset.ps1')); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Samreset 'samreset.ps1') -Destination $web -Force }
     foreach ($f in @('ianitor-footgun.ps1', 'IanitorWipe.ps1', 'IanitorWipeWorker.ps1')) { [void](Test-IbScript (Join-Path $src.Footgun $f)); if (-not $Plan) { Copy-Item -LiteralPath (Join-Path $src.Footgun $f) -Destination $web -Force } }

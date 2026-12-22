@@ -359,6 +359,18 @@ $Tools = @{
     'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true; Icon = 'ianitor-memtest'
                       Desc = 'Restart and test the RAM for faults' }
 }
+# 1850B (Erlend, 22 Dec 2026): every tile says what its tool can do, by the riskiest thing in it: read = only looks (it may
+# write its own logs and reports), change = it can change a disk or a Windows (it asks first), opens = it starts another
+# program or restarts the PC. Planned tiles carry none.
+$ToolKinds = @{
+    dossier = 'opens'; findfiles = 'opens'; regedit = 'opens'; memtest = 'opens'
+    cdi = 'read'; diskspace = 'read'; photorec = 'read'; unformat = 'read'; hardware = 'read'; sensors = 'read'
+    record = 'read'; apptransfer = 'read'; minidump = 'read'; logs = 'read'; vigil = 'read'
+    diskshw = 'change'; testdisk = 'change'; effigi = 'change'; footgun = 'change'; bitlocker = 'change'; install = 'change'
+    bootfix = 'change'; winrepair = 'change'; startupdoc = 'change'; virusscan = 'change'; peroxide = 'change'; samreset = 'change'
+}
+foreach ($id in $ToolKinds.Keys) { if ($Tools.ContainsKey($id)) { $Tools[$id].Kind = $ToolKinds[$id] } }
+
 # Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
 # what" vs "get my data off this thing". A group with an empty title draws no header;
 # a group with only a Sub draws that line alone (855A/856A, 3 Dec 2026: Rescue's three groups became tabs of their own,
@@ -550,7 +562,9 @@ function Update-Rows {
                 $rows += @{ Title = $t.Name; Sub = $t.Desc; Act = $act; Tool = $t; Group = $gi }
             }
         }
-        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' }, @{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu'; Act = 'hide' })
+        $links = @(@{ Text = 'Back (Esc)'; Act = 'back' })
+        if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-lookpc.ps1')) { $links += @{ Text = 'Look at this PC'; Act = 'lookpc' } }   # 1856B
+        $links += @(@{ Text = 'What is this?'; Act = 'aboutpe' }, @{ Text = 'Hide menu'; Act = 'hide' })
     } elseif ($Ui.Screen -eq 'keyboard') {
         foreach ($k in $Keyboards) {
             $t = $k.Name; if ($k.Code -eq $Ui.Kbd) { $t += '   (now)' }
@@ -656,6 +670,10 @@ function Invoke-Act([hashtable]$Entry) {
             # the launcher stays open behind it.
             $about = Join-Path $env:SystemRoot 'Web\Ianitor\ianitor-aboutpe.ps1'
             [void](Start-Thing 'What is this?' $PsExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $about + '"')) $home_)
+        }
+        'lookpc' {
+            # 1856B: the read-only look that points at the tools that fit; its own window, started hidden like the other own-tools
+            [void](Start-Thing 'Look at this PC' $PsExe @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $WebI 'ianitor-lookpc.ps1') + '"')) $home_)
         }
         'storage-load' {
             # 307: IanitorStorage.ps1 (group D2) opens a folder/INF picker and runs drvload; then look again
@@ -1218,6 +1236,20 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             $badgeBrush = if ($status -eq 'beta') { $brush.Amber } else { $brush.Dim }
             $g.DrawString($status, $bf, $badgeBrush, $tr, $sfCenter)
         }
+        # 1850B: READ / CHANGE / OPENS, a small tag top-right (on the explanation line of a compact tile, where the badge is)
+        $kw = 0; $dw = $tw
+        if ($row.Tool.Kind -and -not $plan) {
+            $kt = $row.Tool.Kind.ToUpper(); $kf = $F.TBadge
+            $kw = (Measure-W $kt $kf) + 10 * $s
+            $kcol = switch ($row.Tool.Kind) { 'change' { $Col.Amber } 'read' { $Col.Grey } default { $Col.Dim } }
+            $ky = if ($Ui.Compact) { $r.Y + 8 * $s + $nh + 2 * $s } else { $r.Y + 10 * $s + 2 * $s }
+            $kr = [System.Drawing.RectangleF]::new($r.Right - $kw - 10 * $s, $ky, $kw, 18 * $s)
+            $kpen = New-Object System.Drawing.Pen $kcol, ([single](1 * $s))
+            $kpath = New-CutPath $kr.X $kr.Y $kr.Width $kr.Height (3 * $s)
+            $kbrush = New-Object System.Drawing.SolidBrush $kcol
+            try { $g.DrawPath($kpen, $kpath); $g.DrawString($kt, $kf, $kbrush, $kr, $sfCenter) } finally { $kpen.Dispose(); $kpath.Dispose(); $kbrush.Dispose() }
+            if ($Ui.Compact) { $dw = $tw - $kw - 6 * $s } else { $nw = [Math]::Min($nw, $kr.X - $tx - 6 * $s) }
+        }
         # a name still too long for the tile ("Recover formatted disk") is drawn one size smaller instead of being cut
         $nf = $F.TName; if ((Measure-W $row.Title $nf) * 1.06 -gt $nw) { $nf = $F.TNameS }   # 1.06: DrawString needs more than GenericTypographic
         $ny = $r.Y + 10 * $s + ($nh - $nf.GetHeight($g)) / 2
@@ -1234,7 +1266,7 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         $lh = $F.TDesc.GetHeight($g)
         if ($Ui.Compact) {
             # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
-            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 8 * $s + $nh, $tw, $lh + 1), $sfClip)
+            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 8 * $s + $nh, $dw, $lh + 1), $sfClip)
         } elseif ($status -eq 'beta' -and $row.Tool.Missing) {
             # 1208A: the description keeps up to two lines (the row is taller), then what is still missing in amber - so
             # the gap is visible on the tile itself without costing the line that says what the tool does

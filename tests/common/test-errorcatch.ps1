@@ -23,7 +23,7 @@ $windowFiles = @(
     'owntools\ianitor-bootfix.ps1', 'owntools\ianitor-changelog.ps1', 'owntools\ianitor-contact.ps1',
     'owntools\ianitor-diskman.ps1', 'owntools\ianitor-diskspace.ps1', 'owntools\ianitor-disks-hardware.ps1', 'owntools\ianitor-docs.ps1',
     'owntools\ianitor-effigi.ps1', 'owntools\ianitor-fakecheck.ps1', 'owntools\ianitor-hardware.ps1',
-    'owntools\ianitor-health.ps1', 'owntools\ianitor-keyfinder.ps1', 'owntools\ianitor-logs.ps1',
+    'owntools\ianitor-health.ps1', 'owntools\ianitor-keyfinder.ps1', 'owntools\ianitor-logs.ps1', 'owntools\ianitor-lookpc.ps1',
     'owntools\ianitor-minidump.ps1', 'owntools\ianitor-peroxide.ps1', 'owntools\ianitor-photorec.ps1',
     'owntools\ianitor-pwsh7.ps1', 'owntools\ianitor-sensors.ps1', 'owntools\ianitor-startupdoctor.ps1',
     'owntools\ianitor-testdisk.ps1', 'owntools\ianitor-unformat.ps1', 'owntools\ianitor-vigil.ps1', 'owntools\ianitor-virusscan.ps1',

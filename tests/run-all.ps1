@@ -12,6 +12,11 @@
     errorcatch tests\common\test-errorcatch.ps1
     picker     tests\common\test-folderpicker.ps1
     toolfixes  tests\common\test-tool-fixes.ps1    (PEroxide with no Windows, Logs text colour, PhotoRec Unknown health)
+    mask       tests\common\test-mask.ps1        (the "Copy, details hidden" routine, 1851A)
+    toolkinds  tests\panel\test-tool-kinds.ps1   (every menu tile has READ / CHANGE / OPENS, 1850B)
+    lookpc     tests\panel\test-lookpc.ps1       (Look at this PC findings, 1856B)
+    jsonmodes  tests\common\test-json-modes.ps1  (-Json of Hardware and Startup doctor, 1854A)
+    downloadspage tests\docs\test-downloads-page.ps1 (docs\DOWNLOADS.md matches tools-manifest.json, 1855B)
     libernt    tests\libernt\test-libernt.ps1    (Ianitor on LiberNT amd64: live test, chkdsk, Storage stand-in, hive
                loader, DISM, power; 2600-2607)
     peroxide   tests\peroxide\locked_file_test.py (needs the prototype engine folder in the environment variable
@@ -51,6 +56,11 @@ $tests = @(
     @{ Name = 'errorcatch'; File = 'tests\common\test-errorcatch.ps1'; Kind = 'ps'; Extra = ''; Timeout = 900 },
     @{ Name = 'picker'; File = 'tests\common\test-folderpicker.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'toolfixes'; File = 'tests\common\test-tool-fixes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
+    @{ Name = 'mask'; File = 'tests\common\test-mask.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'toolkinds'; File = 'tests\panel\test-tool-kinds.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'lookpc'; File = 'tests\panel\test-lookpc.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'downloadspage'; File = 'tests\docs\test-downloads-page.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'jsonmodes'; File = 'tests\common\test-json-modes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 },
     @{ Name = 'peroxiderules'; File = 'tests\peroxide\winapp2_caches_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
