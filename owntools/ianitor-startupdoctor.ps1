@@ -17,6 +17,7 @@
 
   Usage:
     ianitor-startupdoctor.ps1                     # the window
+    ianitor-startupdoctor.ps1 -Json -Target D:\   # no window: what starts on the Windows on D:, as JSON (reads only)
     Test only: -Target <dir> (read this folder as if it were a Windows, e.g. the fake tree), -TestRegRoot <HKCU subkey>
     (Turn off / Undo write there instead of reg load), -LogDir <dir>, -Filter look|bad|all, -Select <text> (select the
     first row whose name contains it), -TurnOff (turn the selected row off without asking), -Height <px>,
@@ -26,7 +27,7 @@
   and IanitorStartupScan.ps1. ASCII only.
 #>
 [CmdletBinding()]
-param([string]$Target, [string]$TestRegRoot, [string]$LogDir, [string]$Filter = 'look', [string]$Select, [switch]$TurnOff,
+param([switch]$Json, [string]$Target, [string]$TestRegRoot, [string]$LogDir, [string]$Filter = 'look', [string]$Select, [switch]$TurnOff,
       [int]$Height = 820, [string]$RenderPng)
 
 $ErrorActionPreference = 'Stop'
@@ -36,6 +37,15 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorHive.ps1"
 . "$PSScriptRoot\IanitorStartupScan.ps1"
 [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException)
+
+# 1854A: no window. The scan of the Windows at -Target (a drive such as D:\ or a folder) as JSON on the console. Reads only.
+if ($Json) {
+    if (-not $Target) { throw '-Json needs -Target, the drive or folder of the Windows to read, for example -Target D:\' }
+    $jctx = New-SdContext (Resolve-Path -LiteralPath $Target).Path $TestRegRoot
+    $jlist = Invoke-SdScan $jctx $null
+    [pscustomobject]@{ Target = $jctx.Root; Entries = @($jlist | Select-Object Id, Cat, Where, Name, Command, File, Mark, Reasons, Notes); Notes = @($jctx.Notes) } | ConvertTo-Json -Depth 5
+    return
+}
 
 # ---------------------------------------------------------------- targets (as Virus scan) -----------------------------
 
@@ -226,7 +236,8 @@ $btnRead = New-SdButton 'Read again' { Start-SdScan } -Primary
 $script:SdTip = New-Object System.Windows.Forms.ToolTip
 $script:SdTip.SetToolTip($btnRead, 'Shortcut: F5')
 $btnLog = New-SdButton 'Open the log' { Open-SdLog }; $btnLog.Enabled = $false
-foreach ($b in @($btnRead, $btnLog)) { $script:SdRunRow.Controls.Add($b) }
+$btnLogHide = New-SdButton 'Copy the log, details hidden' { Copy-SdLogHidden }; $btnLogHide.Enabled = $false
+foreach ($b in @($btnRead, $btnLog, $btnLogHide)) { $script:SdRunRow.Controls.Add($b) }
 Add-SdStack $script:SdRunRow 4 -Full
 $script:SdStage = New-IanitorLabel -Text 'Not read yet.' -Heading
 Add-SdStack $script:SdStage 4 -Full
@@ -370,6 +381,7 @@ function Set-SdButtons {
     $has = $null -ne $script:SdTarget
     $btnRead.Enabled = $has -and -not $script:SdBusy
     $btnLog.Enabled = [bool]$script:SdLog
+    $btnLogHide.Enabled = [bool]$script:SdLog
     $e = Get-SdSelected -Quiet
     $btnOff.Enabled = $e -and -not $e.Done -and $e.Action.Kind -ne 'none' -and -not $script:SdBusy
     $btnShow.Enabled = [bool]$e; $btnCopy.Enabled = [bool]$e
@@ -579,6 +591,12 @@ function Copy-SdName {
     $e = Get-SdSelected; if (-not $e) { return }
     $n = $e.Name; if ($e.File) { $n += '  ' + [IO.Path]::GetFileName($e.File) }
     if (Set-IanitorClipboard $n) { Set-SdStatus ('Copied "' + $n + '" - search for it on another device to read what it is.') 'good' }
+}
+
+function Copy-SdLogHidden {
+    if (-not $script:SdLog -or -not (Test-Path $script:SdLog)) { Set-SdStatus 'No log yet.' 'warn'; return }
+    $r = Copy-IanitorMasked -Text ([IO.File]::ReadAllText($script:SdLog))
+    Set-SdStatus $r.Text $(if ($r.Ok) { 'good' } else { 'warn' })
 }
 
 function Open-SdLog {

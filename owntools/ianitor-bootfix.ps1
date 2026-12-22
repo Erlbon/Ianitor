@@ -1007,6 +1007,10 @@ $script:BfRunBtn.Visible = $false
 $script:BfRunBtn.Add_Click({ Open-BfReport })
 $script:BfRunPanel.Controls.Add($script:BfRunBtn)
 $form.Controls.Add($script:BfRunPanel)
+# 1851A: the "What was done" text with the private details hidden, for a forum or a bug report
+$script:BfHideBtn = New-IanitorButton -Text 'Copy, details hidden' -Width 170 -Height 24
+$script:BfHideBtn.Add_Click({ $r = Copy-IanitorMasked -Text $LogBox.Text; Write-FixLog $r.Text })
+$form.Controls.Add($script:BfHideBtn)
 $script:BfTimer = New-Object System.Windows.Forms.Timer
 $script:BfTimer.Interval = 1000
 $script:BfTimer.Add_Tick({ Update-BfChkdsk })
@@ -1030,6 +1034,7 @@ function Set-BfLayout {
         $script:BfRunText.MaximumSize = New-Object System.Drawing.Size(($cw - 36 - $script:BfRunBtn.Width - 24), 0)
     }
     $logHead.Location = New-Object System.Drawing.Point(20, (92 + $ph + 8 + $rh))
+    $script:BfHideBtn.Location = New-Object System.Drawing.Point(($cw - 20 - $script:BfHideBtn.Width), (92 + $ph + 8 + $rh - 1))
     $ly = 92 + $ph + 8 + $rh + 26
     $LogBox.Location = New-Object System.Drawing.Point(20, $ly)
     $LogBox.Size = New-Object System.Drawing.Size(($cw - 40), [Math]::Max(40, $cy - 8 - $ly))

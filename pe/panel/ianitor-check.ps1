@@ -111,6 +111,7 @@ function Test-OwnTool([string]$File, [string[]]$ToolArgs, [switch]$Quiet) {
 }
 Test-OwnTool 'ianitor-keyfinder.ps1' @('-Probe') -Quiet
 Test-OwnTool 'ianitor-minidump.ps1' @('-Probe')
+Test-OwnTool 'ianitor-lookpc.ps1' @('-Probe')
 Test-OwnTool 'ianitor-disks-hardware.ps1' @('-Probe')
 Test-OwnTool 'ianitor-bootfix.ps1' @('-Probe')
 # App Transfer (1185A): reads the installed Windows' programs and matches them; prints names and packages only

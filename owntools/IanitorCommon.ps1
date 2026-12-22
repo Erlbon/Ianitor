@@ -349,6 +349,40 @@ function Set-IanitorClipboard {
     catch { return $false }
 }
 
+# 1851A: a report with the private details hidden, to paste into a forum, a bug report or a chat. It works by pattern,
+# so it can miss a detail it does not know; every button that uses it says so (Copy-IanitorMasked). -Names are extra
+# words to hide; this PC's name and user name are always hidden. Keys the tools read from a PC (BitLocker, Wi-Fi)
+# never go into a report in the first place.
+function ConvertTo-IanitorMasked {
+    param([AllowEmptyString()][string]$Text, [string[]]$Names = @())
+    $t = $Text
+    foreach ($n in @($Names + @($env:COMPUTERNAME, $env:USERNAME) | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique)) {
+        $t = [regex]::Replace($t, '(?i)\b' + [regex]::Escape($n) + '\b', '<name>')
+    }
+    $rules = @(
+        @('(?im)^(\s*(?:serial(?:\s*number)?|key content|password)\s*[:=]\s*).+$', '$1<hidden>'),
+        @('(?i)(?<=\\Users\\)[^\\\s"<>|]+', '<user>'),
+        @('\b[0-9A-Z]{5}(?:-[0-9A-Z]{5}){4}\b', '<product key>'),
+        @('\b\d{6}(?:-\d{6}){7}\b', '<BitLocker key>'),
+        @('\bS-1-\d+(?:-\d+){2,}\b', '<SID>'),
+        @('\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b', '<MAC>'),
+        @('[\w.+-]+@[\w-]+(?:\.[\w-]+)+', '<e-mail>'),
+        @('\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b', '<IP>'),
+        @('(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b', '<IPv6>')
+    )
+    foreach ($r in $rules) { $t = [regex]::Replace($t, $r[0], $r[1]) }
+    return $t
+}
+
+# The one place the "details hidden" buttons go through: copies the masked text and returns the line the window shows.
+function Copy-IanitorMasked {
+    param([AllowEmptyString()][string]$Text, [string[]]$Names = @())
+    if (Set-IanitorClipboard -Text (ConvertTo-IanitorMasked -Text $Text -Names $Names)) {
+        return @{ Ok = $true; Text = 'Copied with private details hidden. It works by pattern and can miss something: read it before you send it.' }
+    }
+    return @{ Ok = $false; Text = 'Copying failed (no clipboard here). Use Save instead.' }
+}
+
 function New-IanitorScrollPage {
     # A page that scrolls as ONE, with its scrollbar at the window edge, plus a docked bottom bar for the footnote and
     # Close (Erlend, 30 Nov: no small inner scroll box when the window has room). Returns @{ Root; Foot }: put the

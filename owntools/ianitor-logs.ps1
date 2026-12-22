@@ -958,6 +958,7 @@ $tbFind.Add_KeyDown({ param($s, $e) if ($e.KeyCode -eq 'Enter') { $e.SuppressKey
 $btnFind = New-LgButton 'Find' 70 { Find-LgText }
 $btnWhole = New-LgButton 'Load the whole file' 160 { Show-LgText $script:LgCur $true }
 $btnCopy = New-LgButton 'Save a copy...' 130 { Save-LgCopy }
+$btnHide = New-LgButton 'Copy, details hidden' 170 { Copy-LgHidden }
 $btnDumps = New-LgButton 'Open the Minidump reader' 210 { Open-LgMinidump } -Primary
 $cbMode = New-Object System.Windows.Forms.ComboBox
 $cbMode.DropDownStyle = 'DropDownList'; $cbMode.FlatStyle = 'Flat'; $cbMode.Width = 290
@@ -969,7 +970,7 @@ $cbMode.Add_SelectedIndexChanged({
     $script:LgMode = $LgModes[$cbMode.SelectedIndex][0]
     if ($script:LgCur -and $script:LgCur.Kind -eq 'evtx') { Show-LgEvents $script:LgCur }
 })
-foreach ($c in @($btnNext, $btnPrev, $tbFind, $btnFind, $cbMode, $btnWhole, $btnCopy, $btnDumps)) { $cTools.Controls.Add($c) }
+foreach ($c in @($btnNext, $btnPrev, $tbFind, $btnFind, $cbMode, $btnWhole, $btnCopy, $btnHide, $btnDumps)) { $cTools.Controls.Add($c) }
 
 $tip = New-Object System.Windows.Forms.ToolTip
 $tip.AutoPopDelay = 20000; $tip.InitialDelay = 300
@@ -1029,7 +1030,7 @@ function Set-LgVerdict($V) {
 
 function Set-LgTools([string]$Kind, [bool]$Trunc) {
     $isLog = ($Kind -eq 'text' -or $Kind -eq 'evtx')
-    foreach ($c in @($btnPrev, $btnNext, $tbFind, $btnFind, $btnCopy)) { $c.Visible = $isLog }
+    foreach ($c in @($btnPrev, $btnNext, $tbFind, $btnFind, $btnCopy, $btnHide)) { $c.Visible = $isLog }
     $btnWhole.Visible = ($Kind -eq 'text' -and $Trunc)
     $cbMode.Visible = ($Kind -eq 'evtx')
     $btnDumps.Visible = ($Kind -eq 'dumps')
@@ -1348,6 +1349,11 @@ function Invoke-LgClear($Files) {
                     $(if ($res.Failed.Count -gt 3) { ' and ' + ($res.Failed.Count - 3) + ' more' } else { '' })) 'warn'
     } else { Set-LgLine ('Deleted ' + $res.Deleted + ' customer file' + $(if ($res.Deleted -eq 1) { '' } else { 's' }) + ' from the stick.') 'good' }
     [Console]::WriteLine('clear: deleted ' + $res.Deleted + ', failed ' + $res.Failed.Count)
+}
+
+function Copy-LgHidden {
+    $r = Copy-IanitorMasked -Text $script:LgPlain
+    Set-LgLine $r.Text $(if ($r.Ok) { 'good' } else { 'warn' })
 }
 
 function Save-LgCopy {
