@@ -4,8 +4,8 @@
   On a system without the Storage module (LiberNT: no Get-Disk, Get-Partition, Get-Volume, Get-PhysicalDisk, measured
   10 Dec 2026 on its amd64 live CD), this file defines those four commands itself, read by Ianitor:
     - the disks: \\.\PhysicalDrive0..31 opened READ ONLY (GENERIC_READ, the handle cannot write), size and sector size
-      from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (else IOCTL_DISK_GET_LENGTH_INFO, else CIM), model, serial and bus from CIM
-      Win32_DiskDrive when it answers;
+      from IOCTL_DISK_GET_DRIVE_GEOMETRY_EX (else IOCTL_DISK_GET_LENGTH_INFO, else CIM), model and serial from CIM
+      Win32_DiskDrive when it answers, the bus from IOCTL_STORAGE_QUERY_PROPERTY (else CIM);
     - the partitions: the disk's own MBR (with the logical partitions of an extended one) or GPT, read by Ianitor;
     - the drive letters: IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS on \\.\L:, else IOCTL_STORAGE_GET_DEVICE_NUMBER, else the
       volume's first sector compared with each partition's first sector;
@@ -83,16 +83,31 @@ function Close-IssDevice($Dev) {
     try { $Dev.H.Dispose() } catch { }
 }
 
-function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize) {
-    # -> the output bytes, or $null when the call failed
+function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [int]$ZeroIn = 0) {
+    # -> the output bytes, or $null when the call failed. -ZeroIn: the size of an input block of zeros.
+    $in = [IntPtr]::Zero
     try {
         $api = Initialize-IssNative
+        if ($ZeroIn) { $in = [Runtime.InteropServices.Marshal]::AllocHGlobal($ZeroIn); [Runtime.InteropServices.Marshal]::Copy((New-Object byte[] $ZeroIn), 0, $in, $ZeroIn) }
         $out = New-Object byte[] $OutSize
         $ret = [uint32[]]@(0)
-        $ok = $api::DeviceIoControl($Dev.H, $Code, [IntPtr]::Zero, [uint32]0, $out, [uint32]$OutSize, $ret, [IntPtr]::Zero)
+        $ok = $api::DeviceIoControl($Dev.H, $Code, $in, [uint32]$ZeroIn, $out, [uint32]$OutSize, $ret, [IntPtr]::Zero)
         if (-not $ok) { return $null }
         return , $out
-    } catch { return $null }
+    } catch { return $null } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($in) }
+}
+
+# STORAGE_BUS_TYPE, in the words of Windows' Get-Disk
+$script:IssBus = @{ 1 = 'SCSI'; 2 = 'ATAPI'; 3 = 'ATA'; 4 = '1394'; 5 = 'SSA'; 6 = 'Fibre Channel'; 7 = 'USB'; 8 = 'RAID'; 9 = 'iSCSI'; 10 = 'SAS'
+    11 = 'SATA'; 12 = 'SD'; 13 = 'MMC'; 15 = 'File Backed Virtual'; 16 = 'Storage Spaces'; 17 = 'NVMe' }
+
+function Get-IssBus($Dev, $Cim) {
+    # the disk's own answer first: LiberNT's Win32_DiskDrive says SCSI for an NVMe disk (21 Dec 2026).
+    # IOCTL_STORAGE_QUERY_PROPERTY with zeros = the device descriptor; BusType is the DWORD at 28
+    $x = Invoke-IssIoctl $Dev ([uint32]0x002D1400) 1024 -ZeroIn 12
+    if ($x) { $name = $script:IssBus[[BitConverter]::ToInt32($x, 28)]; if ($name) { return $name } }
+    if ($Cim) { switch ([string]$Cim.InterfaceType) { 'USB' { return 'USB' } 'SCSI' { return 'SCSI' } 'IDE' { return 'ATA' } '1394' { return '1394' } } }
+    return 'Unknown'
 }
 
 function Read-IssBytes($Dev, [long]$Offset, [int]$Length, [int]$Sector) {
@@ -303,7 +318,7 @@ function Get-IssState([switch]$Fresh) {
         # a stick written as an image keeps the CD's label 32 KB in ("CD001" at byte 1, the name at byte 40)
         $label = Read-IssBytes $h 32768 72 $sector
         $isStart = ($label -and [Text.Encoding]::ASCII.GetString($label, 1, 5) -ceq 'CD001' -and [Text.Encoding]::ASCII.GetString($label, 40, 32).Trim() -eq 'LiberNT')
-        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Table = $table; IsStart = $isStart }
+        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Bus = (Get-IssBus $h $c); Table = $table; IsStart = $isStart }
     }
     $letters = @{}
     if (-not $fake.Count) { $letters = Get-IssLetterMap $disks }   # image files (tests) have no drive letters
@@ -314,8 +329,6 @@ function Get-IssState([switch]$Fresh) {
         $c = $dk.Cim
         $model = $(if ($c -and $c.Model) { ([string]$c.Model).Trim() } else { 'Disk ' + $dk.Number })
         $serial = $(if ($c -and $c.SerialNumber) { ([string]$c.SerialNumber).Trim() } else { '' })
-        $bus = 'Unknown'
-        if ($c -and $c.InterfaceType) { switch ([string]$c.InterfaceType) { 'USB' { $bus = 'USB' } 'SCSI' { $bus = 'SCSI' } 'IDE' { $bus = 'ATA' } '1394' { $bus = '1394' } default { $bus = 'Unknown' } } }
         $parts = @()
         foreach ($p in $dk.Table.Parts) {
             $letter = [char]0
@@ -344,7 +357,7 @@ function Get-IssState([switch]$Fresh) {
         $outDisks += [pscustomobject]@{
             Number = $dk.Number; FriendlyName = $model; Model = $model; SerialNumber = $serial; Manufacturer = ''; FirmwareVersion = ''
             Size = [uint64]$dk.Size; AllocatedSize = [uint64]((@($parts | ForEach-Object { [long]$_.Size }) | Measure-Object -Sum).Sum)
-            PartitionStyle = $dk.Table.Style; Guid = $dk.Table.Guid; Signature = $dk.Table.Signature; BusType = $bus
+            PartitionStyle = $dk.Table.Style; Guid = $dk.Table.Guid; Signature = $dk.Table.Signature; BusType = $dk.Bus
             UniqueId = $(if ($dk.Table.Guid) { $dk.Table.Guid } elseif ($serial) { $serial } else { 'PhysicalDrive' + $dk.Number + ':' + $dk.Size })
             IsOffline = $false; OfflineReason = $null; IsReadOnly = $false; IsSystem = $boot; IsBoot = $boot; IsClustered = $false
             OperationalStatus = 'Online'; HealthStatus = 'Unknown'; NumberOfPartitions = $parts.Count

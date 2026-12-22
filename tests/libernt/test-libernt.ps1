@@ -162,6 +162,13 @@ try {
         Check ($err -eq ('There is no ' + $w + ' command on this system (it has no Windows Storage module), so nothing was changed.')) ($w + ': changes nothing and says so') $err
     }
     Check ((Get-FileHash -LiteralPath $mbrImg).Hash -eq $mbrHash -and (Get-FileHash -LiteralPath $gptImg).Hash -eq $gptHash) 'the image files are unchanged (read only)'
+    # the bus: what the disk says itself comes before WMI, which says SCSI for an NVMe disk on LiberNT
+    $scsi = [pscustomobject]@{ InterfaceType = 'SCSI' }
+    $bus = & {
+        function Invoke-IssIoctl { $b = New-Object byte[] 1024; $b[28] = $script:BusByte; return , $b }
+        foreach ($v in 17, 0) { $script:BusByte = $v; Get-IssBus $null $scsi }
+    }
+    Check (($bus -join ',') -eq 'NVMe,SCSI') 'the bus: the disk''s own answer, WMI''s only when the disk does not know' ($bus -join ',')
     # the stick LiberNT started from: a third disk, the same as disk 1 but with the CD's label; a fourth with another CD's
     foreach ($nm in 'LiberNT', 'UBUNTU') {
         $cd = [byte[]]$gpt.Clone()
