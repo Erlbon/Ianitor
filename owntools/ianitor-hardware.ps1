@@ -875,7 +875,7 @@ function Build-HwNetwork {
     $con = @($M.Network | Where-Object { $_.Connected }).Count
     Add-HwHeader $pg 'Network' ([string]$n + ' adapter' + $(if ($n -ne 1) { 's' } else { '' }) + ', ' + $(if ($con) { [string]$con + ' connected' } else { 'none connected' }) + '. Wi-Fi is set up in Wi-Fi.')
     foreach ($a in $M.Network) { Add-HwItem $pg (New-HwFactGrid (Get-HwNicFacts $a) 'network') -Wide -Gap 16 }
-    if ($n -eq 0) { Add-HwItem $pg (New-IanitorLabel -Text 'No network adapter found. In the PE a card without a driver in the image does not show here.' -Dim) -Wide -Gap 16 }
+    if ($n -eq 0) { Add-HwItem $pg (New-IanitorLabel -Text 'No network adapter found.' -Dim) -Wide -Gap 16 }
     Add-HwPageButtons $pg 'Network'
 }
 

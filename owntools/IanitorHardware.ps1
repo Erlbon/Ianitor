@@ -306,11 +306,45 @@ function Get-HwStorage {
     return $out
 }
 
+function Get-HwDeviceIds([string]$Id) {
+    # from the registry: LiberNT's Win32_PnPEntity has no HardwareID
+    try { return @((Get-ItemProperty -LiteralPath ('HKLM:\SYSTEM\CurrentControlSet\Enum\' + $Id) -Name HardwareID -ErrorAction Stop).HardwareID) } catch { return @() }
+}
+
+$script:HwNicMakers = @{ '8086' = 'Intel'; '10EC' = 'Realtek'; '14C3' = 'MediaTek'; '14E4' = 'Broadcom'; '168C' = 'Qualcomm Atheros'
+    '1969' = 'Qualcomm Atheros'; '17CB' = 'Qualcomm'; '11AB' = 'Marvell'; '1D6A' = 'Aquantia' }
+
+function Get-HwNetworkNoDriver {
+    # the network cards Win32_NetworkAdapter leaves out because their driver is missing or does not start. PCI: by the
+    # card's class code (02 = network). USB has no such code for Wi-Fi: by the name the device gives itself.
+    # $Known: the PNPDeviceIDs of the cards that do work.
+    param([string[]]$Known)
+    foreach ($d in (Get-HwCim Win32_PnPEntity)) {
+        $id = [string]$d.PNPDeviceID; $name = [string]$d.Name; $kind = 'Network'
+        if ($id -notmatch '^(PCI|USB)\\' -or $Known -contains $id) { continue }
+        # LiberNT gives no problem code; a card with a driver and code 0 is one Windows does not count as an adapter
+        if ($d.Service -and $d.ConfigManagerErrorCode -eq 0 -and $null -ne $d.ConfigManagerErrorCode) { continue }
+        if ($id -like 'PCI\*') {
+            if ((@(Get-HwDeviceIds $id) -join ' ') -notmatch '&CC_02(\d\d)') { continue }
+            if ($Matches[1] -eq '00') { $kind = 'Ethernet' }
+            if (-not $name) { $name = 'Network controller' }
+            if ($Matches[1] -eq '80' -and -not $d.Service) { $name += ' (usually Wi-Fi)' }
+            $maker = $(if ($id -match 'VEN_([0-9A-F]{4})') { $script:HwNicMakers[$Matches[1]] })
+            if ($maker -and $name -notmatch $maker) { $name = $maker + ' ' + $name }
+        } elseif ($d.Service -or $name -notmatch '802\.11|Wi-?Fi|WLAN|\bLAN\b|\bNIC\b|Ethernet|Network') { continue }
+        [pscustomobject]@{
+            Name = $name; Kind = $kind; Mac = ''; Connected = $false; Speed = [double]0; Ip = $null
+            Problem = $(if ($d.Service) { 'Its driver does not start' } else { 'No driver' }); HardwareId = ($id -split '&SUBSYS|\\[^\\]*$')[0]
+        }
+    }
+}
+
 function Get-HwNetwork {
     $out = @()
     $cfg = @{}
     foreach ($c in (Get-HwCim Win32_NetworkAdapterConfiguration)) { $cfg[[int]$c.Index] = $c }
-    foreach ($n in (Get-HwCim -Class Win32_NetworkAdapter -Filter 'PhysicalAdapter = TRUE')) {
+    $all = @(Get-HwCim Win32_NetworkAdapter)
+    foreach ($n in @($all | Where-Object { $_.PhysicalAdapter })) {
         $name = Get-HwClean ([string]$n.Name); if (-not $name) { continue }
         $kind = 'Network'
         if ($name -match 'Wi-?Fi|Wireless|WLAN|802\.11') { $kind = 'Wi-Fi' }
@@ -349,7 +383,7 @@ function Get-HwNetwork {
             Ip6 = $ip6; Gateway = $gw; Dns = $dns; Dhcp = $dhcp; DhcpServer = $dhcpSrv; LeaseEnds = $lease
         }
     }
-    return $out
+    return $out + @(Get-HwNetworkNoDriver -Known @($all | ForEach-Object { [string]$_.PNPDeviceID }))
 }
 
 function Get-HwModel {
@@ -742,6 +776,8 @@ function Get-HwLines {
     $main = $(if ($net.Count) { ($net | ForEach-Object { $_.Name }) -join ', ' } else { 'No network adapter found' })
     $con = @($net | Where-Object { $_.Connected })
     $sub = $(if ($con.Count) { 'Connected: ' + (($con | ForEach-Object { $_.Kind + $(if ($_.Ip) { ' ' + $_.Ip } else { '' }) }) -join ', ') } else { 'No connection yet' })
+    $bad = @($net | Where-Object { $_.Problem }).Count
+    if ($bad) { $sub = [string]$bad + ' without a working driver. ' + $sub }
     $L['network'] = @('Network', $main, $sub)
     return $L
 }
@@ -887,9 +923,10 @@ function Get-HwDiskFacts($D) {
 function Get-HwNicFacts($N) {
     $r = @(, @($N.Kind, $N.Name))
     if ($N.Mac) { $r += , @('MAC address', $N.Mac) }
-    $st = $(if ($N.Connected) { 'Connected' } else { 'Not connected' })
+    $st = $(if ($N.Problem) { $N.Problem } elseif ($N.Connected) { 'Connected' } else { 'Not connected' })
     if ($N.Connected -and $N.Speed -gt 0) { $st += ', ' + (Format-HwBps $N.Speed) }
     $r += , @('State', $st)
+    if ($N.HardwareId) { $r += , @('Hardware ID', $N.HardwareId) }
     if ($N.Ip) { $r += , @('IPv4 address', $N.Ip) }
     if ($N.Ip6) { $r += , @('IPv6 address', $N.Ip6) }
     if ($N.Gateway) { $r += , @('Gateway', $N.Gateway) }
