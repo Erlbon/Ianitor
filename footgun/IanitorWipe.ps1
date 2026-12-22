@@ -558,7 +558,8 @@ function Get-FgProbe {
         if ($Disk.Bus -eq 'NVMe') { $res.Nvme = Get-FgNvmeInfo -Handle $h }
         elseif ($Disk.Bus -in @('SATA', 'ATA', 'RAID')) { $res.Ata = Get-FgAtaInfo -Handle $h }
         elseif ($Disk.Bus -in @('SCSI', 'Unknown')) {
-            # LiberNT (IanitorStorageStandIn) reports NVMe and SATA/AHCI drives as SCSI: try NVMe identify first, then ATA
+            # on LiberNT a disk that does not tell its own bus is named by WMI, which says SCSI for NVMe too: try NVMe
+            # identify first, then ATA
             $n = Get-FgNvmeInfo -Handle $h
             if ($n -and $n.Ok) { $res.Nvme = $n }
             else {
