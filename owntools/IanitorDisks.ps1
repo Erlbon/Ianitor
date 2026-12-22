@@ -1979,6 +1979,7 @@ function New-DiskPanel {
     $script:DmWatchTimer.Interval = 2000
     $script:DmWatchTimer.Add_Tick({ Update-DmWatch })
     if ($Owner) {
+        $Owner.Add_FormClosing({ param($s, $e) if (-not (Confirm-IanitorChkdskClose $script:DmChk)) { $e.Cancel = $true } })
         $Owner.Add_FormClosed({ try { $script:DmTimer.Stop() } catch { }; try { $script:DmWatchTimer.Stop() } catch { } })
         $Owner.Add_Shown({ try { $script:DmWatchTimer.Start() } catch { } })
     }

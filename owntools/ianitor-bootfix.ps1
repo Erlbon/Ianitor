@@ -1045,6 +1045,7 @@ $split.Add_MouseMove({
 })
 $split.Add_MouseUp({ $script:SplitFrom = $null; $script:PanelH = $panel.Height })
 $form.Add_Resize({ Set-BfLayout })
+$form.Add_FormClosing({ param($s, $e) if (-not (Confirm-IanitorChkdskClose $script:BfChk)) { $e.Cancel = $true } })
 Set-BfLayout
 
 # an error in the window is logged and shown in a bar at its foot, never in .NET's own box (IanitorCommon.ps1)
