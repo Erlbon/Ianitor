@@ -31,5 +31,12 @@ foreach ($fact in @('10.0.26100.6584', 'Samsung SSD 980 PRO', '931.5 GB', 'SMART
     Check ($out.Contains($fact)) ('kept: ' + $fact)
 }
 Check ((ConvertTo-IanitorMasked -Text '') -eq '') 'an empty report stays empty'
+
+# found in the first VM round: the Hardware report lists "Serial number    <value>" with spaces, and IanitorPE runs as SYSTEM
+$spaced = ConvertTo-IanitorMasked -Text "  System           Virtual Machine`r`n  Serial number    1013-7322-3918-1889-9806-1026-56"
+Check (-not $spaced.Contains('1013-7322')) 'hidden: a serial number listed with spaces instead of a colon'
+Check (-not (ConvertTo-IanitorMasked -Text 'X:\ianitorpe-backups\efiboot-1013-7322-3918-1889-9806-1026-56-2026.json').Contains('1013-7322')) 'hidden: a serial inside a file name'
+$keep = $env:USERNAME; $env:USERNAME = 'SYSTEM'
+try { Check ((ConvertTo-IanitorMasked -Text 'System   Virtual Machine') -eq 'System   Virtual Machine') 'kept: the word "System" when the account is SYSTEM' } finally { $env:USERNAME = $keep }
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0

@@ -1242,13 +1242,15 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             $kt = $row.Tool.Kind.ToUpper(); $kf = $F.TBadge
             $kw = (Measure-W $kt $kf) + 10 * $s
             $kcol = switch ($row.Tool.Kind) { 'change' { $Col.Amber } 'read' { $Col.Grey } default { $Col.Dim } }
-            $ky = if ($Ui.Compact) { $r.Y + 8 * $s + $nh + 2 * $s } else { $r.Y + 10 * $s + 2 * $s }
+            # a name that would be cut even in the small font ("Disk Generalmajor" at 1024 px, first VM round) puts its tag on the explanation line
+            $lowTag = (-not $Ui.Compact) -and ((Measure-W $row.Title $F.TNameS) * 1.06 -gt ($nw - $kw - 16 * $s))
+            $ky = if ($Ui.Compact) { $r.Y + 8 * $s + $nh + 2 * $s } elseif ($lowTag) { $r.Y + 10 * $s + $nh + 2 * $s } else { $r.Y + 10 * $s + 2 * $s }
             $kr = [System.Drawing.RectangleF]::new($r.Right - $kw - 10 * $s, $ky, $kw, 18 * $s)
             $kpen = New-Object System.Drawing.Pen $kcol, ([single](1 * $s))
             $kpath = New-CutPath $kr.X $kr.Y $kr.Width $kr.Height (3 * $s)
             $kbrush = New-Object System.Drawing.SolidBrush $kcol
             try { $g.DrawPath($kpen, $kpath); $g.DrawString($kt, $kf, $kbrush, $kr, $sfCenter) } finally { $kpen.Dispose(); $kpath.Dispose(); $kbrush.Dispose() }
-            if ($Ui.Compact) { $dw = $tw - $kw - 6 * $s } else { $nw = [Math]::Min($nw, $kr.X - $tx - 6 * $s) }
+            if ($Ui.Compact -or $lowTag) { $dw = $tw - $kw - 6 * $s } else { $nw = [Math]::Min($nw, $kr.X - $tx - 6 * $s) }
         }
         # a name still too long for the tile ("Recover formatted disk") is drawn one size smaller instead of being cut
         $nf = $F.TName; if ((Measure-W $row.Title $nf) * 1.06 -gt $nw) { $nf = $F.TNameS }   # 1.06: DrawString needs more than GenericTypographic
@@ -1270,11 +1272,11 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         } elseif ($status -eq 'beta' -and $row.Tool.Missing) {
             # 1208A: the description keeps up to two lines (the row is taller), then what is still missing in amber - so
             # the gap is visible on the tile itself without costing the line that says what the tool does
-            $dl = if ($g.MeasureString($row.Sub, $F.TDesc, [int]$tw).Height -gt 1.5 * $lh) { 2 } else { 1 }
-            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, ($dl * $lh + 1)), $sfWrap)
+            $dl = if ($g.MeasureString($row.Sub, $F.TDesc, [int]$dw).Height -gt 1.5 * $lh) { 2 } else { 1 }
+            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, ($dl * $lh + 1)), $sfWrap)
             $g.DrawString(('Missing: ' + $row.Tool.Missing), $F.TDesc, $brush.Amber, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh + $dl * $lh, $tw, $lh + 1), $sfClip)
         } else {
-            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $tw, (2 * $lh + 1)), $sfWrap)
+            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, (2 * $lh + 1)), $sfWrap)
         }
     }
     if ($Ui.TileClip) {

@@ -374,14 +374,15 @@ function Set-IanitorClipboard {
 function ConvertTo-IanitorMasked {
     param([AllowEmptyString()][string]$Text, [string[]]$Names = @())
     $t = $Text
-    foreach ($n in @($Names + @($env:COMPUTERNAME, $env:USERNAME) | Where-Object { $_ -and $_.Length -ge 3 } | Select-Object -Unique)) {
+    foreach ($n in @($Names + @($env:COMPUTERNAME, $env:USERNAME) | Where-Object { $_ -and $_.Length -ge 3 -and $_ -ine 'SYSTEM' } | Select-Object -Unique)) {   # IanitorPE runs as SYSTEM: that name would mangle every "system" in a report
         $t = [regex]::Replace($t, '(?i)\b' + [regex]::Escape($n) + '\b', '<name>')
     }
     $rules = @(
-        @('(?im)^(\s*(?:serial(?:\s*number)?|key content|password)\s*[:=]\s*).+$', '$1<hidden>'),
+        @('(?im)^(\s*(?:serial(?:\s*number)?|key content|password)(?:\s*[:=]\s*|\s{2,})).+$', '$1<hidden>'),
         @('(?i)(?<=\\Users\\)[^\\\s"<>|]+', '<user>'),
         @('\b[0-9A-Z]{5}(?:-[0-9A-Z]{5}){4}\b', '<product key>'),
         @('\b\d{6}(?:-\d{6}){7}\b', '<BitLocker key>'),
+        @('\b\d{4}(?:-\d{4}){4,}(?:-\d{1,4})?\b', '<serial>'),   # a firmware serial inside a file name (efiboot-1013-7322-...)
         @('\bS-1-\d+(?:-\d+){2,}\b', '<SID>'),
         @('\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b', '<MAC>'),
         @('[\w.+-]+@[\w-]+(?:\.[\w-]+)+', '<e-mail>'),
