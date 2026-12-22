@@ -354,6 +354,31 @@ try {
         $script:t10Stick = $null; $script:t10Live = $false
         Check ($null -eq (Find-IanitorPart 'peroxide\engine')) 'an installed Windows: its own drive is not searched'
     } finally { $env:SystemDrive = $sysDrive }
+
+    Write-Host '11. the Hardware window lists network cards without a driver'
+    $net = & {
+        . (Join-Path $own 'IanitorHardware.ps1')
+        $pci = @(   # name, id, class code, service, problem code (LiberNT gives none)
+            @('Intel Ethernet', 'PCI\VEN_8086&DEV_100E&SUBSYS_1&REV_02\3&1', '0200', 'e1000e', $null),
+            @('Ethernet controller', 'PCI\VEN_10EC&DEV_8125&SUBSYS_1&REV_05\3&2', '0200', $null, $null),
+            @('Network Controller', 'PCI\VEN_14C3&DEV_7922&SUBSYS_1&REV_00\3&3', '0280', $null, 28),
+            @('Realtek Wi-Fi 6', 'PCI\VEN_10EC&DEV_B852&SUBSYS_1&REV_00\3&4', '0280', 'rtw', $null),
+            @('InfiniBand bus', 'PCI\VEN_15B3&DEV_1013&SUBSYS_1&REV_00\3&5', '0207', 'mlx5', 0),
+            @('VGA display controller', 'PCI\VEN_1234&DEV_1111&SUBSYS_1&REV_02\3&6', '0300', $null, $null),
+            @('802.11ac NIC', 'USB\VID_0BDA&PID_B812\1', '', $null, 28),
+            @('USB Receiver', 'USB\VID_046D&PID_C52B\1', '', $null, $null))
+        function Get-HwDeviceIds([string]$Id) { $c = @($pci | Where-Object { $_[1] -eq $Id })[0]; return @(($Id -split '&SUBSYS')[0] + '&CC_' + $c[2]) }
+        function Get-HwCim([string]$Class) {
+            if ($Class -eq 'Win32_NetworkAdapter') { [pscustomobject]@{ Name = $pci[0][0]; PNPDeviceID = $pci[0][1]; PhysicalAdapter = $true; Index = 1; NetConnectionStatus = 2 } }
+            if ($Class -eq 'Win32_PnPEntity') { foreach ($c in $pci) { [pscustomobject]@{ Name = $c[0]; PNPDeviceID = $c[1]; Service = $c[3]; ConfigManagerErrorCode = $c[4] } } }
+        }
+        $list = Get-HwNetwork
+        $list; $script:NetLine = (Get-HwLines ([pscustomobject]@{ Network = $list }))['network'][2]
+    }
+    $got = @($net | ForEach-Object { $_.Name + '=' + $_.Problem + '=' + $_.HardwareId }) -join '|'
+    Check ($got -eq ('Intel Ethernet==|Realtek Ethernet controller=No driver=PCI\VEN_10EC&DEV_8125|MediaTek Network Controller (usually Wi-Fi)=No driver=PCI\VEN_14C3&DEV_7922|' +
+        'Realtek Wi-Fi 6=Its driver does not start=PCI\VEN_10EC&DEV_B852|802.11ac NIC=No driver=USB\VID_0BDA&PID_B812')) 'working card once, then the cards without a working driver; no other device' $got
+    Check ($script:NetLine -eq '4 without a working driver. Connected: Ethernet') 'the Summary says how many have no working driver' $script:NetLine
 } finally {
     $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; $env:IANITOR_REGLOAD_API = ''; $env:IANITOR_DISM_NO_IMAGE = ''
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
