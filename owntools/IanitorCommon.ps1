@@ -53,7 +53,25 @@ function New-IanitorForm {
     # the taskbar. The tests take their pictures with DrawToBitmap, which draws the window itself, not the screen,
     # so the PNGs come out the same. A Shown handler puts the window back off screen if the tool re-centres it.
     Set-IanitorOffscreen $f
+    # Esc does what the X does, so the tool's FormClosing rule asks (or refuses) first. A cancel button, not a KeyDown: an
+    # open list or a name being typed in a tree takes Esc for itself. It sits outside the window because a hidden button
+    # cannot be pressed. A dialog that sets its own CancelButton replaces it.
+    $esc = New-Object System.Windows.Forms.Button
+    $esc.Text = 'Close'; $esc.TabStop = $false
+    $esc.Location = New-Object System.Drawing.Point(-1000, -1000)
+    $f.Controls.Add($esc); $f.CancelButton = $esc
     return $f
+}
+
+function Confirm-IanitorChkdskClose($Run) {
+    # $true = the window may close. Asks while Check disk ($Run, from Start-IanitorChkdsk) repairs a drive: the repair is a
+    # program of its own and carries on, but nobody sees how it ends. In a test no box opens and
+    # $env:IANITOR_TEST_CLOSEANSWERS = 'No' answers No.
+    if (-not $Run -or -not $Run.Repair -or $Run.Proc.HasExited) { return $true }
+    if (Test-IanitorOffscreen) { return ($env:IANITOR_TEST_CLOSEANSWERS -ne 'No') }
+    $text = 'Check disk is repairing ' + $Run.Letter + ':. Close this window?' + "`r`n`r`n" +
+            'The repair carries on and still writes its log, but you will not see it finish. Do not switch the PC off.'
+    return ([System.Windows.Forms.MessageBox]::Show($text, 'Check disk', 'YesNo', 'Warning', 'Button2') -eq 'Yes')
 }
 
 function Set-IanitorOffscreen($Form) {

@@ -1,5 +1,6 @@
 param()
-# Three bugs found on the LiberNT live CD (16 Dec 2026): PEroxide with no Windows, Logs text colour, PhotoRec "Unknown" health.
+# Bugs found on the LiberNT live CD (Dec 2026): PEroxide with no Windows, Logs text colour, PhotoRec "Unknown" health,
+# Esc in a tool's window.
 # No window is shown. Exit 0 = all passed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -57,5 +58,32 @@ $r = Get-PrHealth ([pscustomobject]@{ Health = 'Unhealthy'; ReadUnc = $null; Wea
 Check ($r.Level -eq 'warn') 'PhotoRec: health "Unhealthy" -> warn'
 $r = Get-PrHealth ([pscustomobject]@{ Health = 'Healthy'; ReadUnc = 5; Wear = $null; Kind = 'disk'; CountersOk = $true })
 Check ($r.Level -eq 'warn') 'PhotoRec: read errors still warn'
+
+# 4. Esc closes a tool's window by its own closing rule: the rule can keep it open, and a name being typed takes Esc first
+. (Join-Path $PSScriptRoot 'TestWindow.ps1')
+$oldOff = $env:IANITOR_TEST_OFFSCREEN; $oldAns = $env:IANITOR_TEST_CLOSEANSWERS; $env:IANITOR_TEST_OFFSCREEN = '1'
+try {
+    $form = New-IanitorForm -Title 'Esc test'
+    $tree = New-Object System.Windows.Forms.TreeView; $tree.LabelEdit = $true; [void]$tree.Nodes.Add('name'); $form.Controls.Add($tree)
+    $script:EscAsked = 0; $script:EscKeep = $true; $script:EscStep = 0; $script:EscSeen = @()
+    $form.Add_FormClosing({ param($s, $e) $script:EscAsked++; if ($script:EscKeep) { $e.Cancel = $true } })
+    $timer = New-Object System.Windows.Forms.Timer; $timer.Interval = 150
+    $timer.Add_Tick({
+        $script:EscSeen += $script:EscAsked; $script:EscStep++
+        if ($script:EscStep -eq 1) { $tree.Nodes[0].BeginEdit() }
+        if ($script:EscStep -eq 2) { [void]$tree.Nodes[0].EndEdit($true) }
+        if ($script:EscStep -eq 3) { $script:EscKeep = $false }
+        if ($script:EscStep -le 3) { [void][IanitorTest.TestWindow]::PostMessage($tree.Handle, 0x0100, [IntPtr]27, [IntPtr]::Zero) }   # WM_KEYDOWN, Esc
+        else { $timer.Stop(); $script:EscKeep = $false; $form.Close() }
+    })
+    $timer.Start(); [void]$form.ShowDialog(); $timer.Dispose(); $form.Dispose()
+    Check (($script:EscSeen -join ',') -eq '0,0,1' -and $script:EscAsked -eq 2) ('Esc: not while a name is typed, then kept open by the closing rule, then closed (' + ($script:EscSeen -join ',') + '; ' + $script:EscAsked + ')')
+
+    $run = [pscustomobject]@{ Letter = 'C'; Repair = $true; Proc = [pscustomobject]@{ HasExited = $false } }
+    $env:IANITOR_TEST_CLOSEANSWERS = 'No'
+    Check (-not (Confirm-IanitorChkdskClose $run)) 'Check disk repairs: No keeps the window open'
+    $run.Proc.HasExited = $true
+    Check (Confirm-IanitorChkdskClose $run) 'Check disk has ended: the window closes without a question'
+} finally { $env:IANITOR_TEST_OFFSCREEN = $oldOff; $env:IANITOR_TEST_CLOSEANSWERS = $oldAns }
 
 exit $(if ($script:Fail) { 1 } else { 0 })

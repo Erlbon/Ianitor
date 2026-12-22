@@ -627,6 +627,8 @@ $script:DsColour.Add_Click({
     $script:DsMap.Invalidate(); $script:DsList.Invalidate()
 })
 $script:DsFind.Add_Click({ Invoke-DsFind })
+# Esc empties the Find box and its hits first; with nothing to empty it closes the window, as everywhere
+$script:DsFindBox.Add_PreviewKeyDown({ param($s, $e) if ($e.KeyCode -eq 'Escape' -and ($s.Text -or $script:DsPick)) { $e.IsInputKey = $true } })
 $script:DsFindBox.Add_KeyDown({
     param($s, $e)
     if ($e.KeyCode -eq 'Enter') { Invoke-DsFind; $e.Handled = $true; $e.SuppressKeyPress = $true }
