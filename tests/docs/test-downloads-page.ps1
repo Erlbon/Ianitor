@@ -7,7 +7,8 @@ $tmp = Join-Path ([IO.Path]::GetTempPath()) ('IanitorDl-' + [guid]::NewGuid().To
 try {
     & (Join-Path $repo 'dev\New-DownloadsPage.ps1') -Out $tmp | Out-Null
     $now = [IO.File]::ReadAllText($tmp)
-    $committed = [IO.File]::ReadAllText((Join-Path $repo 'docs\DOWNLOADS.md'))
-    if ($now -eq $committed) { Write-Host '  OK   docs\DOWNLOADS.md matches tools-manifest.json'; exit 0 }
+    # the script writes LF; git checks the page out with CRLF when core.autocrlf is true
+    $committed = [IO.File]::ReadAllText((Join-Path $repo 'docs\DOWNLOADS.md')).Replace("`r", '')
+    if ($now -ceq $committed) { Write-Host '  OK   docs\DOWNLOADS.md matches tools-manifest.json'; exit 0 }
     Write-Host '  FAIL docs\DOWNLOADS.md is out of date: run dev\New-DownloadsPage.ps1 and commit the page' -ForegroundColor Red; exit 1
 } finally { Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue }
