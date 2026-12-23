@@ -170,10 +170,12 @@ Our patches in `testdisk\source` and `effigi\source` carry the licence of the pr
 **Questions, ideas and bug reports**
 
 Write to [erlbon@proton.me](mailto:erlbon@proton.me). Say which version you have (Help > About) and what you did; a debug log helps, where the app has one.
+Have a GitHub account? You can also open an issue at [github.com/Erlbon/Ianitor/issues](https://github.com/Erlbon/Ianitor/issues).
 
 **Security problems**
 
 Please do not post them in public. Write to [erlbon@proton.me](mailto:erlbon@proton.me).
+Or use "Report a vulnerability" on the Security tab of the app's GitHub repository; only the maker sees it.
 
 **Who answers**
 
