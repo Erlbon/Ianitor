@@ -122,5 +122,7 @@ if ($odd) { throw ('file names the CD list cannot carry: ' + ($odd -join ', ')) 
     # LiberNT has no Calibri; its stand-in draws bold wider than the labels measure, and text is cut off
     'HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes","Calibri",0x00000000,"Source Sans Pro"'
     'HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Run","Ianitor",0x00020000,"%SystemRoot%\system32\cmd.exe /c %SystemDrive%\Ianitor\libernt-start.cmd"'
+    # Ianitor's own background from the first sign-in on, so LiberNT's blue one is not seen before the PC's facts are drawn
+    'HKCU,"Control Panel\Desktop","Wallpaper",0x00020000,"%SystemRoot%\Web\Ianitor\desktop.png"'
 ))
 '{0} files, {1:N0} MB, in {2}' -f @($list).Count, ((Get-ChildItem -LiteralPath $root -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $Out
