@@ -43,6 +43,8 @@ try {
     if ($so -match '(?i)(^|[\s/])MININT(\s|$)' -or (Test-Path -LiteralPath 'HKLM:\SYSTEM\CurrentControlSet\Control\MiniNT')) {
         Check (Test-IanitorWinLiveSystem) ('this system (a live system, start options "' + $so.Trim() + '"): live')   # WinPE or a LiberNT live CD
     } else { Check (-not (Test-IanitorWinLiveSystem)) 'this PC (a running Windows): not live' }
+    $fwWant = @{ UEFI = 'UEFI'; Legacy = 'BIOS' }[[string]$env:firmware_type]
+    if ($fwWant) { $fwGot = Get-IanitorFirmwareType; Check ($fwGot -eq $fwWant) 'the firmware type kernel32 gives is the one Windows says' $fwGot }
     $left = @(Get-ChildItem -LiteralPath $repo -Recurse -Include *.ps1 -File | Where-Object { $_.FullName -notmatch '\\tests\\' -and $_.Name -ne 'IanitorLive.ps1' } |
               Select-String -Pattern 'Control\\MiniNT|Test-IanitorWinIsPe' -List | ForEach-Object { $_.Path })
     Check ($left.Count -eq 0) 'no other copy of the PE test is left (one shared function)' ($left -join ', ')

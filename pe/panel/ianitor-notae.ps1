@@ -120,6 +120,13 @@ function Show-Splash([int]$Step, [int]$Total, [string]$Status) {
 Write-SplashHeader
 Show-Splash 0 6 'Starting ...'
 
+# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1 in $Dir on the stick or owntools\ in the
+# repo; without it, not live (fails closed: the wallpaper is then set only with -SetWallpaper)
+foreach ($lv in @((Join-Path $Dir 'IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
+    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
+    try { . $lv } catch { }
+}
+
 # ---- facts ------------------------------------------------------------------------------------------------------
 Show-Splash 1 6 'Reading model and firmware ...'
 $cs = Get-Safe { Get-CimInstance Win32_ComputerSystem } $null
@@ -179,6 +186,16 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     $disks += (@($letter, $size, $fs, $free, $bl[$letter]) | Where-Object { $_ }) -join '  '
 }
 foreach ($k in $bl.Keys) { if ($bl[$k] -eq 'BitLocker locked' -and -not ($disks -match "^$([regex]::Escape($k))")) { $disks += "$k  BitLocker locked" } }
+# and the disks with no drive letter at all: a blank disk, or one whose partitions this system cannot read. The stick
+# LiberNT starts from has no letter either; the stand-in (Get-Disk on LiberNT) knows it.
+$startStick = ''
+$standIn = Join-Path $Dir 'IanitorStorageStandIn.ps1'
+if (Test-Path -LiteralPath $standIn) { try { . $standIn } catch { Write-NotaeLog ('IanitorStorageStandIn.ps1 did not load: ' + $_.Exception.Message) } }
+$lettered = @(Get-Safe { Get-Partition -ErrorAction Stop | Where-Object { [int][char]$_.DriveLetter } | ForEach-Object { $_.DiskNumber } } @())
+foreach ($d in @(Get-Safe { Get-Disk -ErrorAction Stop | Sort-Object Number } @())) {
+    if ($d.IsLiberNtStick) { $startStick = "$($d.FriendlyName)  (no drive letter)" }
+    elseif ($d.Number -notin $lettered) { $disks += "Disk $($d.Number)  $(Format-Size $d.Size)  $($d.FriendlyName)  no drive letter" }
+}
 if (-not $disks.Count) { $disks = @('not found') }
 
 Show-Splash 4 6 'Looking for installed Windows ...'
@@ -258,9 +275,10 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
 if (-not $windows.Count) { $windows = @('not found (the disk may be locked)') }
 if (-not $pcName) { $pcName = 'not found (no readable Windows)' }
 
-$cpu = Get-Safe { $p = @(Get-CimInstance Win32_Processor); "{0}, {1} cores" -f ($p[0].Name -replace '\((R|TM)\)', '' -replace '\s+', ' ').Trim(), ($p | Measure-Object NumberOfCores -Sum).Sum }
+# the name from the registry: LiberNT's Win32_Processor has the board maker's text instead
+$cpu = Get-Safe { $p = @(Get-CimInstance Win32_Processor); "{0}, {1} cores" -f ((Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).ProcessorNameString -replace '\((R|TM)\)', '' -replace '\s+', ' ').Trim(), ($p | Measure-Object NumberOfCores -Sum).Sum }
 $ram = Get-Safe { Format-Size $cs.TotalPhysicalMemory }
-$fw = Get-Safe { switch ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').PEFirmwareType) { 1 { 'BIOS' } 2 { 'UEFI' } default { $null } } }
+$fw = Get-Safe { Get-IanitorFirmwareType }
 $sb = Get-Safe {
     $s = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop).UEFISecureBootEnabled
     if ($s -eq 1) { 'Secure Boot on' } else { 'Secure Boot off' }
@@ -281,7 +299,7 @@ $ips = @($ip)
 for ($i = 0; $i -lt $ips.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'IP' } else { '' }), $ips[$i])) }
 if ($gw) { $facts.Add(@('Gateway', $gw)) }
 if ($tail) { $facts.Add(@('Tailscale', $tail)) }
-$facts.Add(@('Stick', $stick))
+$facts.Add(@('Stick', $(if ($stick -eq 'not found' -and $startStick) { $startStick } else { $stick })))
 for ($i = 0; $i -lt $disks.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'Disks' } else { '' }), $disks[$i])) }
 for ($i = 0; $i -lt $windows.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'Windows' } else { '' }), $windows[$i])) }
 $facts.Add(@('CPU', $cpu))
@@ -406,12 +424,6 @@ $bmp = [IO.Path]::ChangeExtension($Out, '.bmp')
 $canvas.Save($bmp, [System.Drawing.Imaging.ImageFormat]::Bmp)
 $canvas.Dispose()
 Write-NotaeLog "desktop drawn: $Out ($Width x $Height)"
-# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1 in $Dir on the stick or owntools\ in the
-# repo; without it, not live (fails closed: the wallpaper is then set only with -SetWallpaper)
-foreach ($lv in @((Join-Path $Dir 'IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
-    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
-    try { . $lv } catch { }
-}
 $isLive = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
 if ($isLive -or $SetWallpaper) {
     try {

@@ -30,3 +30,21 @@ function Test-IanitorWinLiveSystem {
     # a whole word, as the loader writes it (no slash; "/MININT" from a boot.ini-style line counts too)
     return [bool]($opt -match '(?i)(^|[\s/])MININT(\s|$)')
 }
+
+function Get-IanitorFirmwareType {
+    # 'UEFI', 'BIOS', or '' when the system does not say. kernel32 answers on Windows, WinPE and LiberNT; LiberNT has
+    # neither WinPE's PEFirmwareType value nor Windows' firmware_type variable. Bound without a C# compiler (WinPE has none).
+    try {
+        $tb = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object System.Reflection.AssemblyName 'IanitorFirmware'), 'Run').DefineDynamicModule('IanitorFirmware').DefineType('Firmware', 'Public, Class')
+        $m = $tb.DefinePInvokeMethod('GetFirmwareType', 'kernel32.dll', [System.Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+            [System.Reflection.CallingConventions]::Standard, [bool], [Type[]]@([int].MakeByRefType()),
+            [System.Runtime.InteropServices.CallingConvention]::Winapi, [System.Runtime.InteropServices.CharSet]::Unicode)
+        $m.SetImplementationFlags('PreserveSig')
+        $type = [object[]]@(0)
+        if ($tb.CreateType().GetMethod('GetFirmwareType').Invoke($null, $type)) {
+            if ($type[0] -eq 1) { return 'BIOS' }
+            if ($type[0] -eq 2) { return 'UEFI' }
+        }
+    } catch { }
+    return ''
+}
