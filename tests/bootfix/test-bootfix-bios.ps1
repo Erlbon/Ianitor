@@ -15,7 +15,7 @@ $script:fails = 0
 function Check([bool]$Ok, [string]$Name, [string]$Got = '') { if ($Ok) { Write-Host ('OK   ' + $Name) } else { Write-Host ('FAIL ' + $Name + '  ' + $Got); $script:fails++ } }
 
 $win = Join-Path $repo 'owntools\ianitor-bootfix.ps1'
-. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Format-EspText', 'Format-BootPartText', 'Get-BfBootsect', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Save-BfMbr', 'Invoke-Rebuild')))
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Format-EspText', 'Format-BootPartText', 'Get-BfBootsect', 'Test-BfBcdboot', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Save-BfMbr', 'Invoke-Rebuild')))
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-bfbios-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [void](New-Item -ItemType Directory -Path $tmp)
@@ -65,6 +65,13 @@ try {
     Check ($p.Ok -and $p.Flag -eq 'UEFI' -and $p.OldBcd -eq 'EFI\Microsoft\Boot\BCD' -and $p.Part -eq $esp) 'UEFI as before: /f UEFI on the EFI partition'
     Check (-not (Get-BfRebuildPlan (New-Install 'GPT' $null $null) 'UEFI').Ok) 'UEFI with no EFI partition: refused'
     Check (-not (Get-BfRebuildPlan (New-Install 'MBR' $act $null) 'unknown').Ok) 'start mode unknown: refused'
+    # Windows PowerShell builds it: PowerShell 7's Add-Type writes no version text into the file
+    [System.IO.File]::WriteAllText((Join-Path $tmp 'stub.cs'), '[assembly: System.Reflection.AssemblyTitle("LiberNT Boot File Creation Tool")] public class BfStub { }')
+    & powershell.exe -NoProfile -Command "Add-Type -Path '$tmp\stub.cs' -OutputAssembly '$tmp\stub.dll'"
+    Copy-Item -LiteralPath (Join-Path $tmp 'stub.dll') -Destination $bcdbootExe -Force
+    $p = Get-BfRebuildPlan (New-Install 'GPT' $null $esp) 'UEFI'
+    Check (-not $p.Ok -and $p.Why -like '*Windows bcdboot.exe*') "LiberNT's own bcdboot, which cannot write boot files: refused, in words" $p.Why
+    [System.IO.File]::WriteAllText($bcdbootExe, 'x')
     Check ((Format-BootPartText (New-Install 'MBR' $act $null) 'BIOS') -eq 'Active partition: disk 1, partition 1 (500 MB), E:') 'the card line names the active partition' (Format-BootPartText (New-Install 'MBR' $act $null) 'BIOS')
 
     Write-Host '2. BIOS with bootsect in the PE'

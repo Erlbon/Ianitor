@@ -80,17 +80,6 @@ function Write-FixLog([string]$Text) {
     if ($Probe) { Write-Host $line }
 }
 
-function Get-FirmwareMode {
-    # WinPE says it in the registry (1 = BIOS, 2 = UEFI); a normal Windows has the firmware_type variable
-    try {
-        $v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name PEFirmwareType -ErrorAction Stop).PEFirmwareType
-        if ($v -eq 2) { return 'UEFI' } elseif ($v -eq 1) { return 'BIOS' }
-    } catch { }
-    if ($env:firmware_type -eq 'UEFI') { return 'UEFI' }
-    if ($env:firmware_type) { return 'BIOS' }
-    return 'unknown'
-}
-
 function Find-StickRoot {
     # 300: the shared rule (\ianitorpe\stick.id or \w11ppi\stick.id)
     return (Find-IanitorStick)
@@ -171,9 +160,15 @@ function Get-BfBootsect {
     return ''
 }
 
+function Test-BfBcdboot {
+    # LiberNT has a bcdboot.exe of its own that only says "not yet supported" (LiberNT 0addb5c901c, 23 Dec 2026)
+    $p = Join-Path $Sys 'bcdboot.exe'
+    return ((Test-Path -LiteralPath $p) -and (Get-Item -LiteralPath $p).VersionInfo.FileDescription -notlike 'LiberNT*')
+}
+
 function Get-BfRebuildPlan($i, [string]$Fw) {
     # 1560A: where bcdboot writes and with which /f, or why it cannot be done on this PC
-    if (-not (Test-Path -LiteralPath (Join-Path $Sys 'bcdboot.exe'))) {
+    if (-not (Test-BfBcdboot)) {
         return @{ Ok = $false; Why = 'This live system does not include Windows bcdboot.exe, so boot files cannot be rebuilt here.' }
     }
     if ($Fw -eq 'UEFI') {
@@ -495,7 +490,8 @@ function Show-EbProbe {
     }
 }
 
-$Firmware = Get-FirmwareMode
+$Firmware = Get-IanitorFirmwareType
+if (-not $Firmware) { $Firmware = 'unknown' }
 $Installs = @(Get-WindowsInstalls)
 $Locked = @(Get-LockedDrives)
 
@@ -519,9 +515,10 @@ $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
 $subText = 'For a Windows that will not start. Each step shows what it will do and asks first.'
-if ($Firmware -eq 'UEFI') { $subText += ' This PC starts in UEFI mode.' }
+if ($Firmware -ne 'unknown') { $subText += " This PC starts in $Firmware mode." }
+if (-not (Test-BfBcdboot)) { $subText += "`r`nBoot files cannot be rebuilt here: this live system does not include Windows bcdboot.exe." }
 elseif ($Firmware -eq 'BIOS') {
-    $subText += ' This PC starts in BIOS mode: the boot files are rebuilt on the active partition of an MBR disk'
+    $subText += ' The boot files are rebuilt on the active partition of an MBR disk'
     if (Get-BfBootsect) { $subText += ', with the MBR start code.' } else { $subText += ' (bootsect.exe is not on this stick, so the MBR start code is not rewritten).' }
 }
 $sub = New-IanitorLabel -Text $subText -Dim
