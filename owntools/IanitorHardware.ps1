@@ -209,10 +209,7 @@ function Get-HwBoard {
     $friendly = $null; if ($csp) { $friendly = Get-HwClean ([string]$csp.Version) }
     $bdate = $null
     if ($bios -and $bios.ReleaseDate) { try { $bdate = ([datetime]$bios.ReleaseDate).ToString('d MMM yyyy', $script:HwIc) } catch {} }
-    # firmware type and Secure Boot from the registry (PEFirmwareType exists in WinPE; firmware_type on a full Windows)
-    $fw = $null
-    try { $t = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control' -Name PEFirmwareType -ErrorAction Stop).PEFirmwareType; if ($t -eq 2) { $fw = 'UEFI' } elseif ($t -eq 1) { $fw = 'BIOS' } } catch {}
-    if (-not $fw -and $env:firmware_type) { if ($env:firmware_type -eq 'Legacy') { $fw = 'BIOS' } else { $fw = [string]$env:firmware_type } }
+    $fw = Get-IanitorFirmwareType
     $sb = $null
     try { $sb = ([int](Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -Name UEFISecureBootEnabled -ErrorAction Stop).UEFISecureBootEnabled -eq 1) } catch {}
     $tpm = $null; $tp = $null
