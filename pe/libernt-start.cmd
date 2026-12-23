@@ -11,6 +11,8 @@ set POWERSHELL_UPDATECHECK=Off
 rem The menus' shortcuts: made here, because LiberNT's shell cannot read ones made on the build PC. Only when the CD has the list.
 rem /wait: Roda, which the panel starts, reads its menu once and leaves out a program whose shortcut is not there yet.
 if exist "%~dp0shortcuts.txt" start "" /wait "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0libernt-shortcuts.ps1" "%~dp0shortcuts.txt" "%APPDATA%\Roda\AppConfig.xml" "%ProgramData%\Microsoft\Windows\Start Menu\Programs"
+rem The wallpaper with this PC's facts, as on the stick. Before the panel, which draws the same picture behind itself.
+"%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -File "%SystemRoot%\System32\ianitor-notae.ps1" -Dir "%SystemRoot%\Web\Ianitor" -BuildFile "%SystemRoot%\System32\ianitor-build.txt" 2>> "%SystemDrive%\ianitor-notae-err.log"
 start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemRoot%\System32\ianitor-menu.ps1" -Boot
 echo panel started %time%>> "%LOG%"
 rem LiberNT's userinit starts Setup on every live CD, minutes after login, as its last act before it exits. Only that

@@ -342,32 +342,60 @@ $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Heig
 # 0.105 (was 0.17; Erlend 2 Dec 2026): the build line ends level with the foot of the doorway frame (VM 1024x768:
 # one IP, two disks)
 $y = [single]($Height * 0.105)
-$fName = New-Font $family 78
+# The menu is open at the start and is as wide as the screen is high. On a wide screen everything stands in a column to
+# the right of it, so the facts can be read beside the menu; a 4:3 screen has no room there and shows them under it.
+$column = [single]($Width - $x - $Height - 16 * $s)
+$beside = $column -ge 0.3 * $Height
+if ($beside) { $x += $Height; $y = [single]($Height * 0.07) }
+$left = $x
+$fName = New-Font $family $(if ($beside) { 44 } else { 78 })
 foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as written (Erlend, 2 Dec 2026: IanitorPE, not IANITOR)
     $g.DrawString([string]$ch, $fName, $TEXT, $x, $y)
-    $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + 16 * $s
+    $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + $(if ($beside) { 6 } else { 16 }) * $s
 }
-$x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
-$y += [single](100 * $s)
-$g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
-foreach ($line in @('Drive X: is erased at restart.', 'Save your files to the stick or a network drive.')) {
-    $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
-}
-$y += [single](30 * $s)
-$fMono = New-Font $mono 22
-$stop = $Height * 0.78                                    # keep clear of the build line and the dock
-$right = [single]($Width * 0.548 - $x - 150 * $s)         # the values end before the door's frame
-foreach ($f in $facts) {
-    if ($y -gt $stop - 30 * $s) { $g.DrawString('...', $fMono, $DIM, $x, $y); break }
-    $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
-    $g.DrawString($f[0], $fMono, $(if ($hot) { $AMBER } else { $DIM }), $x, $y)
-    $rect = New-Object System.Drawing.RectangleF ([single]($x + 150 * $s)), $y, $right, ([single](30 * $s))
-    $fmt = New-Object System.Drawing.StringFormat; $fmt.Trimming = 'EllipsisCharacter'; $fmt.FormatFlags = 'NoWrap'
-    $g.DrawString($f[1], $fMono, $(if ($hot) { $AMBER } else { $GREY }), $rect, $fmt)
+$x = $left
+$y += [single]($(if ($beside) { 60 } else { 100 }) * $s)
+$notes = @('Drive X: is erased at restart.', 'Save your files to the stick or a network drive.')
+if ($beside) {
+    function Add-Text([string]$Text, $Font, $Brush, [double]$Gap) {
+        # wrapped in the column; the next text starts below it
+        $h = $g.MeasureString($Text, $Font, [int]$column).Height
+        $g.DrawString($Text, $Font, $Brush, [System.Drawing.RectangleF]::new($x, $y, $column, $h + 1))
+        $script:y = [single]($y + $h + $Gap * $s)
+    }
+    Add-Text "Rescue system  $([char]0x00B7)  runs in memory" (New-Font $family 22) $AMBER 4
+    foreach ($line in $notes) { Add-Text $line (New-Font $family 18) $GREY 0 }
+    $y += [single](14 * $s)
+    $fLabel = New-Font $family 16; $fValue = New-Font $family 19
+    foreach ($f in $facts) {
+        if ($y -gt $Height * 0.82) { Add-Text '...' $fValue $GREY 0; break }
+        $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
+        if ($f[0]) { $y += [single](6 * $s); Add-Text $f[0] $fLabel $(if ($hot) { $AMBER } else { $GREY }) -2 }
+        Add-Text $f[1] $fValue $(if ($hot) { $AMBER } else { $TEXT }) 0
+    }
+    $y += [single](10 * $s)
+    Add-Text $build (New-Font $family 15) $GREY 0
+} else {
+    $g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
+    foreach ($line in $notes) {
+        $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
+    }
     $y += [single](30 * $s)
+    $fMono = New-Font $mono 22
+    $stop = $Height * 0.78                                    # keep clear of the build line and the dock
+    $right = [single]($Width * 0.548 - $x - 150 * $s)         # the values end before the door's frame
+    foreach ($f in $facts) {
+        if ($y -gt $stop - 30 * $s) { $g.DrawString('...', $fMono, $DIM, $x, $y); break }
+        $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
+        $g.DrawString($f[0], $fMono, $(if ($hot) { $AMBER } else { $DIM }), $x, $y)
+        $rect = New-Object System.Drawing.RectangleF ([single]($x + 150 * $s)), $y, $right, ([single](30 * $s))
+        $fmt = New-Object System.Drawing.StringFormat; $fmt.Trimming = 'EllipsisCharacter'; $fmt.FormatFlags = 'NoWrap'
+        $g.DrawString($f[1], $fMono, $(if ($hot) { $AMBER } else { $GREY }), $rect, $fmt)
+        $y += [single](30 * $s)
+    }
+    # the build line right under the facts: the menu strip sits above Cairo's dock, from about 0.82 of the height
+    $g.DrawString($build, (New-Font $family 20), $DIM, $x, [single][Math]::Min($y + 10 * $s, $Height * 0.80))
 }
-# the build line right under the facts: the menu strip sits above Cairo's dock, from about 0.82 of the height
-$g.DrawString($build, (New-Font $family 20), $DIM, $x, [single][Math]::Min($y + 10 * $s, $Height * 0.80))
 $g.Dispose()
 New-Item -ItemType Directory -Force -Path (Split-Path $Out) | Out-Null
 $canvas.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)

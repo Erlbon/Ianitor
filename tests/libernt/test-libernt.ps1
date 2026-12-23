@@ -274,6 +274,10 @@ try {
     Check ($at[0] -eq (Join-Path $prog 'LntGet.lnk') -and $at[1] -eq 'C:\Windows\System32\wscript.exe') 'an entry points at the program, or at the shortcut when that has arguments' ($at -join ', ')
     Check ($m.SelectNodes('//Application').Count -eq 5 -and $m.FirstChild.Name -eq 'CategoryList') 'Ianitor''s own entries stay, and Roda still finds the list first in the file'
     Check (-not [IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('dwm')) 'the start script leaves LiberNT''s compositor on'
+    # the panel draws the wallpaper behind itself, so the picture with this PC's facts must be there first
+    $st = [IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')); $wall = $st.IndexOf('ianitor-notae.ps1"')
+    Check ($wall -gt 0 -and $wall -lt $st.IndexOf('ianitor-menu.ps1"')) 'the start script draws the wallpaper with the PC''s facts before the panel starts'
+    Check ($lst -contains 'reactos/system32/ianitor-notae.ps1=root/reactos/system32/ianitor-notae.ps1' -and [IO.File]::ReadAllText((Join-Path $ov 'root\reactos\system32\ianitor-build.txt')) -match ' build \d{4}-\d\d-\d\d .* LiberNT$') 'the wallpaper script and its build line are on the CD'
     # two manifest entries can name one folder (effigi-qemu and effigi-ewf): the second must land beside the first
     . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') 'Copy-OverlayTree')))
     $one = Join-Path $tmp 'tool1'; $two = Join-Path $tmp 'tool2'; $to = Join-Path $tmp 'shared\tool'
