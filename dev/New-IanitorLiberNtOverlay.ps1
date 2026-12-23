@@ -80,6 +80,7 @@ if ($ToolsCache) {
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
     $rodaSettings = Get-IbRodaSettings
     $rodaSettings['Theme'] = 'Ianitor'
+    $rodaSettings['EnableDesktop'] = $false   # LiberNT's Explorer draws the desktop icons here; Roda's would lie on top of them
     [IO.File]::WriteAllText((Join-Path $rodaLocal 'settings.json'), ($rodaSettings | ConvertTo-Json -Compress))
     # and its menus, the same as on the stick, with the CD's PowerShell
     $psExe = 'X:\Ianitor\pwsh\pwsh.exe'

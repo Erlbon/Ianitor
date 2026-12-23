@@ -260,6 +260,20 @@ try {
     & (Join-Path $repo 'pe\libernt-shortcuts.ps1') -List $scList
     $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($scTo)
     Check ($sc.TargetPath -eq 'C:\Windows\System32\wscript.exe' -and $sc.Arguments -eq '//B "a b.vbs" c.ps1' -and $sc.WindowStyle -eq 7 -and $sc.Description -eq 'Show it') 'a listed shortcut is made, with its arguments, window style and text'
+    # Roda hides LiberNT's Start button: LiberNT's own programs must be in Roda's menu, beside Ianitor's and each one once
+    $prog = Join-Path $tmp 'Start Menu\Programs'; $rodaMenu = Join-Path $tmp 'AppConfig.xml'
+    [void](New-Item -ItemType Directory -Path (Join-Path $prog 'Administrative Tools'), (Join-Path $prog 'Accessories\System Tools'))
+    $wsh = New-Object -ComObject WScript.Shell
+    foreach ($f in 'LntGet', 'Administrative Tools\Device Manager', 'Administrative Tools\Disk Management', 'Accessories\System Tools\Registry Editor') { $l = $wsh.CreateShortcut((Join-Path $prog ($f + '.lnk'))); $l.TargetPath = 'C:\Windows\System32\wscript.exe'; if ($f -eq 'LntGet') { $l.Arguments = 'gui' }; $l.Save() }
+    [IO.File]::WriteAllText($rodaMenu, '<CategoryList><Category Name="Windows: Make it start" ShowInMenu="True" Type="0"><Application><Name>Registry Editor</Name><Path>X:\Windows\regedit.exe</Path><Target></Target></Application></Category><Category Name="Uncategorized" ShowInMenu="False" Type="2"></Category></CategoryList>')
+    & (Join-Path $repo 'pe\libernt-shortcuts.ps1') -List $scList -Menu $rodaMenu -Programs $prog
+    $m = [xml][IO.File]::ReadAllText($rodaMenu)
+    $new = @($m.SelectNodes('//Category[starts-with(@Name, "LiberNT: ")]') | ForEach-Object { $_.GetAttribute('Name') + ' = ' + (@($_.SelectNodes('Application/Name') | ForEach-Object { $_.InnerText }) -join ', ') })
+    Check (($new -join '; ') -eq 'LiberNT: Programs = Control Panel, LntGet; LiberNT: Administrative Tools = Device Manager, Disk Management') 'LiberNT programs are a column in Roda''s menu; one Ianitor has already is not there twice' ($new -join '; ')
+    $at = @('LntGet', 'Device Manager' | ForEach-Object { $m.SelectSingleNode("//Application[Name='$_']/Path").InnerText })
+    Check ($at[0] -eq (Join-Path $prog 'LntGet.lnk') -and $at[1] -eq 'C:\Windows\System32\wscript.exe') 'an entry points at the program, or at the shortcut when that has arguments' ($at -join ', ')
+    Check ($m.SelectNodes('//Application').Count -eq 5 -and $m.FirstChild.Name -eq 'CategoryList') 'Ianitor''s own entries stay, and Roda still finds the list first in the file'
+    Check (-not [IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('dwm')) 'the start script leaves LiberNT''s compositor on'
     # two manifest entries can name one folder (effigi-qemu and effigi-ewf): the second must land beside the first
     . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') 'Copy-OverlayTree')))
     $one = Join-Path $tmp 'tool1'; $two = Join-Path $tmp 'tool2'; $to = Join-Path $tmp 'shared\tool'

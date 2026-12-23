@@ -6,16 +6,11 @@ set "LOG=%SystemDrive%\ianitor-start.log"
 echo libernt-start %date% %time%> "%LOG%"
 for %%f in ("%~dp0icu\*.msi") do start "" /wait msiexec /i "%%f" /qn REBOOT=ReallySuppress
 >> "%LOG%" echo icu: msiexec exit %errorlevel%
-rem LiberNT's compositor stops updating the screen (seen in QEMU, 13 Dec 2026). winlogon restarts a killed dwm, so it
-rem is renamed first. Live system only: on the RAM disk X: the rename is gone at the next start.
-if /i "%SystemDrive%"=="X:" (
-  ren "%SystemRoot%\System32\dwm.exe" dwm.off >> "%LOG%" 2>&1
-  taskkill /f /im dwm.exe >> "%LOG%" 2>&1
-)
 set POWERSHELL_TELEMETRY_OPTOUT=1
 set POWERSHELL_UPDATECHECK=Off
 rem The menus' shortcuts: made here, because LiberNT's shell cannot read ones made on the build PC. Only when the CD has the list.
-if exist "%~dp0shortcuts.txt" start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0libernt-shortcuts.ps1" "%~dp0shortcuts.txt"
+rem /wait: Roda, which the panel starts, reads its menu once and leaves out a program whose shortcut is not there yet.
+if exist "%~dp0shortcuts.txt" start "" /wait "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%~dp0libernt-shortcuts.ps1" "%~dp0shortcuts.txt" "%APPDATA%\Roda\AppConfig.xml" "%ProgramData%\Microsoft\Windows\Start Menu\Programs"
 start "" "%~dp0pwsh\pwsh.exe" -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "%SystemRoot%\System32\ianitor-menu.ps1" -Boot
 echo panel started %time%>> "%LOG%"
 rem LiberNT's userinit starts Setup on every live CD, minutes after login, as its last act before it exits. Only that
