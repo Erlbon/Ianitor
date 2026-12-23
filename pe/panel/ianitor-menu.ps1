@@ -1594,6 +1594,9 @@ function Update-StorageProblem {
 }
 Update-StorageProblem
 
+# The PC starts with the full menu open. The missing-driver warning is drawn on the bar only, so then the bar comes first.
+if ($Boot -and -not $Ui.Storage) { $Ui.Screen = 'tools' }
+
 # ---- render mode (tests on a normal PC) ---------------------------------------------------------------------------
 if ($RenderPng) {
     $Ui.ScreenW = if ($Width) { $Width } else { 1920 }; $Ui.ScreenH = if ($Height) { $Height } else { 1080 }

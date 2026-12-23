@@ -1,6 +1,7 @@
 param()
 # 1850B: every tile of the IanitorPE menu that starts something carries a READ / CHANGE / OPENS tag; none is named that
-# the menu does not have. Reads the menu script's text only: no window, no PE. Exit 0 = all passed.
+# the menu does not have. The PC starts with the full menu open, or with the bar when a disk needs a driver. Reads the menu
+# script's text and draws it into a picture: no window, no PE. Exit 0 = all passed.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $repo 'pe\panel\ianitor-menu.ps1'), [ref]$null, [ref]$null)
@@ -25,5 +26,11 @@ Check ($untagged.Count -eq 0) ('every tool that starts something has a kind' + $
 Check ($unknown.Count -eq 0) ('no kind names a tool the menu does not have' + $(if ($unknown) { ': ' + ($unknown -join ', ') }))
 Check ($badValue.Count -eq 0) 'every kind is read, change or opens'
 Check (@($planned | Where-Object { $kinds.Contains($_) }).Count -eq 0) 'planned tiles carry no tag'
+$png = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-start-' + [Guid]::NewGuid().ToString('N') + '.png')
+foreach ($c in @(@{ Storage = $false; Screen = 'tools'; What = 'the PC starts with the full menu open' }, @{ Storage = $true; Screen = 'main'; What = 'a disk without a driver: the bar with the warning comes first' })) {
+    $out = @(& (Join-Path $repo 'pe\panel\ianitor-menu.ps1') -Boot -RenderPng $png -ForceStorage:$c.Storage 6>&1) -join ' '
+    Check ($out -match ('screen ' + $c.Screen + ',')) $c.What
+}
+Remove-Item -LiteralPath $png
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0

@@ -8,6 +8,7 @@
 param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out, [string]$ToolsCache)
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+. (Join-Path $repo 'IanitorBuild.ps1')
 if (Test-Path -LiteralPath $Out) { throw "-Out exists already: $Out" }
 $Out = (New-Item -ItemType Directory -Path $Out).FullName
 $root = Join-Path $Out 'root'
@@ -23,6 +24,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
     'art\background.png') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $web }
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
+[IO.File]::WriteAllText((Join-Path $sys 'ianitor-build.txt'), ('{0}  {1}  build {2:yyyy-MM-dd HH:mm}  {1}  LiberNT' -f (Get-IbVersionLabel $repo), [char]0x00B7, (Get-Date)))
 Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
@@ -34,7 +36,6 @@ function Copy-OverlayTree([string]$From, [string]$To) {
     Get-ChildItem -LiteralPath $From -Force | Copy-Item -Destination $To -Recurse -Force
 }
 if ($ToolsCache) {
-    . (Join-Path $repo 'IanitorBuild.ps1')
     $manifest = @(Read-IbManifest (Join-Path $repo 'tools-manifest.json'))
     $pf = Join-Path $root 'Program Files'
     $placed = @{}
@@ -80,6 +81,7 @@ if ($ToolsCache) {
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
     $rodaSettings = Get-IbRodaSettings
     $rodaSettings['Theme'] = 'Ianitor'
+    $rodaSettings['EnableDesktop'] = $false   # LiberNT's Explorer draws the desktop icons here; Roda's would lie on top of them
     [IO.File]::WriteAllText((Join-Path $rodaLocal 'settings.json'), ($rodaSettings | ConvertTo-Json -Compress))
     # and its menus, the same as on the stick, with the CD's PowerShell
     $psExe = 'X:\Ianitor\pwsh\pwsh.exe'
@@ -120,5 +122,7 @@ if ($odd) { throw ('file names the CD list cannot carry: ' + ($odd -join ', ')) 
     # LiberNT has no Calibri; its stand-in draws bold wider than the labels measure, and text is cut off
     'HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes","Calibri",0x00000000,"Source Sans Pro"'
     'HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Run","Ianitor",0x00020000,"%SystemRoot%\system32\cmd.exe /c %SystemDrive%\Ianitor\libernt-start.cmd"'
+    # Ianitor's own background from the first sign-in on, so LiberNT's blue one is not seen before the PC's facts are drawn
+    'HKCU,"Control Panel\Desktop","Wallpaper",0x00020000,"%SystemRoot%\Web\Ianitor\desktop.png"'
 ))
 '{0} files, {1:N0} MB, in {2}' -f @($list).Count, ((Get-ChildItem -LiteralPath $root -Recurse -File | Measure-Object Length -Sum).Sum / 1MB), $Out

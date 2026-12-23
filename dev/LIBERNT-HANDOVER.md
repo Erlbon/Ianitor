@@ -47,12 +47,13 @@ These are Erlend's words or decisions, with dates.
   `-DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf`, then
   `ninja -C <outdir> liberntiso`. A WSL build reads the folder through `/mnt`. LiberNT's source is not changed.
 - At boot a `Run` entry starts `pe\libernt-start.cmd`: ICU is installed (PowerShell cannot start before that, so
-  it is a `.cmd`), the compositor is switched off, and the panel starts with `-Boot`.
-- **The compositor:** in QEMU the screen stops updating after its first frame (wallpaper only) while `dwm` runs:
-  BIOS and UEFI, WHPX and TCG, `-vga` std, vmware and virtio, and also on the older CD 47834c28f94. The windows
-  exist and draw; they just do not reach the screen. With `dwm.exe` renamed and then stopped it stays live
-  (stopping it alone is not enough: winlogon starts it again). The script renames it only when the system drive is
-  X:. The cause is not known.
+  it is a `.cmd`), the menus' shortcuts are made, and the panel starts with `-Boot`.
+- **The compositor (`dwm`) stays on** since 23 Dec 2026. From 13 to 23 Dec the script switched it off, because the
+  screen stopped at its first frame with the LiberNT of that time. LiberNT 71376d482bb does not do that. With the
+  compositor off, Roda's lower bar is not drawn, and its Programs menu redraws as a whole at each mouse move (it flickers).
+- **LiberNT's own programs:** Roda hides Explorer's taskbar, and the Start menu with it. `pe\libernt-shortcuts.ps1` puts
+  the shortcuts from LiberNT's Start menu folder, and its Control Panel, in a LiberNT column of Roda's Programs menu.
+  Explorer draws the desktop icons; Roda's own are off (`EnableDesktop`).
 - The CD built at 19:41 (391 MB, 261 MB without Ianitor) started the panel by itself at 19:42 (BIOS) and 19:45
   (UEFI), screen live, about 1,150 MB of 2 GB free with the panel running. From a second CD the panel opened Disk
   Generalmajor (18:29 and 18:55).

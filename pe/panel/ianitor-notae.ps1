@@ -120,6 +120,13 @@ function Show-Splash([int]$Step, [int]$Total, [string]$Status) {
 Write-SplashHeader
 Show-Splash 0 6 'Starting ...'
 
+# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1 in $Dir on the stick or owntools\ in the
+# repo; without it, not live (fails closed: the wallpaper is then set only with -SetWallpaper)
+foreach ($lv in @((Join-Path $Dir 'IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
+    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
+    try { . $lv } catch { }
+}
+
 # ---- facts ------------------------------------------------------------------------------------------------------
 Show-Splash 1 6 'Reading model and firmware ...'
 $cs = Get-Safe { Get-CimInstance Win32_ComputerSystem } $null
@@ -179,6 +186,16 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
     $disks += (@($letter, $size, $fs, $free, $bl[$letter]) | Where-Object { $_ }) -join '  '
 }
 foreach ($k in $bl.Keys) { if ($bl[$k] -eq 'BitLocker locked' -and -not ($disks -match "^$([regex]::Escape($k))")) { $disks += "$k  BitLocker locked" } }
+# and the disks with no drive letter at all: a blank disk, or one whose partitions this system cannot read. The stick
+# LiberNT starts from has no letter either; the stand-in (Get-Disk on LiberNT) knows it.
+$startStick = ''
+$standIn = Join-Path $Dir 'IanitorStorageStandIn.ps1'
+if (Test-Path -LiteralPath $standIn) { try { . $standIn } catch { Write-NotaeLog ('IanitorStorageStandIn.ps1 did not load: ' + $_.Exception.Message) } }
+$lettered = @(Get-Safe { Get-Partition -ErrorAction Stop | Where-Object { [int][char]$_.DriveLetter } | ForEach-Object { $_.DiskNumber } } @())
+foreach ($d in @(Get-Safe { Get-Disk -ErrorAction Stop | Sort-Object Number } @())) {
+    if ($d.IsLiberNtStick) { $startStick = "$($d.FriendlyName)  (no drive letter)" }
+    elseif ($d.Number -notin $lettered) { $disks += "Disk $($d.Number)  $(Format-Size $d.Size)  $($d.FriendlyName)  no drive letter" }
+}
 if (-not $disks.Count) { $disks = @('not found') }
 
 Show-Splash 4 6 'Looking for installed Windows ...'
@@ -258,9 +275,10 @@ foreach ($d in @(Get-Safe { Get-CimInstance Win32_LogicalDisk -Filter 'DriveType
 if (-not $windows.Count) { $windows = @('not found (the disk may be locked)') }
 if (-not $pcName) { $pcName = 'not found (no readable Windows)' }
 
-$cpu = Get-Safe { $p = @(Get-CimInstance Win32_Processor); "{0}, {1} cores" -f ($p[0].Name -replace '\((R|TM)\)', '' -replace '\s+', ' ').Trim(), ($p | Measure-Object NumberOfCores -Sum).Sum }
+# the name from the registry: LiberNT's Win32_Processor has the board maker's text instead
+$cpu = Get-Safe { $p = @(Get-CimInstance Win32_Processor); "{0}, {1} cores" -f ((Get-ItemProperty 'HKLM:\HARDWARE\DESCRIPTION\System\CentralProcessor\0' -Name ProcessorNameString).ProcessorNameString -replace '\((R|TM)\)', '' -replace '\s+', ' ').Trim(), ($p | Measure-Object NumberOfCores -Sum).Sum }
 $ram = Get-Safe { Format-Size $cs.TotalPhysicalMemory }
-$fw = Get-Safe { switch ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control').PEFirmwareType) { 1 { 'BIOS' } 2 { 'UEFI' } default { $null } } }
+$fw = Get-Safe { Get-IanitorFirmwareType }
 $sb = Get-Safe {
     $s = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\SecureBoot\State' -ErrorAction Stop).UEFISecureBootEnabled
     if ($s -eq 1) { 'Secure Boot on' } else { 'Secure Boot off' }
@@ -281,7 +299,7 @@ $ips = @($ip)
 for ($i = 0; $i -lt $ips.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'IP' } else { '' }), $ips[$i])) }
 if ($gw) { $facts.Add(@('Gateway', $gw)) }
 if ($tail) { $facts.Add(@('Tailscale', $tail)) }
-$facts.Add(@('Stick', $stick))
+$facts.Add(@('Stick', $(if ($stick -eq 'not found' -and $startStick) { $startStick } else { $stick })))
 for ($i = 0; $i -lt $disks.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'Disks' } else { '' }), $disks[$i])) }
 for ($i = 0; $i -lt $windows.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'Windows' } else { '' }), $windows[$i])) }
 $facts.Add(@('CPU', $cpu))
@@ -342,32 +360,60 @@ $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Heig
 # 0.105 (was 0.17; Erlend 2 Dec 2026): the build line ends level with the foot of the doorway frame (VM 1024x768:
 # one IP, two disks)
 $y = [single]($Height * 0.105)
-$fName = New-Font $family 78
+# The menu is open at the start and is as wide as the screen is high. On a wide screen everything stands in a column to
+# the right of it, so the facts can be read beside the menu; a 4:3 screen has no room there and shows them under it.
+$column = [single]($Width - $x - $Height - 16 * $s)
+$beside = $column -ge 0.3 * $Height
+if ($beside) { $x += $Height; $y = [single]($Height * 0.07) }
+$left = $x
+$fName = New-Font $family $(if ($beside) { 44 } else { 78 })
 foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as written (Erlend, 2 Dec 2026: IanitorPE, not IANITOR)
     $g.DrawString([string]$ch, $fName, $TEXT, $x, $y)
-    $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + 16 * $s
+    $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + $(if ($beside) { 6 } else { 16 }) * $s
 }
-$x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
-$y += [single](100 * $s)
-$g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
-foreach ($line in @('Drive X: is erased at restart.', 'Save your files to the stick or a network drive.')) {
-    $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
-}
-$y += [single](30 * $s)
-$fMono = New-Font $mono 22
-$stop = $Height * 0.78                                    # keep clear of the build line and the dock
-$right = [single]($Width * 0.548 - $x - 150 * $s)         # the values end before the door's frame
-foreach ($f in $facts) {
-    if ($y -gt $stop - 30 * $s) { $g.DrawString('...', $fMono, $DIM, $x, $y); break }
-    $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
-    $g.DrawString($f[0], $fMono, $(if ($hot) { $AMBER } else { $DIM }), $x, $y)
-    $rect = New-Object System.Drawing.RectangleF ([single]($x + 150 * $s)), $y, $right, ([single](30 * $s))
-    $fmt = New-Object System.Drawing.StringFormat; $fmt.Trimming = 'EllipsisCharacter'; $fmt.FormatFlags = 'NoWrap'
-    $g.DrawString($f[1], $fMono, $(if ($hot) { $AMBER } else { $GREY }), $rect, $fmt)
+$x = $left
+$y += [single]($(if ($beside) { 60 } else { 100 }) * $s)
+$notes = @('Drive X: is erased at restart.', ('Save your files to {0} or a network drive.' -f $(if ($stick -eq 'not found') { 'a USB disk' } else { 'the stick' })))
+if ($beside) {
+    function Add-Text([string]$Text, $Font, $Brush, [double]$Gap) {
+        # wrapped in the column; the next text starts below it
+        $h = $g.MeasureString($Text, $Font, [int]$column).Height
+        $g.DrawString($Text, $Font, $Brush, [System.Drawing.RectangleF]::new($x, $y, $column, $h + 1))
+        $script:y = [single]($y + $h + $Gap * $s)
+    }
+    Add-Text "Rescue system  $([char]0x00B7)  runs in memory" (New-Font $family 22) $AMBER 4
+    foreach ($line in $notes) { Add-Text $line (New-Font $family 18) $GREY 0 }
+    $y += [single](14 * $s)
+    $fLabel = New-Font $family 16; $fValue = New-Font $family 19
+    foreach ($f in $facts) {
+        if ($y -gt $Height * 0.82) { Add-Text '...' $fValue $GREY 0; break }
+        $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
+        if ($f[0]) { $y += [single](6 * $s); Add-Text $f[0] $fLabel $(if ($hot) { $AMBER } else { $GREY }) -2 }
+        Add-Text $f[1] $fValue $(if ($hot) { $AMBER } else { $TEXT }) 0
+    }
+    $y += [single](10 * $s)
+    Add-Text $build (New-Font $family 15) $GREY 0
+} else {
+    $g.DrawString("Rescue system  $([char]0x00B7)  runs in memory", (New-Font $family 34), $AMBER, $x, $y); $y += [single](48 * $s)
+    foreach ($line in $notes) {
+        $g.DrawString($line, (New-Font $family 26), $GREY, $x, $y); $y += [single](34 * $s)
+    }
     $y += [single](30 * $s)
+    $fMono = New-Font $mono 22
+    $stop = $Height * 0.78                                    # keep clear of the build line and the dock
+    $right = [single]($Width * 0.548 - $x - 150 * $s)         # the values end before the door's frame
+    foreach ($f in $facts) {
+        if ($y -gt $stop - 30 * $s) { $g.DrawString('...', $fMono, $DIM, $x, $y); break }
+        $hot = ($f.Count -gt 2 -and $f[2] -eq 'amber')
+        $g.DrawString($f[0], $fMono, $(if ($hot) { $AMBER } else { $DIM }), $x, $y)
+        $rect = New-Object System.Drawing.RectangleF ([single]($x + 150 * $s)), $y, $right, ([single](30 * $s))
+        $fmt = New-Object System.Drawing.StringFormat; $fmt.Trimming = 'EllipsisCharacter'; $fmt.FormatFlags = 'NoWrap'
+        $g.DrawString($f[1], $fMono, $(if ($hot) { $AMBER } else { $GREY }), $rect, $fmt)
+        $y += [single](30 * $s)
+    }
+    # the build line right under the facts: the menu strip sits above Cairo's dock, from about 0.82 of the height
+    $g.DrawString($build, (New-Font $family 20), $DIM, $x, [single][Math]::Min($y + 10 * $s, $Height * 0.80))
 }
-# the build line right under the facts: the menu strip sits above Cairo's dock, from about 0.82 of the height
-$g.DrawString($build, (New-Font $family 20), $DIM, $x, [single][Math]::Min($y + 10 * $s, $Height * 0.80))
 $g.Dispose()
 New-Item -ItemType Directory -Force -Path (Split-Path $Out) | Out-Null
 $canvas.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -378,12 +424,6 @@ $bmp = [IO.Path]::ChangeExtension($Out, '.bmp')
 $canvas.Save($bmp, [System.Drawing.Imaging.ImageFormat]::Bmp)
 $canvas.Dispose()
 Write-NotaeLog "desktop drawn: $Out ($Width x $Height)"
-# 2607A2: THE live-system test (WinPE or a LiberNT live CD), IanitorLive.ps1 in $Dir on the stick or owntools\ in the
-# repo; without it, not live (fails closed: the wallpaper is then set only with -SetWallpaper)
-foreach ($lv in @((Join-Path $Dir 'IanitorLive.ps1'), (Join-Path (Split-Path -Parent (Split-Path -Parent $PSScriptRoot)) 'owntools\IanitorLive.ps1'))) {
-    if ((Get-Command Test-IanitorWinLiveSystem -ErrorAction SilentlyContinue) -or -not (Test-Path -LiteralPath $lv)) { continue }
-    try { . $lv } catch { }
-}
 $isLive = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
 if ($isLive -or $SetWallpaper) {
     try {
