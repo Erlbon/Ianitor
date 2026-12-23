@@ -355,7 +355,7 @@ foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as writte
 }
 $x = $left
 $y += [single]($(if ($beside) { 60 } else { 100 }) * $s)
-$notes = @('Drive X: is erased at restart.', 'Save your files to the stick or a network drive.')
+$notes = @('Drive X: is erased at restart.', ('Save your files to {0} or a network drive.' -f $(if ($stick -eq 'not found') { 'a USB disk' } else { 'the stick' })))
 if ($beside) {
     function Add-Text([string]$Text, $Font, $Brush, [double]$Gap) {
         # wrapped in the column; the next text starts below it
