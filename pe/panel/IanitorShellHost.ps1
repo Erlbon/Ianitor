@@ -159,8 +159,9 @@ function Sync-FullScreenWindows {
                 try {
                     $h = $p.MainWindowHandle
                     # left alone: Cairo, this panel, and WallpaperHost (Windows' own wallpaper window, whole-screen on
-                    # purpose: moving it left a black strip behind the dock, VM 30 Nov)
-                    if ($h -eq [IntPtr]::Zero -or $p.Id -eq $PID -or $p.ProcessName -in @('Roda', 'WallpaperHost')) { continue }
+                    # purpose: moving it left a black strip behind the dock, VM 30 Nov), and dwm (LiberNT's compositor draws
+                    # the whole screen in its window)
+                    if ($h -eq [IntPtr]::Zero -or $p.Id -eq $PID -or $p.ProcessName -in @('Roda', 'WallpaperHost', 'dwm')) { continue }
                     if (-not $w.Visible.Invoke($null, @($h))) { continue }
                     if (-not $w.Rect.Invoke($null, @($h, $rect))) { continue }
                     $l = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 0); $t = [Runtime.InteropServices.Marshal]::ReadInt32($rect, 4)
