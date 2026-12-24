@@ -68,10 +68,23 @@ if ($ToolsCache) {
         } elseif ($t.stick) {
             Copy-OverlayTree $un (Join-Path $root $t.stick)
         } elseif ($t.id -eq 'lhm') {
-            # the builder puts the DLLs of lib\ flat in lhm\, with PawnIO_setup.exe: that is where IanitorLhm looks
+            # flat in lhm\, where IanitorLhm looks. The DLLs in the zip are for Windows PowerShell and fail in the CD's
+            # PowerShell 7, so the CD gets the .NET 10 files of the same versions; PowerShell has the System.* ones itself
             $to = Join-Path $web 'lhm'
             New-Item -ItemType Directory -Force -Path $to | Out-Null
-            Copy-Item -Path (Join-Path $un 'lib\*.dll'), (Join-Path $un 'PawnIO_setup.exe') -Destination $to
+            Copy-Item -LiteralPath (Join-Path $un 'PawnIO_setup.exe') -Destination $to
+            foreach ($p in @(
+                    @('LibreHardwareMonitorLib', '0.9.6', 'runtimes/win-x64/lib/net10.0', '60db5e0d9135f4658b385cae139d3b9eaeac0a8e867d322d20b5dbe4c4039197'),
+                    @('DiskInfoToolkit', '1.1.2', 'lib/net10.0', 'a997f0b3701e20b2ab9296e07ee4f74f877e75015277fb6bd314ade1e2c4db13'),
+                    @('RAMSPDToolkit-NDD', '1.4.2', 'lib/net10.0', '57c893824a68c71538055f242586616d4205a671c300897c21b2a6f88270ce64'),
+                    @('BlackSharp.Core', '1.0.7', 'lib/net10.0', '4f713fe18ee7c85a7c49f28309adaa815714333326aa81fd4d4a81619ecaa0ab'),
+                    @('HidSharp', '2.6.4', 'lib/netstandard2.0', 'cf55d4b4d7b42dc1d8496b7b592ba00d1ecd48a70bc07bd8dabd3e9976d108e7'))) {
+                $name = $p[0].ToLowerInvariant()
+                $pkg = Join-Path $dir ($name + '.' + $p[1] + '.nupkg')
+                Save-IbDownload ('https://api.nuget.org/v3-flatcontainer/{0}/{1}/{0}.{1}.nupkg' -f $name, $p[1]) $pkg $p[3]
+                $zip = [IO.Compression.ZipFile]::OpenRead($pkg)
+                try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($p[2] + '/' + $p[0] + '.dll'), (Join-Path $to ($p[0] + '.dll'))) } finally { $zip.Dispose() }
+            }
         } elseif ($t.web) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }

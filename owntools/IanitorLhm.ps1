@@ -1,6 +1,7 @@
 # PURE LIBRARY - dot-source this (defines functions, runs no UI).
 #
-# IanitorLhm.ps1 - Ianitor's engine for detailed sensors: LibreHardwareMonitorLib (MPL-2.0, C#/.NET, net472 build)
+# IanitorLhm.ps1 - Ianitor's engine for detailed sensors: LibreHardwareMonitorLib (MPL-2.0, C#/.NET; the net472 build on
+# the stick, the net10.0 build on the LiberNT CD, whose PowerShell 7 cannot use the net472 one)
 # with the PawnIO ring-0 driver (GPL-2.0 with an IOCTL exception; installed by its own signed PawnIO_setup.exe).
 # Used by IanitorSensors.ps1 (the Sensors tab of Disks & hardware). Step zero passed in the PE on 1 Dec 2026:
 # PawnIO 2.2.0 installs silently (exit 0) and runs with Secure Boot on; the lib opens in 509 ms.
