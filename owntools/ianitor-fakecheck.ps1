@@ -96,12 +96,57 @@ function Get-FcJournalDir {
     if ($script:Fake) { return (Join-Path $script:Work 'journals') }
     $s = Get-FcStickRoot
     if ($s) { return ($s + '\ianitorpe\logs') }
+    if ($script:JournalDir) { return $script:JournalDir }
     return $script:Work   # 2611A
+}
+
+# With no stick, a live system has only its own memory, which a power cut empties, and then the old data of the probed
+# places is gone. The probe then keeps its journal on a drive the user picks, always in this folder of it, so that
+# the tool finds it there again after a restart.
+$script:JournalDir = ''
+$script:JournalFolder = 'ianitor-litmus'
+
+function Test-FcNeedsJournalDrive { return ($script:IsPe -and -not $script:Fake -and -not (Get-FcStickRoot)) }
+
+function Get-FcOtherDrives($D) {
+    # the roots of the drives that can keep the journal: not the drive under test, and not a live system's own (in memory)
+    $not = @([string]$D.Letter) + @($D.Partitions | ForEach-Object { [string]$_.Letter }) + @('X')
+    if ($script:IsPe) { $not += ([string]$env:SystemDrive).TrimEnd(':') }
+    foreach ($v in [System.IO.DriveInfo]::GetDrives()) {
+        if ('Fixed', 'Removable' -notcontains [string]$v.DriveType) { continue }
+        if ($not -contains $v.Name.Substring(0, 1)) { continue }
+        if ($v.IsReady) { $v.Name }
+    }
+}
+
+function Select-FcJournalDir($D) {
+    # asks for the drive and sets $script:JournalDir; returns why the probe cannot start, or ''
+    $script:JournalDir = ''
+    $roots = @(Get-FcOtherDrives $D)
+    if (-not $roots.Count) { return 'The probe was not started: it needs another drive for a copy of the old data. Plug in the IanitorPE stick or another drive and try again.' }
+    $p = [string](Select-IanitorFolder -Owner $form -Title 'Which drive keeps a copy of the old data?' -Note ('Choose any place on a drive that is not the one being tested. The copy goes to the folder ' + $script:JournalFolder + ' on that drive.') -NoX)
+    if (-not $p) { return 'The probe was not started: no drive was chosen for the copy of the old data.' }
+    $root = $roots | Where-Object { $p.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) } | Select-Object -First 1
+    if (-not $root) { return ('The probe was not started: the copy of the old data cannot be kept in ' + $p + '. Choose a disk or stick that is not the one being tested.') }
+    $dir = Join-Path $root $script:JournalFolder
+    try {
+        [void][System.IO.Directory]::CreateDirectory($dir)
+        $t = Join-Path $dir 'write-test.tmp'; [System.IO.File]::WriteAllText($t, 'test'); [System.IO.File]::Delete($t)
+    } catch { return ('The probe was not started: nothing can be written to ' + $dir + '. ' + $_.Exception.Message) }
+    $script:JournalDir = $dir
+    return ''
 }
 
 function Get-FcJournalFile($D) {
     $id = ([string]$D.Serial -replace '[^A-Za-z0-9]', ''); if (-not $id) { $id = 'disk' + $D.Number }
-    return (Join-Path (Get-FcJournalDir) ('fakecheck-journal-' + $id + '.bin'))
+    $name = 'fakecheck-journal-' + $id + '.bin'
+    $file = Join-Path (Get-FcJournalDir) $name
+    if ($script:Fake -or (Test-Path -LiteralPath $file)) { return $file }
+    foreach ($r in @(Get-FcOtherDrives $D)) {
+        $f = Join-Path (Join-Path $r $script:JournalFolder) $name
+        if (Test-Path -LiteralPath $f) { return $f }   # an interrupted probe left it there
+    }
+    return $file
 }
 
 function Get-FcDriveList {
@@ -517,6 +562,7 @@ function Show-FcView {
     $p = $script:Fc.Probe
     if ($script:Fc.Step -eq 'confirm') {
         $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'Keep the drive plugged in. The probe overwrites about 50 small areas of it for a short time, then puts the old data back. If the probe is interrupted, open this tool again and let it put the data back. Do not use the drive or restart the PC before that.' -Color $IanitorTheme.Warn -Width $w))
+        if (Test-FcNeedsJournalDrive) { $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'No IanitorPE stick found. The tool first asks you for another drive, and keeps a copy of the old data there until the probe ends. After an interrupted probe, plug in that drive too.' -Color $IanitorTheme.Warn -Width $w)) }
         $br = New-FcButtonRow
         $b = New-FcButton 'Start the probe' 'probe'; $b.Add_Click({ Start-FcJob 'probe' }); $br.Controls.Add($b)
         $b = New-FcButton 'Cancel' 'close'; $b.Add_Click({ $script:Fc.Step = 'idle'; Show-FcView }); $br.Controls.Add($b)
@@ -630,6 +676,10 @@ function Start-FcJob([string]$Mode) {
     # 1426A: another tool may have started on this drive since it was chosen (the worker asks again before it writes)
     $busy = Get-FcInUseText $d
     if ($busy) { $script:Fc.Note = ('Nothing was started on disk ' + $d.Number + '. ' + $busy); $script:Fc.NoteBad = $true; $script:Fc.Step = 'idle'; Show-FcView; return }
+    if ($Mode -eq 'probe' -and -not $DryRun -and (Test-FcNeedsJournalDrive)) {
+        $why = Select-FcJournalDir $d
+        if ($why) { $script:Fc.Note = $why; $script:Fc.NoteBad = $true; $script:Fc.Step = 'idle'; Show-FcView; return }
+    }
     $stamp = (Get-Date -Format 'yyyyMMdd-HHmmss') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 4)   # two jobs can start in one second
     $job = [ordered]@{
         Mode = $Mode
