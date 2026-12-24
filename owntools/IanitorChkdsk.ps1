@@ -108,7 +108,7 @@ function Test-IanitorChkdskDeletesFiles([string]$Exe = 'chkdsk.exe') {
 
 function Get-IanitorChkdskDeleteWarning {
     # 2602B, the line shown before a repair when Test-IanitorChkdskDeletesFiles is $true (the words of card 2602)
-    return 'This disk checker deletes a damaged file instead of repairing it. Copy what you need first.'
+    return 'This disk checker deletes a damaged file instead of repairing it. This cannot be undone. First copy the files you need to another disk.'
 }
 
 function Get-IanitorChkdskVerdict($C, [string]$Text, [int]$Code) {
@@ -119,8 +119,8 @@ function Get-IanitorChkdskVerdict($C, [string]$Text, [int]$Code) {
     if ($Text -match '(?i)cannot lock|cannot open volume|cannot run because the volume is in use') {
         return @{ Text = ($L + ' is in use, so chkdsk cannot check it. Close the programs that use it, then try again.'); Kind = 'bad'; Result = 'inuse'; Fixed = 0 } }
     if ($Text -match '(?i)found problems|errors found|run chkdsk with the /f') {
-        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' remain. Save your important files elsewhere now.'); Kind = 'bad'; Result = 'left'; Fixed = (Get-IanitorChkdskFixedCount $Text) } }
-        return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. Back up first if the disk may be failing.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
+        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' are still there. Copy your important files to another disk now.'); Kind = 'bad'; Result = 'left'; Fixed = (Get-IanitorChkdskFixedCount $Text) } }
+        return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. If the disk is failing, first copy your files to another disk.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
     }
     # 2602B (Erlend 10 Dec 2026): LiberNT's chkdsk (ReactOS "Chkdskx") says other words and exits 0 even when it found
     # problems. In this order: a repair that printed correction lines ("Deleted ...", "Corrected ...") fixed them (unless
@@ -131,8 +131,8 @@ function Get-IanitorChkdskVerdict($C, [string]$Text, [int]$Code) {
     if ($C.Repair -and $lnFix -gt 0 -and -not $lnFound) {
         return @{ Text = ('chkdsk ' + $L + ' found problems and fixed them.'); Kind = 'good'; Result = 'fixed'; Fixed = $lnFix } }
     if ($lnFound) {
-        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' remain. Save your important files elsewhere now.'); Kind = 'bad'; Result = 'left'; Fixed = $lnFix } }
-        return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. Back up first if the disk may be failing.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
+        if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' are still there. Copy your important files to another disk now.'); Kind = 'bad'; Result = 'left'; Fixed = $lnFix } }
+        return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. If the disk is failing, first copy your files to another disk.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
     }
     if ($Text -match '(?i)No problems were found') { return @{ Text = ('chkdsk ' + $L + ' no problems found.'); Kind = 'good'; Result = 'clean'; Fixed = 0 } }
     if ($Code -eq 0) { return @{ Text = ('chkdsk ' + $L + ' finished without errors.'); Kind = 'good'; Result = 'ok'; Fixed = 0 } }

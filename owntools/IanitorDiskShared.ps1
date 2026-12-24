@@ -661,7 +661,7 @@ function Get-IanitorInUseText {
         return (($wipeBits -join '; ') + ': ' + $rw + ' will be partly or wholly erased.' + $(if ($otherBits.Count) { ' Also in use: ' + ($otherBits -join '; ') + '.' } else { '' }))
     }
     $w = @($Notes | Where-Object { $_.Writes }).Count
-    return ('In use: ' + $what + '. You can go on' + $(if ($w) { ', but what is read may change while it works.' } else { '; both will be slower.' }))
+    return ('In use: ' + $what + '. You can go on' + $(if ($w) { ', but the data on it can change while it is read.' } else { '; both will be slower.' }))
 }
 
 $script:IanitorDoingWords = @{

@@ -268,7 +268,7 @@ function Initialize-EfEwfJob {
             $r = Wait-EfEwf (Start-EffigiEwf $t.Export $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
             Write-Log ('  exit ' + $r.Code + ', MD5 of what was read ' + $r.Said.Md5 + $(if ($r.Failed) { ': ' + $r.Said.Why } else { '' }))
             if (Test-Path -LiteralPath ($tmp + '.info')) { Remove-Item -LiteralPath ($tmp + '.info') -Force -ErrorAction SilentlyContinue }
-            if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while unpacking the E01. The half working file was deleted; nothing else was changed. Press Next to start again.' }
+            if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while unpacking the E01. The incomplete working file was deleted; nothing else was changed. Press Next to start again.' }
             if ($r.Failed -or -not (Test-Path -LiteralPath $tmp)) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 could not be unpacked: ' + $r.Said.Why + '. Nothing else was written.') }
             if ((Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 gave ' + (Get-Item -LiteralPath $tmp).Length + ' bytes, but says it holds a disk of ' + $size + '. It is not used. Nothing else was written.') }
             if ($info.Ewf.Md5 -and $r.Said.Md5 -ne [string]$info.Ewf.Md5) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The E01 is damaged: what it holds gives MD5 ' + $r.Said.Md5 + ', but the MD5 stored inside it is ' + $info.Ewf.Md5 + '. It is not used. Nothing else was written.') }
@@ -336,8 +336,8 @@ function Invoke-EfEwfPack([string]$Msg) {
     $base = Join-Path $work 'ewf-pack'
     $r = Wait-EfEwf (Start-EffigiEwf $t.Acquire $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
     Write-Log ('  exit ' + $r.Code + ', MD5 ' + $r.Said.Md5 + ', SHA-256 ' + $r.Said.Sha256 + $(if ($r.Failed) { ': ' + $r.Said.Why } else { '' }))
-    if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The half ' + $word + ' was deleted. ' + $again) } }
-    if ($r.Failed -or -not $r.Said.Sha256) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The ' + $word + ' could not be made: ' + $r.Said.Why + '. The half file was deleted. ' + $again) } }
+    if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The incomplete ' + $word + ' was deleted. ' + $again) } }
+    if ($r.Failed -or -not $r.Said.Sha256) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The ' + $word + ' could not be made: ' + $r.Said.Why + '. The incomplete file was deleted. ' + $again) } }
     $files = @(Get-EffigiEwfSegments $dst)
     if (-not $files.Count) { & $drop; return @{ State = 'failed'; Message = ('ewfacquire said it was done, but no ' + $word + ' file is there. ' + $again) } }
     $first = $files[0]
@@ -357,7 +357,7 @@ function Invoke-EfEwfPack([string]$Msg) {
     elseif ($script:Ev.Hashes -and $script:Ev.Hashes.Ok -and ([string]$script:Ev.Hashes.Sha256).ToLowerInvariant() -ne $v.Said.Sha256) { $bad = ('it holds SHA-256 ' + $v.Said.Sha256 + ', but the copy''s own hash is ' + $script:Ev.Hashes.Sha256) }
     if ($bad) {
         $script:St.Steps = @($steps + @(@{ Step = ('Checked the ' + $word); Ok = $false; Message = $bad }))
-        return @{ State = 'failed'; Message = ('The ' + $word + ' is not right: ' + $bad + '. Do not use it. It was kept at ' + $first + ' so it can be looked at' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
+        return @{ State = 'failed'; Message = ('The ' + $word + ' is not right: ' + $bad + '. Do not use it. It was kept at ' + $first + ' for a check' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
     }
     $info = Get-EffigiEwfInfo $first
     $bytes = [long]0; foreach ($f in $files) { $bytes += [long](Get-Item -LiteralPath $f).Length }
@@ -457,7 +457,7 @@ function Initialize-EfPackSource {
         Write-Log ('unpacking ' + $o + ' (' + $word + ') into ' + $tmp)
         $r = Invoke-EffigiUnpack -From $o -Kind $kind -To $tmp -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status } -ShouldStop { Test-StopAsked }
         Write-Log ('  ok ' + $r.Ok + ', ' + $r.Bytes + ' bytes, SHA-256 ' + $r.Sha256 + $(if ($r.Message) { ': ' + $r.Message } else { '' }))
-        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' ('Stopped while unpacking the ' + $word + ' file. The half working file was deleted; nothing else was changed. Press Next to start again.') }
+        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' ('Stopped while unpacking the ' + $word + ' file. The incomplete working file was deleted; nothing else was changed. Press Next to start again.') }
         if (-not $r.Ok) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The ' + $word + ' file could not be unpacked: ' + $r.Message + '. Nothing else was written.') }
         if ([long]$r.Bytes -ne $size -or (Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The ' + $word + ' file holds ' + $r.Bytes + ' bytes, but its size was read as ' + $size + '. It is not used. Nothing else was written.') }
         [IO.File]::WriteAllText(($tmp + '.ok'), $mark, (New-Object Text.ASCIIEncoding))
@@ -502,7 +502,7 @@ function Initialize-EfCzSource {
         $r = Invoke-EffigiCzBuild -Dir $o -To $tmp -JoinDir (Split-Path -Parent $tmp) -OnProgress { param($d) $script:St.Rescued = $d; $script:St.Pct = [int][math]::Min(100, [math]::Floor(100.0 * $d / [math]::Max(1, $size))); Write-Status } -ShouldStop { Test-StopAsked }
         foreach ($l in @($r.Lines)) { Write-Log $l }
         Write-Log ('  ok ' + $r.Ok + ', ' + $r.Bytes + ' bytes' + $(if ($r.Message) { ': ' + $r.Message } else { '' }))
-        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while rebuilding the disk from the Clonezilla image. The half working file was deleted; nothing else was changed. Press Next to start again.' }
+        if ($r.Stopped) { Remove-EfHalfFile $tmp; Exit-EfJob 'stopped' 'Stopped while rebuilding the disk from the Clonezilla image. The incomplete working file was deleted; nothing else was changed. Press Next to start again.' }
         if (-not $r.Ok) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The Clonezilla image could not be read: ' + $r.Message + ' Nothing else was written.') }
         if ((Get-Item -LiteralPath $tmp).Length -ne $size) { Remove-EfHalfFile $tmp; Exit-EfJob 'failed' ('The rebuilt disk is ' + (Get-Item -LiteralPath $tmp).Length + ' bytes, but ' + $size + ' were expected. It is not used. Nothing else was written.') }
         [IO.File]::WriteAllText(($tmp + '.ok'), $mark, (New-Object Text.ASCIIEncoding))
@@ -589,8 +589,8 @@ function Initialize-EfMrSource {
             $base = Join-Path $script:Mr.Work 'img_to_vhdx'
             $r = Wait-EfMr (Start-EffigiMr $exe $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
             Write-Log ('  exit ' + $r.Code + $(if ($r.Code -ne 0) { ': ' + $r.Why } else { '' }))
-            if ($r.Stopped) { Remove-EfMrDir $dir; Exit-EfJob 'stopped' 'Stopped while making a VHDX of the Macrium image. The half VHDX was deleted; nothing else was changed. Press Next to start again.' }
-            if ($r.Code -ne 0 -or $r.Text -notmatch 'Restore successful') { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The Macrium image could not be turned into a VHDX: ' + $r.Why + '. The half VHDX was deleted. Nothing else was written.') }
+            if ($r.Stopped) { Remove-EfMrDir $dir; Exit-EfJob 'stopped' 'Stopped while making a VHDX of the Macrium image. The incomplete VHDX was deleted; nothing else was changed. Press Next to start again.' }
+            if ($r.Code -ne 0 -or $r.Text -notmatch 'Restore successful') { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The Macrium image could not be turned into a VHDX: ' + $r.Why + '. The incomplete VHDX was deleted. Nothing else was written.') }
             # the converter names its file after the image; one that does not end in .mrimgx keeps its name: make it .vhdx
             $made = @(Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.ok' })
             if ($made.Count -ne 1) { Remove-EfMrDir $dir; Exit-EfJob 'failed' ('The converter said it was done, but its folder holds ' + $made.Count + ' files instead of one VHDX. Nothing else was written.') }
@@ -670,8 +670,8 @@ function Invoke-EfZstPack([string]$Msg) {
     $base = Join-Path $work 'zstd-pack'
     $r = Wait-EfPack (Start-EffigiPack $t.Zstd $line $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
     Write-Log ('  exit ' + $r.Code + $(if ($r.Code -ne 0) { ': ' + $r.Why } else { '' }))
-    if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The half zstd file was deleted. ' + $again) } }
-    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $dst)) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The zstd file could not be made: ' + $r.Why + '. The half file was deleted. ' + $again) } }
+    if ($r.Stopped) { & $clean; & $drop; return @{ State = 'stopped'; Message = ('Stopped while packing. The incomplete zstd file was deleted. ' + $again) } }
+    if ($r.Code -ne 0 -or -not (Test-Path -LiteralPath $dst)) { & $clean; & $drop; return @{ State = 'failed'; Message = ('The zstd file could not be made: ' + $r.Why + '. The incomplete file was deleted. ' + $again) } }
     $bytes = [long](Get-Item -LiteralPath $dst).Length
     $steps += @{ Step = 'Packed into zstd'; Ok = $true; Message = ((Format-EfSize ([double]$bytes)) + ', level ' + $level) }
 
@@ -691,7 +691,7 @@ function Invoke-EfZstPack([string]$Msg) {
     elseif ($script:Ev.Hashes -and $script:Ev.Hashes.Ok -and ([long]$script:Ev.Hashes.Bytes -eq $size) -and ([string]$script:Ev.Hashes.Sha256).ToLowerInvariant() -ne $back.Sha256) { $bad = ('it holds SHA-256 ' + $back.Sha256 + ', but the copy''s own hash is ' + $script:Ev.Hashes.Sha256) }
     if ($bad) {
         $script:St.Steps = @($steps + @(@{ Step = 'Checked the zstd file'; Ok = $false; Message = $bad }))
-        return @{ State = 'failed'; Message = ('The zstd file is not right: ' + $bad + '. Do not use it. It was kept at ' + $dst + ' so it can be looked at' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
+        return @{ State = 'failed'; Message = ('The zstd file is not right: ' + $bad + '. Do not use it. It was kept at ' + $dst + ' for a check' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
     }
     $steps += @{ Step = 'Checked the zstd file'; Ok = $true; Message = ('read back whole: it unpacks to ' + $size + ' bytes with SHA-256 ' + $back.Sha256 + ', the same as what went in') }
     if ($e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) {
@@ -749,7 +749,7 @@ function Invoke-EfCzPack([string]$Msg) {
     if ($t.Stopped) { if (Test-Path -LiteralPath $dst) { Remove-Item -LiteralPath $dst -Recurse -Force -ErrorAction SilentlyContinue }; & $drop; return @{ State = 'stopped'; Message = ('Stopped while checking. The image was not proved, so it was deleted. ' + $again) } }
     if (-not $t.Ok) {
         $script:St.Steps = @($steps + @(@{ Step = 'Checked the Clonezilla image'; Ok = $false; Message = $t.Message }))
-        return @{ State = 'failed'; Message = ('The Clonezilla image is not right: ' + $t.Message + '. Do not use it. It was kept at ' + $dst + ' so it can be looked at' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
+        return @{ State = 'failed'; Message = ('The Clonezilla image is not right: ' + $t.Message + '. Do not use it. It was kept at ' + $dst + ' for a check' + $(if ($e.DstTemp) { ', and the raw working copy at ' + $e.DstTemp } else { '' }) + '.') }
     }
     $steps += @{ Step = 'Checked the Clonezilla image'; Ok = $true; Message = 'read back with Effigi''s own reader (every checksum) and every block equal to the raw copy' }
     if ($e.DstTemp -and (Test-Path -LiteralPath $e.DstTemp)) {
@@ -815,8 +815,8 @@ function Invoke-EfConvertJob {
     $base = Join-Path $folder 'qemu-convert'
     $r = Wait-EfQemu (Start-EffigiQemu -Arguments $a -OutBase $base) $base { param($pct) $script:St.Pct = [int][math]::Floor($pct); $script:St.Rescued = [long]($size * $pct / 100) }
     Write-Log ('  exit ' + $r.Code + $(if ($r.Err) { ': ' + $r.Err } else { '' }))
-    if ($r.Stopped) { Remove-EfHalfFile $to; Exit-EfJob 'stopped' 'Stopped. The half file was deleted; nothing else was changed. A convert cannot go on from where it stopped: press Next to start it again.' }
-    if ($r.Code -ne 0) { Remove-EfHalfFile $to; Exit-EfJob 'failed' ('qemu-img could not convert the image' + $(if ($r.Err) { ': ' + $r.Err } else { '' }) + '. The half file was deleted.') }
+    if ($r.Stopped) { Remove-EfHalfFile $to; Exit-EfJob 'stopped' 'Stopped. The incomplete file was deleted; nothing else was changed. A convert cannot go on from where it stopped: press Next to start it again.' }
+    if ($r.Code -ne 0) { Remove-EfHalfFile $to; Exit-EfJob 'failed' ('qemu-img could not convert the image' + $(if ($r.Err) { ': ' + $r.Err } else { '' }) + '. The incomplete file was deleted.') }
     $made = (Get-Item -LiteralPath $to).Length
     $steps = @(@{ Step = 'Converted'; Ok = $true; Message = ('into ' + $tf + ' (' + (Get-EfFormatText $tf) + '); the file takes ' + (Format-EfSize $made)) })
 
@@ -828,7 +828,7 @@ function Invoke-EfConvertJob {
     Write-Log ('result: a disk of ' + $ri.DiskSize + ' bytes' + $(if ($ri.Message) { ' (' + $ri.Message + ')' } else { '' }))
     if (-not $ri.Ok -or [long]$ri.DiskSize -ne $size) {
         $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('the result holds a disk of ' + $ri.DiskSize + ' bytes, the source ' + $size) }))
-        Exit-EfJob 'failed' ('The result holds a disk of a different size (' + $ri.DiskSize + ' bytes, the source ' + $size + '). Do not use it. It was kept at ' + $to + ' so it can be looked at.')
+        Exit-EfJob 'failed' ('The result holds a disk of a different size (' + $ri.DiskSize + ' bytes, the source ' + $size + '). Do not use it. It was kept at ' + $to + ' for a check.')
     }
     $c = @('compare', '-p', '-f', (Get-EfQemuFormat $info.Format), '-F', (Get-EfQemuFormat $tf), $from, $to)
     Write-Log ('qemu-img ' + ($c -join ' '))
@@ -839,7 +839,7 @@ function Invoke-EfConvertJob {
     if ($r.Stopped) { Remove-EfHalfFile $to; Exit-EfJob 'stopped' 'Stopped while comparing. The result was not proved, so the half-checked file was deleted. Press Next to convert it again.' }
     if ($r.Code -eq 1) {
         $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('the result differs from the source: ' + $said) }))
-        Exit-EfJob 'failed' ('The result differs from the source (' + $said + '). Do not use it. It was kept at ' + $to + ' so it can be looked at.')
+        Exit-EfJob 'failed' ('The result differs from the source (' + $said + '). Do not use it. It was kept at ' + $to + ' for a check.')
     }
     if ($r.Code -ne 0) {
         $script:St.Steps = @($steps + @(@{ Step = 'Compared'; Ok = $false; Message = ('qemu-img could not compare the two files: ' + $r.Err) }))
@@ -1142,7 +1142,7 @@ try {
                 [void](Update-Progress $plan $map)
                 Write-Log ('  exit ' + $code + $(if ($err.Trim()) { ': ' + ((($err.Trim() -split "`n") | Select-Object -Last 3) -join ' / ') } else { '' }))
                 if ($stopped) { Exit-EfJob 'stopped' 'Stopped. What was copied is kept. To go on, press Go on. The To disk stays hidden from Windows until the copy is finished.' }
-                if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The From disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.' }
+                if ($err -match 'imeout') { Exit-EfJob 'quiet' 'The From disk stopped answering. Let it cool for some minutes, then press Go on: the copy goes on from where it stopped.' }
                 if ($code -ne 0) { Exit-EfJob 'failed' ('The copy stopped with an error on ' + $a.Name + '. Open the log for the details, then pick the same two disks again to go on.') }
             }
         }

@@ -89,7 +89,7 @@ try {
     Check ((Get-IanitorChkdskVerdict $ro 'No problems were found on the volume.' 0).Result -eq 'clean') 'read-only "No problems were found on the volume.": clean'
     Check ((Get-IanitorChkdskVerdict $ro 'The volume could not be checked (status 0xc000014f)' -1).Result -eq 'unknown') 'a zeroed boot sector (exit -1): unknown, as before'
     Check ((Get-IanitorChkdskVerdict $ro 'Windows has scanned the file system and found no problems.' 0).Result -eq 'clean') 'Windows'' own phrase still matches first'
-    Check ((Get-IanitorChkdskDeleteWarning) -eq 'This disk checker deletes a damaged file instead of repairing it. Copy what you need first.') 'the warning line is card 2602''s'
+    Check ((Get-IanitorChkdskDeleteWarning) -eq 'This disk checker deletes a damaged file instead of repairing it. This cannot be undone. First copy the files you need to another disk.') 'the warning line is card 2602''s'
     $script:IanitorChkdskDeletes = $null
     Check ((Test-IanitorChkdskDeletesFiles -Exe $winChk) -eq $false) 'a chkdsk without the Chkdskx banner: no warning'
     $banner = Join-Path $tmp 'banner.cmd'

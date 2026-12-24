@@ -624,7 +624,7 @@ function Find-WrTargetsUi {
         Set-WrTarget $first
     }
     $notes = @()
-    if ($locked.Count) { $notes += ('Also on this PC, locked by BitLocker: ' +(($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. Unlock it first to repair a Windows there.') }
+    if ($locked.Count) { $notes += ('Also on this PC, locked by BitLocker: ' +(($locked | ForEach-Object { $_ + ':' }) -join ', ') + '. To repair the Windows installation on it, unlock it first.') }
     if ($script:WrHiveStuck) { $notes += 'A registry file of this Windows is still open. Do not remove the disk yet. Restart this rescue system (IanitorPE) first.' }
     if ($notes.Count) { Set-WrStatus ($notes -join '  ') $(if ($script:WrHiveStuck) { 'bad' } else { 'warn' }) }
     Set-WrButtons
@@ -732,7 +732,7 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
             elseif ($Text -match 'component store is repairable') { $r.Kind = 'found'; $r.Text = 'The component store is damaged and can be repaired.'; $script:WrNeedRepair = $true }
             elseif ($Text -match 'cannot be repaired') {
                 $r.Kind = 'bad'; $r.Stop = $true; $script:WrStoreBad = $true
-                $r.Text = 'The part of Windows that holds clean copies of its files is too damaged for DISM to fix. Next step: a repair install from inside Windows (keeps your files), or a fresh install. Copy your files off first.'
+                $r.Text = 'The part of Windows that holds clean copies of its files is too damaged for DISM to fix. Next step: a repair install from inside Windows (keeps your files), or a new install (erases them). First copy your files to another disk.'
             } elseif ($Code -ne 0) { $r.Kind = 'bad'; $r.Stop = $true; $r.Text = 'DISM stopped with error ' + (Format-WrCode $Code) + '. See DISM''s own output and the log.' }
             else { $r.Kind = 'info'; $r.Text = 'Finished; DISM gave no verdict. See its own output.' }
         }
@@ -885,11 +885,11 @@ function Confirm-WrWrite([string]$Kind) {
               else { 'DISM repairs the part of Windows that holds clean copies of its files, using the repair source. This cannot be undone.' })
     $lines = switch ($Kind) {
         'revert' { @(('Cancel unfinished updates on ' + (Format-WrTarget $t) + '.'),
-                     'Use this only when Windows is stuck on "Working on updates" or restarts in a loop after an update. It removes the updates that had not finished installing; Windows Update offers them again later. This cannot be undone.',
-                     'Do not use it on a Windows that starts normally.') }
+                     'Use this only when Windows is stuck on "Working on updates" or restarts in a loop after an update. It removes the updates that are not completely installed. This cannot be undone, but Windows Update offers them again later.',
+                     'Do not use it on a Windows installation that starts normally.') }
         'sfcfix' { @(('SFC will replace damaged system files on ' + (Format-WrTarget $t) + '. This cannot be undone.'), 'Shut Windows down fully first (no Fast startup or hibernation).') }
         default { @(('Windows repair will change the Windows on ' + $L + ': (' + $desc + '). ' + $what),
-                    'Shut Windows down fully first (no Fast startup or hibernation). If the disk is failing, copy your files off before you repair.') }
+                    'Shut Windows down fully first (no Fast startup or hibernation). If the disk is failing, first copy your files to another disk.') }
     }
     $ok = Confirm-WrType 'Confirm the repair' $lines $L 'Repair'
     # 310: a saved session (Fast startup, Hibernate) is discarded or the write is not made; tests with -TestTool never
@@ -1103,7 +1103,7 @@ $form.Add_FormClosing({
         $step = $script:WrPlan[$script:WrIdx]
         if ($step.Write) {
             $e.Cancel = $true
-            Set-WrStatus 'A step that changes Windows is running. Let it finish before closing; stopping it halfway can leave Windows damaged.' 'bad'
+            Set-WrStatus 'A step that changes Windows is running. Let it finish before you close this window. If you stop it, it can leave Windows damaged.' 'bad'
             return
         }
         $script:WrTimer.Stop()

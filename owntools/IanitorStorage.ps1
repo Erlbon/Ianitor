@@ -127,7 +127,7 @@ function Invoke-IanitorLoadDriver {
         if (-not $Folder) { $res.Text = 'No folder chosen. Nothing was loaded.'; return $res }
         $log.Add((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  Load driver from ' + $Folder)
         $drvload = Join-Path $env:SystemRoot 'System32\drvload.exe'
-        if (-not (Test-Path -LiteralPath $drvload)) { $res.Text = 'drvload.exe is not on this system (it is part of the PE). Nothing was loaded.'; $log.Add($res.Text); return $res }
+        if (-not (Test-Path -LiteralPath $drvload)) { $res.Text = 'drvload.exe is not on this system (it is part of Windows PE). Nothing was loaded.'; $log.Add($res.Text); return $res }
         $infs = @()
         try { $infs = @(Get-ChildItem -LiteralPath $Folder -Filter '*.inf' -Recurse -File -ErrorAction SilentlyContinue | Select-Object -First 300) } catch { }
         if ($infs.Count -eq 0) { $res.Text = 'There is no driver (.inf file) in ' + $Folder + '. Choose the folder the driver was unpacked to.'; $log.Add($res.Text); return $res }
@@ -151,7 +151,7 @@ function Invoke-IanitorLoadDriver {
             $res.Text = 'Loaded ' + $res.Loaded + ' of ' + $infs.Count + ' driver file' + $(if ($infs.Count -ne 1) { 's' } else { '' }) + ' from ' + $Folder + '.'
             if ($res.Failed) { $res.Text += $(if ($res.Failed -eq 1) { ' The other 1 is for another PC, which is normal in a driver pack.' } else { ' The other ' + $res.Failed + ' are for other PCs, which is normal in a driver pack.' }) }
         } else {
-            $res.Text = 'None of the ' + $infs.Count + ' driver file' + $(if ($infs.Count -ne 1) { 's' } else { '' }) + ' in ' + $Folder + ' loaded. It may be the wrong driver for this PC, or for another Windows version.'
+            $res.Text = 'None of the ' + $infs.Count + ' driver file' + $(if ($infs.Count -ne 1) { 's' } else { '' }) + ' in ' + $Folder + ' loaded. It is possibly the wrong driver for this PC, or for another Windows version.'
         }
         $log.Add($res.Text)
     } catch {

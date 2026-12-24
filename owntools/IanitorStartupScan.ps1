@@ -82,7 +82,7 @@ function Get-SdHive($Ctx, [string]$File) {
     if (Test-Path -LiteralPath $File) {
         try {
             $h = Open-IhHive $File
-            if ($h.Dirty) { [void]$Ctx.Notes.Add(('Windows did not close the registry file ' + (Get-SdRel $Ctx $File) + ' properly (crash, power loss or Fast startup). This list may miss its newest changes, and Turn off is blocked for it. Start Windows once, shut it down completely, then press Read again.')) }
+            if ($h.Dirty) { [void]$Ctx.Notes.Add(('Windows did not close the registry file ' + (Get-SdRel $Ctx $File) + ' properly (crash, power loss or Fast startup). It is possible that this list misses its newest changes, and Turn off is blocked for it. Start Windows once, shut it down completely, then press Read again.')) }
         } catch { [void]$Ctx.Notes.Add(('Could not read ' + (Get-SdRel $Ctx $File) + ': ' + $_.Exception.Message)) }
     }
     $Ctx.Hives[$File] = $h
@@ -484,7 +484,7 @@ function Add-SdFileReasons($Ctx, $E, [string]$File, [string]$CmdArgs) {
                     $canU = Test-SdUserCanChange $Ctx $File
                     if ($canU -eq $false) { Add-SdReason $E 0 ('In ' + $inU + ', where only admins can change or replace it.') }
                     elseif ($canU) { Add-SdReason $E 1 ('In ' + $inU + ', where ordinary users can change or replace it.') }
-                    else { Add-SdReason $E 1 ('In ' + $inU + ', a shared folder; who may change the file could not be read.') }
+                    else { Add-SdReason $E 1 ('In ' + $inU + ', a shared folder. Ianitor could not read who can change the file.') }
                 } else {
                     Add-SdReason $E 1 'In a folder that any program can write to (AppData, Temp, Downloads), without admin rights.'
                 }
@@ -757,7 +757,7 @@ function Read-SdTasks($Ctx, $List, [scriptblock]$Progress) {
         }
         $au = $x.SelectSingleNode("//*[local-name()='RegistrationInfo']/*[local-name()='Author']")
         if ($au -and $au.InnerText) { Add-SdReason $e 0 ('Author: ' + (Get-SdIndirectText $Ctx ([string]$au.InnerText)) + '.') }
-        if ($tree -and -not $guid) { Add-SdReason $e 0 'Not registered in the Task Scheduler''s registry (it may not run).' }
+        if ($tree -and -not $guid) { Add-SdReason $e 0 'Not registered in the Task Scheduler''s registry (it is possible that it does not run).' }
         Set-SdMark $e; [void]$List.Add($e)
     }
     # tasks the registry knows but whose file is gone

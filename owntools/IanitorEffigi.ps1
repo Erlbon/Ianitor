@@ -1579,7 +1579,7 @@ function Get-EffigiImageInfo {
     if ($hk -in @('l01', 'lx01')) { $i.Message = 'This is a logical evidence file (L01): it holds files, not a disk, so Effigi cannot use it.'; return $i }
     if ($hk -eq 'dmg-encrypted') { $i.Format = 'dmg'; $i.Message = 'This Apple disk image is encrypted. Effigi cannot read it: open it on a Mac (or decrypt it) first.'; return $i }
     if ($i.Format -eq 'mrbakx') { $i.Message = 'This is a Macrium File and Folder backup (.mrbakx): it holds files, not a disk, so Effigi cannot use it.'; return $i }
-    if ($i.Format -eq 'mrimgx' -and $hk -ne 'mrimgx') { $i.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). It may be damaged or cut short. Effigi cannot use it.'; return $i }
+    if ($i.Format -eq 'mrimgx' -and $hk -ne 'mrimgx') { $i.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). The file is damaged or incomplete. Effigi cannot use it.'; return $i }
     if ($hk -in $script:EfEwf -or $hk -in $script:EfByHeader -or $hk -in $script:EfPacked) { $i.Format = $hk }
     elseif ($i.Format -in $script:EfPacked) { $i.Message = 'This file ends in .' + [IO.Path]::GetExtension($Path).TrimStart('.') + ' but its bytes are not those of a ' + $i.Format + ' file (' + (Get-EfPackedMagicText $i.Format) + '). Effigi cannot use it.'; return $i }
     elseif ($i.Format -in $script:EfByHeader) {

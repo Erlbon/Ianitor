@@ -833,7 +833,7 @@ function Open-UfEffigi {
     if ($ep) { $alive = $false; try { $alive = -not $ep.HasExited } catch { }; if ($alive -and (Show-IanitorWinProcessWindow -ProcessId ([int]$ep.Id))) { $script:Uf.Note = 'Effigi is already open.'; $script:Uf.NoteBad = $false; Show-UfView; return } }
     try { $script:Uf.EffigiProc = Start-IanitorDiskTool -Tool effigi -Disk ([int]$p.Number) -DiskKey (Get-IanitorDiskKeyArg $p.Card) -From unformat }
     catch { $script:Uf.Note = ('Effigi could not be opened: ' + $_.Exception.Message); $script:Uf.NoteBad = $true; Show-UfView; return }
-    $script:Uf.Note = 'Effigi is open: copy this disk to a sound one, then recover the files from the copy here.'; $script:Uf.NoteBad = $false
+    $script:Uf.Note = 'Effigi is open: copy this disk to a healthy one, then recover the files from the copy here.'; $script:Uf.NoteBad = $false
     Show-UfView
 }
 
@@ -857,13 +857,13 @@ function New-UfPatientCard($P, [string]$Why, [bool]$Chosen, [int]$W, [bool]$Live
             if ($h.Level -eq 'warn') {
                 $warn += @($h.Lines)
                 if (-not $script:Uf.SmartOk) {
-                    $warn += 'This disk may be failing. A scan reads the whole disk, and a failing disk can stop working at any read. Copy it to another disk first, then scan the copy.'
+                    $warn += 'This disk shows signs of failing. A scan reads the whole disk, and a failing disk can stop working at any read. Copy it to another disk first, then scan the copy.'
                     $b = New-UfButton 'Copy it first' 'copy'; $b.Enabled = (-not $busy); $b.Add_Click({ Open-UfEffigi }); $btns += $b
                     $b = New-UfButton 'Scan it anyway' 'play' $IanitorTheme.Warn; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.SmartOk = $true; Show-UfView }); $btns += $b
                 } else { $lines += 'Scanning it anyway, as you chose.' }
             } else { $lines += ($h.Lines -join ' ') }
             # 812A SSD
-            if ($P.Media -eq 'SSD') { $warn += 'This is an SSD. When an SSD is formatted, Windows tells it the whole disk is free, and it usually wipes it within seconds. The scan may find nothing: that is the SSD, not the tool.' }
+            if ($P.Media -eq 'SSD') { $warn += 'This is an SSD. When an SSD is formatted, Windows tells it the whole disk is free, and the SSD usually erases it within seconds. If the scan finds nothing, that is the reason, not a fault in this tool.' }
             # what is on it (813B)
             if ($pr -and $pr.Error) { $danger += [string]$pr.Error }
             elseif ($pr) {
@@ -877,7 +877,7 @@ function New-UfPatientCard($P, [string]$Why, [bool]$Chosen, [int]$W, [bool]$Live
                 if (-not @(Get-UfNtfsParts $pr).Count) {
                     $mp = Get-UfMainPart $pr
                     $warn += $(if ($mp -and $mp.fs -and $mp.fs -ne 'empty') { 'This is ' + $mp.fs + '. This tool reads NTFS only.' } else { 'No NTFS found on this disk. This tool reads NTFS only.' })
-                    $lines += 'PhotoRec (step 5) finds pictures and documents by their content, without names or folders. If the disk was NTFS before it was formatted, a scan may still find the old files.'
+                    $lines += 'PhotoRec (step 5) finds pictures and documents by their content, without names or folders. If the disk was NTFS before it was formatted, a scan can still find the old files.'
                     if (-not $script:Uf.ScanAnyway) {
                         $b = New-UfButton 'Try PhotoRec' 'carve'; $b.Enabled = (-not $busy -and [bool](Get-UfPhotoRec)); $b.Add_Click({ Start-UfPhotoRec }); $btns += $b
                         $b = New-UfButton 'Scan it anyway (it was NTFS before)' 'play'; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Uf.ScanAnyway = $true; Show-UfView }); $btns += $b
@@ -964,7 +964,7 @@ function Show-UfView {
         $c.Controls.Add((New-UfRow -Icon 'clock' -Text $msg -Width $w))
         if ($s -and $s.bad_blocks -and [int]$s.bad_blocks -gt 0) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$s.bad_blocks + ' blocks could not be read (they count as empty). The disk is failing: stop and copy it first if you can.') -Color $IanitorTheme.Warn -Width $w)) }
         if ($isTree) { $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Rebuilding the file list from the saved scan. The disk is not read again.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
-        else { $c.Controls.Add((New-UfRow -Icon 'save' -Text 'Saved on the stick as it goes: if the PC stops, pick this disk again and the scan goes on from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        else { $c.Controls.Add((New-UfRow -Icon 'save' -Text 'The scan is saved on the stick while it runs. If the PC stops, pick this disk again and the scan continues from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
         $br = New-UfButtonRow; $b = New-UfButton 'Stop (keeps what was read)' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfJob }); $br.Controls.Add($b); $c.Controls.Add($br)
     } elseif ($script:Uf.Tree) {
         $r = $script:Uf.ScanResult
@@ -1056,7 +1056,7 @@ function Show-UfView {
                 if ($fl.Count -gt 8) { $c.Controls.Add((New-UfRow -Icon 'bad' -Text ('and ' + ($fl.Count - 8) + ' more: see the report.') -Color $IanitorTheme.Bad -Width $w)) }
             }
             $dm = @($rs.damaged)
-            if ($dm.Count) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$dm.Count + ' restored but may be damaged (parts could not be read): see the report.') -Color $IanitorTheme.Warn -Width $w)) }
+            if ($dm.Count) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$dm.Count + ' restored but possibly damaged (parts could not be read): see the report.') -Color $IanitorTheme.Warn -Width $w)) }
             if ($rs.report) { $c.Controls.Add((New-UfRow -Icon 'save' -Text ('Report beside the files: ' + [string]$rs.report) -Width $w)) }
             $br = New-UfButtonRow
             $b = New-UfButton 'Open in Dossier' 'folder'; $b.Add_Click({ Open-UfFolder ([string]$script:Uf.Restore.out) }); $br.Controls.Add($b)
@@ -1477,7 +1477,7 @@ $form.Add_FormClosing({
     # idle = it closes; scanning / restoring / PhotoRec = "Stop it and close?", No cancels the close (Effigi then says it
     # did not close and opens no second Recover formatted disk)
     if ($script:Uf.Step -eq 'scanning') {
-        $a = Get-UfAnswer 'A scan is running. Stop it and close? What it has read is saved, and you can carry on next time.'
+        $a = Get-UfAnswer 'A scan is running. Stop it and close? What it has read is saved, and you can continue next time.'
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
         Stop-UfJob
     } elseif ($script:Uf.Step -eq 'restoring') {

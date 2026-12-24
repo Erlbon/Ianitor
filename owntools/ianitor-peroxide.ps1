@@ -720,7 +720,7 @@ function Find-PxTargetsUi {
     } elseif ($script:PxTargets.Count -eq 1) {
         Set-PxTarget $script:PxTargets[0]
     } else {
-        Set-PxLabel $script:PxWhere 'More than one Windows found: choose the one to clean.' 'warn'
+        Set-PxLabel $script:PxWhere 'More than one Windows installation found: choose the one to clean.' 'warn'
     }
     Set-PxButtons; Update-PxLayout
 }
@@ -922,7 +922,7 @@ function Start-PxClean {
     $sum = [double]0; foreach ($cb in $script:PxRowChecks) { if ($cb.Checked) { $sum += [double]$cb.Tag.Bytes } }
     $where = $(if ($script:PxTarget.Letter) { $script:PxTarget.Letter + ':' } else { $script:PxTarget.Root })
     if (-not (Confirm-PxType 'Clean caches and temporary files' @(('Delete ' + (Format-PxSize $sum) + ' in ' + $ids.Count + $(if ($ids.Count -eq 1) { ' ticked item' } else { ' ticked items' }) + ' on ' + $where + '?'),
-        'They cannot be brought back. Programs and Windows make again what they need.') 'Clean')) { return }
+        'You cannot get these files back, and this includes files in the Recycle Bin if you ticked it. Windows and the programs make their caches again.') 'Clean')) { return }
     if (-not (Test-PxSessionOk)) { Set-PxJunkStatus 'Cancelled. This Windows still has a saved session (Fast startup or hibernation), so nothing was deleted.' 'warn'; return }
     $script:PxFree0 = Get-PxFree $script:PxTarget.Root
     $mode = $(if ($DryRun) { 'preview' } else { 'clean' })
@@ -977,7 +977,7 @@ function Show-PxMeasure {
         $parts = @(); $sum = [double]0
         foreach ($o in @($m.Old)) { $parts += ($o.Name + ' ' + (Format-PxSize $o.Bytes)); $sum += $o.Bytes; Write-PxLog ('Found ' + $o.Path + ': ' + (Format-PxSize $o.Bytes) + ', ' + $o.Files + ' files') }
         $t = 'Found: ' + ($parts -join ', ') + $(if (@($m.Old).Count -gt 1) { ' (together ' + (Format-PxSize $sum) + ')' } else { '' })
-        if (@($m.Old | Where-Object { $_.Skipped -gt 0 }).Count -gt 0) { $t += '. Some folders could not be read, so it may be bigger.' }
+        if (@($m.Old | Where-Object { $_.Skipped -gt 0 }).Count -gt 0) { $t += '. Some folders could not be read, so the real size can be bigger.' }
         Set-PxLabel $script:PxOldText $t 'normal'
     }
     if (@($m.Dumps).Count -eq 0) { Set-PxLabel $script:PxDumpText 'No crash dumps here.' 'good' }
@@ -1057,19 +1057,19 @@ function Update-PxSwap {
     switch ($st) {
         'session' {
             if (-not $h.SystemOk) {
-                $t = 'hiberfil.sys holds a saved session. If it is only Fast startup, deleting it is safe. If Windows was hibernated, the open programs and unsaved work are lost. This Windows'' settings could not be read, so we cannot tell which.'
+                $t = 'hiberfil.sys holds a saved session. If it is only Fast startup, deleting it is safe. If Windows was hibernated, you lose the unsaved work in open programs. The settings of this Windows could not be read, so Ianitor cannot tell which it is.'
                 $script:PxHiberKind = 'warn'
             } elseif ($h.HiberbootEnabled -eq 1) {
-                $t = 'hiberfil.sys holds a saved session. With Fast startup on, that is most likely just Fast startup and safe to delete. But if Windows was put to sleep with Hibernate, the open programs and unsaved work are lost.'
+                $t = 'hiberfil.sys holds a saved session. Fast startup is on, so it is most likely from Fast startup and safe to delete. But if someone used Hibernate, you lose the unsaved work in open programs.'
                 $script:PxHiberKind = 'warn'
             } else {
-                $t = 'This Windows was hibernated with programs open (Fast startup is off). Deleting hiberfil.sys loses that session and any unsaved work in it.'
+                $t = 'This Windows was hibernated with programs open (Fast startup is off). If you delete hiberfil.sys, you lose that session and all unsaved work in it.'
                 $script:PxHiberKind = 'bad'
             }
         }
         'empty' { $t = 'No saved session in hiberfil.sys: safe to delete.'; $script:PxHiberKind = 'good' }
         'none' { $t = '' }
-        default { $t = 'Could not read hiberfil.sys to see whether it holds a saved session.'; $script:PxHiberKind = 'warn' }
+        default { $t = 'Could not read hiberfil.sys, so it is not known if it holds a saved session. If it does, you lose the unsaved work in it.'; $script:PxHiberKind = 'warn' }
     }
     if ($h.SystemOk) {
         $t += $(if ($t) { ' ' } else { '' }) + 'Hibernation is ' + $(if ($h.HibernateEnabled -eq 0) { 'off' } else { 'on' }) + ', Fast startup is ' + $(if ($h.HiberbootEnabled -eq 1) { 'on' } else { 'off' }) + ' in this Windows.'
@@ -1121,7 +1121,7 @@ function Start-PxHibernationOff {
     $ErrorActionPreference = 'Continue'
     # 268: the shared mount (a stale one from a killed run is closed first) and an unload whose result is checked
     try { Mount-IanitorHive -Name $name -File (Join-Path $script:PxTarget.Root 'Windows\System32\config\SYSTEM') }
-    catch { Set-PxLabel $script:PxHiberText ('Could not open this Windows'' SYSTEM hive. Nothing changed. (' + $_.Exception.Message + ')') 'bad'; Write-PxLog ('Hibernation off: ' + $_.Exception.Message); Update-PxLayout; return }
+    catch { Set-PxLabel $script:PxHiberText ('Could not open the settings of this Windows (registry file SYSTEM). Nothing was changed. (' + $_.Exception.Message + ')') 'bad'; Write-PxLog ('Hibernation off: ' + $_.Exception.Message); Update-PxLayout; return }
     $ok = $true
     try {
         foreach ($v in $vals) {

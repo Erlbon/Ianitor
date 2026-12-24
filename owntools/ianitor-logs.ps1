@@ -101,10 +101,10 @@ $LgCodeDefs = @(
     @('0xC0000225', '', 'the boot configuration or the boot disk could not be reached: try Boot repair'),
     @('0xC000000E', '', 'the boot device was not found'),
     @('0xC0000098', '', 'a file needed to start Windows is missing or damaged'),
-    @('0xC0000005', '', 'a program crashed by reading memory it should not (access violation)'),
+    @('0xC0000005', '', 'a program crashed because it read memory that is not its own (access violation)'),
     @('0xC0000142', '', 'a program could not start (a DLL failed to initialise)'),
     @('0xC0000185', '', 'the disk did not answer: the disk, its cable or the controller'),
-    @('0x0000000A', 'IRQL_NOT_LESS_OR_EQUAL', 'blue screen: a driver used memory it should not; suspect a recent driver or faulty RAM'),
+    @('0x0000000A', 'IRQL_NOT_LESS_OR_EQUAL', 'blue screen: a driver used memory that is not its own; the usual cause is a new driver or faulty RAM'),
     @('0x00000019', 'BAD_POOL_HEADER', 'blue screen: damaged kernel memory, from a driver or faulty RAM'),
     @('0x0000001A', 'MEMORY_MANAGEMENT', 'blue screen: memory management failed; test the RAM (Memory test)'),
     @('0x0000001E', 'KMODE_EXCEPTION_NOT_HANDLED', 'blue screen: a driver crashed'),
@@ -114,7 +114,7 @@ $LgCodeDefs = @(
     @('0x0000007B', 'INACCESSIBLE_BOOT_DEVICE', 'blue screen: Windows could not read its own disk while starting (storage driver, a changed SATA/RAID mode in the BIOS, or a damaged disk)'),
     @('0x0000007E', 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED', 'blue screen: a driver crashed'),
     @('0x0000009F', 'DRIVER_POWER_STATE_FAILURE', 'blue screen: a driver failed at sleep, wake or shutdown'),
-    @('0x000000D1', 'DRIVER_IRQL_NOT_LESS_OR_EQUAL', 'blue screen: a driver (often network or storage) used memory it should not'),
+    @('0x000000D1', 'DRIVER_IRQL_NOT_LESS_OR_EQUAL', 'blue screen: a driver (often network or storage) used memory that is not its own'),
     @('0x000000ED', 'UNMOUNTABLE_BOOT_VOLUME', 'blue screen: the Windows drive could not be mounted; disk check, then Boot repair'),
     @('0x000000EF', 'CRITICAL_PROCESS_DIED', 'blue screen: a process Windows cannot live without stopped (damaged system files or disk)'),
     @('0x000000F4', 'CRITICAL_OBJECT_TERMINATION', 'blue screen: a vital process ended, often because the disk stopped answering'),
@@ -141,7 +141,7 @@ $LgEvents = @{
     'disk|7' = 'the disk has a bad block: back up the data and check the disk health'
     'disk|11' = 'the disk controller reported an error: the cable, the port or the disk itself'
     'disk|51' = 'an error while paging to the disk: suspect the disk or its cable'
-    'disk|153' = 'a read or write had to be retried: the disk or its cable may be failing'
+    'disk|153' = 'a read or write had to be retried: the disk or its cable can be failing'
     'Ntfs|55' = 'the file system is damaged: run a disk check'
     'Ntfs|98' = 'the volume was marked as needing a disk check'
     'storahci|129' = 'the disk stopped answering and was reset: the cable, the port, the disk or its driver'
@@ -159,7 +159,7 @@ $LgEvents = @{
     'Service Control Manager|7023' = 'a service stopped with an error'
     'Service Control Manager|7024' = 'a service stopped with a service-specific error'
     'Service Control Manager|7026' = 'a boot or system driver failed to load'
-    'Service Control Manager|7031' = 'a service crashed (Windows may restart it)'
+    'Service Control Manager|7031' = 'a service crashed (Windows can start it again)'
     'Service Control Manager|7034' = 'a service crashed'
     'Application Error|1000' = 'a program crashed; the message names the faulting program or DLL'
     'Application Hang|1002' = 'a program stopped responding and was closed'
@@ -337,7 +337,7 @@ function Get-LgVerdict($Item, [string]$Plain, $Marks, [bool]$Trunc) {
     }
     if ($n -match '^(ianitor-)?heartbeat') {
         $ls = @($Plain.Trim() -split "`n")
-        return @{ Text = 'The last sign of life: ' + $ls[$ls.Count - 1].Trim() + '. If the PE froze, it froze after this.'; Kind = 'info' }
+        return @{ Text = 'The last time stamp: ' + $ls[$ls.Count - 1].Trim() + '. If Windows PE stopped responding, it was after this.'; Kind = 'info' }
     }
     if ($n -eq 'cbs.log') {
         $cant = Get-LgLines $Plain '\[SR\] Cannot repair member file'
@@ -617,7 +617,7 @@ function Find-LgAll {
         foreach ($f in @($files | Sort-Object LastWriteTime -Descending)) { Add-LgTo $xg (New-LgItem $f.FullName 'text') $true }
         [void]$groups.Add($xg)
         # the PE's own system logs (62B/C)
-        $pg = New-LgGroup "This PE's own logs" 'The logs of this rescue system itself: useful when Ianitor misbehaves.' 'PE-' 'PE'
+        $pg = New-LgGroup "This PE's own logs" 'The logs of this rescue system itself: useful when a part of Ianitor does not work.' 'PE-' 'PE'
         foreach ($rel in @('Windows\System32\wpeinit.log', 'Windows\Logs\DISM\dism.log', 'Windows\Logs\CBS\CBS.log', 'Windows\Panther\setupact.log',
                            'Windows\Panther\setuperr.log', 'Windows\INF\setupapi.dev.log', 'Windows\INF\setupapi.offline.log')) {
             $p = Join-Path $pe $rel

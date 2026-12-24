@@ -721,7 +721,7 @@ function Invoke-DmRestoreTable($Disk) {
     if (-not (Confirm-DmAdmin $Disk)) { return }
     $sw = Get-DmStickWarning $Disk
     if ($sw -like '*this disk is the IanitorPE stick*') { Set-DmStatus 'Not restored: this disk is the IanitorPE stick.' -Bad; return }
-    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disk Generalmajor is missing from this stick, so no backup can be made.' -Bad; return }
+    if (-not (Get-Command Restore-IanitorPartTable -ErrorAction SilentlyContinue)) { Set-DmStatus 'A part of Disk Generalmajor is missing from this stick, so no saved table can be put back. Nothing was changed.' -Bad; return }
     $noSerial = (-not $Disk.ImagePath -and -not $Disk.Serial)
     $list = @(Get-DmRestoreList $Disk)
     if (-not $list.Count) {
@@ -732,7 +732,7 @@ function Invoke-DmRestoreTable($Disk) {
     if (-not $pick) { return }
     $item = Format-DmBackupItem $pick
     $lines = @(('The partition table of disk ' + $Disk.Number + ' will be put back as it was: ' + $item + '.'), (Get-DmDiskLine $Disk),
-               'WARNING: this writes the partition table only. Partitions made since that backup disappear from the table (their files stay on the disk until overwritten).',
+               'WARNING: this writes the partition table only. Partitions made after that backup disappear from the list. Their files stay on the disk until something overwrites them.',
                'The disk goes offline while it is written, then comes back.',
                'The table as it is now is saved first, next to that backup.')
     if ($noSerial) {
@@ -1541,13 +1541,13 @@ function Add-DmDiskActions {
     if ($raw) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise GPT' -Icon 'table' -Why (Get-DmDiskActionWhy -Disk $Disk -Action 'init' -Finder $fd) -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
-            if (-not (Show-DmConfirm -Title 'Initialise disk (GPT)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-IanitorDiskSize $Disk.Size) + ') will get a new, empty GPT partition table.'), 'If it has partitions now, they will disappear from the list and the disk will look empty. Use this only on a new or wiped disk.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
+            if (-not (Show-DmConfirm -Title 'Initialise disk (GPT)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-IanitorDiskSize $Disk.Size) + ') will get a new, empty GPT partition table.'), 'Use this only on a new or empty disk. If the disk held partitions, you lose access to them and to all their files. If you need those files, press Cancel and use TestDisk-I first.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
             $r = Invoke-DmTableChange -Action { Initialize-Disk -Number $Disk.Number -PartitionStyle GPT } -OkMsg ('Disk ' + $Disk.Number + ' initialised as GPT.') -Disk $Disk -Reason 'Disks: Initialise GPT' -What 'init'
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Initialise MBR' -Icon 'table' -Why (Get-DmDiskActionWhy -Disk $Disk -Action 'init' -Finder $fd) -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
-            if (-not (Show-DmConfirm -Title 'Initialise disk (MBR)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-IanitorDiskSize $Disk.Size) + ') will get a new, empty MBR partition table.'), 'If it has partitions now, they will disappear from the list and the disk will look empty. Use this only on a new or wiped disk.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
+            if (-not (Show-DmConfirm -Title 'Initialise disk (MBR)' -Lines (@(('Disk ' + $Disk.Number + ' (' + $Disk.Name + ', ' + (Format-IanitorDiskSize $Disk.Size) + ') will get a new, empty MBR partition table.'), 'Use this only on a new or empty disk. If the disk held partitions, you lose access to them and to all their files. If you need those files, press Cancel and use TestDisk-I first.') + @(Get-DmForeignLines $Disk) + @((Get-DmBackupLine), 'Type the disk number to confirm.')) -TypeToConfirm ([string]$Disk.Number) -OkText 'Initialise')) { return }
             $r = Invoke-DmTableChange -Action { Initialize-Disk -Number $Disk.Number -PartitionStyle MBR } -OkMsg ('Disk ' + $Disk.Number + ' initialised as MBR.') -Disk $Disk -Reason 'Disks: Initialise MBR' -What 'init'
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
@@ -1555,7 +1555,7 @@ function Add-DmDiskActions {
     $canNew = (-not $raw -and $Disk.LargestFree -gt 10MB)
     $script:DmActions.Controls.Add((New-DmActionButton -Text 'New partition' -Icon 'plus' -Disabled:(-not $canNew) -Why (Get-DmDiskActionWhy -Disk $Disk -Action 'newpart' -Finder $fd) -OnClick ({
         if (-not (Confirm-DmAdmin $Disk)) { return }
-        $lines = @(('A new partition will fill the largest free space on disk ' + $Disk.Number + ' (' + (Format-IanitorDiskSize $Disk.LargestFree) + ').'), (Get-DmDiskLine $Disk), 'It will be formatted NTFS and given the next free drive letter.')
+        $lines = @(('A new partition will fill the largest free space on disk ' + $Disk.Number + ' (' + (Format-IanitorDiskSize $Disk.LargestFree) + ').'), (Get-DmDiskLine $Disk), 'It is formatted as NTFS and gets the next free drive letter. If a deleted partition was in this free space, the new one overwrites parts of its files. If you need those files, press Cancel and use TestDisk-I first.')
         $sw = Get-DmStickWarning $Disk; if ($sw) { $lines += $sw }
         $lines += @((Get-DmBackupLine), 'Type the disk number to confirm.')
         if (-not (Show-DmConfirm -Title 'New partition' -Lines $lines -TypeToConfirm ([string]$Disk.Number) -OkText 'Create')) { return }
@@ -1601,7 +1601,7 @@ function Start-DmChkdsk {
     }
     $script:DmLastLog = $log
     if ($Repair) {
-        $script:DmRunNote.Text = 'A repair cannot be stopped safely: let it finish, and do not switch the PC off. You can close this window; chkdsk carries on and still writes its log.'
+        $script:DmRunNote.Text = 'A repair cannot be stopped safely: let it finish, and do not switch the PC off. You can close this window; chkdsk goes on and still writes its log.'
     } else {
         $script:DmRunNote.Text = 'Read-only: nothing on the disk is changed. You can stop it at any time.'
     }
@@ -1706,7 +1706,7 @@ function Add-DmPartitionActions {
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Repair disk...' -Icon 'wrench' -Why $iw -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
-            $lines = @(('chkdsk will REPAIR ' + $Part.Letter + ': (chkdsk /f /x).'), 'The volume is taken offline while it runs; programs using it lose access.', 'Repairs can move damaged files into FOUND.000. Copy anything precious off first if the disk is failing.', ('Type "' + $Part.Letter + '" to confirm.'))
+            $lines = @(('chkdsk will REPAIR ' + $Part.Letter + ': (chkdsk /f /x).'), 'The drive goes offline while this runs, and programs that use it lose access.', 'A repair can move damaged files into a folder named FOUND.000, and some files can be lost. This cannot be undone. If the disk is failing, first copy your important files to another disk.', ('Type "' + $Part.Letter + '" to confirm.'))
             # 2602B: LiberNT's chkdsk deletes a damaged file instead of repairing it: say so first
             if (-not $script:DmFake -and (Test-IanitorChkdskDeletesFiles)) { $lines = @((Get-IanitorChkdskDeleteWarning)) + $lines }
             if (-not (Show-DmConfirm -Title 'Repair file system' -Lines $lines -TypeToConfirm $Part.Letter -OkText 'Repair')) { return }
@@ -1726,7 +1726,7 @@ function Add-DmPartitionActions {
         }.GetNewClosure())))
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Remove letter' -Icon 'letter' -Why $iw -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
-            if (-not (Show-DmConfirm -Title 'Remove drive letter' -Lines @(('Partition ' + $Part.Number + ' (' + $Part.Letter + ':) will lose its drive letter.'), 'The data stays; the volume just stops showing a letter.'))) { return }
+            if (-not (Show-DmConfirm -Title 'Remove drive letter' -Lines @(('Partition ' + $Part.Number + ' (' + $Part.Letter + ':) will lose its drive letter.'), 'Its files stay. Programs cannot open them until the partition has a letter again.'))) { return }
             $r = Invoke-DiskAction { Remove-PartitionAccessPath -DiskNumber $Disk.Number -PartitionNumber $Part.Number -AccessPath ($Part.Letter + ':\') } 'Drive letter removed.' -Disk $Disk -Part $Part
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
@@ -1781,13 +1781,13 @@ function Add-DmPartitionActions {
         $bytes = [uint64]($gb * 1GB)
         if ($min -and $bytes -lt $min) {
             # 6 Dec 2026 (Erlend "a"): Partition Expert is off the stick, so no button to it; the way round is in Windows
-            $lines = @(('Smallest possible size here: ' + (Format-IanitorDiskSize $min) + '. Windows system files (pagefile.sys, hiberfil.sys, restore points) block anything smaller. To go smaller, start the installed Windows, turn off its page file, hibernation and System Restore for this drive, restart it, and shrink the partition there.'))
+            $lines = @(('Smallest possible size here: ' + (Format-IanitorDiskSize $min) + '. Windows system files (pagefile.sys, hiberfil.sys, restore points) block anything smaller. To go smaller, start the installed Windows. Turn off its page file, hibernation and System Restore for this drive. Then restart it and shrink the partition there.'))
             [void](Show-DmConfirm -Title 'Shrink blocked by files' -Lines $lines -OkText 'OK')
             Set-DmStatus ('Not resized: the smallest possible size is ' + (Format-IanitorDiskSize $min) + '.') -Bad
             return
         }
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
-        $lines = @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be resized to about ' + (Format-IanitorDiskSize ([double]$bytes)) + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'The partition will be resized. Do not switch the PC off while this runs. Back up first: a failed resize can lose files.')
+        $lines = @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be resized to about ' + (Format-IanitorDiskSize ([double]$bytes)) + '.'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'First copy your important files to another disk. If the resize fails, files can be lost, and this tool cannot bring them back. Do not switch the PC off while this runs.')
         $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
         $lines += @(Get-DmForeignLines $Disk $Part)   # 534A: it holds data Windows does not name
         $lines += @((Get-DmBackupLine), ('Type "' + $confTarget + '" to confirm.'))
@@ -1798,7 +1798,7 @@ function Add-DmPartitionActions {
     if ($Disk.Style -eq 'MBR' -and -not $Part.IsActive) {
         $script:DmActions.Controls.Add((New-DmActionButton -Text 'Set active' -Icon 'flag' -Why $iw -OnClick ({
             if (-not (Confirm-DmAdmin $Disk)) { return }
-            if (-not (Show-DmConfirm -Title 'Set partition active' -Lines @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be marked active.'), 'On an MBR boot disk the BIOS boots the active partition.'))) { return }
+            if (-not (Show-DmConfirm -Title 'Set partition active' -Lines @(('Partition ' + $Part.Number + ' on disk ' + $Disk.Number + ' will be marked active.'), 'A BIOS PC starts from the active partition of the disk. If this partition has no boot files, the PC does not start. To go back, set the old partition active again.'))) { return }
             $r = Invoke-DiskAction { Set-Partition -DiskNumber $Disk.Number -PartitionNumber $Part.Number -IsActive $true } ('Partition ' + $Part.Number + ' set active.') -Disk $Disk -Part $Part
             if ($r.Ok) { Set-DmStatus $r.Msg -Good; Update-DmModel } else { Set-DmStatus $r.Msg -Bad }
         }.GetNewClosure())))
@@ -1808,9 +1808,9 @@ function Add-DmPartitionActions {
         $what = 'partition ' + $Part.Number; if ($Part.Letter) { $what = $Part.Letter + ': (partition ' + $Part.Number + ')' }
         $lab = ''; if ($Part.Label) { $lab = ' "' + $Part.Label + '"' }
         $confTarget = $Part.Letter; if (-not $confTarget) { $confTarget = [string]$Part.Number }
-        $lines = @(('Delete ' + $what + $lab + ' on disk ' + $Disk.Number + ' (' + (Format-IanitorDiskSize $Part.Size) + ').'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'The partition and all its files will be removed from the disk; the space becomes unallocated. This cannot be undone here (the Restore partition table button can put the old table back only if a backup was saved).')
+        $lines = @(('Delete ' + $what + $lab + ' on disk ' + $Disk.Number + ' (' + (Format-IanitorDiskSize $Part.Size) + ').'), (Get-DmDiskLine $Disk), (Get-DmPartLine $Part), 'You lose the partition and every file on it, and its space becomes free. There is no sure way back. "Restore partition table" needs a saved table backup, and works only while nothing new is written to that space.')
         $sysType = ($Part.Type -match 'System|Reserved|Recovery')
-        if ($Disk.IsBoot -or $Disk.IsSystem -or $Part.IsActive -or $sysType) { $lines += 'WARNING: this is a system / boot / recovery partition - deleting it can stop the machine booting.' }
+        if ($Disk.IsBoot -or $Disk.IsSystem -or $Part.IsActive -or $sysType) { $lines += 'WARNING: this is a system, boot or recovery partition. If you delete it, it is possible that the PC does not start.' }
         $sw = Get-DmStickWarning $Disk $Part; if ($sw) { $lines += $sw }
         $lines += @(Get-DmForeignLines $Disk $Part)   # 534A: it holds data Windows does not name
         $lines += @((Get-DmBackupLine), ('Type "' + $confTarget + '" to confirm.'))

@@ -615,7 +615,7 @@ function Do-Connect {
     if ($i.Present -and $i.State -match '^connected' -and $i.Ssid -eq $Net.Ssid) {
         Set-Msg ('Connected to ' + $Net.Ssid + '.') 'good'
     } else {
-        Set-Msg ('Could not connect to ' + $Net.Ssid + '. The password may be wrong, or the signal is too weak.') 'bad'
+        Set-Msg ('Could not connect to ' + $Net.Ssid + '. The password is wrong, or the signal is too weak. Check the password and try again nearer to the router.') 'bad'
     }
 }
 
@@ -637,7 +637,7 @@ function Do-ConnectHidden {
     if ($i.Present -and $i.State -match '^connected' -and $i.Ssid -eq $in.Ssid) {
         Set-Msg ('Connected to ' + $in.Ssid + '.') 'good'
     } else {
-        Set-Msg ('Could not connect to ' + $in.Ssid + '. The name or the password may be wrong (names are case sensitive), or the signal is too weak.') 'bad'
+        Set-Msg ('Could not connect to ' + $in.Ssid + '. The name or the password is wrong, or the signal is too weak. Capital and small letters in the name count.') 'bad'
     }
 }
 

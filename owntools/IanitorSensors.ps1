@@ -311,7 +311,7 @@ function New-SensorsPanel {
     $stressHead.Controls.Add((New-IanitorLabel -Text ('CPU stress test   (' + [Environment]::ProcessorCount + ' threads)') -Heading))
     [void]$page.Controls.Add($stressHead)
 
-    $stressInfo = New-IanitorLabel -Text 'Loads every thread to make temperatures rise so you can watch them and spot throttling or a failing cooler. Stop any time; it stops by itself after 10 minutes, or when the CPU reaches 100 C.' -Dim
+    $stressInfo = New-IanitorLabel -Text 'Makes the CPU work hard, so that you can see if it gets too hot, slows down or has a bad cooler. Stop it at any time. It stops by itself after 10 minutes, or when the CPU reaches 100 C.' -Dim
     $stressInfo.Margin = New-Object System.Windows.Forms.Padding(2, 0, 0, 8); [void]$page.Controls.Add($stressInfo); [void]$script:SnWrap.Add($stressInfo)
 
     $btnRow = New-Object System.Windows.Forms.FlowLayoutPanel

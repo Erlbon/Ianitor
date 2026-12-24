@@ -45,28 +45,28 @@ function Add-DocCard([string]$Title, [string]$Body, $TitleColour) {
 }
 
 Add-DocCard 'The IanitorPE menu' ('Open it from the desktop icon or the dock. Pick the tab that fits your problem: ' +
-    'Disks (check or change a disk, or get the files off it), Windows (make it start, or put it on again) or Hardware ' +
-    '(a part of the PC acts up). Each tile says what its tool is for. Wi-Fi is in the top bar''s network item.')
+    'Disks (check or change a disk, or get the files off it), Windows (make it start, or install it again) or Hardware ' +
+    '(a part of the PC does not work well). Each tile says what its tool is for. Wi-Fi is in the top bar''s network item.')
 
-Add-DocCard 'READ, CHANGE, OPENS' ('The small tag on each tile says what the tool can do. READ: it only looks (it may write ' +
-    'its own logs and reports). CHANGE: it can change a disk or a Windows, and it asks first. OPENS: it starts another program, ' +
-    'or restarts the PC. A tool that does both is tagged by the riskier one.')   # 1850B
+Add-DocCard 'READ, CHANGE, OPENS' ('The small tag on each tile says what the tool can do. READ: it only looks (it can write ' +
+    'its own logs and reports). CHANGE: it can change a disk or Windows, and it asks first. OPENS: it starts another program, ' +
+    'or restarts the PC. A tool that does two of these shows the one with the higher risk.')   # 1850B
 
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
-Add-DocCard 'Testing a machine' ('Is the disk healthy? Open Disk Generalmajor or CrystalDiskInfo. Is the PC too hot or unstable? ' +
+Add-DocCard 'Testing a PC' ('Is the disk healthy? Open Disk Generalmajor or CrystalDiskInfo. Is the PC too hot or unstable? ' +
     'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader. ' +
     'Is a USB stick or SD card really as big as it says? Pick it in Disk Generalmajor and press Fake drive check.')   # 1210A
 
-Add-DocCard 'Getting data off' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
+Add-DocCard 'Copying files from a PC' ('To copy files off a PC, use Dossier. If a disk was formatted by mistake (NTFS only), use ' +
     'Salvage (recover formatted disk). If photos or documents are lost from a damaged disk or card, use PhotoRec. If a disk is ' +
     'failing, use the Effigi tile (copy to a new disk) on the Disks tab.')
 
-Add-DocCard 'Making it start again' ('Boot repair rebuilds the boot files of a Windows that will not start. Windows repair ' +
-    'checks and fixes system files. Virus scan checks a Windows for viruses. Startup doctor shows what starts with Windows ' +
+Add-DocCard 'Making Windows start again' ('Boot repair rebuilds the boot files when Windows does not start. Windows repair ' +
+    'checks and fixes system files. Virus scan checks Windows for viruses. Startup doctor shows what starts with Windows ' +
     'and turns it off, with undo. Account unlock blanks or unlocks a local Windows account. Registry Editor and TestDisk ' +
-    'are for deeper work.')
+    'are for experienced users.')
 
 Add-DocCard 'Keyboard and time' ('In the IanitorPE menu, open Keyboard and pick your layout. The time zone follows it (not ' +
     'for the US layout). Press Save as the stick''s default and the stick starts with this layout every time.')
