@@ -18,8 +18,10 @@ choice in the file `builder-work-folder.txt`, beside the builder. Do not choose 
 stick, because the build erases the stick.
 
 > [!WARNING]
-> Do not keep your own files in a folder with the name `stick` in the output folder. Each build deletes that folder and
-> makes it again. Each build also replaces `IanitorPE.iso` and `boot.wim`. You cannot get the old files back.
+> Do not keep your own files in the folder `stick` in the output folder. Each build deletes that folder and makes it
+> again. Each build also replaces `IanitorPE.iso` and `boot.wim`. You cannot get the old files back.
+
+If a folder `stick` is there that the builder did not make, the build stops and changes nothing in it.
 
 ## This PC
 

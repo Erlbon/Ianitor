@@ -251,6 +251,13 @@ function Test-IbStickConfirmed($Stick, [datetime]$Now = (Get-Date), [double]$Max
     return @{ Ok = $true; Why = '' }
 }
 
+function Test-IbForeignStickFolder([string]$OutputDir) {
+    # Each build deletes <output>\stick. True: that folder holds files, and no build made it (a build always makes ianitorpe in it)
+    $dir = Join-Path $OutputDir 'stick'
+    if (-not (Test-Path -LiteralPath $dir)) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $dir 'ianitorpe')) { return $false }
+    return (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop).Count -gt 0)
+}
 function Get-IbWorkFolderProblem([string]$Path) {
     # 2456: DISM needs the work folder on a fixed NTFS drive of this PC, not on a share, a stick or an exFAT disk.
     # '' = fine or cannot be told (a drive that is not there yet); otherwise one plain sentence about the folder.

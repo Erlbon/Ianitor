@@ -260,6 +260,7 @@ try {
     # 2456: the work folder must be one DISM can use (a fixed NTFS drive of this PC), found now and not at step 4
     $wfProblem = Get-IbWorkFolderProblem $work
     if ($wfProblem) { throw ('The work folder ' + $work + ' ' + $wfProblem + '. Choose another work folder.') }
+    if (-not $Plan -and (Test-IbForeignStickFolder $S.OutputDir)) { throw ('The folder ' + (Join-Path $S.OutputDir 'stick') + ' has files that the builder did not make, and the build must delete that folder. Move your files, or choose another output folder.') }
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
         # 2432: a stick left in an old settings file is never erased: the confirmation must be recent
