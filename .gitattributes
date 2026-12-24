@@ -1,0 +1,2 @@
+# git archive (GitHub's zips) writes the commit and its tags into this file
+VERSION.source export-subst

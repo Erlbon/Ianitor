@@ -547,6 +547,9 @@ function Format-IbSize([double]$Bytes) {
 # app and "v2026-12-05-01" as the git tag. Only a release has a number: the file VERSION in the repo holds the newest
 # release, and a build shows it only when it is built from exactly that release (HEAD is its tag and no tracked file is
 # changed). Every other build says "development build". Releases are made with dev\New-IanitorRelease.ps1.
+# A zip from GitHub has no .git. The file VERSION.source says what it was made from: git writes the commit and its names
+# into it when it makes the zip (export-subst in .gitattributes). A release's zip has the release's tag there; the zip of
+# main has not.
 
 function Test-IbVersion([string]$Version) { return [bool]($Version -match '^\d{4}-\d{2}-\d{2}#\d{2,}$') }
 
@@ -580,7 +583,14 @@ function Get-IbVersionLabel([string]$RepoRoot) {
     # 'Ianitor 2026-12-05#01' for a release build, otherwise 'development build'.
     $v = Read-IbVersion $RepoRoot
     if (-not $v) { return 'development build' }
-    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) { return ('Ianitor ' + $v) }   # a release's source zip
+    if (-not (Test-Path -LiteralPath (Join-Path $RepoRoot '.git'))) {
+        $src = Join-Path $RepoRoot 'VERSION.source'
+        if (-not (Test-Path -LiteralPath $src)) { return ('Ianitor ' + $v) }   # a release's source zip from before VERSION.source
+        # "names: HEAD -> main, tag: v2026-12-05-01": only the release's own tag makes it the release
+        $names = @([regex]::Match([IO.File]::ReadAllText($src), '(?m)^names:([^\r\n]*)').Groups[1].Value -split ',' | ForEach-Object { $_.Trim() })
+        if ($names -ccontains ('tag: ' + (ConvertTo-IbTag $v))) { return ('Ianitor ' + $v) }
+        return 'development build'
+    }
     $git = Get-Command git -ErrorAction SilentlyContinue
     if (-not $git) { return 'development build' }
     $ErrorActionPreference = 'Continue'   # this function only: git's own stderr must not stop a build
@@ -1177,22 +1187,44 @@ function Invoke-IbFetchTools($S) {
     Write-IbResult ok 'All tools are downloaded and checked.'
 }
 
+function Get-IbFreshclam($S, $Tool) {
+    # -> the path of freshclam.exe. Before the first build ClamAV is not here yet: it is downloaded, hash checked and
+    # unpacked into the same place, with the same stamp, as the build does it (Get-IbToolDir in Build-Ianitor.ps1), so the
+    # build uses it as it is. Throws, in plain words, when it cannot be had.
+    if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains('clamav') -and $S.ToolPaths['clamav']) {
+        $fc = Join-Path ([string]$S.ToolPaths['clamav']) 'freshclam.exe'
+        if (-not (Test-Path -LiteralPath $fc)) { throw ('Your local build of Virus scan has no freshclam.exe (' + $fc + '). Choose another folder under Developer, Local builds.') }
+        return $fc
+    }
+    $dir = Join-Path $S.WorkDir 'cache\tools\clamav'
+    $out = Join-Path $dir 'unpacked'
+    $fc = Join-Path $out 'freshclam.exe'
+    if (Test-Path -LiteralPath $fc) { return $fc }
+    if (-not $Tool.url -or -not $Tool.sha256 -or $Tool.unpack -ne 'zip') { throw 'Virus scan has no download yet, so the signatures cannot be downloaded.' }
+    $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$Tool.url).AbsolutePath))
+    Save-IbDownload $Tool.url $file $Tool.sha256 ([int64]$Tool.size)
+    $tmp = Join-Path $dir 'unpacked.tmp'
+    foreach ($d in @($tmp, $out)) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+    Expand-Archive -LiteralPath $file -DestinationPath $tmp -Force
+    Rename-Item -LiteralPath $tmp -NewName 'unpacked'
+    [IO.File]::WriteAllText((Join-Path $dir 'unpacked-from.txt'), ([string]$Tool.sha256 + '|' + [IO.Path]::GetFileName($file)))
+    if (-not (Test-Path -LiteralPath $fc)) { throw ('The download of Virus scan has no freshclam.exe (' + $file + ').') }
+    return $fc
+}
+
 function Invoke-IbFetchSignatures($S) {
     # 316: the stick's own freshclam (the ClamAV this build ships) fetches the virus signatures on this PC into
     # <work>\cache\clamav-db; the next build puts them on the stick. Nothing of ClamAV's database is shipped by us (76C).
     $man = Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json')
     $t = @($man | Where-Object { $_.id -eq 'clamav' })[0]
     if (-not $t) { Write-IbResult fail 'Virus scan is not part of this Ianitor.'; exit 1 }
-    $dir = $null
-    if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains('clamav') -and $S.ToolPaths['clamav']) { $dir = [string]$S.ToolPaths['clamav'] }
-    else { $dir = Join-Path $S.WorkDir 'cache\tools\clamav\unpacked' }
-    $fc = Join-Path $dir 'freshclam.exe'
-    if (-not (Test-Path -LiteralPath $fc)) { Write-IbOut ('freshclam.exe not found: ' + $fc); Write-IbResult fail 'Virus scan has not been downloaded yet. Tick Virus scan, build once, then press this button again.'; exit 1 }
+    Write-IbStage 1 2 $true ('Getting ' + $t.name + ', which downloads the signatures')
+    $fc = Get-IbFreshclam $S $t   # a failure is reported by the command mode below
     $conf = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
     if (-not (Test-Path -LiteralPath $conf)) { Write-IbResult fail ('The ClamAV settings file is missing: ' + $conf + '. Unzip the builder again.'); exit 1 }
     $db = Join-Path $S.WorkDir 'cache\clamav-db'
     New-Item -ItemType Directory -Force -Path $db | Out-Null
-    Write-IbStage 1 1 $true 'Downloading the virus database (about 250 MB the first time)'
+    Write-IbStage 2 2 $true 'Downloading the virus database (about 250 MB the first time)'
     # PS 5.1: freshclam writes warnings to stderr; under 'Stop' a 2>&1 would throw on the first one
     $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
     & $fc ('--config-file=' + $conf) ('--datadir=' + $db) 2>&1 | ForEach-Object { Write-IbOut ([string]$_) }

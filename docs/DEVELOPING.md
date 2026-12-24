@@ -86,5 +86,6 @@ Windows image, the download links in `tools-manifest.json`, or local folders nam
 ## Versions and releases
 
 A version is the date and a number, for example `2026-12-05#01`. Its tag is `v2026-12-05-01`. `dev\New-IanitorRelease.ps1`
-makes a release. Every other build says "development build". A tools release has a tag such as `tools-2026-12-05`. It holds our
-own builds and copies of tools, and the builder downloads them from there.
+makes a release. Every other build says "development build". This includes a build from the zip of `main`: git writes the
+commit and its tags into `VERSION.source` when it makes a zip, and only the zip of a release has the
+tag. A tools release has a tag such as `tools-2026-12-05`. It holds our own builds and copies of tools, and the builder downloads them from there.

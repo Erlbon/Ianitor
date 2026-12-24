@@ -838,7 +838,7 @@ function Update-IbStateNow {
         if ($sig.Count) { Set-IbLine $lnSig 'bug' ('Virus signatures from ' + $sig.Date.ToString('d MMM yyyy') + ' (' + (Format-IbSize $sig.Bytes) + ') go onto the stick, so Virus scan works without a network.') 'good' }
         # ClamAV publishes no size and its server refuses to name one beforehand (HEAD: 403, 6 Dec 2026): say so, and the
         # run row shows freshclam's own progress while it downloads
-        else { Set-IbLine $lnSig 'bug' ('Virus signatures: none on this PC yet. Without them, Virus scan needs a network on the PC that you repair. The button works after your first build, because it uses the ClamAV of that build. It downloads the signatures (about 250 MB the first time) into ' + (Join-Path $s.WorkDir 'cache\clamav-db') + '. The next build puts them on the stick.') 'warn' }
+        else { Set-IbLine $lnSig 'bug' ('Virus signatures: none on this PC yet. Without them, Virus scan needs a network on the PC that you repair. The button downloads ClamAV if it is not here yet, then the signatures (about 250 MB the first time), into ' + (Join-Path $s.WorkDir 'cache') + '. The next build puts them on the stick.') 'warn' }
         $btnSig.Enabled = $true
     }
     # 302: what the stick will have

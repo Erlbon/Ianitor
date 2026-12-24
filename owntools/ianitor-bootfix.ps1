@@ -193,7 +193,7 @@ function Get-BfRebuildMessage($it, [string]$Fw) {
     } else {
         $m += "Windows' own tool (bcdboot) will write new boot files to the EFI partition ($(Format-EspText $it)).`r`n`r`n"
     }
-    return ($m + 'Boot repair tries to copy the old boot settings first. If that fails, it goes on without a copy. The log names the copy and says how to put it back. Other boot menu entries stay.')
+    return ($m + 'Boot repair copies the old boot settings first. If the copy fails, it stops and asks you. The log names the copy and says how to put it back. Other boot menu entries stay.')
 }
 
 function Save-BfMbr($i) {
@@ -236,21 +236,47 @@ function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = 'EFI\Microsoft\Boot\
     # 282: keep a copy of the old boot store (dual-boot entries, the default) before bcdboot rewrites it:
     # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or beside the log when there is no stick
     # (1560A: $Rel is Boot\BCD on a BIOS PC's active partition)
+    # -> @{ State; Why }: 'saved' (also a dry run), 'none' (there is no old store to copy: a normal reason to repair) or
+    # 'failed' (there is one, or that cannot be told, and it was not copied: the caller asks before it goes on)
     $src = $EspLetter + ':\' + $Rel
-    if (-not (Test-Path -LiteralPath $src)) { Write-FixLog ('no old boot store at ' + $src + ' (this can be the reason why Windows does not start)'); return }
+    # GetAttributes, not Test-Path: Test-Path also says "not there" for a file that is there but cannot be read
+    try { [void][System.IO.File]::GetAttributes($src) }
+    catch {
+        $ex = $_.Exception; while ($ex.InnerException) { $ex = $ex.InnerException }
+        if ($ex -is [System.IO.FileNotFoundException] -or $ex -is [System.IO.DirectoryNotFoundException]) {
+            Write-FixLog ('no old boot store at ' + $src + ' (this can be the reason why Windows does not start)')
+            return @{ State = 'none'; Why = '' }
+        }
+        Write-FixLog ('could not read the old boot store ' + $src + ': ' + $ex.Message)
+        return @{ State = 'failed'; Why = $ex.Message }
+    }
     $dir = Split-Path -Parent $LogFile
     $st = Find-StickRoot
     if ($st) { $dir = Join-Path $st 'ianitorpe\logs' }
-    $dest = Join-Path $dir ('bcd-before-' + $LogStamp + '-' + $i.Letter.TrimEnd(':') + '.bak')
-    if ($DryRun) { Write-FixLog ('(dry run) would copy the old boot store ' + $src + ' to ' + $dest); return }
+    $base = 'bcd-before-' + $LogStamp + '-' + $i.Letter.TrimEnd(':')
+    $dest = Join-Path $dir ($base + '.bak')
+    # a second rebuild in the same window never overwrites the first copy: that one holds the original settings
+    $n = 2; while (Test-Path -LiteralPath $dest) { $dest = Join-Path $dir ($base + '-' + $n + '.bak'); $n++ }
+    if ($DryRun) { Write-FixLog ('(dry run) would copy the old boot store ' + $src + ' to ' + $dest); return @{ State = 'saved'; Why = '' } }
     try {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         Copy-Item -LiteralPath $src -Destination $dest -Force -ErrorAction Stop
         Write-FixLog ('A copy of the old boot settings is saved: ' + $dest + '. To go back, copy it over \' + $Rel + ' on the ' + $(if ($Rel -like 'EFI*') { 'EFI' } else { 'active' }) + ' partition.')
+        return @{ State = 'saved'; Why = '' }
     } catch {
-        # the copy is a safety net, not the repair: go on, but say so
-        Write-FixLog ('could not keep a copy of the old boot store: ' + $_.Exception.Message)
+        $why = $_.Exception.Message
+        Write-FixLog ('could not keep a copy of the old boot store: ' + $why)
+        try { if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Force -ErrorAction Stop } } catch { }   # half a copy is no copy
+        return @{ State = 'failed'; Why = $why }
     }
+}
+
+function Confirm-BfNoCopy([string]$Why) {
+    # the old boot settings are there but could not be copied: $true = the user goes on without a copy. No is the default.
+    $m = "The old boot settings (BCD) could not be copied: $Why`r`n`r`n" +
+         "Without a copy, you cannot put the old boot settings back if the repair goes wrong. If the old settings are damaged, this copy can never work, and only a rebuild helps.`r`n`r`n" +
+         'Rebuild the boot files without a copy? No stops here and changes nothing.'
+    return ([System.Windows.Forms.MessageBox]::Show($m, 'Boot repair', 'YesNo', 'Warning', 'Button2') -eq 'Yes')
 }
 
 function Invoke-Rebuild($i) {
@@ -279,7 +305,14 @@ function Invoke-Rebuild($i) {
             }
         }
         if (-not $letter -or $letter -notmatch '^[A-Za-z]$') { Write-FixLog "could not give the $what a drive letter: nothing done"; return $false }
-        Save-OldBcd $i $letter $plan.OldBcd
+        $copy = Save-OldBcd $i $letter $plan.OldBcd
+        if (@('saved', 'none') -notcontains $copy.State) {
+            if (-not (Confirm-BfNoCopy ([string]$copy.Why))) {
+                Write-FixLog 'rebuild: stopped, because the old boot settings could not be copied. The boot files were not changed.'
+                return $false
+            }
+            Write-FixLog 'rebuild: you chose to go on without a copy of the old boot settings'
+        }
         $bootsect = ''
         if ($plan.Mode -eq 'BIOS') {
             $bootsect = Get-BfBootsect
