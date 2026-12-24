@@ -56,8 +56,8 @@ foreach ($bp in @((Join-Path $PSScriptRoot 'ianitor_train_pusher.png'), 'X:\Wind
 $head = New-IanitorHeader -Text 'What is this?'
 $head.Location = New-Object System.Drawing.Point(22, ($bannerY + 16)); $root.Controls.Add($head)
 
-$intro = New-IanitorLabel -Text ('This is Windows PE - a small Windows that boots from the Ianitor stick and runs entirely ' +
-    'in memory. It is a repair and rescue workbench, not your installed Windows.') -Dim
+$intro = New-IanitorLabel -Text ('This is Windows PE, a small Windows that starts from the IanitorPE stick and runs ' +
+    'in memory. It has tools for repair and rescue. It is not your installed Windows.') -Dim
 $intro.MaximumSize = New-Object System.Drawing.Size(660, 0); $intro.Location = New-Object System.Drawing.Point(22, ($bannerY + 48))
 $root.Controls.Add($intro)
 
@@ -83,28 +83,28 @@ function Add-AboutCard([string]$Title, [string]$Body, $TitleColour) {
 
 # Erlend's own text (30 Nov), wording settled on the decision page, questions 47-53 (47A first card, 48A "Ianitor",
 # 49A, 50B, 51A, 52A, 53B but keeping "a new OS" because Ianitor will also install Linux).
-Add-AboutCard 'What is Ianitor?' ('Let''s be honest. Ianitor is a modern version of the classic Hiren''s BootCD, whose ' +
+Add-AboutCard 'What is Ianitor?' ('Ianitor is a modern version of the classic Hiren''s BootCD, whose ' +
     'last original release came out in 2012. Ianitor has one firm rule: every tool on it is either open-source or at ' +
-    'least free. Ianitor makes full use of what open source allows: it adapts existing projects and builds new GUIs on ' +
-    'top of other tools, so everything works together as one.' + "`r`n`r`n" +
-    'Windows Preinstallation Environment (WinPE) is the lifeboat of the Windows OS: it gives you a command prompt and ' +
-    'just enough Windows to run a few commands, usually for setup or troubleshooting. If WinPE is a tiny open boat with ' +
-    'oars, Ianitor is a small ocean-going cruiser, with practical tools for most of the moments when a normal user ' +
-    'panics.' + "`r`n`r`n" +
-    'Ianitor will help you with a faulty Windows installation - it can read crash reports, fix boot issues and test ' +
-    'your hardware for faults. It can also help you to copy data from your existing disks to other places for ' +
-    'safekeeping, and help you install a new OS onto your old machine.')
+    'least free. Ianitor adapts existing open-source projects and gives other tools new windows, ' +
+    'so that they all work in the same way.' + "`r`n`r`n" +
+    'Windows PE (Windows Preinstallation Environment) is a very small Windows from Microsoft. It gives you a command ' +
+    'prompt and enough of Windows to run some commands, usually for setup or repair. Ianitor adds a desktop and ' +
+    'practical tools to it. They are for a PC that does not start, a disk that fails, or files that are ' +
+    'lost.' + "`r`n`r`n" +
+    'Ianitor helps you with a faulty Windows installation: it can read crash reports, repair the start of Windows and test ' +
+    'your hardware for faults. It can also copy the files on your disks to another disk, ' +
+    'and help you install a new operating system on an old PC.')
 
 Add-AboutCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
     'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
 
 Add-AboutCard 'What works here' ('The Ianitor tools (disks and hardware, data recovery, crash reports, keys, boot ' +
-    'repair), Dossier for files, and any program carried on the stick. These are enough to test a machine, get data off ' +
+    'repair), Dossier for files, and any program carried on the stick. With these you can test a PC, copy the files from ' +
     'it, and often make it start again.')
 
 Add-AboutCard 'What is not here' ('This is not your installed Windows. There is no Control Panel, no installed ' +
-    'programs, no Start menu search and no Windows Update. Your real Windows - if the PC has one - is sitting on ' +
-    'the disk, switched off; this little Windows is here to work ON it.')
+    'programs, no Start menu search and no Windows Update. If the PC has its own Windows, it is on ' +
+    'the disk and is not running. The tools here work on it from outside.')
 
 # 302: the builder's list of what is on this stick and what was left out, and why
 $wos = $null

@@ -45,7 +45,7 @@ function Get-LpSteps {
         @{ T = 'disk health'; S = {
             foreach ($pd in @(Get-PhysicalDisk)) {
                 if ([string]$pd.HealthStatus -in @('Warning', 'Unhealthy')) {
-                    New-LpFinding ('Disk ' + $pd.DeviceId + ' (' + $pd.FriendlyName + ') reports "' + $pd.HealthStatus + '". If it holds files you need, copy them off first (the Effigi tile).') 'disks'
+                    New-LpFinding ('Disk ' + $pd.DeviceId + ' (' + $pd.FriendlyName + ') reports "' + $pd.HealthStatus + '". If it holds files you need, copy the disk to a healthy one first (the Effigi tile).') 'disks'
                 }
             } } }
         @{ T = 'offline disks'; S = {
@@ -85,7 +85,7 @@ function Invoke-LpLook([scriptblock]$Say) {
 
 function Get-LpSample {
     @{ Findings = @(
-        (New-LpFinding 'Disk 1 (Sample SSD) reports "Warning". If it holds files you need, copy them off first (the Effigi tile).' 'disks'),
+        (New-LpFinding 'Disk 1 (Sample SSD) reports "Warning". If it holds files you need, copy the disk to a healthy one first (the Effigi tile).' 'disks'),
         (New-LpFinding 'Drive D: is locked by BitLocker. Its files cannot be read until it is unlocked.' 'bitlock'),
         (New-LpFinding 'The Windows on C: has 3 crash report(s). The Minidump reader says what stopped it.' 'dumps')); Skipped = @() }
 }

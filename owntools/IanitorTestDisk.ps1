@@ -690,7 +690,7 @@ function Repair-TdMft {
         }
     } catch {
         $m = 'The MFT could not be mended: ' + $_.Exception.Message + '.'
-        if ($ran) { $m += ' TestDisk may have written; the old MFT and mirror are saved in ' + $SaveDir + '.' } else { $m += ' Nothing was written.' }
+        if ($ran) { $m += ' It is possible that TestDisk wrote to the disk. The old MFT and mirror are saved in ' + $SaveDir + '.' } else { $m += ' Nothing was written.' }
         return @{ Ok = $false; Message = $m }
     } finally {
         if ($DiskNumber -ge 0) { Exit-TdWrite $DiskNumber $off }
@@ -753,7 +753,7 @@ function Get-TdBsPlan {
     if ($r.Stopped) { $t = 'The search was stopped before TestDisk had worked out a boot sector. Nothing was written.' }
     elseif ($r.SyntaxError -or -not $r.Exited) { $t = 'TestDisk did not finish as expected. Nothing was written.' }
     elseif ($r.Failed -or $r.Size -le 0 -or $r.Spc -le 0 -or $r.MftLcn -le 0) {
-        $t = 'TestDisk found no MFT (the disk''s index of every file) in this partition, so it cannot work out a boot sector. The partition may be empty, or not NTFS, or its MFT is gone. Nothing was written.'
+        $t = 'TestDisk found no MFT (the disk''s index of every file) in this partition, so it cannot work out a boot sector. The partition is empty, is not NTFS, or has lost its MFT. Nothing was written.'
     } else {
         $can = $true
         $sz = [double]$r.Size * $Sector

@@ -543,12 +543,12 @@ function Get-IanitorSavedSessionText {
     param($S)
     if (-not $S -or ($S.State -ne 'session' -and $S.State -ne 'unknown')) { return '' }
     if ($S.State -eq 'unknown') {
-        return 'Ianitor could not check whether Windows was shut down completely (hiberfil.sys could not be read). If it was not, and you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. Programs that were open and unsaved work in them are lost.'
+        return 'Ianitor could not read hiberfil.sys, so it does not know if Windows was shut down completely. If it was not and you change files now, Windows can lose them or damage the disk at its next start. You can discard the saved session. This deletes hiberfil.sys. You lose all unsaved work in open programs, and this cannot be undone.'
     }
     if ($S.FastStartup -eq 0) {
-        return 'Windows was not shut down completely. If you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. Programs that were open and unsaved work in them are lost.'
+        return 'Windows was not shut down completely. If you change files now, Windows can lose them or damage the disk at its next start. You can discard the saved session. This deletes hiberfil.sys. You lose all unsaved work in open programs, and this cannot be undone.'
     }
-    return 'Windows was not shut down completely (Fast startup saved a session). If you change files from this stick, Windows may lose them, or the disk may be damaged, the next time Windows starts. You can discard the saved session. With Fast startup nothing is lost; if it was a real Hibernate, programs that were open and unsaved work in them are lost.'
+    return 'Windows was not shut down completely (saved session). If you change files now, Windows can lose them or damage the disk at its next start. You can discard the saved session. This deletes hiberfil.sys and cannot be undone. After Fast startup you lose nothing. After Hibernate you lose all unsaved work in open programs.'
 }
 
 function New-IanitorSavedSessionBanner {
@@ -595,7 +595,7 @@ function Confirm-IanitorSavedSession {
         $fi = New-Object System.IO.FileInfo $s.Hiberfil
         if ($fi.Exists) { $fi.Attributes = 'Normal'; $fi.Delete() }
     } catch {
-        [void][System.Windows.Forms.MessageBox]::Show(('Could not delete the saved session on ' + (Split-Path -Path $s.Hiberfil -Qualifier) + ' Nothing was changed.'), 'Ianitor - Saved Windows session')
+        [void][System.Windows.Forms.MessageBox]::Show(('Could not delete the saved session on ' + (Split-Path -Path $s.Hiberfil -Qualifier) + '. Nothing was changed. Start Windows, shut it down completely, then try again.'), 'Ianitor - Saved Windows session')
         return $false
     }
     $script:IcSessionOk[$key] = $true

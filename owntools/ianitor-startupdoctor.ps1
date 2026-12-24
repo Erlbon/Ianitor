@@ -544,7 +544,7 @@ function Show-SdUndoList {
     }
     $lv.EndUpdate()
     $lv.Visible = $items.Count -gt 0; $script:SdURow.Visible = $items.Count -gt 0
-    if (-not $script:SdTarget) { $script:SdUText.Text = 'Pick a Windows first.' }
+    if (-not $script:SdTarget) { $script:SdUText.Text = 'Pick a Windows installation first.' }
     elseif ($items.Count) { $script:SdUText.Text = ('You turned off ' + $(if ($items.Count -eq 1) { '1 entry' } else { $items.Count.ToString() + ' entries' }) + ' on ' + ([string]$script:SdTarget.Short -replace '^Windows on ', '') + '. Select one and press Undo (put back).') }
     else { $script:SdUText.Text = 'Nothing turned off on ' + $script:SdTarget.Short + '.' }
     Update-SdLayout

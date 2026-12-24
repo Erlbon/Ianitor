@@ -571,7 +571,7 @@ function Get-IanitorIdReadHint($Id) {
     if ($Id.Family -eq 'Windows') {
         if ($Id.Role -eq 'crypt') { return 'To read it: unlock it with its BitLocker recovery key (manage-bde -unlock).' }
         if ($Id.Role -eq 'member') { return 'To read it: start the Windows that made it, with all its disks attached.' }
-        return 'It may be damaged: copy what matters with TestDisk or PhotoRec before changing it.'
+        return 'It can be damaged. Copy the files you need with TestDisk or PhotoRec before you change it.'
     }
     if ($Id.Family -eq 'Disc') { return 'Windows does not open it as a drive.' }
     if ($Id.Read) { return ('To read it: ' + $Id.Read + '.') }

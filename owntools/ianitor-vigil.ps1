@@ -117,7 +117,7 @@ Add-VgStack (New-IanitorHeader -Text 'Vigil') 4
 $steps = New-IanitorLabel -Text '1. Pick the Windows.  2. Press Check.  3. Read the marks.'
 $steps.Font = $IanitorTheme.UiFontBold
 Add-VgStack $steps 4 -Full
-Add-VgStack (New-IanitorLabel -Text ('Checks a switched-off Windows for programs that spy on its user (keyloggers, "employee" and "parental" monitors, ' +
+Add-VgStack (New-IanitorLabel -Text ('Checks an installed Windows that is not running for programs that spy on its user (keyloggers, "employee" and "parental" monitors, ' +
     'stalkerware), for ways into the PC from outside (remote-control programs, Remote Desktop, an SSH server, shared folders) ' +
     'and for added root certificates. A mark is a hint, not a verdict: "Look at this" means check it, not that it is bad. ' +
     'Vigil only reads; nothing on the Windows is changed.') -Dim) 14 -Full
@@ -244,7 +244,7 @@ function Set-VgTarget($t) {
     try {
         $ss = Get-IanitorSavedSession $t.Root
         if ($ss.State -eq 'session' -or $ss.State -eq 'unknown') {
-            $script:VgSession.Text = '! Windows was not shut down completely (a saved session, hiberfil.sys). What Vigil reads may be older than what was running. For the most exact check, start Windows, shut it down fully (hold Shift while clicking Shut down), and check again.'
+            $script:VgSession.Text = '! Windows was not shut down completely (a saved session, hiberfil.sys). What Vigil reads can be older than what was running. For the most exact check, start Windows, shut it down fully (hold Shift while clicking Shut down), and check again.'
             $script:VgSession.Visible = $true
         }
     } catch { }

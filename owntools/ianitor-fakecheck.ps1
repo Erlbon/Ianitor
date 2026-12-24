@@ -516,7 +516,7 @@ function Show-FcView {
     $c = New-FcCard -Title 'Quick probe: the real size (seconds)' -Icon 'probe'
     $p = $script:Fc.Probe
     if ($script:Fc.Step -eq 'confirm') {
-        $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'Keep the drive plugged in. The probe temporarily overwrites about 50 small areas, then restores them. If the probe is interrupted, open this tool again to restore them.' -Color $IanitorTheme.Warn -Width $w))
+        $c.Controls.Add((New-FcRow -Icon 'warn' -Text 'Keep the drive plugged in. The probe overwrites about 50 small areas of it for a short time, then puts the old data back. If the probe is interrupted, open this tool again and let it put the data back. Do not use the drive or restart the PC before that.' -Color $IanitorTheme.Warn -Width $w))
         $br = New-FcButtonRow
         $b = New-FcButton 'Start the probe' 'probe'; $b.Add_Click({ Start-FcJob 'probe' }); $br.Controls.Add($b)
         $b = New-FcButton 'Cancel' 'close'; $b.Add_Click({ $script:Fc.Step = 'idle'; Show-FcView }); $br.Controls.Add($b)
@@ -581,7 +581,7 @@ function Show-FcView {
         } elseif ($script:Fc.Step -eq 'fixing') {
             $c.Controls.Add((New-FcRow -Icon 'clock' -Text 'Making the partition and formatting it...' -Width $w))
         } elseif ($fx) {
-            $c.Controls.Add((New-FcRow -Icon 'info' -Text ('This makes one ' + $fx.FileSystem + ' partition of ' + (Format-FcSize ($fx.SizeMB * 1MB)) + ' (label "' + $fx.Label + '"), so nothing is written past the real size. The drive will still report ' + (Format-FcSize $d.Size) + '. The memory in fake drives often fails later, so never use this drive for a rescue.') -Width $w))
+            $c.Controls.Add((New-FcRow -Icon 'info' -Text ('This makes one ' + $fx.FileSystem + ' partition of ' + (Format-FcSize ($fx.SizeMB * 1MB)) + ' (label "' + $fx.Label + '"), so nothing is written past the real size. The drive still reports ' + (Format-FcSize $d.Size) + '. The memory in fake drives often fails later, so never use this drive for a rescue.') -Width $w))
             $c.Controls.Add((New-FcRow -Icon 'warn' -Text ('Everything on disk ' + $d.Number + $(if ($d.Letter) { ' (' + $d.Letter + ':)' } else { '' }) + ' will be erased. This cannot be undone.') -Color $IanitorTheme.Bad -IconColor $IanitorTheme.Bad -Width $w))
             if ($script:Fc.Step -eq 'fixconfirm') {
                 $c.Controls.Add((New-FcRow -Icon 'info' -Text ('Type ' + $script:Fc.FixCode + ' to continue.') -Bold -Width $w))
@@ -771,7 +771,7 @@ $form.Add_FormClosing({
             Show-FcView; return
         }
         $msg = 'The check has not ended. Stop it and close the window?' + "`r`n`r`n" +
-               'If it was writing test blocks, the blocks it saved stay in the journal on the stick; the next Litmus check on this drive offers to put them back first. Do not use the drive before that.'
+               'If it was writing test blocks, some of the old data on the drive is not back yet. Litmus keeps that data in a journal file. The next Litmus check of this drive offers to put it back. Do not use the drive or restart the PC before that.'
         $a = [System.Windows.Forms.MessageBox]::Show($msg, 'Litmus (fake drive check)', 'YesNo', 'Warning', 'Button2')
         if ($a -ne 'Yes') { $e.Cancel = $true; return }
         if (-not (Test-FcWorkerGone)) { try { $script:Fc.Proc.Kill() } catch { } }

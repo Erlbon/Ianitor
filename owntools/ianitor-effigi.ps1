@@ -1273,7 +1273,7 @@ function Add-EfNotesBox($Band, [int]$W) {
         return $t
     }
     if (-not $ew) {
-        $Band.Controls.Add((New-EfRow -Icon 'log' -Text 'Notes for the report (case number, who handed in the disk, anything the report should say). Not required.' -Bold -Width $W))
+        $Band.Controls.Add((New-EfRow -Icon 'log' -Text 'Notes for the report (case number, who handed in the disk, anything the report needs to say). Not required.' -Bold -Width $W))
         $tb = & $mk 'NotesBox' ([string]$script:Ef.Notes)
         $tb.Multiline = $true; $tb.AcceptsReturn = $true; $tb.ScrollBars = 'Vertical'; $tb.Width = [Math]::Min(620, $W - 26); $tb.Height = 64
         $tb.Margin = New-Object System.Windows.Forms.Padding(26, 2, 0, 6)
@@ -1327,7 +1327,7 @@ function Show-EfBand {
                     $cb.Add_CheckedChanged({ param($s, $e) Set-EfEveryByte ([bool]$s.Checked) })
                     $c.Controls.Add($cb)
                     $room = $(if ($o) { ' The To ' + $(if ($script:Ef.ToMode -eq 'image') { 'image' } else { 'disk' }) + ' needs room for all ' + (Format-EfSize $o.Size) + '.' } else { '' })
-                    $ebt = $(if ($script:Ef.EveryByte) { 'The whole disk is read, also its empty space, so TestDisk can look for lost partitions on the copy. The copy gets SHA-256 and MD5 hashes and a text report. Slower than a used-space copy.' + $room } else { 'Tick it when TestDisk is to look for lost partitions on the copy, or when the copy is evidence (hashes and a text report): a used-space copy leaves out the empty space where lost partitions are found.' })
+                    $ebt = $(if ($script:Ef.EveryByte) { 'The whole disk is read, also its empty space, so TestDisk can look for lost partitions on the copy. The copy gets SHA-256 and MD5 hashes and a text report. Slower than a used-space copy.' + $room } else { 'Tick this to look for lost partitions on the copy with TestDisk, or to use the copy as evidence (hashes and a text report). A used-space copy leaves out the empty space, and lost partitions are found there.' })
                     $c.Controls.Add((New-EfRow -Icon 'info' -Text $ebt -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                     if ($script:Ef.EveryByte) {
                         # 2528B: the second read, off unless asked for
@@ -1337,7 +1337,7 @@ function Show-EfBand {
                         $vb.Margin = New-Object System.Windows.Forms.Padding(26, 2, 0, 0); $vb.Checked = [bool]$script:Ef.Verify
                         $vb.Add_CheckedChanged({ param($s, $e) $script:Ef.Verify = [bool]$s.Checked })
                         $c.Controls.Add($vb)
-                        $c.Controls.Add((New-EfRow -Icon 'info' -Text 'Only runs when the copy ended with nothing unreadable: a disk that is failing is never read twice.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
+                        $c.Controls.Add((New-EfRow -Icon 'info' -Text 'Runs only if every part of the disk could be read. A failing disk is never read twice.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                     }
                 }
                 # 138B 1457A: hidden space on the From disk (HPA / DCO), with Viper's "Unhide it first" for an HPA
@@ -1499,7 +1499,7 @@ function Show-EfBand {
                 $hint = $(if ($cv) { 'qemu-img reads the source and writes the new file, then reads both to compare them. The source is not changed.' } elseif ((Test-EfEveryByte) -and -not $n.IsImageTarget) { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. Every byte is read, so this takes longer than a used-space copy. The To disk is hidden from Windows (offline) now and stays so afterwards, so nothing writes to the copy TestDisk is to search.' } elseif ($n.IsImageTarget) { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. The image file grows as the copy goes on.' } else { 'The bar on the From side shows the copy: green copied, red unreadable, grey still to do. While copying, the To disk is hidden from Windows (set offline). It comes back when the copy is finished.' })
                 $c.Controls.Add((New-EfRow -Icon 'info' -Text $hint -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $W))
                 $br = New-EfButtonRow
-                $st = New-EfButton $(if ($cv) { 'Stop (the half file is deleted)' } else { 'Stop and keep what is copied' }) 'stop' -IconColor $IanitorTheme.Bad; $st.Add_Click({ Stop-EfJob })
+                $st = New-EfButton $(if ($cv) { 'Stop (deletes the new file)' } else { 'Stop and keep what is copied' }) 'stop' -IconColor $IanitorTheme.Bad; $st.Add_Click({ Stop-EfJob })
                 $br.Controls.Add($st); $c.Controls.Add($br)
                 $band.Controls.Add($c)
                 $script:Live = @{ Bar = $pb; Main = $main; Amount = $amt; Time = $time; Frac = -1.0; Convert = $cv }
@@ -1514,7 +1514,7 @@ function Show-EfBand {
                 $c = New-EfBand $title $icon
                 $col = @{ quiet = $IanitorTheme.Warn; stopped = $IanitorTheme.Text; done = $IanitorTheme.Good; failed = $IanitorTheme.Bad }[$step]
                 if ($s -and $s.Message) { $c.Controls.Add((New-EfRow -Icon '' -Text ([string]$s.Message) -Color $col -Width $W)) }
-                if ($step -eq 'quiet') { $c.Controls.Add((New-EfRow -Icon 'snow' -Text 'The From disk has stopped answering. Let it rest for a while, plug it in again, then press Go on. What was already copied is kept.' -Width $W)) }
+                if ($step -eq 'quiet') { $c.Controls.Add((New-EfRow -Icon 'snow' -Text 'The From disk has stopped answering. Unplug it, let it cool for some minutes and plug it in again. Then press Go on. What was already copied is kept.' -Width $W)) }
                 foreach ($x in @($(if ($s) { $s.Steps } else { @() }))) {
                     if (-not $x) { continue }
                     $ok = [bool]$x.Ok
@@ -1619,7 +1619,7 @@ function Invoke-EfBack {
             Show-EfBand; return
         }
         if (-not (Close-IanitorWinProcessWindow -ProcessId $p.Pid -WaitSeconds 15)) {
-            $script:Ef.Note = ($name + ' did not close (it may still be working). Finish or stop there and close it, then press the button again.'); $script:Ef.NoteBad = $true
+            $script:Ef.Note = ($name + ' did not close (it can still be working). Let it finish or stop it, close it, then press the button again.'); $script:Ef.NoteBad = $true
             Show-EfBand; return
         }
     }
@@ -1739,7 +1739,7 @@ function Start-EfJob {
 
 function Stop-EfJob {
     if ($script:Ef.Job) { try { [System.IO.File]::WriteAllText($script:Ef.Job.StopPath, 'stop') } catch { } }
-    $script:Ef.Note = $(if (Test-EfConvert) { 'Stopping the convert. The half file will be deleted.' } elseif ($script:Ef.Old -and $script:Ef.Old.QemuFormat) { 'Stopping. The areas already written are kept.' } else { 'Stopping the copy. What is already copied is kept.' }); $script:Ef.NoteBad = $false
+    $script:Ef.Note = $(if (Test-EfConvert) { 'Stopping the convert. The incomplete new file will be deleted.' } elseif ($script:Ef.Old -and $script:Ef.Old.QemuFormat) { 'Stopping. The areas already written are kept.' } else { 'Stopping the copy. What is already copied is kept.' }); $script:Ef.NoteBad = $false
     Show-EfBand
 }
 
@@ -2039,7 +2039,7 @@ if ($RenderPng) {
                     $script:Ef.Blocks = $bl; $script:Ef.Step = 'copying'; $script:Ef.JobStart = (Get-Date).AddSeconds(-2471)
                     $script:Ef.Status = [pscustomobject]@{ Phase = 'Copying'; Area = 'Partition 3 (Data, NTFS)'; Pct = 58; Rescued = [long]($tot * 0.57); Bad = [long]1310720; Domain = $tot; Updated = (Get-Date).ToString('o') }
                 }
-                'quiet' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @(, @($dom[0][0], [long]($dom[0][1] * 0.3), '+')); $script:Ef.Step = 'quiet'; $script:Ef.Status = [pscustomobject]@{ State = 'quiet'; Message = 'The From disk stopped answering. Let it cool, then press Go on: the copy goes on from where it stopped.'; Folder = $folder; Steps = @() } }
+                'quiet' { $script:Ef.Domain = $dom; $script:Ef.Blocks = @(, @($dom[0][0], [long]($dom[0][1] * 0.3), '+')); $script:Ef.Step = 'quiet'; $script:Ef.Status = [pscustomobject]@{ State = 'quiet'; Message = 'The From disk stopped answering. Let it cool for some minutes, then press Go on: the copy goes on from where it stopped.'; Folder = $folder; Steps = @() } }
                 'done' {
                     # 1511: the To disk as the re-read after the copy finds it (made up here: the From disk's partitions)
                     if (-not $script:Ef.New.IsImageTarget) { $script:Ef.New.Partitions = @($o.Partitions); $script:Ef.New.Style = $o.Style; $script:Ef.New.TableNote = '' }

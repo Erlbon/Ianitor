@@ -519,13 +519,13 @@ function Invoke-Unlock {
             Write-Host '  This live system does not include Windows manage-bde.exe, and bdeexport.exe' -ForegroundColor Yellow
             Write-Host '  was not found (place it in ianitorpe\bitlocker\bdeexport.exe for read-only' -ForegroundColor Yellow
             Write-Host '  rescue on LiberNT). Use the Key ID above to verify the recovery key, or' -ForegroundColor Yellow
-            Write-Host '  unlock from a WinPE build.' -ForegroundColor Yellow
+            Write-Host '  unlock the drive from an Ianitor stick made with Windows PE.' -ForegroundColor Yellow
             Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
         }
         Write-Host ''
-        Write-Host '  Read-only BitLocker rescue (libbde / bdeexport):' -ForegroundColor Cyan
-        Write-Host '  Decrypts the volume to a raw image file on another drive without modifying'
-        Write-Host '  the locked drive. Open the resulting .img file with 7-Zip or another PC.'
+        Write-Host '  Copy a BitLocker drive to a decrypted image file (engine: libbde):' -ForegroundColor Cyan
+        Write-Host '  The locked drive is only read. The image file needs as much free space as the'
+        Write-Host '  whole drive and is NOT encrypted. Open it with 7-Zip or on another PC.'
         Write-Host ''
         Write-Host '  1. Recovery key (48 digits) -> save decrypted image'
         Write-Host '  2. Password -> save decrypted image'
@@ -560,10 +560,10 @@ function Invoke-Unlock {
             Write-Host '  No key or password typed. Nothing was changed.'
             Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
         }
-        $dest = Read-Host ("  Destination image file on ANOTHER drive (e.g. E:\rescue-{0}.img)" -f $drv)
+        $dest = Read-Host ("  New image file on ANOTHER drive, for example E:\rescue-{0}.img. An existing file with this name is overwritten" -f $drv)
         if (-not (Test-BdeRescueTarget $dest $drv)) {
             $secret = $null
-            Write-Host ("  Invalid destination path. Must be an absolute file path on a drive other than X: and {0}:." -f $drv) -ForegroundColor Yellow
+            Write-Host ("  That file cannot be used. Give a full path with a drive letter, not on X: and not on {0}:. Nothing was changed." -f $drv) -ForegroundColor Yellow
             Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
         }
         Write-Host ("  Decrypting \\.\{0}: -> {1} ..." -f $drv, $dest)
@@ -579,7 +579,7 @@ function Invoke-Unlock {
             Write-Host ("  Could not unlock {0}:. Check the recovery key or password and try again." -f $drv) -ForegroundColor Yellow
             if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
         } else {
-            Write-Host ("  Rescue export failed (exit {0})." -f $res.Code) -ForegroundColor Yellow
+            Write-Host ("  The image file was not completed (error code {0}). Do not use it. Check the free space and try again." -f $res.Code) -ForegroundColor Yellow
             if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
         }
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return

@@ -34,8 +34,8 @@ $Bugchecks = @{
     0x0A  = @{ Name = 'IRQL_NOT_LESS_OR_EQUAL'; Explain = 'Kernel code or a driver touched memory at an interrupt level that forbids it.'; Likely = 'Almost always a faulty or incompatible driver - a recently installed or updated driver is the first suspect.' }
     0x1E  = @{ Name = 'KMODE_EXCEPTION_NOT_HANDLED'; Explain = 'A kernel-mode program caused an error Windows could not handle.'; Likely = 'Usually a driver; sometimes faulty RAM. Check recently changed drivers, then test memory.' }
     0x24  = @{ Name = 'NTFS_FILE_SYSTEM'; Explain = 'A fault occurred inside the NTFS file-system driver.'; Likely = 'Often a failing disk or a damaged file system. Open Disks to look at the disk health, then run a disk check.' }
-    0x3B  = @{ Name = 'SYSTEM_SERVICE_EXCEPTION'; Explain = 'An error happened while Windows was running a system call.'; Likely = 'Usually a driver (often graphics) or a corrupted system file. Update drivers; run sfc/DISM.' }
-    0x50  = @{ Name = 'PAGE_FAULT_IN_NONPAGED_AREA'; Explain = 'Something referenced memory that does not exist.'; Likely = 'Faulty RAM is the classic cause; also bad drivers or antivirus. Run a memory test.' }
+    0x3B  = @{ Name = 'SYSTEM_SERVICE_EXCEPTION'; Explain = 'An error happened while Windows was running a system call.'; Likely = 'Usually a driver (often graphics) or a corrupted system file. Update drivers, then run Windows repair.' }
+    0x50  = @{ Name = 'PAGE_FAULT_IN_NONPAGED_AREA'; Explain = 'Something referenced memory that does not exist.'; Likely = 'Faulty RAM is the usual cause; also bad drivers or antivirus. Run a memory test.' }
     0x7A  = @{ Name = 'KERNEL_DATA_INPAGE_ERROR'; Explain = 'Windows could not read a page of data from the disk into memory.'; Likely = 'Usually a failing disk or a bad cable or connection. Open Disks to look at the disk health, and check the cable.' }
     0x7E  = @{ Name = 'SYSTEM_THREAD_EXCEPTION_NOT_HANDLED'; Explain = 'A system thread hit an error that nothing handled.'; Likely = 'Usually a driver. Update or roll back drivers that were installed or updated recently.' }
     0x7F  = @{ Name = 'UNEXPECTED_KERNEL_MODE_TRAP'; Explain = 'The CPU hit a trap the kernel did not expect (often a double fault).'; Likely = 'Often hardware: RAM, overheating or overclocking; sometimes a driver.' }
@@ -43,15 +43,15 @@ $Bugchecks = @{
     0xC2  = @{ Name = 'BAD_POOL_CALLER'; Explain = 'A driver made an illegal memory-pool request.'; Likely = 'A buggy driver. Identify recently installed or updated drivers.' }
     0xC5  = @{ Name = 'DRIVER_CORRUPTED_EXPOOL'; Explain = 'A driver corrupted kernel memory.'; Likely = 'A faulty driver, or bad RAM. Test memory and review recent drivers.' }
     0xD1  = @{ Name = 'DRIVER_IRQL_NOT_LESS_OR_EQUAL'; Explain = 'A driver accessed memory at too high an interrupt level.'; Likely = 'A specific driver is at fault - often network or graphics; the dump usually points at it.' }
-    0xE2  = @{ Name = 'MANUALLY_INITIATED_CRASH'; Explain = 'Someone deliberately triggered this crash (a key combo or a debugger).'; Likely = 'Not a fault - it was forced on purpose.' }
-    0xEF  = @{ Name = 'CRITICAL_PROCESS_DIED'; Explain = 'A process Windows needs in order to run stopped unexpectedly.'; Likely = 'Corrupted system files or a bad driver. Run sfc/DISM; sometimes disk corruption.' }
+    0xE2  = @{ Name = 'MANUALLY_INITIATED_CRASH'; Explain = 'Someone deliberately triggered this crash (with a key combination or a debugger).'; Likely = 'Not a fault - it was forced on purpose.' }
+    0xEF  = @{ Name = 'CRITICAL_PROCESS_DIED'; Explain = 'A process Windows needs in order to run stopped unexpectedly.'; Likely = 'Corrupted system files or a bad driver. Run Windows repair. Sometimes the disk is damaged.' }
     0xF4  = @{ Name = 'CRITICAL_OBJECT_TERMINATION'; Explain = 'A critical system process or thread ended.'; Likely = 'Often a failing disk (cannot read system files) or corruption. Open Disks to look at the disk health.' }
     0xFC  = @{ Name = 'ATTEMPTED_EXECUTE_OF_NOEXECUTE_MEMORY'; Explain = 'Code tried to run from memory marked non-executable.'; Likely = 'Usually a driver bug.' }
     0x101 = @{ Name = 'CLOCK_WATCHDOG_TIMEOUT'; Explain = 'A CPU core stopped responding to interrupts.'; Likely = 'Hardware or CPU: overclocking, firmware, or a failing processor; sometimes a driver.' }
     0x109 = @{ Name = 'CRITICAL_STRUCTURE_CORRUPTION'; Explain = 'Protected kernel code or data was found corrupted.'; Likely = 'A driver corrupting memory, or bad RAM. Test memory; review drivers.' }
     0x119 = @{ Name = 'VIDEO_SCHEDULER_INTERNAL_ERROR'; Explain = 'The graphics scheduler hit a fatal error.'; Likely = 'Graphics driver or GPU. Update or roll back the display driver.' }
     0x124 = @{ Name = 'WHEA_UNCORRECTABLE_ERROR'; Explain = 'The hardware itself reported a fatal error to Windows.'; Likely = 'Hardware: CPU, RAM, overheating or overclocking. Check temperatures and test components - rarely a driver.' }
-    0x133 = @{ Name = 'DPC_WATCHDOG_VIOLATION'; Explain = 'A driver or the system stayed too long at high priority, so a hang watchdog fired.'; Likely = 'Often an old storage driver or SSD firmware. Update storage/chipset drivers and SSD firmware.' }
+    0x133 = @{ Name = 'DPC_WATCHDOG_VIOLATION'; Explain = 'A driver or the system stayed too long at high priority, so Windows stopped itself.'; Likely = 'Often an old storage driver or SSD firmware. Update storage/chipset drivers and SSD firmware.' }
     0x139 = @{ Name = 'KERNEL_SECURITY_CHECK_FAILURE'; Explain = 'Windows detected memory corruption and stopped to protect itself.'; Likely = 'A driver corrupted a structure, or bad RAM. Update drivers; test memory.' }
     0x1A  = @{ Name = 'MEMORY_MANAGEMENT'; Explain = 'The memory manager found an illegal state.'; Likely = 'Frequently faulty RAM; also drivers. Run a memory test.' }
 }

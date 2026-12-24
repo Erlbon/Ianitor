@@ -981,7 +981,7 @@ function Complete-VsScan {
 $VsGroupText = [ordered]@{
     system  = 'Windows system files: repair them first with Windows repair (quarantine could stop Windows from starting)'
     malware = 'Viruses and malware: quarantine them'
-    pua     = 'Unwanted programs (adware, toolbars): may be a false alarm, check the names'
+    pua     = 'Unwanted programs (adware, toolbars): can be a false alarm, check the names'
     msfalse = 'Signed by Microsoft: probably a false alarm (not ticked)'
 }
 
@@ -1067,7 +1067,7 @@ function Invoke-VsQuarantine {
     }
     if ($risky.Count) {
         $lines += ('Careful: ' + $risky.Count + ' of them ' + $(if ($risky.Count -eq 1) { 'is a Windows system file or a Microsoft-signed file' } else { 'are Windows system files or Microsoft-signed files' }) +
-                   '. Windows may not start without ' + $(if ($risky.Count -eq 1) { 'it' } else { 'them' }) + '. For system files, Repair with Windows repair is the safer way.')
+                   '. It is possible that Windows does not start without ' + $(if ($risky.Count -eq 1) { 'it' } else { 'them' }) + '. For system files, Repair with Windows repair is the safer way.')
     }
     if (-not (Show-VsConfirm 'Quarantine' $lines 'Quarantine')) { Set-VsStatus 'Cancelled: nothing was moved.' ''; return }
     # 310: a Windows with a saved session (Fast startup, Hibernate) is asked about before the first write
@@ -1115,7 +1115,7 @@ function Show-VsQuarantine {
     }
     $lv.EndUpdate()
     $lv.Visible = $items.Count -gt 0; $script:VsQRow.Visible = $items.Count -gt 0
-    if (-not $script:VsTarget) { $script:VsQText.Text = 'Pick a Windows first.' }
+    if (-not $script:VsTarget) { $script:VsQText.Text = 'Pick a Windows installation first.' }
     elseif ($items.Count) { $script:VsQText.Text = ((Format-VsCount $items.Count 'file') + $(if ($items.Count -eq 1) { ' is' } else { ' are' }) + ' in quarantine on ' + ([string]$script:VsTarget.Short -replace '^Windows on ', '') + '. Select one, then choose Undo (put back) or Delete for good.') }
     else { $script:VsQText.Text = ('Nothing in quarantine on ' + $script:VsTarget.Short + '.') }
     Update-VsLayout
@@ -1166,7 +1166,7 @@ function Invoke-VsUndo {
     } finally { $script:VsBusy = $false; Set-VsButtons }
     if ($script:VsHits.Count) { Update-VsStageQ; Show-VsHits }
     Show-VsQuarantine
-    if ($bad.Count) { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + '. ' + (Format-VsCount $bad.Count 'file was' 'files were') + ' not put back: ' + (Format-VsBad $bad) + '.') 'warn' } else { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + ' where they were.') 'good' }
+    if ($bad.Count) { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + '. ' + (Format-VsCount $bad.Count 'file was' 'files were') + ' not put back: ' + (Format-VsBad $bad) + '.') 'warn' } else { Set-VsStatus ('Put back ' + (Format-VsCount $ok 'file') + '.') 'good' }
 }
 
 function Invoke-VsDelete {

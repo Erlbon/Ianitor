@@ -839,7 +839,7 @@ function Add-FcRefusals {
         if ([string]$x -match 'only virtual test disks \(VHD/VHDX\) can be wiped\.$' -and (Get-Command Get-IanitorWhy -ErrorAction SilentlyContinue)) { Get-IanitorWhy -Reason outside -Doing test } else { $x }
     })
     if ($script:FcBuses -notcontains [string]$Disk.Bus) {
-        $r += ('This is an internal disk (' + $Disk.Bus + '). Litmus tests USB sticks and SD cards only; a doubtful SSD can go in a USB box.')
+        $r += ('This is an internal disk (' + $Disk.Bus + '). Litmus tests USB sticks and SD cards only; to test an SSD, put it in a USB enclosure.')
     }
     if ($Disk.IsReadOnly) { $r += 'This drive is write-protected (a switch on an SD card?), so it cannot be tested.' }
     $Disk.Refuse = $r

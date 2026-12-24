@@ -193,7 +193,7 @@ function Get-BfRebuildMessage($it, [string]$Fw) {
     } else {
         $m += "Windows' own tool (bcdboot) will write new boot files to the EFI partition ($(Format-EspText $it)).`r`n`r`n"
     }
-    return ($m + 'A copy of the old boot settings is saved first, if there are any. Other boot menu entries stay.')
+    return ($m + 'Boot repair tries to copy the old boot settings first. If that fails, it goes on without a copy. The log names the copy and says how to put it back. Other boot menu entries stay.')
 }
 
 function Save-BfMbr($i) {
@@ -237,7 +237,7 @@ function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = 'EFI\Microsoft\Boot\
     # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or beside the log when there is no stick
     # (1560A: $Rel is Boot\BCD on a BIOS PC's active partition)
     $src = $EspLetter + ':\' + $Rel
-    if (-not (Test-Path -LiteralPath $src)) { Write-FixLog ('no old boot store at ' + $src + ' (that may be why Windows does not start)'); return }
+    if (-not (Test-Path -LiteralPath $src)) { Write-FixLog ('no old boot store at ' + $src + ' (this can be the reason why Windows does not start)'); return }
     $dir = Split-Path -Parent $LogFile
     $st = Find-StickRoot
     if ($st) { $dir = Join-Path $st 'ianitorpe\logs' }
@@ -291,7 +291,7 @@ function Invoke-Rebuild($i) {
         if ($plan.Mode -eq 'BIOS') {
             if ($bootsect) {
                 $code2 = Invoke-Logged $bootsect @('/nt60', ($letter + ':'), '/mbr', '/force')
-                if ($code2 -ne 0) { Write-FixLog 'bootsect reported an error (see above): the boot configuration was rebuilt, the MBR start code may not have been written.'; return $false }
+                if ($code2 -ne 0) { Write-FixLog 'bootsect reported an error (see above): the boot configuration was rebuilt, but it is not certain that the MBR start code was written.'; return $false }
                 Write-FixLog ('boot files and MBR start code rebuilt for ' + $i.Letter + '. Restart without the stick to try it.')
             } else {
                 Write-FixLog ('boot configuration (BCD) rebuilt for ' + $i.Letter + '. The MBR start code was NOT rewritten (bootsect.exe is not on this stick, or the first sector could not be saved). Restart without the stick to try it.')
@@ -514,7 +514,7 @@ $header = New-IanitorHeader -Text 'Boot repair'
 $header.Location = New-Object System.Drawing.Point(20, 16)
 $form.Controls.Add($header)
 
-$subText = 'For a Windows that will not start. Each step shows what it will do and asks first.'
+$subText = 'For a Windows installation that does not start. Each step shows what it will do and asks first.'
 if ($Firmware -ne 'unknown') { $subText += " This PC starts in $Firmware mode." }
 if (-not (Test-BfBcdboot)) { $subText += "`r`nBoot files cannot be rebuilt here: this live system does not include Windows bcdboot.exe." }
 elseif ($Firmware -eq 'BIOS') {
@@ -587,8 +587,8 @@ if ($Installs.Count -eq 0) {
         $cb.Add_Click({
             $it = $this.Tag
             $msg = "Repair the file system on $($it.Letter)?`r`n`r`n" +
-                   "Windows' check tool (chkdsk) will fix errors on the disk. It may move damaged files into a folder named FOUND.000. If the disk is failing, copy your files off first.`r`n`r`n" +
-                   'It can take hours, and must not be stopped. Its progress shows in this window; leave it open until it says it is done.'
+                   "Windows' check tool (chkdsk) will fix errors on this drive. It can move damaged files into a folder named FOUND.000, and some files can be lost. This cannot be undone. If the disk is failing, first copy your files to another disk.`r`n`r`n" +
+                   'It can take hours. Do not stop it. Its progress shows in this window. Leave the window open until it says it is done.'
             # 2602B: LiberNT's chkdsk deletes a damaged file instead of repairing it: say so first
             if (-not $DryRun -and (Get-Command Test-IanitorChkdskDeletesFiles -ErrorAction SilentlyContinue) -and (Test-IanitorChkdskDeletesFiles)) {
                 $msg = (Get-IanitorChkdskDeleteWarning) + "`r`n`r`n" + $msg }
@@ -602,7 +602,7 @@ if ($Installs.Count -eq 0) {
         $panel.Controls.Add($card)
     }
     if ($Locked.Count) {
-        $lk = New-IanitorLabel -Text ('Also locked (BitLocker): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock from the IanitorPE menu to see a Windows on it.') -Dim
+        $lk = New-IanitorLabel -Text ('Also locked (BitLocker): ' + (($Locked | ForEach-Object { $_ + ':' }) -join ' ') + '. Unlock it from the IanitorPE menu to see if Windows is on it.') -Dim
         $lk.MaximumSize = New-Object System.Drawing.Size(840, 0)
         $panel.Controls.Add($lk)
     }
@@ -766,8 +766,8 @@ function Invoke-EbApply {
     $ops = Get-EfiPlanChanges $s $pl
     if (-not $ops.Count) { return }
     $msg = "Change the PC's firmware boot entries?`r`n`r`n" + (Format-EfiPlanText $s $pl) + "`r`n`r`n" +
-           'The current entries are saved to the stick first, and "Restore from a backup..." puts them back. ' +
-           'Warning: on some PCs a wrong change can stop the PC from starting. Only press Yes if you are sure.'
+           'The current entries are saved first. "Restore from a backup..." puts them back. Without an IanitorPE stick, the copy is lost when the PC is switched off. ' +
+           'Warning: after a wrong change, some PCs do not start. Press Yes only if you are sure.'
     $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair - firmware boot entries', 'YesNo', 'Warning')
     if ($r -ne 'Yes') { Write-FixLog 'firmware entries: cancelled'; return }
     $dry = ($DryRun -or $Sample)
@@ -784,7 +784,7 @@ function Invoke-EbApply {
         try { $p = Save-EfiBackup (ConvertTo-EfiBackup $s 'before-change' $script:Eb.Pc $touch) $script:Eb.BackupDir; Write-FixLog ('old entries saved: ' + $p) }
         catch {
             Write-FixLog ('could not save the old entries: ' + $_.Exception.Message + ' - nothing changed')
-            [void][System.Windows.Forms.MessageBox]::Show('The backup could not be saved, so nothing was changed.', 'Boot repair', 'OK', 'Error'); return
+            [void][System.Windows.Forms.MessageBox]::Show('The backup could not be saved, so nothing was changed. Check that the stick is plugged in and has free space, then try again.', 'Boot repair', 'OK', 'Error'); return
         }
     }
     # bcdedit's ids for the entries (550C); on a live system without bcdedit.exe (LiberNT / 2607A2), write UEFI variables
@@ -825,7 +825,7 @@ function Invoke-EbApply {
     if (-not $fail.Count -and -not $diff.Count) { Write-FixLog 'firmware entries: read back, all as asked' }
     else {
         foreach ($d in $diff) { Write-FixLog ('  read back: ' + $d) }
-        [void][System.Windows.Forms.MessageBox]::Show(('The PC did not accept every change:' + "`r`n`r`n" + ((@($fail) + $diff) -join "`r`n") + "`r`n`r`nThe list now shows what the PC holds. A backup is on the stick."), 'Boot repair', 'OK', 'Warning')
+        [void][System.Windows.Forms.MessageBox]::Show(('The PC did not accept every change:' + "`r`n`r`n" + ((@($fail) + $diff) -join "`r`n") + "`r`n`r`nThe list now shows what the PC holds. To go back, use `"Restore from a backup...`"."), 'Boot repair', 'OK', 'Warning')
     }
     Update-EbCard; Save-LogToStick
 }
@@ -858,7 +858,7 @@ function Invoke-EbRestore {
     $ord = ''
     if ($pick.Data.BootOrder) { $ord = ((ConvertFrom-EfiBootOrder (ConvertFrom-EbHex ([string]$pick.Data.BootOrder))) | ForEach-Object { Format-EbBootName $_ }) -join ', ' }
     $msg = "Write these entries back exactly as saved on " + $pick.Taken + "?`r`n`r`n" + ($names -join "`r`n") + "`r`n`r`nBoot order: " + $ord +
-           "`r`n`r`nEntries made after the backup stay. The entries as they are now are saved first."
+           "`r`n`r`nEntries made after the backup stay. The entries as they are now are saved first. After a wrong change, some PCs do not start."
     if ([System.Windows.Forms.MessageBox]::Show($msg, 'Restore firmware boot entries', 'YesNo', 'Warning') -ne 'Yes') { Write-FixLog 'restore: cancelled'; return }
     $dry = ($DryRun -or $Sample)
     $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }

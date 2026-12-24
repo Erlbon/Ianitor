@@ -561,7 +561,7 @@ function Open-PrEffigi {
     $e = Join-Path $PSScriptRoot 'ianitor-effigi.ps1'
     if ($script:Test -or -not (Test-Path -LiteralPath $e)) { $script:Pr.Note = 'Effigi (copy to a new disk) is not on this stick.'; $script:Pr.NoteBad = $true; Show-PrView; return }
     Start-Process -FilePath (Get-IanitorPsExe) -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $e + '"'), '-OldDisk', [string]$p.Number) -WindowStyle Hidden
-    $script:Pr.Note = 'Effigi is open: copy this disk to a sound one, then dig in the copy here.'; $script:Pr.NoteBad = $false
+    $script:Pr.Note = 'Effigi is open: copy this disk to a healthy one, then dig in the copy here.'; $script:Pr.NoteBad = $false
     Show-PrView
 }
 
@@ -599,7 +599,7 @@ function Show-PrView {
     if ($h.Level -eq 'warn') {
         foreach ($t in $h.Lines) { $c.Controls.Add((New-PrRow -Icon 'warn' -Text $t -Color $IanitorTheme.Bad -Width $w)) }
         if (-not $script:Pr.SmartOk) {
-            $c.Controls.Add((New-PrRow -Icon '' -Text 'This disk shows signs of failing. PhotoRec reads all of the place it digs in, which can make it worse. Copy it to a sound disk first and dig in the copy.' -Width $w))
+            $c.Controls.Add((New-PrRow -Icon '' -Text 'This disk shows signs of failing. PhotoRec reads all of the place it digs in, which can make it worse. Copy it to a healthy disk first and dig in the copy.' -Width $w))
             $br = New-PrButtonRow 26
             $b = New-PrButton 'Copy it first (Effigi)' 'copy'; $b.Enabled = (-not $busy); $b.Add_Click({ Open-PrEffigi }); $br.Controls.Add($b)
             $b = New-PrButton 'Dig anyway' 'play' $IanitorTheme.Warn; $b.Enabled = (-not $busy); $b.Add_Click({ $script:Pr.SmartOk = $true; Show-PrView }); $br.Controls.Add($b)
@@ -636,7 +636,7 @@ function Show-PrView {
         $b = New-PrChoice 'only the free space (deleted files)' $script:Pr.FreeOnly -Enabled (-not $busy); $b.Add_Click({ $script:Pr.FreeOnly = $true; Show-PrView }); $fr.Controls.Add($b)
         $b = New-PrChoice 'everywhere' (-not $script:Pr.FreeOnly) -Enabled (-not $busy); $b.Add_Click({ $script:Pr.FreeOnly = $false; Show-PrView }); $fr.Controls.Add($b)
         $c.Controls.Add($fr)
-        $c.Controls.Add((New-PrRow -Icon '' -Text $(if ($script:Pr.FreeOnly) { 'Its ' + $q.Fs + ' file system still works, so PhotoRec digs only where no file lives now: that is where deleted files lie, and it is much faster on a full disk.' } else { 'Everywhere also digs up the files that are still there (they come back as copies, without names).' }) -Color $IanitorTheme.TextDim -Width $w))
+        $c.Controls.Add((New-PrRow -Icon '' -Text $(if ($script:Pr.FreeOnly) { 'Its ' + $q.Fs + ' file system still works, so PhotoRec digs only in the space that no file uses now. Deleted files are in that space, and it is much faster on a full disk.' } else { 'Everywhere also finds the files that were not deleted (you get them as copies, without names).' }) -Color $IanitorTheme.TextDim -Width $w))
     } elseif ($script:Pr.Where -eq 0) {
         $c.Controls.Add((New-PrRow -Icon '' -Text 'The whole disk, everywhere: every partition and the space between them. The slowest, and it finds the most.' -Color $IanitorTheme.TextDim -Width $w))
     } else {
@@ -663,7 +663,7 @@ function Show-PrView {
     $b.Add_Click({ $script:Pr.SkipSmall = -not $script:Pr.SkipSmall; Show-PrView })
     $sr.Controls.Add($b)
     $c.Controls.Add($sr)
-    $c.Controls.Add((New-PrRow -Icon '' -Text $(if ($script:Pr.Everything) { 'All the several hundred types PhotoRec knows: slower, and many more false finds.' } else { 'Fewer kinds means fewer false finds and a faster run.' }) -Color $IanitorTheme.TextDim -Width $w))
+    $c.Controls.Add((New-PrRow -Icon '' -Text $(if ($script:Pr.Everything) { 'All the several hundred types PhotoRec knows: slower, and many more files that are not real.' } else { 'With fewer kinds, the search is faster and finds fewer files that are not real.' }) -Color $IanitorTheme.TextDim -Width $w))
     $list.Controls.Add($c)
 
     # 4  Where the files go (1438A)
@@ -738,7 +738,7 @@ $mark = New-Object System.Windows.Forms.Label; $mark.Text = 'i'; $mark.AutoSize 
 $mark.ForeColor = $IanitorTheme.Amber; $mark.Font = New-Object System.Drawing.Font($IanitorTheme.HeadFont.FontFamily, [float]([Math]::Max(8, $IanitorTheme.HeadFont.Size * 0.55)), [System.Drawing.FontStyle]::Bold)
 $mark.Location = New-Object System.Drawing.Point(($h.Right - 2), 10); $root.Controls.Add($mark)
 $h.Add_SizeChanged({ $mark.Location = New-Object System.Drawing.Point(($h.Right - 2), 10) }.GetNewClosure())
-$sub = New-IanitorLabel -Text 'Dig deleted and lost files out of a disk by their content: pictures, documents, video and more. The disk is only read.' -Dim
+$sub = New-IanitorLabel -Text 'Digs in a disk (searches it) for deleted and lost files: pictures, documents, video and more. The disk is only read.' -Dim
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 $pick = New-Object System.Windows.Forms.PictureBox; $pick.Size = New-Object System.Drawing.Size(18, 18); $pick.Image = New-PrIcon 'disk' 16
 $pick.Location = New-Object System.Drawing.Point(20, 82); $root.Controls.Add($pick)

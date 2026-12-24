@@ -167,7 +167,7 @@ function Format-VgReport {
     # the tech picked. Findings of "Ways into this PC" come first, as on the screen.
     param($Result, $Run, [string]$TargetName)
     $l = New-Object System.Collections.Generic.List[string]
-    $l.Add('Ianitor - Vigil: check of a Windows for spying and open doors')
+    $l.Add('Ianitor - Vigil: check of Windows for spy programs and ways in from outside')
     $l.Add('Checked: ' + $TargetName)
     if ($Result) { $l.Add('Vigil says: ' + $Result.Mode + ' check of ' + $Result.Target + ' at ' + $Result.At) }
     $l.Add('When written: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'))

@@ -873,7 +873,7 @@ function Restore-EfCzPartition {
         $h = New-Object byte[] 110
         if ((Read-EfCzBytes $src $h 0 110) -lt 110) { $r.Message = 'the image is too short to be a partclone image'; return $r }
         $a = [Text.Encoding]::ASCII
-        if ($a.GetString($h, 0, 15) -cne 'partclone-image') { $r.Message = 'it does not start as a partclone image (it may be packed with something Effigi does not read, or damaged)'; return $r }
+        if ($a.GetString($h, 0, 15) -cne 'partclone-image') { $r.Message = 'it does not start as a partclone image (it is damaged, or packed in a way that Effigi cannot read)'; return $r }
         $ver = $a.GetString($h, 30, 4)
         if ($ver -ne '0002') { $r.Message = ('it is partclone image format ' + $ver + '; Effigi reads format 0002 (partclone 0.3.0 and newer)'); return $r }
         $r.Ver = $a.GetString($h, 16, 14).TrimEnd([char]0).Trim()
@@ -1152,7 +1152,7 @@ function Get-EffigiMrInfo {
     $r = @{ Ok = $false; Message = ''; DiskSize = [long]0; SectorSize = 512; DiskNumber = -1; Disks = 1; BackupType = ''; Increment = 0; Version = ''
             Files = @(); Missing = @(); UsedBytes = [long]0; FileBytes = [long]0; Notes = @() }
     if ([IO.Path]::GetExtension($Path) -match '(?i)^\.mrbakx$') { $r.Message = 'This is a Macrium File and Folder backup (.mrbakx): it holds files, not a disk, so Effigi cannot use it.'; return $r }
-    if (-not (Test-EfMrFooter $Path)) { $r.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). It may be damaged or cut short. Effigi cannot use it.'; return $r }
+    if (-not (Test-EfMrFooter $Path)) { $r.Message = 'This file ends in .mrimgx but is not a Macrium Reflect X image (its last 12 bytes are not MACRIUM_FILE). The file is damaged or incomplete. Effigi cannot use it.'; return $r }
     $exe = Get-EffigiMrTool
     if (-not $exe) { $r.Message = $script:EfNoMr; return $r }
     $j = Invoke-EfMrJson $exe $Path

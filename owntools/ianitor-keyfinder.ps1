@@ -393,7 +393,7 @@ function Format-RescueRecord {
     }
     [void]$sb.AppendLine('')
     [void]$sb.AppendLine('== Wi-Fi profiles (' + (@($Data.Wifi).Count) + ', live OS only) ==')
-    if (@($Data.Wifi).Count -eq 0) { [void]$sb.AppendLine('(none - run on the live box to capture its Wi-Fi)') }
+    if (@($Data.Wifi).Count -eq 0) { [void]$sb.AppendLine('(none. To save them, run this tool in the installed Windows while it is running)') }
     foreach ($w in $Data.Wifi) {
         if ($w.Password) { [void]$sb.AppendLine($w.Name + '  ' + $w.Password) }
         else { [void]$sb.AppendLine($w.Name + '  (no key stored / open network)') }

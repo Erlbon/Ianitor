@@ -735,7 +735,7 @@ function Invoke-TdBackup([string]$Reason) {
         $msg = (([string]$r.Message) -replace '^Partition table NOT saved:\s*', '').TrimEnd('.')
     }
     if ($script:Auto) { return @{ Go = $false; Backup = $null } }
-    $a = [System.Windows.Forms.MessageBox]::Show(('The partition table could not be saved first (' + $msg + '). Without a saved copy you cannot put the old table back if something goes wrong. Continue without a backup?'), $script:Title, 'YesNo', 'Warning', 'Button2')
+    $a = [System.Windows.Forms.MessageBox]::Show(('The partition table could not be saved first (' + $msg + '). Without a saved copy, you cannot put the old table back if the write goes wrong. Continue without a backup?'), $script:Title, 'YesNo', 'Warning', 'Button2')
     if ($a -eq 'Yes') { return @{ Go = $true; Backup = $null } }
     return @{ Go = $false; Backup = $null }
 }
@@ -775,7 +775,7 @@ function Start-TdMend($P) {
     if (-not $dir) { $script:Td.Note = 'Nothing was written: no folder was chosen for the saved sectors.'; $script:Td.NoteBad = $true; Show-TdView; return }
     $save = Join-Path $dir 'bootsectors'
     if (-not $script:Auto) {
-        $a = [System.Windows.Forms.MessageBox]::Show(('Mend the boot sector of the NTFS partition ' + $name + '? NTFS keeps a backup copy of it in the partition''s last sector; that copy is put over the broken one. Both are saved first, to ' + $save + '.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+        $a = [System.Windows.Forms.MessageBox]::Show(('Mend the boot sector of the NTFS partition ' + $name + ' on ' + (Get-TdPatientLine $cur) + '? NTFS keeps a backup copy of it in the last sector of the partition. That copy overwrites the broken boot sector. The broken one is saved first, as a file in ' + $save + '. No button here puts it back. The files on the partition are not changed.'), $script:Title, 'OKCancel', 'Question', 'Button2')
         if ($a -ne 'OK') { return }
     }
     if ($script:Td.Table -eq 'gpt' -or (Get-TdCurrentNo $P) -eq 0) {
@@ -840,7 +840,7 @@ function Start-TdBsWrite($P) {
     if (-not $dir) { $script:Td.Note = 'Nothing was written: no folder was chosen for the saved sectors.'; $script:Td.NoteBad = $true; Show-TdView; return }
     $save = Join-Path $dir 'bootsectors'
     if (-not $script:Auto) {
-        $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nWrite this boot sector, and its backup copy, on the partition " + $name + '? The partition table is saved first, and the old boot sectors to ' + $save + '. The disk is taken offline while it is written, and checked after.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+        $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nWrite this boot sector and its backup copy to the partition " + $name + ' on ' + (Get-TdPatientLine $cur) + '? The partition table is saved first. The old boot sectors are saved as files in ' + $save + '. No button here puts them back. The disk goes offline during the write, and is checked after it.'), $script:Title, 'OKCancel', 'Question', 'Button2')
         if ($a -ne 'OK') { return }
     }
     $b = Invoke-TdBackup 'TestDisk-I: before rebuilding a boot sector'
@@ -887,7 +887,7 @@ function Start-TdMftMend($P) {
         finally { [System.Windows.Forms.Cursor]::Current = $old }
         if (-not $plan.CanFix) { $script:Td.Note = $plan.Text; $script:Td.NoteBad = $true; $script:Td.Boot = @{}; Show-TdView; return }
         if (-not $script:Auto) {
-            $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nMend the MFT of the NTFS partition " + $name + '? The partition table and both MFT areas are saved first (the areas to ' + $save + '). The disk is taken offline while it is written, and checked after.'), $script:Title, 'OKCancel', 'Question', 'Button2')
+            $a = [System.Windows.Forms.MessageBox]::Show(($plan.Text + "`r`n`r`nMend the MFT of the NTFS partition " + $name + ' on ' + (Get-TdPatientLine $cur) + '? The partition table is saved first. Both MFT areas are saved as files in ' + $save + '. No button here puts them back. The disk goes offline during the write, and is checked after it.'), $script:Title, 'OKCancel', 'Question', 'Button2')
             if ($a -ne 'OK') { return }
         }
         $b = Invoke-TdBackup 'TestDisk-I: before mending the MFT'
@@ -978,7 +978,7 @@ function Complete-TdRun {
         { $_ -in @('quick', 'deeper') } {
             if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); break }
             $script:Td.Result = $r; $script:Td.Kind = $step; $script:Td.Seconds = $secs
-            if ($askedStop) { $script:Td.Note = 'You stopped the search early. This is what TestDisk had found so far; a partition further on the disk may be missing.'; $script:Td.NoteBad = $false }
+            if ($askedStop) { $script:Td.Note = 'You stopped the search early. This is what TestDisk had found so far. A partition further on the disk can be missing from the list.'; $script:Td.NoteBad = $false }
         }
         { $_ -in @('list', 'listdeep', 'partlist') } {
             if ($why) { $script:Td.Note = $why; $script:Td.NoteBad = ($state -ne 'stopped'); $script:Td.FilesFor = ''; break }
@@ -986,7 +986,7 @@ function Complete-TdRun {
             if (-not @($r.Files).Count) {
                 # an empty answer says so, and why when TestDisk's log has a reason (never silence)
                 $prob = Get-TdLogProblem $j.Log
-                $script:Td.Note = $(if ($prob) { 'TestDisk listed no files: ' + $prob + ' Its log: ' + $j.Log } else { 'TestDisk listed no files. The partition may be empty, or TestDisk could not read it. Its log: ' + $j.Log })
+                $script:Td.Note = $(if ($prob) { 'TestDisk listed no files: ' + $prob + ' Its log: ' + $j.Log } else { 'TestDisk listed no files. The partition is empty, or TestDisk could not read it. Its log: ' + $j.Log })
                 $script:Td.NoteBad = [bool]$prob
             }
         }
@@ -1000,7 +1000,7 @@ function Complete-TdRun {
         { $_ -in @('copyfirst', 'copydeep', 'copypart', 'copydel') } {
             $pend = $script:Td.Pending; $script:Td.Pending = $null
             $cl = Read-TdCopyLog -Path $j.Log
-            if ($state -in @('stopped', 'timeout')) { $script:Td.Note = ($why + ' Some files may have been copied to ' + $pend.Dest + '.'); $script:Td.NoteBad = $false; break }
+            if ($state -in @('stopped', 'timeout')) { $script:Td.Note = ($why + ' It is possible that some files were already copied to ' + $pend.Dest + '.'); $script:Td.NoteBad = $false; break }
             if ($cl.NoList -or -not $cl.Done) { $script:Td.Note = ('Nothing was copied: TestDisk did not do the copy. ' + $why + ' Its log: ' + $j.Log); $script:Td.NoteBad = $true; break }
             $bad = $cl.Failed + $cl.NotFound
             $t = 'Copied ' + $cl.Ok + ' file' + $(if ($cl.Ok -ne 1) { 's' } else { '' }) + ' to ' + $pend.Dest + '.'
@@ -1130,7 +1130,7 @@ function Open-TdEffigi {
     if ($ep) { $alive = $false; try { $alive = -not $ep.HasExited } catch { }; if ($alive -and (Show-IanitorWinProcessWindow -ProcessId ([int]$ep.Id))) { $script:Td.Note = 'Effigi is already open.'; $script:Td.NoteBad = $false; Show-TdView; return } }
     try { $script:Td.EffigiProc = Start-IanitorDiskTool -Tool effigi -Disk ([int]$p.Number) -DiskKey (Get-IanitorDiskKeyArg $p.Card) -From testdisk }
     catch { $script:Td.Note = ('Effigi could not be opened: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
-    $script:Td.Note = 'Effigi is open: copy this disk to a sound one, then search the copy here.'; $script:Td.NoteBad = $false
+    $script:Td.Note = 'Effigi is open: copy this disk to a healthy one, then search the copy here.'; $script:Td.NoteBad = $false
     Show-TdView
 }
 
@@ -1225,7 +1225,7 @@ function New-TdPatientCard($P, [string]$Why, [bool]$Chosen, [int]$W, [bool]$Live
             if ($h.Level -eq 'warn') {
                 $warn += @($h.Lines)
                 if (-not $script:Td.SmartOk) {
-                    $warn += 'This disk shows signs of failing. A deeper search reads the whole disk, which can make it worse. Copy it to a sound disk first and search the copy.'
+                    $warn += 'This disk shows signs of failing. A deeper search reads the whole disk, which can make it worse. Copy it to a healthy disk first and search the copy.'
                     $b = New-TdButton 'Copy it first (Effigi)' 'copy'; $b.Enabled = (-not (Get-TdBusy)); $b.Add_Click({ Open-TdEffigi }); $btns += $b
                     $b = New-TdButton 'Search anyway' 'play' $IanitorTheme.Warn; $b.Enabled = (-not (Get-TdBusy)); $b.Add_Click({ $script:Td.SmartOk = $true; Show-TdView }); $btns += $b
                 } else { $lines += 'Searching it anyway, as you chose.' }
@@ -1329,7 +1329,7 @@ function Show-TdView {
     $kt = $(switch ($script:Td.TableGuess) {
         'gpt' { 'The disk shows a GPT table (or a trace of one).' }
         'mbr' { 'The disk shows an MBR table.' }
-        default { 'No trace of a table is left. Most PCs since 2012 use GPT. An older PC that starts without UEFI, or a disk from one, may use MBR.' } })
+        default { 'No trace of a table is left. Most PCs since 2012 use GPT. An older PC that starts without UEFI, or a disk from one, can use MBR.' } })
     $c.Controls.Add((New-TdRow -Icon '' -Text $kt -Color $IanitorTheme.TextDim -Width $w))
     if ($busy -and $script:Td.Step -in @('quick', 'deeper', 'list', 'listdeep', 'partlist', 'write', 'writedeep', 'verify', 'mendmbr', 'bsdry', 'bsfix', 'deleted', 'deletedls', 'copyfirst', 'copydeep', 'copypart', 'copydel')) {
         $pr = Get-TdProgress $script:Td.Job
@@ -1370,7 +1370,7 @@ function Show-TdView {
         if ($unread.Count -and -not @($r.Proposed).Count) {
             $c.Controls.Add((New-TdRow -Icon 'info' -Text 'TestDisk found no partition that is missing. One in the table cannot be read, because its boot sector is gone:' -Width $w))
         } elseif (-not @($r.Proposed).Count) {
-            $t = $(if ($script:Td.Kind -eq 'deeper') { 'TestDisk found no partitions, also with the deeper search. To dig out single files, use PhotoRec, or try the full TestDisk.' } else { 'TestDisk found no partitions. Try "Search deeper", or the other table kind above.' })
+            $t = $(if ($script:Td.Kind -eq 'deeper') { 'TestDisk found no partitions, also with the deeper search. To get single files back, use PhotoRec, or try the full TestDisk.' } else { 'TestDisk found no partitions. Try "Search deeper", or the other table kind above.' })
             $c.Controls.Add((New-TdRow -Icon 'info' -Text $t -Width $w))
         } elseif (-not $miss.Count) {
             $c.Controls.Add((New-TdRow -Icon 'ok' -Text 'Nothing is missing: every partition TestDisk found is already in the table.' -Color $IanitorTheme.Good -IconColor $IanitorTheme.Good -Width $w))

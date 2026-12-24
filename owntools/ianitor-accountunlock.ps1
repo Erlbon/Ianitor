@@ -66,7 +66,7 @@ function Get-AuAccounts([string]$samPath) {
     if (-not $srLoaded) { throw 'This tool is incomplete: samreset.ps1 is missing. Make the stick again.' }
     Open-Hive $samPath
     $users = Open-Users
-    if ($users -eq 0) { throw ('Windows on ' + $script:AuRoot + ' has no readable account file (SAM). It may be damaged. Nothing was changed.') }
+    if ($users -eq 0) { throw ('Windows on ' + $script:AuRoot + ' has no readable account file (SAM). The file is missing or damaged. Nothing was changed.') }
     # 311: the built-in Administrator (RID 500) first: it is the way in when the owner has a Microsoft account
     $all = @(Get-Accounts $users)
     return @(@($all | Where-Object { $_.Rid -eq 500 }) + @($all | Where-Object { $_.Rid -ne 500 } | Sort-Object { [uint32]$_.Rid }))
@@ -84,8 +84,8 @@ function Format-AcctState($a) {
     return ($st -join ', ')
 }
 
-$AuMsText = 'This is a Microsoft account. A blank password will not let you in. Reset it online at account.live.com, or enable the built-in Administrator above and sign in with that.'
-$AuBlankWarn = 'Blanking the password of ''{0}'' loses its encrypted (EFS) files and its saved passwords (browser, Wi-Fi, Outlook). This cannot be undone.'
+$AuMsText = 'This is a Microsoft account. A blank password does not let you in. Reset the password online at account.live.com, or enable the built-in Administrator above and sign in with that.'
+$AuBlankWarn = 'If you blank the password of ''{0}'', you lose its encrypted (EFS) files and its saved passwords (browser, Wi-Fi, Outlook). This tool cannot bring the old password back.'
 
 # --- build the window ---
 $form = New-IanitorForm -Title 'Ianitor - Account unlock' -Width 760 -Height 620
@@ -177,7 +177,7 @@ function Confirm-Type([string]$prompt, [string]$want, [string]$warning) {
 
 function Invoke-AuAction([string]$action, $acct) {
     if ($action -eq 'blank' -and $acct.MsLinked) { Set-AuStatus $AuMsText 'bad'; return }   # 311: never for a Microsoft account
-    $here = 'This changes the Windows on ' + $script:AuRoot + '.'
+    $here = 'This changes the Windows installation on ' + $script:AuRoot + '.'
     $nm = $acct.Name
     if ($action -eq 'blank') {
         $w = $here + ' ' + ($AuBlankWarn -f $nm)
