@@ -1,5 +1,6 @@
 # test-testdisk-backup.ps1 - TestDisk-I saves the old sector before TestDisk writes, never on the disk being changed, and does
 # not write when the save fails. The window's own functions run on mocks and a scratch file; no TestDisk, no disk, no window.
+# The full TestDisk opens only after the table of every disk is saved, or after the user says to go on.
 # Exit code = number of failures. ASCII only.
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
@@ -9,7 +10,10 @@ $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-t-' + [guid]::NewGu
 [void](New-Item -ItemType Directory -Path $tmp)
 . (Join-Path $repo 'tests\common\TestFunctions.ps1')
 $win = Join-Path $repo 'owntools\ianitor-testdisk.ps1'
-. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Get-TdBackupDirWhy', 'Get-TdBackupDir', 'Start-TdMend')))
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Get-TdBackupDirWhy', 'Get-TdBackupDir', 'Start-TdMend', 'Open-TdFull')))
+# this text has no script folder of its own, so it is told where the tools are
+$tools = Join-Path $repo 'owntools'
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Save-TdAllTables').Replace('$PSScriptRoot', '$tools')))
 . ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\IanitorTestDisk.ps1') -Name 'Read-TdSector')))
 try {
     $script:Test = $false; $script:Auto = $true; $form = $null; $script:BackupDir = ''
@@ -48,6 +52,23 @@ try {
     $script:Dir = Join-Path $tmp 'a-file'; [System.IO.File]::WriteAllText($script:Dir, 'x')   # a folder that cannot be made
     Start-TdMend $part
     Check ($script:Runs.Count -eq 0 -and $script:Td.NoteBad -and $script:Td.Note -like 'Nothing was written: the old boot sector could not be saved first*') 'the save failed: TestDisk is not started, and the window says why' $script:Td.Note
+
+    Write-Host '3. The full TestDisk'
+    $form = [pscustomobject]@{ Cursor = $null }
+    try { [void][System.Windows.Forms.Cursors] } catch { Add-Type -TypeDefinition 'namespace System.Windows.Forms { public static class Cursors { public static object WaitCursor = 1; public static object Default = 0; } }' }
+    function Get-TdBusy { return $false }
+    function Get-TdBackupDir([switch]$AnyDisk) { return $script:Dir }
+    function Backup-IanitorPartTable { param([int]$DiskNumber, $OutDir, $Reason, $Sgdisk) $script:Runs += ('save' + $DiskNumber); if ($DiskNumber -eq $script:BadDisk) { return @{ Ok = $false; Message = 'Partition table NOT saved: busy' } }; return @{ Ok = $true; Folder = ('f' + $DiskNumber) } }
+    function Start-TdConsole { param($Exe, $Title, $LogDir) $script:Runs += 'open' }
+    function Confirm-TdFullNoBackup([string]$Why) { $script:Runs += ('ask ' + $Why); return $script:Answer }
+    $script:Exe = 'testdisk'; $script:Title = 't'; $script:Work = $tmp
+    foreach ($c in @(@('bk', 9, $false, 'save0,save1,open'), @('bk', 1, $false, 'save0,save1,ask Disk 1: busy'), @('bk', 1, $true, 'save0,save1,ask Disk 1: busy,open'), @('', 9, $false, 'ask No folder was chosen for the copies.'))) {
+        $script:Dir = $c[0]; $script:BadDisk = $c[1]; $script:Answer = $c[2]; $script:Runs = @()
+        $script:Td = @{ Cur = $null; Note = ''; NoteBad = $false; Patients = @([pscustomobject]@{ Kind = 'disk'; Number = 0 }, [pscustomobject]@{ Kind = 'disk'; Number = 1 }, [pscustomobject]@{ Kind = 'image'; Number = 100 }) }
+        Open-TdFull
+        Check (($script:Runs -join ',') -eq $c[3] -and $script:Td.NoteBad -eq ($script:Runs -notcontains 'open')) ('folder "' + $c[0] + '", bad disk ' + $c[1] + ', answer ' + $c[2]) (($script:Runs -join ',') + ' / ' + $script:Td.Note)
+    }
+    Check ((Get-IanitorFunctionText -Path $win -Name 'Confirm-TdFullNoBackup') -match "'YesNo', 'Warning', 'Button2'") 'the question has No as its default'
 } finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
 Write-Host ('failures: ' + $script:fails)
 exit $script:fails

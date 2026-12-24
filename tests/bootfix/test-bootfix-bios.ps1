@@ -15,7 +15,7 @@ $script:fails = 0
 function Check([bool]$Ok, [string]$Name, [string]$Got = '') { if ($Ok) { Write-Host ('OK   ' + $Name) } else { Write-Host ('FAIL ' + $Name + '  ' + $Got); $script:fails++ } }
 
 $win = Join-Path $repo 'owntools\ianitor-bootfix.ps1'
-. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Format-EspText', 'Format-BootPartText', 'Get-BfBootsect', 'Test-BfBcdboot', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Save-BfMbr', 'Invoke-Rebuild')))
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Format-EspText', 'Format-BootPartText', 'Get-BfBootsect', 'Test-BfBcdboot', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Save-BfMbr', 'Invoke-Rebuild', 'Get-BfKeepDir', 'Test-BfFolderKept')))
 
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-bfbios-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [void](New-Item -ItemType Directory -Path $tmp)
@@ -28,8 +28,9 @@ try {
     $script:LogL = New-Object System.Collections.Generic.List[string]
     $script:Codes = @{ bcdboot = 0; bootsect = 0 }
     $script:BackupOk = $true
-    $script:Stick = $null
+    $script:Stick = $null; $script:BfKeep = ''; $form = $null; $script:Pick = Join-Path $tmp 'picked\partbackups'
     $script:MockLive = $true
+    function Select-IanitorFolder { param($Owner, $Title, $Note, [switch]$NoX) return $script:Pick }
     function Test-IanitorLive { return $script:MockLive }
     function Write-FixLog([string]$T) { $script:LogL.Add($T) }
     function Find-StickRoot { return $script:Stick }

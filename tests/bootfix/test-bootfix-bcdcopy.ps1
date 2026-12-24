@@ -9,7 +9,7 @@ $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-t-' + [guid]::NewGu
 [void](New-Item -ItemType Directory -Path $tmp)
 . (Join-Path $repo 'tests\common\TestFunctions.ps1')
 $win = Join-Path $repo 'owntools\ianitor-bootfix.ps1'
-. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Save-OldBcd', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Format-EspText', 'Format-BootPartText', 'Invoke-Rebuild')))
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Save-OldBcd', 'Get-BfKeepDir', 'Test-BfFolderKept', 'Set-EbKeptDir', 'Get-BfRebuildPlan', 'Get-BfRebuildMessage', 'Format-EspText', 'Format-BootPartText', 'Invoke-Rebuild')))
 try {
     $Sys = $tmp; $DryRun = $false; $Firmware = 'UEFI'; $LogStamp = '20261224-120000'
     $script:LogL = New-Object System.Collections.Generic.List[string]
@@ -42,6 +42,34 @@ try {
     $file = Join-Path $tmp 'a-file'; [System.IO.File]::WriteAllText($file, 'x'); $script:Stick = $file   # a "stick" that takes no folder
     $r = Save-TestBcd $inst $drv 'BCD'
     Check ($r.State -eq 'failed' -and $r.Why) 'a copy that cannot be written: failed, with the reason' ($r | Out-String)
+
+    Write-Host '1b. No stick: a folder that outlives a restart'
+    $script:Stick = $null; $script:BfKeep = ''; $form = $null; $oldDrive = $env:SystemDrive; $env:SystemDrive = 'X:'
+    try {
+        $script:Picks = 0; $script:Pick = ''
+        function Select-IanitorFolder { param($Owner, $Title, $Note, [switch]$NoX) if (-not $NoX) { throw 'X: is offered' }; $script:Picks++; return $script:Pick }
+        $r = Save-TestBcd $inst $drv 'BCD'
+        Check ($r.State -eq 'failed' -and $r.Why -like '*no folder was chosen*') 'nothing picked: failed, so the caller asks' ($r | Out-String)
+        $script:Pick = 'X:\copies'
+        Check ((Save-TestBcd $inst $drv 'BCD').State -eq 'failed') 'a folder on X: is not taken'
+        $script:Pick = Join-Path $tmp 'kept'; [void](New-Item -ItemType Directory -Path $script:Pick); $script:Picks = 0
+        Check ((Save-TestBcd $inst $drv 'BCD').State -eq 'saved' -and @(Get-ChildItem -LiteralPath $script:Pick -Filter 'bcd-before-*.bak').Count -eq 1) 'a picked folder gets the copy'
+        $null = Save-TestBcd $inst $drv 'BCD'
+        Check ($script:Picks -eq 1) 'the folder is asked for once' ([string]$script:Picks)
+
+        # the firmware entries: copies made in memory move to the picked folder before a change
+        $env:SystemDrive = Join-Path $tmp 'mem'
+        $mem = $env:SystemDrive + '\b'; [void](New-Item -ItemType Directory -Force -Path $mem); [System.IO.File]::WriteAllText((Join-Path $mem 'efiboot-pc-1-full.json'), '{}')
+        function Confirm-EbMemoryOnly { $script:Asked++; return $script:Answer }
+        $script:Asked = 0; $script:Eb = @{ BackupDir = $mem }
+        Check ((Set-EbKeptDir) -and $script:Eb.BackupDir -eq $script:Pick -and (Test-Path -LiteralPath (Join-Path $script:Pick 'efiboot-pc-1-full.json')) -and $script:Asked -eq 0) 'firmware entries: the copy as the PC came in is kept too' $script:Eb.BackupDir
+        $script:BfKeep = ''; $script:Pick = ''; $script:Eb = @{ BackupDir = $mem }; $script:Answer = $false
+        Check (-not (Set-EbKeptDir) -and $script:Asked -eq 1) 'firmware entries: nothing picked: it asks, and No stops'
+        $script:Answer = $true
+        Check ((Set-EbKeptDir) -and $script:Eb.BackupDir -eq $mem) 'firmware entries: Yes goes on with the copy in memory'
+        $script:Answer = $false
+    } finally { $env:SystemDrive = $oldDrive }
+    Check ((Get-IanitorFunctionText -Path $win -Name 'Confirm-EbMemoryOnly') -match "'YesNo', 'Warning', 'Button2'") 'that question has No as its default'
 
     Write-Host '2. The rebuild'
     function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = '') { return @{ State = $script:State; Why = 'the disk is full' } }

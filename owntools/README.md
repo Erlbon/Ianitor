@@ -84,7 +84,8 @@ Sensors views. The build gives each tool a tile or menu entry only when all of i
 
 - Our window drives our TestDisk build with scripted runs (`/log /cmd`). The build is upstream git 02941e1 (1460A) with five
   patches: the GPT phantom fix (1451), 1 MiB Quick Search on GPT (1456), and aids for `/cmd` (1452, 1454, 1457).
-- A button at the foot opens the full TestDisk console in the Ianitor colours.
+- A button at the foot opens the full TestDisk console in the Ianitor colours. The partition table of every disk is saved
+  first. If that fails, the window asks before it opens TestDisk.
 
 ## More
 
