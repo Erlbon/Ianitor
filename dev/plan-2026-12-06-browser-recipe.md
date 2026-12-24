@@ -1,4 +1,4 @@
-# Plan: the browser settings recipe (Erlend 25C, later), 6 Dec 2026
+# Plan: the browser settings recipe (the owner 25C, later), 6 Dec 2026
 
 25C: programs first (done: Licence mover writes programs.json); settings later, one program at a time, the browsers
 first: Opera, Chrome, Edge. This is only the plan. Every real choice in it goes on a decision page before anything is
@@ -24,7 +24,7 @@ All three are Chromium. Each profile is one folder:
 | `Sessions` / `Current Tabs` (open tabs) | yes, while the browser is closed |
 | `Login Data` (passwords), `Cookies` (site logins), cards in `Web Data` | **no**: encrypted for the Windows user (DPAPI, and app-bound encryption in Chrome and Edge). A new Windows cannot read them. Passwords come back only by sync or an export. |
 
-Chrome and Opera on ERBO2 are signed in and sync (25C note), so passwords, bookmarks, extensions and settings come back
+Chrome and Opera on the test PC are signed in and sync (25C note), so passwords, bookmarks, extensions and settings come back
 by themselves. The recipe matters for **history** (synced only when "History" is on in the sync settings), the
 settings that are not synced, open tabs, and Edge if it is not signed in.
 
@@ -46,8 +46,8 @@ settings that are not synced, open tabs, and Edge if it is not signed in.
 programs.json does not change for this; the browser copy is a folder of its own beside the record. If w11ppi is to put
 it back, that is a new agreement with the w11ppi session.
 
-## Before the ERBO2 wipe (now, no code)
+## Before the wipe of the test PC (now, no code)
 
-Nothing above exists yet. If Erlend wants his history kept from this install, the simplest safe step is to copy the
+Nothing above exists yet. If the owner wants his history kept from this install, the simplest safe step is to copy the
 three profile folders (table above) with the browsers closed, along with the rest of the backup. The recipe can use
 that copy later.

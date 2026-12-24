@@ -1,6 +1,6 @@
 # Brief: App Transfer in Ianitor (6 Dec 2026 23:39)
 
-## What Erlend decided
+## What the owner decided
 - 4 Dec 2026, 1185A: Ianitor gets **App Transfer**, a tool of its own, working with W11PPI's software stage. Its tile
   is already in the IanitorPE menu, marked Planned (pe\panel\ianitor-menu.ps1, key `apptransfer`, "List this PC's
   programs, for the new Windows to install").
@@ -21,7 +21,7 @@
    Licence mover goes back to keys and the record: take out the programs.json part and its window section. Keep the
    tests (`tests\appmover`), renamed to App Transfer, and point them at format 1.
 3. Take away the Planned mark on the tile when it works.
-4. Write a format-1 hand-off for this PC (ERBO2, live) into `<scratch>\app-transfer\handoff-test\` on the build machine, every row
+4. Write a format-1 hand-off for the test PC (live) into `<scratch>\app-transfer\handoff-test\` on the build machine, every row
    checked, and link it. Rules already decided: Greenshot is left out (Roda has a screen grabber); the Learning Machines
    apps (ArtCraft, GridCraft, PdfCraft, PhotoCraft, WordCraft), JustManager and Logi come out as "by hand"; drivers,
    runtimes and redistributables are left out.
@@ -30,9 +30,9 @@
 
 Done means: the tile opens App Transfer; it writes a format-1 hand-off that w11ppi's reader accepts (check against the
 spec and the reader in `git show origin/main:Deploy/AppTransfer-Lib.ps1`); Ianitor's tests pass; your own files are
-committed and pushed on the branch that is checked out; links given to Erlend.
+committed and pushed on the branch that is checked out; links given to the owner.
 
-## How to work (Erlend's global rules apply; CLAUDE.md has them all)
+## How to work (the owner's global rules apply; CLAUDE.md has them all)
 - Another Ianitor session has uncommitted changes in this repo (Build-Ianitor.ps1, tests/builder/check.ps1 at 23:38).
   Do not touch, stage or commit those; commit only your own files, and if you must change one of them, ask first.
 - Timestamps (date and local time from Get-Date) on records, handover entries, messages and status lines.

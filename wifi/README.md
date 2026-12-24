@@ -5,11 +5,13 @@ Windows' own WLAN service and drivers that the build puts into the PE; **the Wi-
 (`owntools\ianitor-wifi.ps1`, menu name "Wi-Fi") that scans and connects.
 
 Anything made from Microsoft's files is made from the chosen Windows source at build time and is not kept in git.
-Since job 4 (6 Dec 2026) the build engine makes all of it itself, for every source (this PC's own Windows, a download
-or your own file), in its work folder (`cache\wifi`): the DLL closure, the Native WiFi files, Windows' own Wi-Fi
-drivers for the stick (`<stick>\ianitorpe\drivers\wifi`), the catalogs that sign them (`Save-IbWifiParts`,
-`Find-IbCatalogs` in `IanitorPe.ps1`) and the service keys, read from this PC's registry each build
-(`New-IbWlanServiceReg`, without any PC's own adapter state). Nothing is made by hand and nothing needs Python.
+Since 6 Dec 2026 the build engine makes all of it itself, in its work folder (`cache\wifi`). It does this for every source:
+this PC's own Windows, a download or your own file. Nothing is made by hand and nothing needs Python. The engine makes:
+
+- the DLL closure and the Native WiFi files;
+- Windows' own Wi-Fi drivers for the stick (`<stick>\ianitorpe\drivers\wifi`);
+- the catalogs that sign them (`Save-IbWifiParts` and `Find-IbCatalogs` in `IanitorPe.ps1`);
+- the service keys, read from this PC's registry each build (`New-IbWlanServiceReg`, without any PC's own adapter state).
 
 ## What is in this folder
 
@@ -27,10 +29,10 @@ holds `Windows\`: this PC's own system drive) and an already mounted PE image, a
 
 - **The DLLs.** Seed list: wlansvc, wlanapi, wlanmsm, wlansec, onex, wlancfg, wlanhlp, wlandlg, wcmsvc. With their
   dependencies that is about 33 DLLs the PE lacks. The build checks every one against the PE's own DLLs (`Test-IbPeLoadable`)
-  and leaves out, by name, any that asks for a function the PE does not have. On erbo2 (26100.9974, 6 Dec 2026) none
-  failed, and none imports or forwards to `dxcore.dll` (which the build now leaves out: its 26100.9818 copy needs eight
-  `win32u.dll` functions the 26100.1 PE lacks). The older note here, of a Miracast forwarder to `dxcore.dll`, was not
-  found on erbo2's files.
+  and leaves out, by name, any that asks for a function the PE does not have. On the test PC (26100.9974, 6 Dec 2026) none
+  failed. None imports or forwards to `dxcore.dll`; an older note here named a Miracast forwarder to it, but the files of the
+  test PC have none. The build now leaves out `dxcore.dll`: its 26100.9818 copy needs eight `win32u.dll` functions that
+  the 26100.1 PE lacks.
 - **The service dependency Wcmsvc.** WlanSvc depends on NativeWifiP, RpcSs, Ndisuio and Wcmsvc, so the Windows
   Connection Manager (`wcmsvc.dll`) is included. EapHost is loaded only for 802.1X.
 - **The drivers, by file and registry, not by DISM.** They are Microsoft inbox drivers (`nwifi.sys`, `ndisuio.sys`,
