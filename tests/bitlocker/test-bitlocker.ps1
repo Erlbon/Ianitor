@@ -263,6 +263,9 @@ try {
         Check ($r.Out -notmatch '111111-222222') '7k Invoke-BdeRescueExport never puts the recovery key on the command line'
         Check ($r.Out -match 'SECRET_LEN_OK:111111') '7l Invoke-BdeRescueExport delivers the secret over stdin'
         Check (($pcts -join ',') -eq '50,100') '7m Invoke-BdeRescueExport streams PCT progress callbacks' ($pcts -join ',')
+        $there = Join-Path $mockDir 'earlier-rescue.img'; Set-Content -LiteralPath $there -Value 'an earlier rescue' -Encoding Ascii
+        $said = ''; try { [void](Invoke-BdeRescueExport -ExePath $mockCmd -SourcePath '\\.\C:' -DestPath $there -Mode Recovery -Secret $testKey) } catch { $said = [string]$_ }
+        Check ($said -match 'already there' -and (Get-Content -LiteralPath $there) -eq 'an earlier rescue') '7n Invoke-BdeRescueExport never overwrites an image that is there' $said
     } finally {
         $script:BdeExportExe = $origExport
     }

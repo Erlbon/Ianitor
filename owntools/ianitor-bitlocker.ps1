@@ -412,6 +412,8 @@ function Invoke-BdeRescueExport {
         [switch]$VerifyOnly,
         [scriptblock]$OnProgress
     )
+    # bdeexport.exe would empty a file that is already there, and it can be the only copy of an earlier rescue
+    if (-not $VerifyOnly -and (Test-Path -LiteralPath $DestPath)) { throw ($DestPath + ' is already there. Nothing was written.') }
     # Secret is delivered strictly on stdin (never in process command-line arguments).
     $flag = if ($Mode -eq 'Password') { '--password-stdin' } else { '--recovery-stdin' }
     $argList = New-Object 'System.Collections.Generic.List[string]'
@@ -560,7 +562,11 @@ function Invoke-Unlock {
             Write-Host '  No key or password typed. Nothing was changed.'
             Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return
         }
-        $dest = Read-Host ("  New image file on ANOTHER drive, for example E:\rescue-{0}.img. An existing file with this name is overwritten" -f $drv)
+        while ($true) {
+            $dest = ([string](Read-Host ("  New image file on ANOTHER drive, for example E:\rescue-{0}.img" -f $drv))).Trim()
+            if (-not (Test-BdeRescueTarget $dest $drv) -or -not (Test-Path -LiteralPath $dest)) { break }
+            Write-Host ("  {0} is already there, and it is never overwritten. Type another name, or press Enter to cancel." -f $dest) -ForegroundColor Yellow
+        }
         if (-not (Test-BdeRescueTarget $dest $drv)) {
             $secret = $null
             Write-Host ("  That file cannot be used. Give a full path with a drive letter, not on X: and not on {0}:. Nothing was changed." -f $drv) -ForegroundColor Yellow
