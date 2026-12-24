@@ -697,9 +697,9 @@ function Switch-TdToCopy($Offer) {
     Show-TdView
 }
 
-function Get-TdBackupDir {
+function Get-TdBackupDir([switch]$AnyDisk) {
     # where the table backups go: the stick's \ianitorpe\partbackups; tests: under the work folder; no stick: a folder
-    # the user picks (never X:, never on the disk being changed)
+    # the user picks (never X:, never on the disk being changed). -AnyDisk: for the full TestDisk, which can change any disk
     if ($script:Test) { return (Join-Path $script:Work 'partbackups') }
     $s = Get-TdStick
     if ($s) { return (Get-IanitorPartBackupDir -StickRoot ($s + '\')) }
@@ -707,7 +707,8 @@ function Get-TdBackupDir {
     if ($script:BackupDir -and -not (Get-TdBackupDirWhy $script:BackupDir)) { return $script:BackupDir }
     $script:BackupDir = ''
     while ($true) {
-        $p = [string](Select-IanitorFolder -Owner $form -Title 'Where should the partition-table backup go?' -Note 'No IanitorPE stick found. Pick a folder on a disk that is not the one being changed.' -NoX)
+        $note = $(if ($AnyDisk) { 'No IanitorPE stick found. Pick a folder on a disk that you will not change in the full TestDisk.' } else { 'No IanitorPE stick found. Pick a folder on a disk that is not the one being changed.' })
+        $p = [string](Select-IanitorFolder -Owner $form -Title 'Where should the partition-table backup go?' -Note $note -NoX)
         if (-not $p) { return '' }
         $why = Get-TdBackupDirWhy $p
         if (-not $why) { $script:BackupDir = $p; return $p }
@@ -1126,13 +1127,42 @@ function Get-TdBusyText($Pr) {
 # The full TestDisk (1395B): its own console window in Ianitor colours, Consolas, larger
 # ---------------------------------------------------------------------------
 
+function Save-TdAllTables([string]$Dir) {
+    # before the full TestDisk, which can write to any disk and saves nothing itself: the table of every disk in the list
+    # -> @{ Saved; Failed }: the backup folders, and one line for each disk that could not be saved
+    $saved = @(); $failed = @()
+    $sg = Join-Path $PSScriptRoot 'effigi\sgdisk64.exe'; if (-not (Test-Path -LiteralPath $sg)) { $sg = '' }
+    foreach ($p in @($script:Td.Patients | Where-Object { $_.Kind -eq 'disk' })) {
+        try {
+            $r = Backup-IanitorPartTable -DiskNumber ([int]$p.Number) -OutDir $Dir -Reason 'TestDisk-I: before the full TestDisk' -Sgdisk $sg
+            if ($r.Ok) { $saved += [string]$r.Folder } else { $failed += ('Disk ' + $p.Number + ': ' + (([string]$r.Message) -replace '^Partition table NOT saved:\s*', '')) }
+        } catch { $failed += ('Disk ' + $p.Number + ': ' + $_.Exception.Message) }
+    }
+    return @{ Saved = $saved; Failed = $failed }
+}
+
+function Confirm-TdFullNoBackup([string]$Why) {
+    # No is the default
+    return ([System.Windows.Forms.MessageBox]::Show(("The partition tables could not all be saved first:`r`n`r`n" + $Why + "`r`n`r`nThe full TestDisk can write to every disk. Without a saved copy, you cannot put an old table back if the write goes wrong. Open it without a backup?"), $script:Title, 'YesNo', 'Warning', 'Button2') -eq 'Yes')
+}
+
 function Open-TdFull {
     if (-not $script:Exe) { $script:Td.Note = 'TestDisk is not on this stick.'; $script:Td.NoteBad = $true; Show-TdView; return }
     if ($script:Test) { $script:Td.Note = 'Test mode: the full TestDisk is not opened.'; Show-TdView; return }
+    if (Get-TdBusy) { return }
+    $dir = Get-TdBackupDir -AnyDisk
+    $b = @{ Saved = @(); Failed = @('No folder was chosen for the copies.') }
+    if ($dir) {
+        $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+        try { $b = Save-TdAllTables $dir } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+    }
+    if ($b.Failed.Count -and -not (Confirm-TdFullNoBackup ($b.Failed -join "`r`n"))) {
+        $script:Td.Note = 'The full TestDisk was not opened, because the partition tables could not all be saved first.'; $script:Td.NoteBad = $true; Show-TdView; return
+    }
     # the console look and the start are in the engine (Start-TdConsole), shared with the full PhotoRec (1430B)
     $logDir = Join-Path $script:Work 'full'
     Start-TdConsole -Exe $script:Exe -Title $script:Title -LogDir $logDir
-    $script:Td.Note = 'The full TestDisk is open in its own window. Its log goes to ' + $logDir + '.'; $script:Td.NoteBad = $false
+    $script:Td.Note = 'The full TestDisk is open in its own window. Its log goes to ' + $logDir + '.' + $(if ($b.Saved.Count) { ' The partition tables of ' + $b.Saved.Count + $(if ($b.Saved.Count -eq 1) { ' disk' } else { ' disks' }) + ' are saved in ' + $dir + '. Disk Generalmajor can put them back from an IanitorPE stick.' } else { '' }); $script:Td.NoteBad = $false
     Show-TdView
 }
 

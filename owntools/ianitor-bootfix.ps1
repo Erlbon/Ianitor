@@ -85,6 +85,25 @@ function Find-StickRoot {
     return (Find-IanitorStick)
 }
 
+function Test-BfFolderKept([string]$Folder) {
+    # $false = the folder is in this PE's memory (its own system drive), so what is in it is lost at shutdown
+    return ([bool]$Folder -and -not $Folder.StartsWith(([string]$env:SystemDrive + '\'), [StringComparison]::OrdinalIgnoreCase))
+}
+
+function Get-BfKeepDir([string]$OnStick, [string]$What) {
+    # the folder for a copy that must outlive a restart: the stick's, else a folder on another drive that the user picks
+    # (asked once per window; X: is memory). '' = no stick and nothing picked: the caller asks before it writes.
+    $st = Find-StickRoot
+    if ($st) { return (Join-Path $st $OnStick) }
+    if ($DryRun -or -not (Test-IanitorLive)) { return (Split-Path -Parent $LogFile) }
+    if ($script:BfKeep -and (Test-Path -LiteralPath $script:BfKeep)) { return $script:BfKeep }
+    $script:BfKeep = ''
+    $p = [string](Select-IanitorFolder -Owner $form -Title ('Where should the copy of ' + $What + ' go?') -Note 'No IanitorPE stick was found. Pick a folder on a USB drive or on a disk of this PC. You need this copy if the repair goes wrong.' -NoX)
+    if (-not (Test-BfFolderKept $p)) { return '' }
+    $script:BfKeep = $p
+    return $p
+}
+
 function Get-LockedDrives {
     # BitLocker volumes the live system cannot read yet (manage-bde.exe or raw -FVE-FS- fallback on LiberNT)
     return @(Get-IanitorLockedDrives)
@@ -198,10 +217,9 @@ function Get-BfRebuildMessage($it, [string]$Fw) {
 
 function Save-BfMbr($i) {
     # 1560A: backup before the MBR start code is written: the shared partition-table backup (first MiB of the disk with
-    # the MBR, the table and every extended record), on the stick, else beside the log. False = no backup, so no write.
-    $dir = Join-Path (Split-Path -Parent $LogFile) 'partbackups'
-    $st = Find-StickRoot
-    if ($st) { $dir = Join-Path $st 'ianitorpe\partbackups' }
+    # the MBR, the table and every extended record), in Get-BfKeepDir's folder. False = no backup, so no write.
+    $dir = Get-BfKeepDir 'ianitorpe\partbackups' 'the partition table'
+    if (-not $dir) { Write-FixLog ('no folder was chosen for a copy of the first sector of disk ' + $i.Disk + ': the MBR start code is not written'); return $false }
     if ($DryRun) { Write-FixLog ('(dry run) would save the first sector and the partition table of disk ' + $i.Disk + ' to ' + $dir); return $true }
     if (-not (Get-Command Backup-IanitorPartTable -ErrorAction SilentlyContinue)) { Write-FixLog 'the partition-table backup helper is not in this build: the MBR start code is not written'; return $false }
     try {
@@ -234,7 +252,7 @@ function Invoke-Logged([string]$Exe, [string[]]$ArgList) {
 
 function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = 'EFI\Microsoft\Boot\BCD') {
     # 282: keep a copy of the old boot store (dual-boot entries, the default) before bcdboot rewrites it:
-    # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or beside the log when there is no stick
+    # <stick>\ianitorpe\logs\bcd-before-<time>-<W>.bak, or in the folder the user picks when there is no stick
     # (1560A: $Rel is Boot\BCD on a BIOS PC's active partition)
     # -> @{ State; Why }: 'saved' (also a dry run), 'none' (there is no old store to copy: a normal reason to repair) or
     # 'failed' (there is one, or that cannot be told, and it was not copied: the caller asks before it goes on)
@@ -250,9 +268,11 @@ function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = 'EFI\Microsoft\Boot\
         Write-FixLog ('could not read the old boot store ' + $src + ': ' + $ex.Message)
         return @{ State = 'failed'; Why = $ex.Message }
     }
-    $dir = Split-Path -Parent $LogFile
-    $st = Find-StickRoot
-    if ($st) { $dir = Join-Path $st 'ianitorpe\logs' }
+    $dir = Get-BfKeepDir 'ianitorpe\logs' 'the old boot settings'
+    if (-not $dir) {
+        Write-FixLog 'no folder was chosen for the copy of the old boot settings'
+        return @{ State = 'failed'; Why = 'no IanitorPE stick was found and no folder was chosen.' }
+    }
     $base = 'bcd-before-' + $LogStamp + '-' + $i.Letter.TrimEnd(':')
     $dest = Join-Path $dir ($base + '.bak')
     # a second rebuild in the same window never overwrites the first copy: that one holds the original settings
@@ -451,7 +471,35 @@ function Get-EbBackupDir {
     # 555B: <stick>\ianitorpe\backups; with no stick beside the log (X: is lost at shutdown: said in the log)
     $st = Find-StickRoot
     if ($st) { return (Join-Path $st 'ianitorpe\backups') }
+    if ($script:BfKeep -and (Test-Path -LiteralPath $script:BfKeep)) { return $script:BfKeep }
     return (Join-Path (Split-Path -Parent $LogFile) 'ianitorpe-backups')
+}
+
+function Set-EbKeptDir {
+    # before the firmware entries are changed: a backup folder that outlives a restart, with the copies made so far in it.
+    # $false = only memory is left, and the user did not want to go on with that
+    $was = [string]$script:Eb.BackupDir
+    $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
+    if (-not $live) { return $true }
+    $to = Get-BfKeepDir 'ianitorpe\backups' 'the firmware boot entries'
+    if (-not $to) {
+        Write-FixLog 'firmware entries: no folder was chosen for the copy, so it stays in memory (X:)'
+        return (Confirm-EbMemoryOnly)
+    }
+    if ($was -and $was -ne $to -and -not (Test-BfFolderKept $was) -and (Test-Path -LiteralPath $was)) {
+        New-Item -ItemType Directory -Force -Path $to | Out-Null
+        foreach ($f in @(Get-ChildItem -LiteralPath $was -Filter 'efiboot-*.json')) { Copy-Item -LiteralPath $f.FullName -Destination $to -Force -ErrorAction Stop }
+    }
+    $script:Eb.BackupDir = $to
+    return $true
+}
+
+function Confirm-EbMemoryOnly {
+    # No is the default
+    $m = "The copy of the firmware boot entries is only in memory, so it is lost when the PC is switched off or restarted.`r`n`r`n" +
+         "If the PC then does not start, you cannot put the old entries back.`r`n`r`n" +
+         'Change the entries anyway? No stops here and changes nothing.'
+    return ([System.Windows.Forms.MessageBox]::Show($m, 'Boot repair', 'YesNo', 'Warning', 'Button2') -eq 'Yes')
 }
 
 function Read-EbFirmware {
@@ -476,7 +524,7 @@ function Read-EbFirmware {
             try {
                 $p = Save-EfiBackup (ConvertTo-EfiBackup $script:Eb.State 'full' $script:Eb.Pc) $script:Eb.BackupDir
                 Write-FixLog ('firmware entries as this PC came in, saved: ' + $p)
-                if (-not (Find-StickRoot)) { Write-FixLog '  No IanitorPE stick was found, so the copy is saved in memory (X:) and will be lost when the PC is switched off.' }
+                if (-not (Find-StickRoot)) { Write-FixLog '  No IanitorPE stick was found, so the copy is saved in memory (X:) and will be lost when the PC is switched off. Before a change, Boot repair asks for a folder to keep it in.' }
             } catch { Write-FixLog ('could not save the firmware entries: ' + $_.Exception.Message) }
         }
     } else { $script:Eb.List = $null; $script:Eb.Plan = $null }
@@ -799,7 +847,7 @@ function Invoke-EbApply {
     $ops = Get-EfiPlanChanges $s $pl
     if (-not $ops.Count) { return }
     $msg = "Change the PC's firmware boot entries?`r`n`r`n" + (Format-EfiPlanText $s $pl) + "`r`n`r`n" +
-           'The current entries are saved first. "Restore from a backup..." puts them back. Without an IanitorPE stick, the copy is lost when the PC is switched off. ' +
+           'The current entries are saved first. "Restore from a backup..." puts them back. Without an IanitorPE stick, Boot repair asks you where to keep the copy. ' +
            'Warning: after a wrong change, some PCs do not start. Press Yes only if you are sure.'
     $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair - firmware boot entries', 'YesNo', 'Warning')
     if ($r -ne 'Yes') { Write-FixLog 'firmware entries: cancelled'; return }
@@ -814,10 +862,13 @@ function Invoke-EbApply {
     $touch = @($ops | Where-Object { $null -ne $_.Number } | ForEach-Object { Format-EbBootName $_.Number })
     if ($dry) { Write-FixLog ('(dry run) would save the old entries to ' + $script:Eb.BackupDir) }
     else {
-        try { $p = Save-EfiBackup (ConvertTo-EfiBackup $s 'before-change' $script:Eb.Pc $touch) $script:Eb.BackupDir; Write-FixLog ('old entries saved: ' + $p) }
+        try {
+            if (-not (Set-EbKeptDir)) { Write-FixLog 'firmware entries: stopped, nothing changed'; return }
+            $p = Save-EfiBackup (ConvertTo-EfiBackup $s 'before-change' $script:Eb.Pc $touch) $script:Eb.BackupDir; Write-FixLog ('old entries saved: ' + $p)
+        }
         catch {
             Write-FixLog ('could not save the old entries: ' + $_.Exception.Message + ' - nothing changed')
-            [void][System.Windows.Forms.MessageBox]::Show('The backup could not be saved, so nothing was changed. Check that the stick is plugged in and has free space, then try again.', 'Boot repair', 'OK', 'Error'); return
+            [void][System.Windows.Forms.MessageBox]::Show('The backup could not be saved, so nothing was changed. Check that the stick or the drive you picked is plugged in and has free space, then try again.', 'Boot repair', 'OK', 'Error'); return
         }
     }
     # bcdedit's ids for the entries (550C); on a live system without bcdedit.exe (LiberNT / 2607A2), write UEFI variables
@@ -868,6 +919,11 @@ function Invoke-EbRestore {
     # became one "pick" and the restore read all files' hex joined (ToByte: "Could not find any recognizable digits")
     $bk = Get-EfiBackups $script:Eb.BackupDir
     $all = @($bk | Where-Object { $_.Pc -eq $script:Eb.Pc })
+    if (-not $Sample -and -not (Find-StickRoot) -and -not $script:BfKeep) {
+        # no stick: the copies from before a restart are in the folder that was picked then
+        $p = [string](Select-IanitorFolder -Owner $form -Title 'Where is the copy of the firmware boot entries?' -Note 'No IanitorPE stick was found. Pick the folder that you chose when the copy was made. Press Cancel to use the copy from this session.' -NoX)
+        if ($p) { $bk = Get-EfiBackups $p; $all = @($bk | Where-Object { $_.Pc -eq $script:Eb.Pc }); $script:BfKeep = $p; $script:Eb.BackupDir = $p }
+    }
     if (-not $all.Count) { [void][System.Windows.Forms.MessageBox]::Show(('No backup of this PC''s firmware entries in ' + $script:Eb.BackupDir + '.'), 'Restore', 'OK', 'Information'); return }
     $dlg = New-IanitorForm -Title 'Restore firmware boot entries' -Width 520 -Height 300
     $dlg.MinimumSize = [System.Drawing.Size]::Empty; $dlg.ClientSize = New-Object System.Drawing.Size(520, 300)
@@ -901,7 +957,10 @@ function Invoke-EbRestore {
     }
     Write-FixLog ('restore from ' + $pick.Path)
     if (-not $dry) {
-        try { $p = Save-EfiBackup (ConvertTo-EfiBackup $script:Eb.State 'full' $script:Eb.Pc) $script:Eb.BackupDir; Write-FixLog ('entries before the restore saved: ' + $p) }
+        try {
+            if (-not (Set-EbKeptDir)) { Write-FixLog 'restore: stopped, nothing restored'; return }
+            $p = Save-EfiBackup (ConvertTo-EfiBackup $script:Eb.State 'full' $script:Eb.Pc) $script:Eb.BackupDir; Write-FixLog ('entries before the restore saved: ' + $p)
+        }
         catch { Write-FixLog ('could not save the entries first: ' + $_.Exception.Message + ' - nothing restored'); return }
     }
     $fail = Restore-EfiBackup -Backup $pick.Data -DryRun:$dry -Log { param($t) Write-FixLog $t }
