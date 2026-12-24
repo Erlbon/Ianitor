@@ -16,6 +16,9 @@
     toolkinds  tests\panel\test-tool-kinds.ps1   (every menu tile has READ / CHANGE / OPENS, 1850B)
     lookpc     tests\panel\test-lookpc.ps1       (Look at this PC findings, 1856B)
     jsonmodes  tests\common\test-json-modes.ps1  (-Json of Hardware and Startup doctor, 1854A)
+    buildersource tests\builder\test-source-and-signatures.ps1 (the version of a zip, ClamAV before the first build)
+    bcdcopy    tests\bootfix\test-bootfix-bcdcopy.ps1 (Boot repair stops when the old boot settings are not copied)
+    tdbackup   tests\testdisk\test-testdisk-backup.ps1 (TestDisk-I: a saved sector first, never on the disk being changed)
     downloadspage tests\docs\test-downloads-page.ps1 (docs\DOWNLOADS.md matches tools-manifest.json, 1855B)
     libernt    tests\libernt\test-libernt.ps1    (Ianitor on LiberNT amd64: live test, chkdsk, Storage stand-in, hive
                loader, DISM, power; 2600-2607)
@@ -59,6 +62,9 @@ $tests = @(
     @{ Name = 'mask'; File = 'tests\common\test-mask.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'toolkinds'; File = 'tests\panel\test-tool-kinds.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'lookpc'; File = 'tests\panel\test-lookpc.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'buildersource'; File = 'tests\builder\test-source-and-signatures.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'bcdcopy'; File = 'tests\bootfix\test-bootfix-bcdcopy.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'tdbackup'; File = 'tests\testdisk\test-testdisk-backup.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'downloadspage'; File = 'tests\docs\test-downloads-page.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'jsonmodes'; File = 'tests\common\test-json-modes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },

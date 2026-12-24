@@ -1,0 +1,4 @@
+What this copy of Ianitor was made from. git fills in the two lines below when it makes a zip (see .gitattributes).
+The builder reads them (Get-IbVersionLabel in IanitorBuild.ps1). Do not change this file.
+commit: $Format:%H$
+names: $Format:%D$

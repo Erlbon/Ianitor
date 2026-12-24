@@ -703,10 +703,27 @@ function Get-TdBackupDir {
     if ($script:Test) { return (Join-Path $script:Work 'partbackups') }
     $s = Get-TdStick
     if ($s) { return (Get-IanitorPartBackupDir -StickRoot ($s + '\')) }
-    if ($script:BackupDir) { return $script:BackupDir }
-    $p = [string](Select-IanitorFolder -Owner $form -Title 'Where should the partition-table backup go?' -Note 'No IanitorPE stick found. Pick a folder on a disk that is not the one being changed.' -NoX)
-    if ($p) { $script:BackupDir = $p }
-    return $p
+    # checked each time: the folder picked for one disk can be on the disk that is chosen next
+    if ($script:BackupDir -and -not (Get-TdBackupDirWhy $script:BackupDir)) { return $script:BackupDir }
+    $script:BackupDir = ''
+    while ($true) {
+        $p = [string](Select-IanitorFolder -Owner $form -Title 'Where should the partition-table backup go?' -Note 'No IanitorPE stick found. Pick a folder on a disk that is not the one being changed.' -NoX)
+        if (-not $p) { return '' }
+        $why = Get-TdBackupDirWhy $p
+        if (-not $why) { $script:BackupDir = $p; return $p }
+        [void][System.Windows.Forms.MessageBox]::Show($why, $script:Title, 'OK', 'Warning')
+    }
+}
+
+function Get-TdBackupDirWhy([string]$Folder) {
+    # '' = a backup can go to this folder; else why not: a backup on the disk being changed can be lost with it
+    $cur = $script:Td.Cur
+    if (-not $cur -or $cur.Kind -ne 'disk') { return '' }
+    $dn = Get-TdDiskOfFolder -Folder $Folder
+    if ($null -eq $dn) { return '' }   # a network folder
+    if ([int]$dn -lt 0) { return 'The program cannot tell which disk that folder is on. Pick a folder on a drive with a letter, on another disk.' }
+    if ([int]$dn -eq [int]$cur.Number) { return 'That folder is on the disk being changed. Pick a folder on another disk.' }
+    return ''
 }
 
 function Get-TdBackupLine {
@@ -789,13 +806,16 @@ function Start-TdMend($P) {
         Show-TdView; return
     }
     # MBR: TestDisk's own boot menu (tested: advanced,<n>,boot,noconfirm,backupntfs)
-    New-Item -ItemType Directory -Force -Path $save | Out-Null
-    $s = Open-PbStream -Target $cur.Source
-    try { $before = Read-TdSector $s $P.Start $ss } finally { $s.Close() }
-    [System.IO.File]::WriteAllBytes((Join-Path $save ('bootsector-' + $P.Start + '-before-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bin')), $before)
+    $saved = Join-Path $save ('bootsector-' + $P.Start + '-before-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.bin')
+    try {
+        New-Item -ItemType Directory -Force -Path $save | Out-Null
+        $s = Open-PbStream -Target $cur.Source
+        try { $before = Read-TdSector $s $P.Start $ss } finally { $s.Close() }
+        [System.IO.File]::WriteAllBytes($saved, $before)
+    } catch { $script:Td.Note = ('Nothing was written: the old boot sector could not be saved first (' + $_.Exception.Message + ').'); $script:Td.NoteBad = $true; Show-TdView; return }
     try { $script:Td.WentOffline = $(if ($cur.Kind -eq 'disk') { Enter-TdWrite $cur.Number } else { $false }) }
     catch { $script:Td.Note = ('Nothing was written: ' + $_.Exception.Message); $script:Td.NoteBad = $true; Show-TdView; return }
-    $script:Td.Pending = [pscustomobject]@{ Mend = $P; Save = $save }
+    $script:Td.Pending = [pscustomobject]@{ Mend = $P; Save = $saved }
     Start-TdRun 'mendmbr' (Get-TdCurrentNo $P)
     Show-TdView
 }
@@ -1033,8 +1053,8 @@ function Complete-TdRun {
         'mendmbr' {
             $pend = $script:Td.Pending; $script:Td.Pending = $null; $script:Td.Boot = @{}
             $st = Get-TdBootState $pend.Mend
-            if ($st.Primary -eq 'ok') { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = ('Boot sector mended from its backup copy (TestDisk) and checked. The old one is saved in ' + $pend.Save + '.'); What = 'mend' } }
-            else { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('The boot sector is still not sound (' + $st.Why + '). ' + $why + ' The old one is saved in ' + $pend.Save + '. Use the full TestDisk.'); What = 'mend' } }
+            if ($st.Primary -eq 'ok') { $script:Td.Done = [pscustomobject]@{ Ok = $true; Text = ('Boot sector mended from its backup copy (TestDisk) and checked. The old one is saved as ' + $pend.Save + '.'); What = 'mend' } }
+            else { $script:Td.Done = [pscustomobject]@{ Ok = $false; Text = ('The boot sector is still not sound (' + $st.Why + '). ' + $why + ' The old one is saved as ' + $pend.Save + '. Use the full TestDisk.'); What = 'mend' } }
             Start-TdRun 'quick'
         }
         'bsdry' {

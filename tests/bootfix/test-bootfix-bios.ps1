@@ -38,7 +38,7 @@ try {
         $script:Evt.Add($n + ' ' + ($ArgList -join ' '))
         return [int]$script:Codes[$n]
     }
-    function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = '') { $script:Evt.Add('oldbcd ' + $EspLetter + ':\' + $Rel) }
+    function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = '') { $script:Evt.Add('oldbcd ' + $EspLetter + ':\' + $Rel); return @{ State = 'saved'; Why = '' } }
     function Backup-IanitorPartTable { param([int]$DiskNumber, [string]$OutDir, [string]$Reason)
         $script:Evt.Add('mbrbackup disk' + $DiskNumber + ' ' + $OutDir)
         if ($script:BackupOk) { return @{ Ok = $true; Folder = (Join-Path $OutDir 'f1'); Message = '' } } else { return @{ Ok = $false; Folder = ''; Message = 'disk busy' } } }

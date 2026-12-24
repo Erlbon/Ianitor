@@ -86,9 +86,10 @@ writes, the builder checks that the same stick is still there. If not, it stops 
 
 Virus scan needs signatures to find viruses. If you put them on the stick, Virus scan works on a PC without a network:
 
-1. Build one time with **Virus scan** ticked. This build downloads ClamAV, which gets the signatures.
-2. Press **Get virus signatures now**. The first download is about 250 MB.
-3. Build again. The build puts the signatures on the stick.
+1. Tick **Virus scan**.
+2. Press **Get virus signatures now**. The first time, the builder also downloads ClamAV, the program that gets the
+   signatures. The signatures are about 250 MB.
+3. Build the stick. The build puts the signatures on the stick.
 
 After the first build, there is a shorter way: run `Update-IanitorStick.ps1` from the stick. See
 [Update the stick](../README.md#update-the-stick).
