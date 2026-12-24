@@ -39,10 +39,17 @@ if present, else the app default); never force Calibri on code.
 
 | File | App | Where the build puts it | Notes |
 |---|---|---|---|
-| `qt\ianitor-qt.qss` | (not used since 1430B, 4 Dec 2026: our own TestDisk build has no QPhotoRec; PhotoRec is console PhotoRec under our window, PhotoRec-I, whose "Open the full PhotoRec" uses the console look below) | - | kept for a later Qt build. TestDisk itself is a console program: its guided jobs run in our own window (`owntools\ianitor-testdisk.ps1`, 1398A), and "Open the full TestDisk" there sets the console's colours, Consolas font and window size under `HKCU\Console\TestDisk-I` before it starts (1395B). TestDisk draws its selected line in reverse video, so that line shows light text with slate letters, not amber. |
+| `qt\ianitor-qt.qss` | (not used since 4 Dec 2026: our own TestDisk build has no QPhotoRec) | - | kept for a later Qt build; see "TestDisk and PhotoRec" below |
 | `crystaldiskinfo\DiskInfo.ini`, `crystaldiskinfo\theme-ianitor.ini` | CrystalDiskInfo | beside `DiskInfo64.exe` | Calibri and a dark theme; the builder makes an "Ianitor" theme from the Dark one with readable button text. `NOTES.md` has the details. |
 | `palette\IanitorTheme.ps1` | Ianitor's own tools | `X:\Windows\Web\Ianitor\IanitorTheme.ps1` | the palette for the tool windows |
 | `palette\ianitor-palette.json` | everything | reference | the single source of the palette |
+
+## TestDisk and PhotoRec
+
+Both are console programs that run under our own windows, TestDisk-I and PhotoRec-I. In `owntools\ianitor-testdisk.ps1`,
+"Open the full TestDisk" sets the console before it starts: the colours, the Consolas font and the window size, under
+`HKCU\Console\TestDisk-I` (1395B, 1398A). "Open the full PhotoRec" in PhotoRec-I uses the same console look (1430B).
+TestDisk draws its selected line in reverse video, so that line has a light background with slate letters, not amber.
 
 ## Own tools
 

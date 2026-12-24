@@ -2,16 +2,24 @@
 
 Ianitor's own test builds go through the same builder and engine as a user's, never a separate script, so every test
 round also tests what users get. The **Developer** section of the builder window holds:
-- the build switches: no Wi-Fi, the stock Aero look, RodaPE as the PE shell (an experiment), and the boot
-  overlay that lets `\ianitorpe\override` on the stick replace PE scripts (the developer test loop; never in a
-  user's build), and the test agent on COM1 (for test rounds in a virtual machine; a release build refuses it);
+
+- the build switches:
+  - no Wi-Fi;
+  - the stock Aero look;
+  - RodaPE as the PE shell (an experiment);
+  - the boot overlay that lets `\ianitorpe\override` on the stick replace PE scripts (the developer test loop, never in a
+    user's build);
+  - the planned tools in the IanitorPE menu, dimmed and marked "planned";
+  - the test agent on COM1 (for test rounds in a virtual machine);
 - local builds to use instead of downloads, for any tool (for example your own RodaPE publish folder);
 - **Load settings...** and **Save settings as...**, so a test setup is one file. The engine reads that file
-  without the window:
+  without the window.
 
 ```powershell
 powershell -File Build-Ianitor.ps1 -Settings <your test settings.json>
 ```
+
+A release build refuses the boot overlay, the planned tools and the test agent. So does a stick that is given away.
 
 The scripts in this folder run the VM test rounds. Their local folders come from ONE file,
 `ianitor-dev-settings.json` (copy `ianitor-dev-settings.example.json` to start). `Run-IanitorVm.ps1 -BuilderStick`

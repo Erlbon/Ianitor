@@ -141,7 +141,7 @@ function Select-IbWorkDrive($Drives, [string]$SystemDrive) {
     if ($other.Count) {
         $d = $other[0]; $l = ([string]$d.Letter).ToUpperInvariant()
         return @{ Letter = $l; Why = ($l + ': is this PC' + [char]39 + 's internal drive with the most free space (' + (Format-IbSize ([int64]$d.Free)) + ' free). ' +
-            'Drive ' + $sys + ': holds Windows, so the builder keeps its downloads and builds off it.') }
+            'Drive ' + $sys + ': holds Windows, so the builder keeps its downloads and builds on another drive.') }
     }
     return @{ Letter = $sys; Why = ('Drive ' + $sys + ': holds Windows, but this PC has no other internal NTFS drive (USB and SD drives and mounted disk images do not count).') }
 }
@@ -251,6 +251,13 @@ function Test-IbStickConfirmed($Stick, [datetime]$Now = (Get-Date), [double]$Max
     return @{ Ok = $true; Why = '' }
 }
 
+function Test-IbForeignStickFolder([string]$OutputDir) {
+    # Each build deletes <output>\stick. True: that folder holds files, and no build made it (a build always makes ianitorpe in it)
+    $dir = Join-Path $OutputDir 'stick'
+    if (-not (Test-Path -LiteralPath $dir)) { return $false }
+    if (Test-Path -LiteralPath (Join-Path $dir 'ianitorpe')) { return $false }
+    return (@(Get-ChildItem -LiteralPath $dir -Force -ErrorAction Stop).Count -gt 0)
+}
 function Get-IbWorkFolderProblem([string]$Path) {
     # 2456: DISM needs the work folder on a fixed NTFS drive of this PC, not on a share, a stick or an exFAT disk.
     # '' = fine or cannot be told (a drive that is not there yet); otherwise one plain sentence about the folder.
@@ -701,11 +708,11 @@ function Test-IbThisPc($Facts) {
         ', build ' + $Facts.CurrentBuild + $(if ($Facts.Ubr) { '.' + $Facts.Ubr } else { '' })
     $r = @{ Fits = $false; Why = ''; Name = $name; Stamp = ([string]$Facts.CurrentBuild + '.' + [string]$Facts.Ubr) }
     $instead = ' Use the download or your own ISO.'
-    if (-not $Facts.Is64Process) { $r.Why = 'The builder runs as a 32-bit program here, so it cannot read this PC' + [char]39 + 's own System32. Start it with Start-Builder.cmd.'; return $r }
-    if ($Facts.Machine -ne 'x64') { $r.Why = 'This PC runs ' + $winName + ' for ' + $(if ($Facts.Machine) { $Facts.Machine.ToUpperInvariant() } else { 'an unknown processor' }) + '. IanitorPE is x64 and needs the files of an x64 Windows.' + $instead; return $r }
+    if (-not $Facts.Is64Process) { $r.Why = 'The builder runs as a 32-bit program here, so it cannot read this PC' + [char]39 + 's own system files. Start it with Start-Builder.cmd.'; return $r }
+    if ($Facts.Machine -ne 'x64') { $r.Why = 'This PC runs ' + $winName + ' for ' + $(if ($Facts.Machine) { $Facts.Machine.ToUpperInvariant() } else { 'an unknown processor' }) + '. IanitorPE needs the files of Windows 11 for x64.' + $instead; return $r }
     if ($Facts.InstallationType -and $Facts.InstallationType -ne 'Client') { $r.Why = 'This PC runs Windows Server (' + $Facts.InstallationType + '). IanitorPE needs the files of Windows 11 for PCs.' + $instead; return $r }
     if ([int]$Facts.FileBuild -ne $IbPeBuild) {
-        $r.Why = 'This PC runs ' + $winName + ', build ' + $Facts.CurrentBuild + ' (its system files are build ' + $Facts.FileBuild + '). IanitorPE needs the files of Windows 11 24H2 or 25H2 (build ' + $IbPeBuild + '), like its Windows PE.' + $instead
+        $r.Why = 'This PC runs ' + $winName + ', build ' + $Facts.CurrentBuild + ' (its system files are build ' + $Facts.FileBuild + '). IanitorPE needs the files of Windows 11 24H2 or 25H2 (build ' + $IbPeBuild + '), the same build as its Windows PE.' + $instead
         return $r
     }
     $r.Fits = $true
@@ -794,7 +801,7 @@ function Save-IbDownload([string]$Url, [string]$To, [string]$Hash, [int64]$Size,
             $got = -join ($algo.Hash | ForEach-Object { $_.ToString('x2') })
             if ($got -ne $Hash.ToLowerInvariant()) {
                 Write-IbOut ('Hash mismatch for ' + [IO.Path]::GetFileName($To) + ': got ' + $got + ', expected ' + $Hash.ToLowerInvariant())
-                throw ('The file ' + [IO.Path]::GetFileName($To) + ' arrived damaged or changed, so it was thrown away. Try again; if it happens twice, the download may be blocked on this network.')
+                throw ('The file ' + [IO.Path]::GetFileName($To) + ' arrived damaged or changed, so the builder deleted it. Try again. If it happens twice, try another network: a filter possibly changes the download.')
             }
         }
         if (Test-Path -LiteralPath $To) { Remove-Item -LiteralPath $To -Force }
@@ -1149,7 +1156,7 @@ function Invoke-IbFetchTools($S) {
     $i = 0; $skipped = @(); $failed = @(); $noDl = @()
     foreach ($t in $want) {
         $i++
-        Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Fetching ' + $t.Name + ' from ' + (Get-IbToolOrigin $t) + $(if ([int64]$t.Size -gt 0) { ' (' + (Format-IbSize ([int64]$t.Size)) + ')' } else { '' }) })
+        Write-IbStage $i $want.Count $true $(if (& $isLocal $t.Id) { 'Using your local build of ' + $t.Name } else { 'Downloading ' + $t.Name + ' from ' + (Get-IbToolOrigin $t) + $(if ([int64]$t.Size -gt 0) { ' (' + (Format-IbSize ([int64]$t.Size)) + ')' } else { '' }) })
         $local = $null; if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains($t.Id)) { $local = [string]$S.ToolPaths[$t.Id] }
         if ($local) {
             if (Test-Path -LiteralPath $local) { Write-IbOut ($t.Name + ': using the local build in ' + $local); continue }
@@ -1167,7 +1174,7 @@ function Invoke-IbFetchTools($S) {
     if ($noDl.Count) { Write-IbResult fail ('No download yet for: ' + ($noDl -join ', ') + '. The build needs it: choose your own build of it under Developer, Local builds.' + $(if ($failed.Count) { ' Could not download: ' + ($failed -join ', ') + '.' } else { '' })); exit 1 }
     if ($failed.Count) { Write-IbResult fail ('Could not download: ' + ($failed -join ', ') + '. Check the internet connection and press Build again. Open the log for the reason.'); exit 1 }
     if ($skipped.Count) { Write-IbResult warn ('Tools downloaded. These were left out because they have no download yet: ' + ($skipped -join ', ') + '.'); return }
-    Write-IbResult ok 'All tools fetched and checked.'
+    Write-IbResult ok 'All tools are downloaded and checked.'
 }
 
 function Invoke-IbFetchSignatures($S) {
@@ -1182,7 +1189,7 @@ function Invoke-IbFetchSignatures($S) {
     $fc = Join-Path $dir 'freshclam.exe'
     if (-not (Test-Path -LiteralPath $fc)) { Write-IbOut ('freshclam.exe not found: ' + $fc); Write-IbResult fail 'Virus scan has not been downloaded yet. Tick Virus scan, build once, then press this button again.'; exit 1 }
     $conf = Join-Path $S.RepoRoot 'clamav\conf\freshclam.conf'
-    if (-not (Test-Path -LiteralPath $conf)) { Write-IbResult fail ('missing ' + $conf); exit 1 }
+    if (-not (Test-Path -LiteralPath $conf)) { Write-IbResult fail ('The ClamAV settings file is missing: ' + $conf + '. Unzip the builder again.'); exit 1 }
     $db = Join-Path $S.WorkDir 'cache\clamav-db'
     New-Item -ItemType Directory -Force -Path $db | Out-Null
     Write-IbStage 1 1 $true 'Downloading the virus database (about 250 MB the first time)'
@@ -1191,9 +1198,9 @@ function Invoke-IbFetchSignatures($S) {
     & $fc ('--config-file=' + $conf) ('--datadir=' + $db) 2>&1 | ForEach-Object { Write-IbOut ([string]$_) }
     $code = $LASTEXITCODE; $ErrorActionPreference = $eap
     $st = Get-IbSignatureState $S.WorkDir
-    if ($code -ne 0 -or -not $st.Count) { Write-IbResult fail ('The virus database could not be downloaded (code ' + $code + '). Is this PC online?'); exit 1 }
+    if ($code -ne 0 -or -not $st.Count) { Write-IbResult fail ('The virus database could not be downloaded (code ' + $code + '). Check that this PC is online, then try again. If it fails again, wait a few hours: the ClamAV servers limit how often one PC can download.'); exit 1 }
     Write-IbOut ('IANITOR-OUTPUT ' + $db)
-    Write-IbResult ok ('Virus database ready (' + (Format-IbSize $st.Bytes) + '). The next build puts them on the stick.')
+    Write-IbResult ok ('Virus database ready (' + (Format-IbSize $st.Bytes) + '). The next build puts it on the stick.')
 }
 
 function Invoke-IbFetchPinget($S) {
@@ -1221,7 +1228,7 @@ if ($IbDo) {
             'FetchTools'  { Invoke-IbFetchTools $S }
             'FetchPinget' { Invoke-IbFetchPinget $S }
             'FetchSignatures' { Invoke-IbFetchSignatures $S }
-            'Catalog'     { $x = Get-IbCatalogXml $S; Write-IbOut ('IANITOR-OUTPUT ' + $x); Write-IbResult ok 'Catalog ready.' }
+            'Catalog'     { $x = Get-IbCatalogXml $S; Write-IbOut ('IANITOR-OUTPUT ' + $x); Write-IbResult ok "Microsoft's list is ready." }
             default       { throw ('unknown -Do ' + $IbDo) }
         }
         exit 0
