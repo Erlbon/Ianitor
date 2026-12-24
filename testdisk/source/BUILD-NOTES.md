@@ -11,7 +11,7 @@ Upstream's git code at commit 02941e1 (15 Nov 2026, version string 7.3-WIP), not
 Upstream has one line of development (master) and no maintenance branch: no fix made since Feb 2024 reaches 7.2,
 and no date for 7.3 is known. Since 7.2 there are 80 commits: among them bounds checks when reading NTFS attributes
 (Aug 2026), a fix for PhotoRec's free-space search on NTFS (Apr 2025), new file types and better size detection.
-Erlend: "We have downloaded, we have built the code. We know it is safe, and if something happens, we can develop it
+The owner: "We have downloaded, we have built the code. We know it is safe, and if something happens, we can develop it
 further ourselves." The comparison (dates, sizes, features, test results) was a report on the build machine, outside this repo.
 
 A newer upstream commit: put its GitHub archive in ARCHIVES and set `TD_ARCHIVE=<its name> TD_SHA256=<its sum>`
@@ -76,7 +76,7 @@ commit 454b66e, 28 Sep 2026, for issue 167; GPL 2 or later); the author is credi
   the first header buffer (so a camera photo with a large EXIF block could be lost), and it changes how
   `jpg_get_size()` reads every JPG even with the filter off. 214 leaves PhotoRec's default path as it was.
 - PhotoRec-I (`owntools\ianitor-photorec.ps1`, step 3) passes `image_min_pixels,100000` when "Skip small pictures"
-  is ticked (Erlend 4 Dec: 1462A-1466A). Recover formatted disk passes no minimum (1467A).
+  is ticked (the owner 4 Dec: 1462A-1466A). Recover formatted disk passes no minimum (1467A).
 
 ### photorec-status-file.patch: the status file for PhotoRec-I
 
@@ -106,7 +106,7 @@ leaves the console questions in, so the patch stays; PhotoRec-I does not use /lo
 
 ### The seven TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, Ianitor's own)
 
-Written by the TestDisk study thread on Erlend's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
+Written by the TestDisk study thread on the owner's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
 them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
 outside this repo). Each patch's header says what it changes and why. GPL 2 or later.
 

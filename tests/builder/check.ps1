@@ -718,6 +718,16 @@ Check 'source wanted: the real manifest leaves the ClamAV source out when Virus 
 Check 'work folder: a share is refused' ((Get-IbWorkFolderProblem '\\server\share\build') -match 'network share') (Get-IbWorkFolderProblem '\\server\share\build')
 Check 'work folder: the folder of this check (a fixed NTFS drive in test PCs) is fine, or says why not' ($(if ((New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot($Work))).DriveFormat -eq 'NTFS' -and (New-Object System.IO.DriveInfo([IO.Path]::GetPathRoot($Work))).DriveType -eq 'Fixed') { (Get-IbWorkFolderProblem $Work) -eq '' } else { [bool](Get-IbWorkFolderProblem $Work) })) (Get-IbWorkFolderProblem $Work)
 Check 'work folder: an empty name is not judged' ((Get-IbWorkFolderProblem '') -eq '') 'judged'
+# each build deletes <output>\stick: only one that a build made, or an empty one, may go
+$sf = Join-Path $Work 'stickfolder'; if (Test-Path -LiteralPath $sf) { Remove-Item -LiteralPath $sf -Recurse -Force }
+New-Item -ItemType Directory -Force -Path $sf | Out-Null
+Check 'stick folder: none yet is fine' (-not (Test-IbForeignStickFolder $sf)) 'refused'
+New-Item -ItemType Directory -Force -Path (Join-Path $sf 'stick') | Out-Null
+Check 'stick folder: an empty one is fine' (-not (Test-IbForeignStickFolder $sf)) 'refused'
+[IO.File]::WriteAllText((Join-Path (Join-Path $sf 'stick') 'holiday.txt'), 'mine')
+Check 'stick folder: with files of the user it is refused' (Test-IbForeignStickFolder $sf) 'accepted'
+New-Item -ItemType Directory -Force -Path (Join-Path (Join-Path $sf 'stick') 'ianitorpe') | Out-Null
+Check 'stick folder: one that a build made is fine' (-not (Test-IbForeignStickFolder $sf)) 'refused'
 # 2453: PowerShell 7's name no longer says nothing uses it
 $pw7 = @($man0 | Where-Object { $_.id -eq 'pwsh7' })[0]
 Check 'PowerShell 7: its name in the tools file is plain' ($pw7 -and [string]$pw7.name -eq 'PowerShell 7.7') ([string]$pw7.name)

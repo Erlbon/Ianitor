@@ -78,7 +78,7 @@ function Get-IbToolDir([string]$Id) {
     $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$t.url).AbsolutePath))
     $out = Join-Path $dir 'unpacked'
     if ($Plan) { return $out }
-    if (-not (Test-Path -LiteralPath $file)) { throw ($t.name + ' was not downloaded yet. Run the Tools step first (' + $file + ').') }
+    if (-not (Test-Path -LiteralPath $file)) { throw ($t.name + ' is not in the work folder (' + $file + '). Press Build Ianitor again: it downloads the tools first.') }
     # 274: the folder is trusted only with a stamp of the download it came from (a new version with the same file name,
     # or an unpack that was stopped half-way, is unpacked again); the unpack goes to unpacked.tmp and is renamed when whole
     $stampFile = Join-Path $dir 'unpacked-from.txt'
@@ -88,7 +88,7 @@ function Get-IbToolDir([string]$Id) {
     if (-not (Test-Path -LiteralPath $out)) {
         # 2433: the zip in the cache is checked just before it is unpacked: a tool zip keeps its name across releases, and a
         # damaged or old one must not be unpacked and stamped with the new hash
-        if (-not (Test-IbCachedFileOk $file ([string]$t.sha256))) { throw ($t.name + ' is not downloaded or damaged (' + $file + '). Run the Tools step again.') }
+        if (-not (Test-IbCachedFileOk $file ([string]$t.sha256))) { throw ($t.name + ' is damaged or not complete (' + $file + '). Press Build Ianitor again: it downloads the file again.') }
         $tmp = Join-Path $dir 'unpacked.tmp'
         if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
         New-Item -ItemType Directory -Force -Path $tmp | Out-Null
@@ -260,6 +260,7 @@ try {
     # 2456: the work folder must be one DISM can use (a fixed NTFS drive of this PC), found now and not at step 4
     $wfProblem = Get-IbWorkFolderProblem $work
     if ($wfProblem) { throw ('The work folder ' + $work + ' ' + $wfProblem + '. Choose another work folder.') }
+    if (-not $Plan -and (Test-IbForeignStickFolder $S.OutputDir)) { throw ('The folder ' + (Join-Path $S.OutputDir 'stick') + ' has files that the builder did not make, and the build must delete that folder. Move your files, or choose another output folder.') }
     # 252: nothing the build reads or writes may sit on the stick that step 16 erases
     if ($S.Output.Stick) {
         # 2432: a stick left in an old settings file is never erased: the confirmation must be recent
@@ -269,7 +270,7 @@ try {
         if ($onStick.Count) { throw ('Stopped before anything was erased. These files or folders are on the USB stick you chose to erase: ' + ($onStick -join '; ') + '. Move them to another drive, or pick another stick.') }
     }
     $adk = Find-IbAdk
-    if (-not $adk.Found -or -not $adk.PeFound) { throw 'the Windows ADK and its Windows PE add-on are needed' }
+    if (-not $adk.Found -or -not $adk.PeFound) { throw 'The Windows ADK or its Windows PE add-on was not found. Install both from the builder (section This PC), then build again.' }
     Write-Log ('ADK ' + $adk.Version + ', PE add-on ' + $adk.PeVersion + $(if ($adk.Tested) { ' (tested)' } else { ' (not the tested ' + $IbAdkTested + ')' }))
     $ocs = Join-Path $adk.Root 'Windows Preinstallation Environment\amd64\WinPE_OCs'
     foreach ($k in $src.Keys) { if (Test-Path -LiteralPath $src[$k]) { Write-Log ('   ' + $k + ': ' + $src[$k]) } else { Add-IbNote ($k + ' was not found: ' + $src[$k] + '. Check that its folder is still there.') } }
@@ -290,7 +291,7 @@ try {
             # 273: a local folder that is there but lacks the tool's program is found now, not at step 7
             if ($Plan -and $there -and $t.pe -and $t.pe.exe -and $t.pe.folder -ne 'system32' -and -not (Test-Path -LiteralPath (Join-Path (Get-IbPeFrom $t $d) $t.pe.exe))) { Add-IbNote ($t.name + ' is incomplete: ' + $t.pe.exe + ' was not found in ' + $d + '. Check that you unpacked the whole download.') }
         }
-        elseif ($t.required) { throw ($t.name + ' has no download and no local folder was chosen. Tick another source or choose a folder.') }
+        elseif ($t.required) { throw ($t.name + ' has no download, and you chose no local folder. Choose a folder with your own build of it under Developer, Local builds.') }
         else { Write-Log ('   ' + $t.name + ': not in this build') }
     }
     # 1317A / 1314B: a GPL or LGPL tool whose source is not in this build still goes in, with a note at the end.
@@ -327,8 +328,8 @@ try {
         }
         if ($esd) { $image = Join-Path $work ('cache\windows\' + $esd.Name) }
         elseif ($Plan) { $image = $null; Write-Log ('   Windows download: chosen from Microsoft' + [char]39 + 's list when the build runs (' + $S.Source.Language + ')') }
-        else { throw ('no Windows download chosen and Microsoft' + [char]39 + 's list is not in the work folder (open the builder and pick a language)') }
-        if ($image -and -not $Plan -and -not (Test-Path -LiteralPath $image)) { throw ('the Windows download is not in the work folder: ' + $image) }
+        else { throw ('Microsoft' + [char]39 + 's list of Windows downloads is not in the work folder. In the builder, under Windows source, press Get Microsoft' + [char]39 + 's list and choose a language. Then build again.') }
+        if ($image -and -not $Plan -and -not (Test-Path -LiteralPath $image)) { throw ('The Windows download is not in the work folder: ' + $image + '. Press Build Ianitor again to download it.') }
     } else {
         $fs = Find-IbSourceImage $S.Source.Path
         if ($fs.Iso) {
@@ -377,7 +378,7 @@ try {
     Step $true 'Copying Windows PE from the ADK (copype)'
     $rc = Invoke-IbCmd 'copype-run.cmd' 'copype amd64 "%IB_PE%"' @{ IB_PE = $pe }
     if (-not $Plan) {
-        if ($rc -ne 0 -or -not (Test-Path -LiteralPath $wim)) { throw ('copype failed (exit ' + $rc + ')') }
+        if ($rc -ne 0 -or -not (Test-Path -LiteralPath $wim)) { throw ('Could not copy Windows PE from the ADK (copype, exit ' + $rc + ')') }
         Write-Log ('   boot.wim {0:n0} MB' -f ((Get-Item $wim).Length / 1MB))
     }
 
@@ -579,7 +580,7 @@ try {
         Write-CrlfFile (Join-Path $webWifi 'ianitor-wifi.ps1') (Test-IbScript (Join-Path $src.OwnTools 'ianitor-wifi.ps1'))
         Write-CrlfFile (Join-Path $sys32 'ianitor-wifi-up.ps1') (Test-IbScript (Join-Path $src.Wifi 'ianitor-wifi-up.ps1'))
     } catch {
-        Add-IbNote ('Wi-Fi is not in this build (' + $_.Exception.Message + '). The build went on without it.')
+        Add-IbNote ('Wi-Fi is not in this build (' + $_.Exception.Message + '). The build continued without it.')
         $noWifi = $true
         # 271: a failed Wi-Fi step can leave its hive loaded; the commit would then fail. Unload it, or stop here.
         if (-not $Plan) { Clear-IbHives 'after the failed Wi-Fi step' }
@@ -626,7 +627,7 @@ try {
             $wm = 'HKLM' + $bs + 'IANITOR_DEF\Control Panel\Desktop\WindowMetrics'; $mBad = 0
             foreach ($k in $metrics.Keys) { if ((Invoke-IbReg @('add', $wm, '/v', $k, '/t', 'REG_SZ', '/d', $metrics[$k], '/f')) -ne 0) { $mBad++ } }
             foreach ($k in $fontVals.Keys) { if ((Invoke-IbReg @('add', $wm, '/v', $k, '/t', 'REG_BINARY', '/d', $fontVals[$k], '/f')) -ne 0) { $mBad++ } }
-            if ($mBad) { Add-IbNote ([string]$mBad + ' window size or font value(s) could not be written. Windows uses its own sizes for those; the build went on.') }
+            if ($mBad) { Add-IbNote ([string]$mBad + ' window size or font value(s) could not be written. Windows uses its own sizes for those. The build continued.') }
             else { Write-Log ('   ' + ($metrics.Count + $fontVals.Count) + ' window sizes and fonts (WindowMetrics) in the DEFAULT hive') }
         }
         Write-Log ('   ' + $cols.Count + ' system colours in the DEFAULT hive')
@@ -668,7 +669,7 @@ try {
         if (Test-Path -LiteralPath $wdsIni) {
             if (-not $Plan) { try { Copy-Item -LiteralPath $wdsIni -Destination (Join-Path $pf 'WinDirStat') -Force } catch { Add-IbNote ('WinDirStat settings NOT COPIED: ' + $_.Exception.Message) } }
             Write-Log '   WinDirStat: WinDirStat.ini (portable, dark, every delete question on)'
-        } else { Add-IbNote ('WinDirStat settings were not found (' + $wdsIni + '); it runs with its own defaults.') }
+        } else { Add-IbNote ('WinDirStat settings were not found (' + $wdsIni + '). WinDirStat uses its own defaults.') }
     }
     # 2506-2515 (9 Dec 2026): vigil.exe is the program only; the Apache-2.0 licence and the third-party notices of
     # Spoke-Vigil (the registry reader it is built with) go beside it. NON-FATAL.
@@ -794,12 +795,12 @@ try {
             # 1316A + 6 Dec 2026: the repo's effigi\licenses holds the whole set (every licence text of the shipped files,
             # SOURCE.txt, the notices of what sgdisk64 has built in), so a build from the download has them too
             $repoLic = Join-Path $S.RepoRoot 'effigi\licenses'
-            if (-not (Test-Path -LiteralPath (Join-Path $repoLic 'ddrescue-GPL.txt'))) { Add-IbNote ('Missing: the licence files for Copy to a new disk (' + $repoLic + '). Add them before you give this stick to someone.') }
+            if (-not (Test-Path -LiteralPath (Join-Path $repoLic 'ddrescue-GPL.txt'))) { Add-IbNote ('Missing: the licence files of Effigi, the disk copier (' + $repoLic + '). Add them before you give this stick to someone.') }
             Copy-IbTree $repoLic (Join-Path $etTo 'licenses') @('/XD', 'qemu')
             $effigiTools = $true
             Write-Log ('   Effigi copy tools: ' + @($pins.Keys).Count + ' pinned files from ' + $etFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi copy tools: not in this build (no local ianitor-tools folder); Copy to a new disk is left out' }
-    } catch { Add-IbNote ('Left out: Copy to a new disk (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: Effigi, the disk copier (' + $_.Exception.Message + ').') }
     # Effigi's image converter (1357A): qemu-img and its DLLs, exactly the pinned files (ToolPaths 'effigi-qemu'), into
     # X:\Windows\Web\Ianitor\effigi\qemu, a folder of its own (MinGW DLLs, never beside the MSYS2 ones above), licences
     # beside them. Missing or changed: only the converter is left out. NON-FATAL.
@@ -822,7 +823,7 @@ try {
             }
             Write-Log ('   Effigi image converter: ' + @($eq.pin.Keys).Count + ' pinned files from ' + $eqFrom + ' to X:\Windows\Web\Ianitor\effigi\qemu, every SHA-256 checked')
         } else { Write-Log '   Effigi image converter (qemu-img): not in this build' }
-    } catch { Add-IbNote ('Left out: the image converter for Copy to a new disk (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: the image converter of Effigi (' + $_.Exception.Message + ').') }
     # Effigi's E01 programs (9 Dec 2026): ewfacquire, ewfexport, ewfverify and ewfinfo, our own build of libewf, exactly
     # the pinned files (ToolPaths 'effigi-ewf'), into X:\Windows\Web\Ianitor\effigi beside ddrescue (they are MSYS2
     # programs and share its msys-2.0.dll). Their licences are in the repo's effigi\licenses\libewf, copied above.
@@ -840,7 +841,7 @@ try {
             }
             Write-Log ('   Effigi E01 programs: ' + @($ee.pin.Keys).Count + ' pinned files from ' + $eeFrom + ' to X:\Windows\Web\Ianitor\effigi, every SHA-256 checked')
         } else { Write-Log '   Effigi E01 programs (libewf): not in this build' }
-    } catch { Add-IbNote ('Left out: E01 and Ex01 files in Copy to a new disk (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: E01 and Ex01 files in Effigi (' + $_.Exception.Message + ').') }
     # Effigi's compressed raw programs (2548A, 9 Dec 2026): zstd.exe and xz.exe, the authors' own Windows builds, exactly
     # the pinned files (ToolPaths 'effigi-pack'), into X:\Windows\Web\Ianitor\effigi\pack, where Effigi looks for them.
     # Their licences are in the repo's effigi\licenses\pack, copied with the other Effigi licences. Missing or changed:
@@ -858,7 +859,7 @@ try {
             }
             Write-Log ('   Effigi zstd and xz: ' + @($ep.pin.Keys).Count + ' pinned files from ' + $epFrom + ' to X:\Windows\Web\Ianitor\effigi\pack, every SHA-256 checked')
         } else { Write-Log '   Effigi zstd and xz: not in this build' }
-    } catch { Add-IbNote ('Left out: .xz and .zst images in Copy to a new disk (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: .xz and .zst images in Effigi (' + $_.Exception.Message + ').') }
     # Effigi's Macrium Reflect X reader (2544A, 10 Dec 2026): img_to_vhdx.exe, Macrium's own program built from its source,
     # exactly the pinned file (ToolPaths 'effigi-macrium'), into X:\Windows\Web\Ianitor\effigi\macrium, where Effigi looks
     # for it. Its licences are in the repo's effigi\licenses\macrium. Missing or changed: only .mrimgx images are left out
@@ -875,7 +876,7 @@ try {
             }
             Write-Log ('   Effigi Macrium reader: ' + @($em.pin.Keys).Count + ' pinned file from ' + $emFrom + ' to X:\Windows\Web\Ianitor\effigi\macrium, SHA-256 checked')
         } else { Write-Log '   Effigi Macrium reader: not in this build' }
-    } catch { Add-IbNote ('Left out: Macrium Reflect X images (.mrimgx) in Copy to a new disk (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: Macrium Reflect X images (.mrimgx) in Effigi (' + $_.Exception.Message + ').') }
     # a tool's own icon (1 Dec 2026, 300): <script name>.ico beside its script (owntools, footgun); the panel tile and the
     # Programs entry use it. Every .ico that lies beside a script the build copied goes in. NON-FATAL: without it the
     # tool keeps the Ianitor doorway.
@@ -1209,7 +1210,7 @@ try {
     $stage = Join-Path $S.OutputDir 'stick'
     $stageIan = Join-Path $stage 'ianitorpe'
     $stickParts = @($tools.Keys | Where-Object { (Get-IbTool $_).stick })
-    Step $true ('Staging the stick files' + $(if ($stickParts.Count) { ' (' + ($stickParts -join ', ') + ')' } else { '' }))
+    Step $true ('Preparing the stick files' + $(if ($stickParts.Count) { ' (' + ($stickParts -join ', ') + ')' } else { '' }))
     function Save-IbStageText([string]$Rel, [string]$Text) {
         # ASCII text into the stage; -Plan writes it under <work>\plan\stick\ instead
         $base = $(if ($Plan) { Join-Path $work 'plan\stick' } else { $stage })
@@ -1221,7 +1222,7 @@ try {
         if ((Test-Path -LiteralPath $stage) -and -not $Plan) { Remove-Item -LiteralPath $stage -Recurse -Force }
         if (-not $Plan) { New-Item -ItemType Directory -Force -Path $stageIan | Out-Null }
         Write-Log ('   ' + $(if ($Plan) { 'would stage in ' } else { 'staging in ' }) + $stage)
-    } catch { Add-IbNote ('Not done: the old stick files were not cleared (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Not done: the old files in the folder stick were not deleted (' + $_.Exception.Message + ').') }
     $built = Get-Date -Format 'yyyy-MM-dd HH:mm'
     try { Save-IbStageText 'ianitorpe\stick.id' ('IanitorPE stick, made by the builder ' + $built + "`r`n"); Write-Log '   stick.id -> <stick>\ianitorpe\stick.id' }
     catch { Add-IbNote ('The file stick.id could not be written, so the tools may not find the stick (' + $_.Exception.Message + ').') }
@@ -1295,7 +1296,7 @@ try {
                 Write-Log '   Update-IanitorStick.ps1 -> <stick>\ (virus signatures on any Windows PC)'
             }
         }
-    } catch { Add-IbNote ('Left out: a part for the stick was not staged (' + $_.Exception.Message + ').') }
+    } catch { Add-IbNote ('Left out: a part for the stick could not be prepared (' + $_.Exception.Message + ').') }
     # 303: the stick's keyboard, in the panel's own format (ianitor-menu.ps1, Save-StickKeyboard)
     if ($S.Contains('Keyboard') -and $S.Keyboard) {
         try {
@@ -1307,7 +1308,7 @@ try {
     }
     # 308: empty driver folders for the tech's own drivers; the PE loads them at boot like the Wi-Fi ones
     try {
-        Save-IbStageText 'ianitorpe\drivers\storage\readme.txt' ("Put storage drivers here (for example Intel RST / VMD, RAID, NVMe).`r`nUse one folder per driver. Each folder holds the driver's .inf, .sys and .cat files (64-bit). Ianitor loads them when it starts, so a disk that needs the driver then shows up. Add drivers before you boot.`r`n")
+        Save-IbStageText 'ianitorpe\drivers\storage\readme.txt' ("Put storage drivers here (for example Intel RST / VMD, RAID, NVMe).`r`nUse one folder per driver. Each folder holds the driver's .inf, .sys and .cat files (64-bit). Ianitor loads them when it starts, so that you can see a disk that needs the driver. Add the drivers before you start the PC from the stick.`r`n")
         Save-IbStageText 'ianitorpe\drivers\net\readme.txt' ("Put network (cable) drivers here, one folder per driver (64-bit .inf, .sys and .cat files).`r`nIanitor loads them when it starts. Wi-Fi drivers go in the folder \ianitorpe\drivers\wifi.`r`n")
     } catch { Add-IbNote ('Not made: the driver folders on the stick (' + $_.Exception.Message + ').') }
     # 1850A (job 4, 6 Dec 2026): Windows' own Wi-Fi drivers, read from the Windows source in the Wi-Fi step, go onto the
@@ -1325,7 +1326,7 @@ try {
             Save-IbStageText 'ianitorpe\drivers\wifi\README.txt' ("Windows' own Wi-Fi drivers, put here by the Ianitor builder " + $fromWord + ".`r`n" +
                 "IanitorPE installs only the package whose INF names the PC's Wi-Fi card (ianitor-wifi-up.ps1, pnputil).`r`n" +
                 "To add a driver that is not here: put its folder (64-bit .inf, .sys and .cat files) beside these.`r`n")
-        } catch { Add-IbNote ('Not on the stick: the Wi-Fi drivers (' + $_.Exception.Message + '). IanitorPE then has Wi-Fi but no driver for the Wi-Fi card; put one in \ianitorpe\drivers\wifi.') }
+        } catch { Add-IbNote ('Not on the stick: the Wi-Fi drivers (' + $_.Exception.Message + '). Wi-Fi in IanitorPE then works only if you put a driver for the Wi-Fi card in \ianitorpe\drivers\wifi.') }
     }
     # 302: what is on this stick and what is not, in plain words (the build log has it too; About can show the file)
     try {
@@ -1347,11 +1348,11 @@ try {
                ('  Wi-Fi: ' + $(if ($noWifi) { 'not included' } else { 'included, with Windows'' own Wi-Fi drivers in \ianitorpe\drivers\wifi' })),
                ('  Keyboard: ' + $kbText + '. Time zone: ' + $tz),
                ('  Virus signatures: ' + $(if ($sigDate) { 'from ' + $sigDate + ' (Virus scan can update them)' } elseif ($stickParts -contains 'clamav') { 'none yet: Virus scan needs a network to fetch them' } else { 'no Virus scan in this build' })),
-               ('  Secure Boot: ' + $(if ($bootSign -eq '2023') { 'works on PCs that trust the 2023 Microsoft certificate' } else { 'works on older PCs' })),
+               ('  Secure Boot: ' + $(if ($bootSign -eq '2023') { '2023 certificate. If a PC does not start the stick, make a new stick with 2011' } else { '2011 certificate. If a PC does not start the stick, make a new stick with 2023' })),
                ('  Extra drivers: ' + $(if ($xdrv) { $xdrv } else { 'none' })), '',
                'Left out of this stick:')
         if ($not.Count) { foreach ($n in $not) { $w += ('  ' + $n) } } else { $w += '  nothing' }
-        if ($stickParts -contains 'clamav') { $w += @('', 'To get the latest virus definitions, plug the stick into a Windows PC that is online. Open the stick, right-click Update-IanitorStick.ps1 and choose Run with PowerShell.') }
+        if ($stickParts -contains 'clamav') { $w += @('', 'To get new virus signatures, put the stick in a Windows PC that is online. Open the stick, right-click Update-IanitorStick.ps1 and choose Run with PowerShell.') }
         $whats = ($w -join "`r`n") + "`r`n"
         Save-IbStageText 'ianitorpe\whats-on-this-stick.txt' $whats
         foreach ($l in $w) { Write-Log ('   | ' + $l) }
@@ -1376,25 +1377,25 @@ try {
         $iso = Join-Path $S.OutputDir $S.Output.IsoName
         $rc = Invoke-IbCmd 'makemedia-run.cmd' ('MakeWinPEMedia /ISO /F' + $bootex + ' "%IB_PE%" "%IB_ISO%"') @{ IB_PE = $pe; IB_ISO = $iso }
         if (-not $Plan) {
-            if ($rc -ne 0 -or -not (Test-Path -LiteralPath $iso)) { throw ('MakeWinPEMedia /ISO failed (exit ' + $rc + ')' + $(if ($bootex) { '; this ADK may not know /bootex (2023 signing)' } else { '' })) }
+            if ($rc -ne 0 -or -not (Test-Path -LiteralPath $iso)) { throw ('MakeWinPEMedia /ISO failed (exit ' + $rc + ')' + $(if ($bootex) { '. Secure Boot signing 2023 needs ADK 10.1.26100.2454 or later. Look at the version in the builder, section This PC' } else { '' })) }
             Copy-Item -LiteralPath $wim -Destination (Join-Path $S.OutputDir 'boot.wim') -Force
             Write-IbOut ('IANITOR-OUTPUT ' + $iso)
         } else { Write-Log ('   -> ' + $iso) }
     }
 
     $stick = $S.Output.Stick
-    Step $false $(if ($stick) { 'Writing the USB stick (MakeWinPEMedia, erases it)' } else { 'USB stick: not asked for' })
+    Step $false $(if ($stick) { 'Erasing and writing the USB stick (MakeWinPEMedia)' } else { 'USB stick: not asked for' })
     if ($stick) {
         # 251: right before writing, the disk must still be the one the user confirmed (number, USB, serial, size, name)
         # and the letter must still be on THAT disk: /UFD erases whatever letter it is given
         $now = Test-IbStickNow $stick
         if (-not $now.Ok) {
             if ($Plan) { Add-IbNote ('The USB stick check failed: ' + $now.Why + ' (a real build would stop here).') }
-            else { throw ($now.Why + '. The USB stick was not changed. Close this message, choose the stick again in the builder and confirm it.') }
+            else { throw ($now.Why + '. The builder did not change the USB stick. Choose the stick again in the builder and confirm it.') }
         }
         $rc = Invoke-IbCmd 'makemedia-ufd.cmd' ('MakeWinPEMedia /UFD /F' + $bootex + ' "%IB_PE%" %IB_LETTER%:') @{ IB_PE = $pe; IB_LETTER = ([string]$stick.Letter).ToUpperInvariant() }
         if (-not $Plan) {
-            if ($rc -ne 0) { throw ('MakeWinPEMedia /UFD failed (exit ' + $rc + ')') }
+            if ($rc -ne 0) { throw ('Could not write the USB stick (MakeWinPEMedia, exit ' + $rc + '). Its old files are probably erased, and it is not complete. Do not use it to start a PC: build again') }
             Write-IbOut ('IANITOR-OUTPUT ' + $stick.Letter + ':')
         }
         # the stick files beside the PE when they did not go in with the media; NON-FATAL (the stick still boots)
@@ -1410,7 +1411,7 @@ try {
         Write-Log ('NOTES (' + $script:Notes.Count + '):'); foreach ($n in $script:Notes) { Write-Log ('   - ' + $n) }
         $first = @($script:Notes | Select-Object -First 3) -join '; '
         $more = $(if ($script:Notes.Count -gt 3) { ' and ' + ($script:Notes.Count - 3) + ' more (see the log)' } else { '' })
-        Write-IbResult warn ($(if ($Plan) { 'Plan checked what it can see, with notes: ' } else { 'Ianitor is built, but not everything went in: ' }) + $first + $more)
+        Write-IbResult warn ($(if ($Plan) { 'Plan checked what it can see, with notes: ' } else { 'Ianitor is built, with notes: ' }) + $first + $more)
     } else {
         # 1052A: name what was asked for (the ISO, the stick), not the internal boot.wim
         $made = @()

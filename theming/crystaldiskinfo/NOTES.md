@@ -19,7 +19,7 @@ Settings file (portable): `DiskInfo.ini` beside the exe.
   editions we deliberately avoid). So Standard Edition will NOT match the palette pixel-for-
   pixel - it is a near-fit at best (Calibri + the darkest built-in theme), not a true skin.
 
-## DECIDED Q40A (Erlend, 29 Nov): ship the best-effort near-fit now
+## DECIDED Q40A (the owner, 29 Nov): ship the best-effort near-fit now
 
 Capture a real `DiskInfo.ini` (Calibri + darkest built-in theme) from the staged binary and
 ship it; the real coherence comes later from the own health panel. Steps below.

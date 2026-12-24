@@ -14,7 +14,7 @@ The rules apply to the text in the windows (labels, buttons, messages) and to th
 | Reader | Files | Rules |
 |---|---|---|
 | Users: people who build a stick and technicians who use it | `README.md`, `docs\`, the text in the windows, the text files on the stick | All the rules |
-| Builders and developers | `CLAUDE.md`, `dev\`, the `README.md` and notes in the tool folders (`owntools\`, `wifi\`, `theming\` and so on), `BUILD-NOTES.md` | Developer text |
+| Builders and developers | `CLAUDE.md`, `docs\DEVELOPING.md`, `dev\`, the `README.md` and notes in the tool folders (`owntools\`, `wifi\`, `theming\` and so on), `BUILD-NOTES.md` | Developer text |
 | Other makers | licence texts, sources we ship (`recuperabit\engine\`) | Not ours: do not change them |
 
 ## Warnings in the windows

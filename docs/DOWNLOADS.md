@@ -2,13 +2,22 @@
 
 This page is made from `tools-manifest.json` by `dev\New-DownloadsPage.ps1`. Do not edit it by hand.
 
-Ianitor keeps no other maker's program in this repository. When you build, the builder fetches each tool below from
-the address in the "From" column and compares the file with the SHA-256 fingerprint in the table. Some addresses are
-the maker's own release page. Others are a release of this project (Erlbon/Ianitor) that holds our own builds and
-copies of tools; the fingerprint is what ties each file to the one we tested. A file that does not match
-is not used. A tool with no address and fingerprint has no pinned download yet: the builder leaves it out and
-says so at the end of the build. Closed freeware is off until you tick it in the builder, because its licence is
-yours to accept. Windows PE, DISM and the Windows files come from your own ADK and Windows image, not from this list.
+This table lists the tools that the builder downloads for the stick.
+
+**How the builder checks a file.** It compares each file with the SHA-256 fingerprint in the table. It does not use a file
+that does not match.
+
+**Where the files come from.** The column "From" has the address. Some addresses are the release page of the maker.
+Others are a release of this project (Erlbon/Ianitor), which holds our own builds and copies of tools. The fingerprint
+proves that the file is the one that we tested.
+
+**What "not pinned yet" means.** The tool has no address and no fingerprint yet. The builder leaves it out, and says so at
+the end of the build.
+
+**Closed freeware** is off until you tick it in the builder, because you must accept its licence yourself.
+
+Windows PE, DISM and the Windows files are not in this list. They come from your own ADK and your own Windows image.
+The builder also downloads pinget from its maker, Devolutions, if it must install the ADK. It checks that file too.
 
 | Tool | Licence | Closed freeware | On by default | From | SHA-256 | Size |
 |---|---|---|---|---|---|---|

@@ -1,30 +1,30 @@
-# Handover: Ianitor on LiberNT amd64, moving to erbo3b (11 Dec 2026, 15:45)
+# Handover: Ianitor on LiberNT amd64, moving to another PC (11 Dec 2026, 15:45)
 
-Written on the laptop for the work to go on on erbo3b with another client. Everything below was measured or
+Written on the laptop for the work to go on on the new PC with another client. Everything below was measured or
 decided on the laptop up to 11 Dec 2026 15:45. `<scratch>` means the laptop's Claude scratch folder (under Temp).
 Nothing there is in git unless this file says so.
 
-**Updated on erbo3b, 13 Dec 2026:** the partition-type fix is verified, LiberNT work stays on our fork for now, and
+**Updated on the new PC, 13 Dec 2026:** the partition-type fix is verified, LiberNT work stays on our fork for now, and
 a LiberNT live CD with Ianitor inside starts the panel by itself (all below). Since that day `<scratch>` also means
-the unpacked copy of the scratch folder on erbo3b; what was made there is only on erbo3b.
+the unpacked copy of the scratch folder on the new PC; what was made there is only on the new PC.
 
 ## Our head goals
 
-These are Erlend's words or decisions, with dates.
+These are the owner's words or decisions, with dates.
 
 1. **A free rescue OS under Ianitor.** It replaces the x64 WinPE under Ianitor/RodaPE. It is a rescue OS, not a
    desktop OS: "a perfectly acceptable use. Launching a full-scale Desktop OS, perhaps less so" (7 Dec 2026).
 2. **LiberNT is the base, amd64 only.** "We have discarded ReactOS and are using LiberNT" and "i386 is not
    interesting to us" (10 Dec 2026). LiberNT: https://github.com/LiberNT/LiberNT, our fork
    https://github.com/Erlbon/LiberNT. Never work on i386. Platform choices (x86/x64, BIOS/UEFI, build flavour)
-   are Erlend's, asked first, never filed as facts.
+   are the owner's, asked first, never filed as facts.
 3. **Not tied to the WinPE model.** "with LiberNT, there is no rationale why we should keep to a PE instance"
    (2607A, 10 Dec 2026). Ianitor's changes for LiberNT must not assume a PE (no wpeutil, winpeshl or wpeinit).
 4. **What the rescue OS must run** is what our programs need: .NET, PowerShell 7, WinForms, WPF, Roda and
    Ianitor (recorded 7 Dec 2026 for the earlier fork; it is still the yardstick).
 5. **Our own fast project, fixes offered back.** We never wait on upstream. A bug fix we make is offered to
    LiberNT as a pull request with a test that pins Windows 11's behaviour, AI use disclosed, and only posted after
-   Erlend's yes for that one report or PR (1461A).
+   the owner's yes for that one report or PR (1461A).
    For now nothing is offered upstream: "fork only for now, it is still a PoC" (13 Dec 2026).
 
 ## Where things stand
@@ -36,7 +36,7 @@ These are Erlend's words or decisions, with dates.
 - Left from 2611A (work and log folders follow the system drive): `owntools\IanitorDiskSpace.ps1` line 630 skips
   the RAM disk only when the system drive is X:, and `IanitorTheme.ps1` line 36 (both copies) checks X: for Roda
   settings. Not fixed yet.
-- On erbo3b, 13 Dec (amd64 release live CD of cac80a73, QEMU WHPX, Ianitor 002189a), BIOS and UEFI: the quick tests
+- On the new PC, 13 Dec (amd64 release live CD of cac80a73, QEMU WHPX, Ianitor 002189a), BIOS and UEFI: the quick tests
   4 passed, 0 failed, 1 skipped (peroxide, no Python), 17:56 to 18:01; the branch checks for 2600-2607
   (`branchtest.ps1`, blank 256 MB disk) 26 OK, 0 failed, 18:04 to 18:06.
 
@@ -76,7 +76,7 @@ These are Erlend's words or decisions, with dates.
 - 17 Dec, that window: LiberNT's `userinit` starts Setup on every live CD (seen 2.5 minutes after login).
   `libernt-start.cmd` now waits for `userinit` to end and closes the Setup started at that moment. Checked in the VM
   (CD `...-ianitor-20261217b.iso`): the automatic one was closed, and one started as the desktop icon does it stayed.
-- VM scripts added on erbo3b in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
+- VM scripts added on the new PC in `<scratch>\libernt-census\loop-amd64`: `inner-live-quick.cmd`,
   `inner-live-autostart.cmd` (starts nothing, reports what started by itself), `inner-live-libernt-start.cmd`,
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
   `RUNS.md`.
@@ -87,13 +87,13 @@ These are Erlend's words or decisions, with dates.
 - **Partition type after a format: verified on amd64, fork only.** Branch `fmifs-parttype`, commit cac80a73, on
   LiberNT master aa987f18.
   - Problem: a partition formatted as NTFS, FAT32 or FAT keeps type 0x06.
-  - Windows 11, measured by Erlend on a 64 MB MBR VHD (10 Dec, 22:57 and 23:08): FormatEx itself sets NTFS 0x07,
+  - Windows 11, measured by the owner on a 64 MB MBR VHD (10 Dec, 22:57 and 23:08): FormatEx itself sets NTFS 0x07,
     FAT32 0x0C, FAT 0x0E (exFAT 0x07; LiberNT has no exFAT formatter). diskpart's format and format.com do the same.
   - The change: `dll/win32/fmifs/format.c` sets the type after a good format; `base/system/diskpart/format.c`
     now formats through FormatEx (it called the file system DLL directly); the test
     `modules/rostests/apitests/fmifs/FormatEx.c` checks FAT32, FAT and NTFS through FormatEx and FAT32 and NTFS
     through `diskpart.exe`.
-  - Runs on erbo3b, 13 Dec, amd64 release live CD, QEMU WHPX, 64 MB blank disk, `fmifs_apitest FormatEx`:
+  - Runs on the new PC, 13 Dec, amd64 release live CD, QEMU WHPX, 64 MB blank disk, `fmifs_apitest FormatEx`:
     old CD 47834c28f94, BIOS, 15:56: 68 tests, 5 failures (all 0x06). CD of cac80a73, BIOS 17:11 and UEFI 17:12:
     68 tests, 0 failures. A fresh diskpart read 07 after diskpart's NTFS format and 0C after
     `format.com /FS:FAT32`. To repeat: `run.ps1 -Payload <payload> -Launcher launcher-live.cmd
@@ -107,22 +107,22 @@ These are Erlend's words or decisions, with dates.
     partition types such as 0x27 is not measured, and the fix replaces any type on an MBR disk; LiberNT's
     CONTRIBUTING.md asks for a real e-mail on commits, ours use the GitHub no-reply address.
 - **reg load / reg unload: waiting.** Branch `reg-load` d5dc7d04 adds both to reg.exe, with a test; booted 10 Dec
-  (old CD fails 10 of 45, new CD 48 of 48, BIOS and UEFI); matches Windows 11. Erlend: "Can't this wait until we see
+  (old CD fails 10 of 45, new CD 48 of 48, BIOS and UEFI); matches Windows 11. The owner: "Can't this wait until we see
   if he reacts?" LiberNT already has two open PRs for it, #2329 and #2340. Post nothing; look at those two again
   when he asks.
 - **Branches `ci-reg-load` and `ci-fmifs`** carry a trimmed GitHub build file. They are fork-only, never for
   upstream. `ci-fmifs` also has three empty "retrigger" commits from 11 Dec.
-- **Issues already posted to LiberNT** after Erlend's yes (10 Dec): #2319 (reg.exe has no load/unload) and
+- **Issues already posted to LiberNT** after the owner's yes (10 Dec): #2319 (reg.exe has no load/unload) and
   #2321 (dism.exe has no /Image servicing).
 
 ### No GitHub builds
 
 GitHub stopped running workflows on the fork on 11 Dec ("Workflows are not currently being run on this fork due to
-the scale of GitHub Actions usage"). Five builds of about an hour each in ten hours did it. Erlend: "I have said
+the scale of GitHub Actions usage"). Five builds of about an hour each in ten hours did it. The owner: "I have said
 before that private repos can never run CI, due to this." So LiberNT is built **locally** from now on (see below),
 and GitHub Actions is not used for it.
 
-## What to download and set up on erbo3b
+## What to download and set up on the new PC
 
 1. **Git, GitHub CLI (`gh`) and Windows PowerShell 5.1** (in Windows). Log `gh` in as Erlbon. Python 3 for the
    small helper steps.
@@ -130,8 +130,8 @@ and GitHub Actions is not used for it.
    pre-push hook runs `tests\run-all.ps1`.
 3. **Clone the fork:** `git clone https://github.com/Erlbon/LiberNT` and fetch the branches `fmifs-parttype`,
    `reg-load`, `ci-fmifs`, `ci-reg-load`. Add upstream: `git remote add upstream https://github.com/LiberNT/LiberNT`.
-   Fork commits use Erlend's GitHub no-reply address, never a real email.
-4. **A LiberNT build machine: Ubuntu 26.04 in WSL 2** (set up on erbo3b 13 Dec). Keep the WSL disk off the system
+   Fork commits use the owner's GitHub no-reply address, never a real email.
+4. **A LiberNT build machine: Ubuntu 26.04 in WSL 2** (set up on the new PC 13 Dec). Keep the WSL disk off the system
    drive (`wsl --manage Ubuntu --move <folder>`). The steps follow the fork's `.github/workflows/build.yml`:
    - `apt-get install build-essential cmake ninja-build flex bison ccache wget xz-utils tar python3-mako
      python3-yaml python3-packaging glslang-tools msitools cppcheck`. Without `build-essential` a fresh Ubuntu has
@@ -143,7 +143,7 @@ and GitHub Actions is not used for it.
    - live CD (release): `./configure.sh --release --clang -a amd64 -DREACTOS_TARGET_NT=0xA00
      -DBOOTLOADER_WIM_RAMDISK=ON -DENABLE_LNTWEB=ON -DBOOTLOADER_DEBUG_PORT=FILE -DENABLE_RDPSERVER=ON
      -DRDPSERVER_FROM_SOURCE=ON -DENABLE_CCACHE=1`, then `ninja -C <outdir> submodules` and
-     `ninja -C <outdir> liberntiso` (about half an hour on erbo3b, 2.5 GB output folder);
+     `ninja -C <outdir> liberntiso` (about half an hour on the new PC, 2.5 GB output folder);
    - tests (debug): `./configure.sh --clang -a amd64 -DREACTOS_TARGET_NT=0xA00 -DENABLE_ROSTESTS=1
      -DENABLE_CCACHE=1`, then `ninja -C <outdir> submodules` and `ninja -C <outdir> fmifs fmifs_apitest diskpart`
      (about a minute after configure).
@@ -154,7 +154,7 @@ and GitHub Actions is not used for it.
    statically, and takes only `libernt/buildno.h` from the build tree. KVM inside WSL2 does NOT run LiberNT amd64
    (tested 10 Dec: "KVM: entry failed, hardware error 0x0"), so VM runs stay on WHPX.
 6. **Copy from the laptop** (none of it is in git). All of it is packed in one zip on the laptop,
-   `<scratch>\erbo3b-carry\erbo3b-carry.zip`, with a read-me; on erbo3b it unpacks into the scratch folder there
+   the carry-over zip in `<scratch>`, with a read-me; on the new PC it unpacks into the scratch folder there
    (D:, not C:):
    - the VM harness, `<scratch>\libernt-census\loop-amd64` (134 KB): `run.ps1`, `vm.ps1`, `qmp.ps1`,
      `launcher-live.cmd` and the `inner-live-*.cmd` files. Since 12 Dec its scripts find every path from their own
@@ -167,7 +167,7 @@ and GitHub Actions is not used for it.
      diffs in `others\`;
    - the old CD (the "unfixed" reference): `LiberNT-clang-amd64-release-47834c28f94.iso` in
      `<scratch>\libernt-census\img-amd64-live\`. The fixed CDs can be rebuilt.
-   - Erlend's rules for the AI client: `%USERPROFILE%\.claude\CLAUDE.md` and the memory folder, if the new client
+   - The owner's rules for the AI client: `%USERPROFILE%\.claude\CLAUDE.md` and the memory folder, if the new client
      is Claude Code; otherwise read the rules list at the end of this file.
 7. **Downloads for the payloads:**
    - PowerShell 7.7.0 x64 (zip, .NET 11.0.0) from https://github.com/PowerShell/PowerShell/releases;
@@ -176,10 +176,10 @@ and GitHub Actions is not used for it.
 
 ## Next steps
 
-Done on erbo3b on 13 Dec: the local build, the new test failing on the old CD and passing on the new one (BIOS and
+Done on the new PC on 13 Dec: the local build, the new test failing on the old CD and passing on the new one (BIOS and
 UEFI), cppcheck, the pull request draft, and the start chain (2610) as far as the live CD above.
 
-Open, Erlend's call: a USB stick and real hardware (also whether the compositor has to be off there); the tools
+Open, the owner's call: a USB stick and real hardware (also whether the compositor has to be off there); the tools
 opened on the built CD, the disk tools against a disk; the keyboard layout, the time zone, the cut-off text and the
 "Restart desktop" tile; Wi-Fi, the network log and the agent at boot (not in the start script); a drive that
 reports device number 0xFFFFFFFF.
@@ -193,6 +193,6 @@ reports device number 0xFFFFFFFF.
 - LiberNT's AGENTS.md: smallest change, a test that pins Windows 11's behaviour and fails on the unfixed code, no
   comments in code diffs, cppcheck on the changed files, commit subject `[COMPONENT]` with a Problem/Why/How body,
   no sleeps or timeouts in tests, never invent behaviour.
-- Nothing is posted upstream (issue, PR, comment) without Erlend's yes for that one item.
-- Ask Erlend before merging a pull request; on his yes, merge it and pull main.
+- Nothing is posted upstream (issue, PR, comment) without the owner's yes for that one item.
+- Ask the owner before merging a pull request; on his yes, merge it and pull main.
 - Every report carries clock times, read from the clock.
