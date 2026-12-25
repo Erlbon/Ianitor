@@ -201,10 +201,16 @@ try {
     Check (Test-IrlNoSuchCommand 'reg: Invalid option [load]. Type "REG /?" for help.') 'LiberNT reg.exe''s answer is recognised (load)'
     Check (Test-IrlNoSuchCommand 'reg: Invalid option [unload]. Type "REG /?" for help.') '... and (unload)'
     Check (-not (Test-IrlNoSuchCommand 'ERROR: The process cannot access the file because it is being used by another process.')) 'a real reg load error is not taken for a missing command'
-    $env:IANITOR_REGLOAD_API = '1'
-    $r = Invoke-IanitorRegLoad -Key 'HKLM\IanitorLnTest' -File (Join-Path $tmp 'no-such-hive')
-    Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -like 'The registry file is not there: *') 'a missing hive file: refused before RegLoadKeyW (which would make a new, empty hive)' $r.Text
-    Check (-not (Test-Path 'HKLM:\IanitorLnTest')) 'nothing was loaded'
+    foreach ($way in @('', '1')) {
+        $env:IANITOR_REGLOAD_API = $way
+        $wn = $(if ($way) { 'RegLoadKeyW' } else { 'reg.exe' })
+        $r = Invoke-IanitorRegLoad -Key 'HKLM\IanitorLnTest' -File (Join-Path $tmp 'no-such-hive')
+        Check (-not $r.Ok -and $r.Text -like 'The registry file is not there: *') ('a missing hive file: refused before ' + $wn + ' (which would make a new, empty hive)') $r.Text
+        Check (-not (Test-Path 'HKLM:\IanitorLnTest') -and -not (Test-Path (Join-Path $tmp 'no-such-hive'))) 'nothing was loaded, and no file was made'
+        # Windows' own SAM file: there, in use, and closed to a normal account
+        $r = Invoke-IanitorRegLoad -Key 'HKLM\IanitorLnTest' -File (Join-Path $env:SystemRoot 'System32\config\SAM')
+        Check (-not $r.Ok -and $r.Text -notlike 'The registry file is not there: *') ('a hive file this account may not see: not called missing (' + $wn + ')') $r.Text
+    }
     $r = Invoke-IanitorRegUnload -Key 'HKLM\IanitorLnTest'
     Check (-not $r.Ok -and $r.Way -eq 'api' -and $r.Text -eq 'HKLM\IanitorLnTest is not loaded.') 'a key that is not loaded: not unloaded, says so in plain words' $r.Text
     $env:IANITOR_REGLOAD_API = ''

@@ -4,9 +4,10 @@
   LiberNT's reg.exe answers "reg load ..." and "reg unload ..." with "reg: Invalid option [load]. Type "REG /?" for
   help." and exit 1 (measured 10 Dec 2026 on its amd64 live CD), while Windows' own RegLoadKeyW and RegUnLoadKeyW work
   there (rc 0, same run). So:
-    Invoke-IanitorRegLoad -Key 'HKLM\<Name>' -File <hive file>   -> @{ Ok; Text; Way = 'reg' | 'api' }
+    Invoke-IanitorRegLoad -Key 'HKLM\<Name>' -File <hive file>   -> @{ Ok; Text; Way = 'reg' | 'api' | 'none' }
     Invoke-IanitorRegUnload -Key 'HKLM\<Name>'                    -> @{ Ok; Text; Way }
-  Each runs reg.exe first, exactly as before. Only when reg.exe says it has no such command (or is not there) does it
+  A hive file that is not there is refused before either way (Way 'none'): loading it would make a new, empty one.
+  Each runs reg.exe first. Only when reg.exe says it has no such command (or is not there) does it
   call RegLoadKeyW / RegUnLoadKeyW itself, after turning on the two privileges they need (SeBackupPrivilege,
   SeRestorePrivilege; an administrator holds both, they are only off by default). The answer is kept, so the next call
   goes the same way at once. On Windows and WinPE nothing changes: reg.exe load works there.
@@ -102,6 +103,12 @@ function Invoke-IrlReg([string[]]$ArgList) {
 
 function Invoke-IanitorRegLoad {
     param([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$File)
+    # Loading a hive file that is NOT there succeeds and makes a new, empty hive file and key: Windows 11's reg load
+    # and LiberNT's RegLoadKeyW both do this (measured 10 Dec 2026), and so does LiberNT's reg load (25 Dec 2026).
+    # Not Test-Path: it also says no to a file that is there but closed to this account, which loading can still open.
+    try { [void][IO.File]::GetAttributes($File) }
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return @{ Ok = $false; Text = ('The registry file is not there: ' + $File); Way = 'none' } }
+    catch { }
     $text = ''
     if ($env:IANITOR_REGLOAD_API -ne '1' -and $script:IrlHasLoad -ne $false) {
         $r = Invoke-IrlReg @('load', $Key, $File)
@@ -112,10 +119,6 @@ function Invoke-IanitorRegLoad {
     }
     $k = Split-IrlKey $Key
     if (-not $k) { return @{ Ok = $false; Text = ('Ianitor can only load a hive under HKLM or HKU, not ' + $Key); Way = 'api' } }
-    # Loading a hive file that is NOT there succeeds and makes a new, empty hive file and key: Windows 11's reg load
-    # and LiberNT's RegLoadKeyW both do this (measured 10 Dec 2026). Ianitor never wants a new, empty hive made, so
-    # the file is checked here, and a key of the same name that is there already is refused.
-    if (-not (Test-Path -LiteralPath $File -PathType Leaf)) { return @{ Ok = $false; Text = ('The registry file is not there: ' + $File); Way = 'api' } }
     if (Test-IrlKeyThere $k) { return @{ Ok = $false; Text = ($Key + ' is in use already; nothing was loaded over it.'); Way = 'api' } }
     try {
         $api = Initialize-IrlNative
