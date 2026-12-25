@@ -346,6 +346,33 @@ function Get-IanitorDiskKind {
     return @{ Kind = 'disk'; Badge = 'Disk'; Label = $(if ($b -and $b -ne 'Unknown') { $b + ' disk' } else { 'Disk' }) }
 }
 
+function Get-IanitorHealthColor([string]$Health) {
+    # the colour of a disk's health answer; no answer, or "Unknown" (LiberNT), is grey and not a bad disk
+    switch ($Health) {
+        'Healthy'   { return $IanitorTheme.Good }
+        'Warning'   { return $IanitorTheme.Warn }
+        'Unhealthy' { return $IanitorTheme.Bad }
+        default     { return $IanitorTheme.TextDim }
+    }
+}
+
+function Get-IanitorDiskHealth {
+    # what the disk's health answer and SMART say, in plain words, for the tools that read a whole disk (Salvage,
+    # TestDisk-I, PhotoRec). Level: ok | warn | unknown | image. "Unknown" is no answer, not a bad one: LiberNT gives it
+    # for every disk.
+    param($Disk, [string]$ImageText, [string]$ReadText)
+    $known = ($Disk.Health -and $Disk.Health -ne 'Unknown')
+    $lines = @()
+    if ($known -and $Disk.Health -notin @('Healthy', 'OK')) { $lines += ('Windows reports this disk''s health as "' + $Disk.Health + '".') }
+    if ($null -ne $Disk.ReadUnc -and [int]$Disk.ReadUnc -gt 0) { $lines += ([string]$Disk.ReadUnc + ' read errors the disk could not correct (SMART).') }
+    if ($null -ne $Disk.Wear -and [int]$Disk.Wear -ge 90) { $lines += ([string]$Disk.Wear + ' % of its life is used (SMART).') }
+    if ($lines.Count) { return @{ Level = 'warn'; Lines = $lines } }
+    if ($Disk.Kind -eq 'image' -and -not $Disk.Health) { return @{ Level = 'image'; Lines = @('An image file: ' + $ImageText) } }
+    if (-not $known) { return @{ Level = 'unknown'; Lines = @('Its health (SMART) could not be read. ' + $ReadText) } }
+    $t = 'Health (SMART): no warning signs.'; if (-not $Disk.CountersOk) { $t = 'Health: Windows says healthy (the detailed SMART counters could not be read).' }
+    return @{ Level = 'ok'; Lines = @($t) }
+}
+
 function Invoke-IanitorDiskBadge {
     # the badge for Get-IanitorDiskKind (Erlend 4 Dec: text, not pictures): the short name in a cut-corner box, the same in
     # every language. Drawn in the rectangle ($X, $Y, $W, $H).

@@ -858,7 +858,7 @@ function Build-HwStorage {
     foreach ($d in $M.Storage) {
         $g = New-HwFactGrid (Get-HwDiskFacts $d) 'storage'
         foreach ($r in $g.Tag.Rows) {
-            if ($r.Cells[0] -eq 'Health') { $hc = $IanitorTheme.Good; if ($d.Health -eq 'Warning') { $hc = $IanitorTheme.Warn } elseif ($d.Health -and $d.Health -ne 'Healthy') { $hc = $IanitorTheme.Bad }; $r.Cells[1] = @{ T = $r.Cells[1]; C = $hc } }
+            if ($r.Cells[0] -eq 'Health') { $r.Cells[1] = @{ T = $r.Cells[1]; C = (Get-IanitorHealthColor $d.Health) } }
             if ($r.Cells[0] -eq 'Temperature' -and $null -ne $d.Temp) { $r.Cells[1] = @{ T = $r.Cells[1]; C = (Get-HwTempColor 'storage' $d.Temp) } }
         }
         Add-HwItem $pg $g -Wide -Gap 16

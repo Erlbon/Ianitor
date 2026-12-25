@@ -156,17 +156,6 @@ function New-HealthPanel {
     $root.Controls.Add($list)
     $list.BringToFront()
 
-    $colourFor = {
-        param($h)
-        # 263: anchored - "Unhealthy" contains "healthy", and painted a failing disk green
-        switch -Regex ($h) {
-            '^Healthy$'   { $IanitorTheme.Good; break }
-            '^Warning$'   { $IanitorTheme.Warn; break }
-            '^Unhealthy$' { $IanitorTheme.Bad;  break }
-            default     { $IanitorTheme.TextDim }
-        }
-    }
-
     $buildCards = {
         param($model)
         $list.SuspendLayout()
@@ -185,7 +174,7 @@ function New-HealthPanel {
             $card.Controls.Add($title)
 
             $hl = New-IanitorLabel -Text $h.Health -Heading
-            $hl.ForeColor = (& $colourFor $h.Health)
+            $hl.ForeColor = (Get-IanitorHealthColor $h.Health)
             $hl.Location = New-Object System.Drawing.Point(540, $cy)
             $card.Controls.Add($hl)
             $cy += 26
