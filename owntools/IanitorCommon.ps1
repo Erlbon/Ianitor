@@ -346,6 +346,16 @@ function Get-IanitorDiskKind {
     return @{ Kind = 'disk'; Badge = 'Disk'; Label = $(if ($b -and $b -ne 'Unknown') { $b + ' disk' } else { 'Disk' }) }
 }
 
+function Get-IanitorHealthColor([string]$Health) {
+    # the colour of a disk's health answer; no answer, or "Unknown" (LiberNT), is grey and not a bad disk
+    switch ($Health) {
+        'Healthy'   { return $IanitorTheme.Good }
+        'Warning'   { return $IanitorTheme.Warn }
+        'Unhealthy' { return $IanitorTheme.Bad }
+        default     { return $IanitorTheme.TextDim }
+    }
+}
+
 function Get-IanitorDiskHealth {
     # what the disk's health answer and SMART say, in plain words, for the tools that read a whole disk (Salvage,
     # TestDisk-I, PhotoRec). Level: ok | warn | unknown | image. "Unknown" is no answer, not a bad one: LiberNT gives it

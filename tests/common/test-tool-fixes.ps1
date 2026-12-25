@@ -61,6 +61,11 @@ foreach ($t in @(@('unformat', 'Get-UfHealth'), @('testdisk', 'Get-TdHealth'), @
     Check ($r.Level -eq 'warn') ($t[0] + ': read errors still warn, also when the health is "Unknown"')
 }
 
+# Hardware, SMART health: only a disk that reports a bad health is red
+$c = @('Healthy', 'Warning', 'Unhealthy', 'Unknown', '' | ForEach-Object { Get-IanitorHealthColor $_ })
+$want = @($IanitorTheme.Good, $IanitorTheme.Warn, $IanitorTheme.Bad, $IanitorTheme.TextDim, $IanitorTheme.TextDim)
+Check (($c -join '|') -eq ($want -join '|')) 'Health colour: Healthy good, Warning amber, Unhealthy red, Unknown and no answer grey'
+
 # 4. Esc closes a tool's window by its own closing rule: the rule can keep it open, and a name being typed takes Esc first
 . (Join-Path $PSScriptRoot 'TestWindow.ps1')
 $oldOff = $env:IANITOR_TEST_OFFSCREEN; $oldAns = $env:IANITOR_TEST_CLOSEANSWERS; $env:IANITOR_TEST_OFFSCREEN = '1'
