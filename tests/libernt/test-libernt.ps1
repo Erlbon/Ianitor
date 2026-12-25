@@ -268,6 +268,12 @@ try {
     & (Join-Path $repo 'pe\libernt-shortcuts.ps1') -List $scList
     $sc = (New-Object -ComObject WScript.Shell).CreateShortcut($scTo)
     Check ($sc.TargetPath -eq 'C:\Windows\System32\wscript.exe' -and $sc.Arguments -eq '//B "a b.vbs" c.ps1' -and $sc.WindowStyle -eq 7 -and $sc.Description -eq 'Show it') 'a listed shortcut is made, with its arguments, window style and text'
+    # the pinned RodaPE's RodaFind.exe has no icon, so its menu entry and its tile use ours
+    . (Join-Path $repo 'IanitorBuild.ps1')
+    [void](New-Item -ItemType Directory -Path (Join-Path $tmp 'ffroda'), (Join-Path $tmp 'ffprof\AppData\Roaming\Roda'))
+    $links = @((Write-IbRodaMenus -Web (Join-Path $tmp 'ffweb') -RodaDir (Join-Path $tmp 'ffroda') -Prof (Join-Path $tmp 'ffprof') -PsExe 'pwsh.exe' -Manifest @() -Placed @{} -NewTool @{} -FindFiles $true).Links)
+    $ff = @(@($links | Where-Object { $_ -like '*\Find files.lnk|*' }) -split '\|')
+    Check ($ff[1] -eq 'X:\Program Files\Roda\RodaFind.exe' -and $ff[4] -eq 'X:\Windows\Web\Ianitor\ianitor-findfiles.ico,0' -and $lst -contains 'reactos/Web/Ianitor/ianitor-findfiles.ico=root/reactos/Web/Ianitor/ianitor-findfiles.ico') 'Find files is a shortcut with its icon, and the icon is on the CD' ($ff -join '|')
     # Roda hides LiberNT's Start button: LiberNT's own programs must be in Roda's menu, beside Ianitor's and each one once
     $prog = Join-Path $tmp 'Start Menu\Programs'; $rodaMenu = Join-Path $tmp 'AppConfig.xml'
     [void](New-Item -ItemType Directory -Path (Join-Path $prog 'Administrative Tools'), (Join-Path $prog 'Accessories\System Tools'))
