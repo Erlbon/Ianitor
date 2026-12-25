@@ -911,7 +911,7 @@ try {
         apptransfer = [bool]($newIn['ianitor-apptransfer.ps1'] -and $newIn['IanitorAppTransfer.ps1'])
         # Disk space (2480 mockup B/D, 2483A): window + engine; it reads with gdu, WinDirStat one button away, so at
         # least one of the two must be in this build
-        diskspace = [bool]($newIn['ianitor-diskspace.ps1'] -and $newIn['IanitorDiskSpace.ps1'] -and ($placed['gdu'] -or $placed['windirstat']))
+        diskspace = [bool]($newIn['ianitor-diskspace.ps1'] -and $newIn['IanitorDiskSpace.ps1'] -and $newIn['IanitorFakeCheck.ps1'] -and ($placed['gdu'] -or $placed['windirstat']))
         # Vigil (2506-2515): window + engine, and vigil.exe itself placed in the PE (no vigil.exe: no tile)
         vigil = [bool]($newIn['ianitor-vigil.ps1'] -and $newIn['IanitorVigil.ps1'] -and $placed['vigil'])
     }

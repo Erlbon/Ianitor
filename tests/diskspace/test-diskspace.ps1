@@ -60,7 +60,7 @@ try {
     Check '4b ... the tile no longer starts WinDirStat itself' (-not $m.Contains("Join-Path `$Pf 'WinDirStat\WinDirStat.exe'"))
     Check '4c ... right after Disk Generalmajor in "Check or change the disk"' ($m.Contains("Tools = @('diskshw', 'diskspace', 'cdi', 'testdisk', 'footgun')"))
     Check '4d the Programs menu: Disk space after Disk Generalmajor, then WinDirStat' ($b -match "\(Own 'Disk Generalmajor' 'ianitor-disks-hardware\.ps1'\),[\s\S]{0,200}\`$\(if \(\`$newTool\.diskspace\) \{ \(Own 'Disk space' 'ianitor-diskspace\.ps1'\) \}\),\s+\(Prog 'windirstat' 'WinDirStat' ''\)")
-    Check '4e the build copies the GUI and its engine (non-fatal) and keeps it only with gdu or WinDirStat' ($b.Contains("'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1'") -and $b.Contains("diskspace = [bool](`$newIn['ianitor-diskspace.ps1'] -and `$newIn['IanitorDiskSpace.ps1'] -and (`$placed['gdu'] -or `$placed['windirstat']))"))
+    Check '4e the build copies the GUI and its engine (non-fatal) and keeps it only with gdu or WinDirStat' ($b.Contains("'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1'") -and $b.Contains("diskspace = [bool](`$newIn['ianitor-diskspace.ps1'] -and `$newIn['IanitorDiskSpace.ps1'] -and `$newIn['IanitorFakeCheck.ps1'] -and (`$placed['gdu'] -or `$placed['windirstat']))"))
     Check '4f its own icon is there (the tile and the title bar use it)' (Test-Path -LiteralPath (Join-Path $repo 'owntools\ianitor-diskspace.ico'))
 
     # 4g. gdu, the engine (2486A): pinned, MIT, its licence beside it
@@ -210,7 +210,18 @@ try {
 
     # 9. gdu's command line, the drives
     Check '9a gdu: no TUI, no progress, the JSON to a file; a root bare' ((Get-DspGduArgs -Root 'C:' -Out 'T:\o.json') -eq '-n -p -o "T:\o.json" C:\') (Get-DspGduArgs -Root 'C:' -Out 'T:\o.json')
-    Check '9b ... a path with a space quoted without its last backslash; --ianitor for Erlbon/gdu' ((Get-DspGduArgs -Root 'D:\My Files\' -Out 'T:\o.json' -Lean $true) -eq '-n -p --ianitor -o "T:\o.json" "D:\My Files"') (Get-DspGduArgs -Root 'D:\My Files\' -Out 'T:\o.json' -Lean $true)
+    Check '9b ... a path with a space quoted without its last backslash; --ianitor for Erlbon/gdu' ((Get-DspGduArgs -Root 'D:\My Files\' -Out 'T:\o.json' -Lean $true) -eq '-n --ianitor -l "T:\o.json.log" -o "T:\o.json" "D:\My Files"') (Get-DspGduArgs -Root 'D:\My Files\' -Out 'T:\o.json' -Lean $true)
+    $said = New-Object System.IO.StreamReader((New-Object System.IO.MemoryStream(, [Text.Encoding]::ASCII.GetBytes("{`"counted`":5000}`n{`"counted`":7000000000}`n"))))
+    $job = @{ Proc = @{ StandardOutput = $said } }; $n = 0
+    while ((Get-DspGduCounted $job) -lt 7e9 -and $n++ -lt 100) { Start-Sleep -Milliseconds 20 }
+    Check '9e how much gdu has counted while it walks the folders: the last line it wrote' ((Get-DspGduCounted $job) -eq 7e9) ([string]$job.Counted)
+    $silent = New-Object System.IO.StreamReader((New-Object System.IO.MemoryStream(, [byte[]]@())))
+    Check '9f ... nothing said, as while it reads the file table: -1' ((Get-DspGduCounted @{ Proc = @{ StandardOutput = $silent } }) -eq -1)
+    $lg = Join-Path $work 'gdu.log'
+    [IO.File]::WriteAllText($lg, ('time=x level=INFO msg="file table not read, walking the folders" reason="opening the volume C:\\: Access is denied. (unsupported operation)"' + "`n" + 'time=x level=INFO msg="lean scan done" source=walk'))
+    Check '9g why gdu walked the folders, from its log' ((Get-DspWalkReason $lg) -eq 'opening the volume C:\: Access is denied.') (Get-DspWalkReason $lg)
+    [IO.File]::WriteAllText($lg, 'time=x level=INFO msg="lean scan done" source=mft')
+    Check '9h ... and nothing when it read the file table' ((Get-DspWalkReason $lg) -eq '')
     Check '9c the drives asked for, as roots' ((@(Get-DspRoots @('c:', 'D:\')) -join ' ') -eq 'C:\ D:\')
     $old = $env:IANITOR_GDU; $env:IANITOR_GDU = Join-Path $work 'no-gdu.exe'
     Check '9d gdu not here: Get-DspGduExe says so' ((Get-DspGduExe) -eq '')
