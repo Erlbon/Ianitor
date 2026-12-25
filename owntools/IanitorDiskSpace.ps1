@@ -2,7 +2,7 @@
 # B/D, 2486A). No window here: finding gdu, starting it, reading its JSON into a lean tree, the treemap layout
 # (squarified), the lists beside the map and the saved list. ASCII only (it ships in the PE).
 #
-# The engine is gdu (MIT, Go): Erlbon/gdu's release ianitor-2026-12-09 ($MFT read, lean tree, --ianitor). Stock gdu 6's
+# The engine is gdu (MIT, Go): Erlbon/gdu's release ianitor-2026-12-23 ($MFT read, lean tree, --ianitor). Stock gdu 6's
 # full JSON (no --ianitor) is still read, more slowly.
 # Its JSON is the ncdu export format: [1,2,{meta},[{dir},{file},[{subdir},...],...]]. gdu writes one entry per line,
 # which keeps reading cheap; the reader below does not depend on it (it walks the tokens of each line).
@@ -581,10 +581,11 @@ function Get-DspWinDirStatExe {
 
 function Get-DspGduArgs {
     # gdu's command line for one root: no TUI (-n), no progress (-p), the JSON to a file (-o). Erlbon/gdu's lean mode
-    # (--ianitor: the $MFT read, small files lumped, file types in the meta) when this gdu has it.
+    # (--ianitor: the $MFT read, small files lumped, file types in the meta) when this gdu has it: that one says how much
+    # it has counted while it walks the folders, and its log (-l) why it walks them.
     param([string]$Root, [string]$Out, [bool]$Lean = $false)
     $r = $Root; if ($r -match '^[A-Za-z]:$') { $r += '\' }
-    $a = '-n -p'; if ($Lean) { $a += ' --ianitor' }
+    $a = $(if ($Lean) { '-n --ianitor -l "' + $Out + '.log"' } else { '-n -p' })
     # a path ending in \ before the closing quote would escape it: 'C:\' goes as C:\ without quotes (a root has no space)
     $q = $(if ($r -match '\s') { '"' + $r.TrimEnd('\') + '"' } else { $r })
     return ($a + ' -o "' + $Out + '" ' + $q)
@@ -602,18 +603,48 @@ function Test-DspGduLean([string]$Exe) {
     } catch { return $false }
 }
 
+function Sync-DspVolume([string]$Root) {
+    # gdu reads the file table from the disk itself: what Windows has not written there yet would be missing. LiberNT took
+    # up to 20 s to write new files (25 Dec 2026). A drive that cannot be opened for writing has nothing waiting.
+    if ($Root -notmatch '^[A-Za-z]:\\?$') { return }
+    $api = Initialize-FcNative
+    $h = $api::CreateFileW('\\.\' + $Root.Substring(0, 2), [uint32]3221225472, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+    try { if (-not $h.IsInvalid) { [void]$api::FlushFileBuffers($h) } } finally { $h.Dispose() }
+}
+
 function Start-DspGdu {
-    # gdu on one root, no window; returns the Process (its JSON goes to $Out)
+    # gdu on one root, no window; returns the Process (its JSON goes to $Out). The caller must read its standard output.
     param([string]$Exe, [string]$Root, [string]$Out, [bool]$Lean = $false)
+    Sync-DspVolume $Root
     $si = New-Object System.Diagnostics.ProcessStartInfo $Exe
     $si.Arguments = (Get-DspGduArgs -Root $Root -Out $Out -Lean $Lean)
     $si.UseShellExecute = $false; $si.CreateNoWindow = $true
-    $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $false
+    $si.RedirectStandardError = $true; $si.RedirectStandardOutput = $true
     $si.WorkingDirectory = (Split-Path -Parent $Exe)
     $p = [System.Diagnostics.Process]::Start($si)
     # its error text is read as it comes (a full pipe would stop it)
     $p.BeginErrorReadLine()
     return $p
+}
+
+function Get-DspGduCounted($Job) {
+    # the bytes gdu has counted so far; -1 while it has said nothing, as when it reads the file table
+    if (-not $Job.Line) { $Job.Line = $Job.Proc.StandardOutput.ReadLineAsync(); $Job.Counted = -1.0 }
+    while ($Job.Line.IsCompleted -and $null -ne $Job.Line.Result) {
+        if ($Job.Line.Result -match '"counted":(\d+)') { $Job.Counted = [double]$Matches[1] }
+        $Job.Line = $Job.Proc.StandardOutput.ReadLineAsync()
+    }
+    return $Job.Counted
+}
+
+function Get-DspWalkReason([string]$Log) {
+    # why gdu walked the folders and did not read the file table, from its log ('' = it read the table)
+    if (-not (Test-Path -LiteralPath $Log)) { return '' }
+    $fs = New-Object System.IO.FileStream($Log, 'Open', 'Read', 'ReadWrite')
+    $sr = New-Object System.IO.StreamReader($fs)
+    try { $t = $sr.ReadToEnd() } finally { $sr.Dispose() }
+    if ($t -notmatch 'msg="file table not read[^"]*" reason="((?:[^"\\]|\\.)*)"') { return '' }
+    return ($Matches[1] -replace '\\(.)', '$1' -replace ':? \(?unsupported operation\)?$', '')
 }
 
 function Get-DspRoots {

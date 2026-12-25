@@ -25,8 +25,8 @@
   (2520A); Save list writes text or CSV (2521A). The reading, the layout and the lists stay in IanitorDiskSpace.ps1
   with no window code, so Roda's own C# view can translate them later (2522A).
 
-  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1 and
-  IanitorDiskSpace.ps1. ASCII only.
+  Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1, IanitorCommon.ps1, IanitorDiskShared.ps1,
+  IanitorDiskSpace.ps1 and IanitorFakeCheck.ps1. ASCII only.
 #>
 [CmdletBinding()]
 param(
@@ -46,6 +46,7 @@ $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot\IanitorCommon.ps1"
 . "$PSScriptRoot\IanitorDiskShared.ps1"
 . "$PSScriptRoot\IanitorDiskSpace.ps1"
+. "$PSScriptRoot\IanitorFakeCheck.ps1"   # its native calls: the drive is flushed before gdu reads it
 
 # Disk Generalmajor passes 'C:\ D:\' as one argument when it starts us with Start-Process; split it again
 $Drive = @($Drive | ForEach-Object { ([string]$_) -split '[\s,;]+' } | Where-Object { $_ })
@@ -112,7 +113,7 @@ if ($Probe) {
             foreach ($r in (Get-DspRoots $Drive)) {
                 $out = Join-Path $tmp ($r.Substring(0, 1) + '.json')
                 $p = Start-DspGdu -Exe $exe -Root $r -Out $out -Lean $lean
-                $p.WaitForExit()
+                [void]$p.StandardOutput.ReadToEnd(); $p.WaitForExit()
                 if (Test-Path -LiteralPath $out) { [void](Read-DspJson -Path $out -Parent $script:DsTop -Name $r) } else { ('gdu could not read ' + $r) }
             }
         } finally { try { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction Stop } catch { } }
@@ -718,10 +719,18 @@ function Step-DsRead {
     }
     if ($j.Proc -and -not $j.Reader) {
         if (-not $j.Proc.HasExited) {
-            $s = ([DateTime]::UtcNow - $j.Started).TotalSeconds
-            Set-DsMsg ('Reading ' + $j.Name.TrimEnd('\') + ' with gdu ... ' + ([int]$s).ToString($inv) + ' s' + "`r`n" + 'A full disk takes a minute or so; nothing on it is changed.')
+            $s = ([int]([DateTime]::UtcNow - $j.Started).TotalSeconds).ToString($inv) + ' s'
+            $c = Get-DspGduCounted $j
+            if ($c -lt 0) {
+                Set-DsMsg ('Reading the file table of ' + $j.Name.TrimEnd('\') + ' ... ' + $s + "`r`n" + 'Nothing on the disk is changed.')
+            } else {
+                if ($null -eq $j.Why) { $j.Why = Get-DspWalkReason ($j.Out + '.log') }
+                Set-DsMsg ('Reading ' + $j.Name.TrimEnd('\') + ' folder by folder ... ' + $s + ', ' + (Format-IanitorDiskSize $c) + ' counted' + "`r`n" + $j.Why + "`r`n" + 'This can take some minutes. Nothing on the disk is changed.')
+            }
             return
         }
+        $why = Get-DspWalkReason ($j.Out + '.log')
+        if ($why -and $why -notlike '*not NTFS') { $script:DsNote = ($j.Name.TrimEnd('\') + ' was read folder by folder: ' + $why + '.') }
         if (-not (Test-Path -LiteralPath $j.Out)) {
             $script:DsNote = ('gdu could not read ' + $j.Name.TrimEnd('\') + ' (exit code ' + $j.Proc.ExitCode + '). Open in WinDirStat reads it another way.')
             $script:DsJob = $null; return
