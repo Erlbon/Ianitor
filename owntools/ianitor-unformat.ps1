@@ -251,18 +251,7 @@ function Get-UfPatients {
     return $out.ToArray()
 }
 
-function Get-UfHealth($P) {
-    # 811B: plain words from SMART (Windows Storage API). Level ok | warn | unknown
-    $lines = @()
-    if ($P.Health -and $P.Health -notin @('Healthy', 'OK')) { $lines += ('Windows reports this disk''s health as "' + $P.Health + '".') }
-    if ($null -ne $P.ReadUnc -and [int]$P.ReadUnc -gt 0) { $lines += ([string]$P.ReadUnc + ' read errors the disk could not correct (SMART).') }
-    if ($null -ne $P.Wear -and [int]$P.Wear -ge 90) { $lines += ([string]$P.Wear + ' % of its life is used (SMART).') }
-    if ($lines.Count) { return @{ Level = 'warn'; Lines = $lines } }
-    if ($P.Kind -eq 'image' -and -not $P.Health) { return @{ Level = 'image'; Lines = @('An image file: reading it cannot harm a disk.') } }
-    if (-not $P.Health) { return @{ Level = 'unknown'; Lines = @('Its health (SMART) could not be read. A scan reads the whole disk once.') } }
-    $t = 'Health (SMART): no warning signs.'; if (-not $P.CountersOk) { $t = 'Health: Windows says healthy (the detailed SMART counters could not be read).' }
-    return @{ Level = 'ok'; Lines = @($t) }
-}
+function Get-UfHealth($P) { return (Get-IanitorDiskHealth -Disk $P -ImageText 'reading it cannot harm a disk.' -ReadText 'A scan reads the whole disk once.') }
 
 # ---------------------------------------------------------------------------
 # The worker

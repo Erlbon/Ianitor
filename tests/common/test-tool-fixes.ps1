@@ -1,5 +1,5 @@
 param()
-# Bugs found on the LiberNT live CD (Dec 2026): PEroxide with no Windows, Logs text colour, PhotoRec "Unknown" health,
+# Bugs found on the LiberNT live CD (Dec 2026): PEroxide with no Windows, Logs text colour, "Unknown" disk health,
 # Esc in a tool's window.
 # No window is shown. Exit 0 = all passed.
 $ErrorActionPreference = 'Stop'
@@ -50,14 +50,16 @@ $w.SelectAll(); $w.SelectionColor = [System.Drawing.Color]::FromArgb(255, 0xE6, 
 Check ($w.Rtf -match 'red230\\green233\\blue239') 'Logs: the RTF carries the light text colour'
 $w.Dispose()
 
-# 3. PhotoRec: Unknown health is not a warning; a real bad health is
-$f = Get-FunctionText 'owntools\ianitor-photorec.ps1' 'Get-PrHealth'; . ([scriptblock]::Create($f))
-$r = Get-PrHealth ([pscustomobject]@{ Health = 'Unknown'; ReadUnc = $null; Wear = $null; Kind = 'disk'; CountersOk = $false })
-Check ($r.Level -eq 'unknown') 'PhotoRec: health "Unknown" -> level unknown, no warning'
-$r = Get-PrHealth ([pscustomobject]@{ Health = 'Unhealthy'; ReadUnc = $null; Wear = $null; Kind = 'disk'; CountersOk = $false })
-Check ($r.Level -eq 'warn') 'PhotoRec: health "Unhealthy" -> warn'
-$r = Get-PrHealth ([pscustomobject]@{ Health = 'Healthy'; ReadUnc = 5; Wear = $null; Kind = 'disk'; CountersOk = $true })
-Check ($r.Level -eq 'warn') 'PhotoRec: read errors still warn'
+# 3. Salvage, TestDisk-I, PhotoRec: Unknown health is not a warning; a real bad health is
+foreach ($t in @(@('unformat', 'Get-UfHealth'), @('testdisk', 'Get-TdHealth'), @('photorec', 'Get-PrHealth'))) {
+    . ([scriptblock]::Create((Get-FunctionText ('owntools\ianitor-' + $t[0] + '.ps1') $t[1])))
+    $r = & $t[1] ([pscustomobject]@{ Health = 'Unknown'; ReadUnc = $null; Wear = $null; Kind = 'disk'; CountersOk = $false })
+    Check ($r.Level -eq 'unknown' -and $r.Lines[0] -match 'could not be read') ($t[0] + ': health "Unknown" -> level unknown, no warning')
+    $r = & $t[1] ([pscustomobject]@{ Health = 'Unhealthy'; ReadUnc = $null; Wear = $null; Kind = 'disk'; CountersOk = $false })
+    Check ($r.Level -eq 'warn') ($t[0] + ': health "Unhealthy" -> warn')
+    $r = & $t[1] ([pscustomobject]@{ Health = 'Unknown'; ReadUnc = 5; Wear = $null; Kind = 'disk'; CountersOk = $true })
+    Check ($r.Level -eq 'warn') ($t[0] + ': read errors still warn, also when the health is "Unknown"')
+}
 
 # 4. Esc closes a tool's window by its own closing rule: the rule can keep it open, and a name being typed takes Esc first
 . (Join-Path $PSScriptRoot 'TestWindow.ps1')
