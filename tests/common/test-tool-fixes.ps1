@@ -42,6 +42,36 @@ $script:PxJunkItems = New-Object System.Windows.Forms.FlowLayoutPanel
 Show-PxItems ('{"options":{"a.cache":{"bytes":2,"files":2,"sample":["D:\\x\\one","D:\\x\\two"]},"b.cache":{"bytes":1,"files":1,"sample":[]}},"blocked":{}}' | ConvertFrom-Json)
 Check ($script:PxTip.GetToolTip($script:PxRowChecks[0]) -eq "For example:`r`nD:\x\one`r`nD:\x\two") 'PEroxide: a result row lists its example paths'
 Check ($script:PxTip.GetToolTip($script:PxRowChecks[1]) -eq '') 'PEroxide: no example paths -> no tooltip'
+$script:PxOptMeta = @{ 'peroxide.recycle_bin' = @{ default = $true; note = 'bin' }; 'system.tmp' = @{ default = $true; note = 'tmp' } }
+$script:PxRowChecks = @()
+Show-PxItems ('{"options":{"peroxide.recycle_bin":{"bytes":2,"files":1,"sample":[]},"system.tmp":{"bytes":1,"files":1,"sample":[]}},"blocked":{}}' | ConvertFrom-Json)
+Check ((@($script:PxRowChecks | ForEach-Object { $_.Tag.Id + '=' + $_.Checked }) -join ',') -eq 'peroxide.recycle_bin=False,system.tmp=True') 'PEroxide: the Recycle Bin is never ticked, also when the engine asks for it'
+
+# Account unlock: the buttons act on the chosen account (the account was lost, so the typed name never matched)
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-accountunlock.ps1' 'Update-AuSelection')))
+function Format-AcctState($a) { 'disabled' }
+function Invoke-AuAction([string]$action, $acct) { $script:AuGot += ($action + ':' + $acct.Name) }
+$script:AuGot = @(); $script:AuDetail = New-Object System.Windows.Forms.Label; $script:AuActions = New-Object System.Windows.Forms.FlowLayoutPanel
+$script:AuAccts = @([pscustomobject]@{ Rid = 1001; Name = 'Kari'; MsLinked = $false; Locked = $true; Disabled = $true }); $script:AuSelRid = 1001
+$form = New-Object System.Windows.Forms.Form   # never shown; PerformClick needs a parent with a handle
+$form.Controls.Add($script:AuActions); [void]$form.Handle; Update-AuSelection
+foreach ($b in @($script:AuActions.Controls)) { [System.Windows.Forms.Button].GetMethod('OnClick', [Reflection.BindingFlags]'Instance,NonPublic').Invoke($b, @([EventArgs]::Empty)) }
+$form.Dispose()
+Check (($script:AuGot -join ',') -eq 'blank:Kari,unlock:Kari,enable:Kari') ('Account unlock: each button knows its account (' + ($script:AuGot -join ',') + ')')
+
+# Licence transfer: a Windows with no key stored (all zeros) has none, not BBBBB-BBBBB-...
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-keyfinder.ps1' 'ConvertFrom-DigitalProductId')))
+$id = New-Object byte[] 164
+Check ($null -eq (ConvertFrom-DigitalProductId -Id $id)) 'Licence transfer: no key stored -> no key shown'
+$id[52] = 1
+Check ((ConvertFrom-DigitalProductId -Id $id) -eq 'BBBBB-BBBBB-BBBBB-BBBBB-BBBBC') 'Licence transfer: a stored key is still read'
+
+# Windows repair: LiberNT's chkdsk exits 0 also when it found problems
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-winrepair.ps1' 'Get-WrJudgement')))
+function Write-WrLog { }
+$btnDisks = [pscustomobject]@{ Visible = $false }; $script:WrTarget = @{ Letter = 'C' }
+$kinds = 'Problems were found on the volume.', 'No problems were found on the volume.' | ForEach-Object { (Get-WrJudgement @{ Kind = 'disk' } 0 ("Checking...`r`n" + $_)).Kind }
+Check (($kinds -join ',') -eq 'bad,good') ('Windows repair: "Problems were found" is never shown as good (' + ($kinds -join ',') + ')')
 
 # 2. Logs: text with no colour of its own is given the theme text colour in the RTF
 $w = New-Object System.Windows.Forms.RichTextBox
@@ -119,6 +149,36 @@ function Get-WinEvent { [CmdletBinding()] param($FilterHashtable, $Path, $MaxEve
 $kinds = foreach ($c in $false, $true) { $script:CanOpen = $c; (Get-LgEventVerdict (Read-LgEvents 'X:\none.evtx' 'err7')).Kind }
 Remove-Item function:Get-WinEvent
 Check (($kinds -join ',') -eq 'bad,good') ('Logs: an unreadable event log says so, an empty one is fine (' + ($kinds -join ',') + ')')
+
+# A registry file that Windows did not close, on LiberNT: its load would empty the log Windows repairs the file with.
+# Loading is refused; reading loads a copy with the log applied. Header 4096 bytes, one page 'old'; the log has 'new'.
+$ps = [powershell]::Create()
+try {
+    $got = @($ps.AddScript({
+        param($Lib, $Dir)
+        . $Lib
+        function Test-IrlLiberNt { $true }
+        function Test-IrlKeyThere { $false }
+        function Invoke-IrlReg([string[]]$ArgList) { $script:Loaded = $ArgList[2]; if ($script:Loaded) { $script:Copy = [IO.File]::ReadAllBytes($script:Loaded) }; return @{ Code = 0; Text = '' } }
+        function Set-U32([byte[]]$B, [int]$At, [uint32]$V) { [BitConverter]::GetBytes($V).CopyTo($B, $At) }
+        $file = Join-Path $Dir 'HIVE'; $log = $file + '.LOG1'
+        $h = New-Object byte[] 8192; Set-U32 $h 4 8; Set-U32 $h 8 7; Set-U32 $h 40 4096; $h[4096] = 1; [IO.File]::WriteAllBytes($file, $h)
+        $l = New-Object byte[] 8192; Set-U32 $l 4 7
+        Set-U32 $l 512 0x454c7648; Set-U32 $l 516 4608; Set-U32 $l 524 7; Set-U32 $l 528 4096; Set-U32 $l 532 1; Set-U32 $l 552 0; Set-U32 $l 556 4096; $l[560] = 2
+        [IO.File]::WriteAllBytes($log, $l)
+        $r = Invoke-IanitorRegLoad -Key 'HKLM\T' -File $file
+        "$($r.Ok) $($r.Way) $([bool]$script:Loaded)"
+        $r = Invoke-IanitorRegLoad -Key 'HKLM\T' -File $file -ReadOnly
+        $c = $script:Copy; [uint32]$sum = 0; for ($i = 0; $i -lt 508; $i += 4) { $sum = $sum -bxor [BitConverter]::ToUInt32($c, $i) }
+        "$($r.Ok) $($script:Loaded -ne $file) $($c[4096]) $([BitConverter]::ToUInt32($c, 4)) $([BitConverter]::ToUInt32($c, 8)) $($sum -eq [BitConverter]::ToUInt32($c, 508))"
+        $copyPath = $script:Loaded; [void](Invoke-IanitorRegUnload -Key 'HKLM\T')
+        "$(Test-Path -LiteralPath $copyPath) $((Get-Item -LiteralPath $log).Length) $([IO.File]::ReadAllBytes($file)[4096])"
+    }.ToString()).AddArgument((Join-Path $repo 'owntools\IanitorRegLoad.ps1')).AddArgument((New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('irl-' + [guid]::NewGuid().ToString('N'))) -OutVariable irlDir).FullName).Invoke())
+    if ($ps.HadErrors) { $got += [string]$ps.Streams.Error[0] }
+} finally { $ps.Dispose(); Remove-Item -LiteralPath $irlDir[0].FullName -Recurse -Force }
+Check ($got[0] -eq 'False none False') ('a registry file left open, on LiberNT: not loaded (' + $got[0] + ')')
+Check ($got[1] -eq 'True True 2 8 8 True') ('... to read it: a copy with the log applied is loaded (' + $got[1] + ')')
+Check ($got[2] -eq 'False 8192 1' -and $got.Count -eq 3) ('... the copy is deleted; the file and its log are as they were (' + ($got[2..9] -join ' ') + ')')
 
 # 4. Esc closes a tool's window by its own closing rule: the rule can keep it open, and a name being typed takes Esc first
 . (Join-Path $PSScriptRoot 'TestWindow.ps1')

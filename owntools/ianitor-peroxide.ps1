@@ -122,7 +122,7 @@ function Read-PxHives([string]$Root) {
     # 268: Mount-IanitorHive clears a stale mount first; Dismount-IanitorHive retries and says whether it worked
     $swName = 'IanitorPX_SW'; $sw = 'HKLM\' + $swName
     $swLoaded = $false
-    try { Mount-IanitorHive -Name $swName -File (Join-Path $Root 'Windows\System32\config\SOFTWARE'); $swLoaded = $true } catch { }
+    try { Mount-IanitorHive -Name $swName -File (Join-Path $Root 'Windows\System32\config\SOFTWARE') -ReadOnly; $swLoaded = $true } catch { }
     if ($swLoaded) {
         try {
             $info.HiveOk = $true
@@ -168,7 +168,7 @@ function Read-PxHives([string]$Root) {
     }
     $syName = 'IanitorPX_SYS'; $sy = 'HKLM\' + $syName
     $syLoaded = $false
-    try { Mount-IanitorHive -Name $syName -File (Join-Path $Root 'Windows\System32\config\SYSTEM'); $syLoaded = $true } catch { }
+    try { Mount-IanitorHive -Name $syName -File (Join-Path $Root 'Windows\System32\config\SYSTEM') -ReadOnly; $syLoaded = $true } catch { }
     if ($syLoaded) {
         try {
             $sel = Read-PxRegValues "$sy\Select"
@@ -878,7 +878,8 @@ function Show-PxItems($Res) {
         $cb.ForeColor = $IanitorTheme.Text; $cb.BackColor = $IanitorTheme.SlateRise; $cb.FlatStyle = 'Flat'; $cb.AutoEllipsis = $true
         $cb.Location = New-Object System.Drawing.Point(0, 2); $cb.Height = 24; $cb.Tag = $it
         $meta = $script:PxOptMeta[$it.Id]
-        $cb.Checked = $(if ($meta) { [bool]$meta.default } else { $false })
+        # the Recycle Bin holds files people may want back: never ticked here (the engine of the 5 Dec 2026 tools release ticks it)
+        $cb.Checked = ($meta -and [bool]$meta.default -and $it.Id -ne 'peroxide.recycle_bin')
         $cb.Add_CheckedChanged({ Update-PxTicked })
         if ($it.Sample.Count) { $script:PxTip.SetToolTip($cb, ((@('For example:') + $it.Sample) -join "`r`n")) }
         $sz = New-IanitorLabel -Text (Format-PxSize $it.Bytes); $sz.ForeColor = $IanitorTheme.Gold

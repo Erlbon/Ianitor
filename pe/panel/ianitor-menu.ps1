@@ -325,17 +325,17 @@ $Tools = @{
     # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
     # 1706A (Erlend, 5 Dec 2026): shown only in a developer build (the builder's ShowPlanned switch leaves
     # System32\ianitor-showplanned.flag); a user build hides them (Test-ToolHere). Drop Planned when the tool lands.
-    'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Remove the password of a Windows account, or unlock it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real boot repair'; $h })
+    'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Remove the password of a Windows account, or unlock it'; $h.Status = 'beta'; $h.Missing = 'a sign-in afterwards'; $h })
     # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
-    'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a DISM and SFC repair'; $h })
     # Logs (Erlend, 30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
     # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
-    'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'event logs on LiberNT'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
-    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
-    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'peroxide'   = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'
+    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone'; $h.Status = 'beta'; $h.Missing = 'a scan for viruses'; $h })
+    'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a start afterwards'; $h })
     # Vigil (2506-2515, 9 Dec 2026): our window over vigil.exe (Spoke-Vigil); read only. Beside the Startup doctor, which stays its own tool (2514A).
     'vigil'      = (New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors')
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }

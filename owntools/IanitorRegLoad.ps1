@@ -4,9 +4,12 @@
   LiberNT's reg.exe answers "reg load ..." and "reg unload ..." with "reg: Invalid option [load]. Type "REG /?" for
   help." and exit 1 (measured 10 Dec 2026 on its amd64 live CD), while Windows' own RegLoadKeyW and RegUnLoadKeyW work
   there (rc 0, same run). So:
-    Invoke-IanitorRegLoad -Key 'HKLM\<Name>' -File <hive file>   -> @{ Ok; Text; Way = 'reg' | 'api' | 'none' }
+    Invoke-IanitorRegLoad -Key 'HKLM\<Name>' -File <hive file> [-ReadOnly]   -> @{ Ok; Text; Way = 'reg' | 'api' | 'none' }
     Invoke-IanitorRegUnload -Key 'HKLM\<Name>'                    -> @{ Ok; Text; Way }
   A hive file that is not there is refused before either way (Way 'none'): loading it would make a new, empty one.
+  LiberNT and a hive that Windows did not close (crash, power loss): its load fails and empties the hive's .LOG1, which
+  Windows needs to repair the hive (measured 26 Dec 2026 on a copy). So on LiberNT such a hive is refused, and with
+  -ReadOnly a temporary copy with the log applied is loaded instead; the unload deletes the copy.
   Each runs reg.exe first. Only when reg.exe says it has no such command (or is not there) does it
   call RegLoadKeyW / RegUnLoadKeyW itself, after turning on the two privileges they need (SeBackupPrivilege,
   SeRestorePrivilege; an administrator holds both, they are only off by default). The answer is kept, so the next call
@@ -21,6 +24,7 @@ if (Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue) { return } 
 
 $script:IrlHasLoad = $null     # $null = not known yet; $false = this reg.exe has no load/unload
 $script:IrlApi = $null
+$script:IrlCopies = @{}            # key -> the temporary copy that is loaded there
 
 function Initialize-IrlNative {
     if ($script:IrlApi) { return $script:IrlApi }
@@ -101,14 +105,94 @@ function Invoke-IrlReg([string[]]$ArgList) {
     } catch { return @{ Code = 9009; Text = $_.Exception.Message } }
 }
 
+function Test-IrlLiberNt {
+    return ([string](Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -ErrorAction SilentlyContinue).ProductName -like 'LiberNT*')
+}
+
+function Test-IrlHiveDirty([string]$File) {
+    # the two sequence numbers in the header differ when Windows did not finish writing the hive
+    $fs = New-Object IO.FileStream($File, [IO.FileMode]::Open, [IO.FileAccess]::Read, [IO.FileShare]::ReadWrite)
+    try { $b = New-Object byte[] 12; $n = $fs.Read($b, 0, 12) } finally { $fs.Close() }
+    return ($n -eq 12 -and [BitConverter]::ToUInt32($b, 4) -ne [BitConverter]::ToUInt32($b, 8))
+}
+
+function Get-IrlLogEntries([string]$Log, [uint32]$From) {
+    # the entries of a .LOG1/.LOG2 file (Windows 8.1 and later: 'HvLE'), in order, when they start at $From or later
+    $out = @()
+    if (-not [IO.File]::Exists($Log)) { return $out }
+    $l = [IO.File]::ReadAllBytes($Log)
+    if ($l.Length -lt 552) { return $out }
+    $seq = [BitConverter]::ToUInt32($l, 4); $o = 512
+    if ($seq -lt $From) { return $out }
+    while ($o + 40 -le $l.Length -and [BitConverter]::ToUInt32($l, $o) -eq 0x454c7648 -and [BitConverter]::ToUInt32($l, $o + 12) -eq $seq) {
+        $len = [BitConverter]::ToUInt32($l, $o + 4)
+        if ($len -lt 40 -or $o + $len -gt $l.Length) { break }
+        $out += @{ Seq = $seq; Bytes = $l; At = $o; Size = [BitConverter]::ToUInt32($l, $o + 16); Pages = [BitConverter]::ToUInt32($l, $o + 20) }
+        $o += $len; $seq++
+    }
+    return $out
+}
+
+function Copy-IrlHive([string]$File, [string]$To) {
+    # a copy of the hive at $To with the changes from its log files applied, as Windows does at its next start
+    $b = [IO.File]::ReadAllBytes($File)
+    $next = [BitConverter]::ToUInt32($b, 8)
+    if ([BitConverter]::ToUInt32($b, 4) -ne $next) {
+        $size = [BitConverter]::ToUInt32($b, 40); $first = $true
+        foreach ($e in @(@(Get-IrlLogEntries ($File + '.LOG1') $next) + @(Get-IrlLogEntries ($File + '.LOG2') $next) | Sort-Object { $_.Seq })) {
+            if (-not $first -and $e.Seq -ne $next) { break }
+            $first = $false; $size = $e.Size
+            if ($b.Length -lt 4096 + $size) { [Array]::Resize([ref]$b, [int](4096 + $size)) }
+            $from = $e.At + 40 + 8 * $e.Pages
+            for ($i = 0; $i -lt $e.Pages; $i++) {
+                $ref = $e.At + 40 + 8 * $i
+                $n = [BitConverter]::ToUInt32($e.Bytes, $ref + 4)
+                [Array]::Copy($e.Bytes, $from, $b, 4096 + [BitConverter]::ToUInt32($e.Bytes, $ref), $n)
+                $from += $n
+            }
+            $next = $e.Seq + 1
+        }
+        foreach ($f in @(@(4, $next), @(8, $next), @(40, $size))) { [BitConverter]::GetBytes([uint32]$f[1]).CopyTo($b, $f[0]) }
+        [uint32]$sum = 0
+        for ($i = 0; $i -lt 508; $i += 4) { $sum = $sum -bxor [BitConverter]::ToUInt32($b, $i) }
+        [BitConverter]::GetBytes($sum).CopyTo($b, 508)
+    }
+    [IO.File]::WriteAllBytes($To, $b)
+}
+
+function Remove-IrlCopy([string]$Key) {
+    $c = $script:IrlCopies[$Key]
+    if (-not $c) { return }
+    $script:IrlCopies.Remove($Key)
+    Remove-Item -Path ($c + '*') -Force -ErrorAction SilentlyContinue   # with the .LOG files made beside it
+}
+
 function Invoke-IanitorRegLoad {
-    param([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$File)
+    param([Parameter(Mandatory)][string]$Key, [Parameter(Mandatory)][string]$File, [switch]$ReadOnly)
     # Loading a hive file that is NOT there succeeds and makes a new, empty hive file and key: Windows 11's reg load
     # and LiberNT's RegLoadKeyW both do this (measured 10 Dec 2026), and so does LiberNT's reg load (25 Dec 2026).
     # Not Test-Path: it also says no to a file that is there but closed to this account, which loading can still open.
     try { [void][IO.File]::GetAttributes($File) }
     catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return @{ Ok = $false; Text = ('The registry file is not there: ' + $File); Way = 'none' } }
     catch { }
+    if (Test-IrlLiberNt) {
+        try {
+            if ($ReadOnly) {
+                $copy = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-hive-' + [guid]::NewGuid().ToString('N'))
+                $script:IrlCopies[$Key] = $copy
+                Copy-IrlHive $File $copy
+                $File = $copy
+            } elseif (Test-IrlHiveDirty $File) {
+                return @{ Ok = $false; Text = 'Windows did not close this registry file properly. Ianitor changed nothing. Start Windows, shut it down, then try again.'; Way = 'none' }
+            }
+        } catch { Remove-IrlCopy $Key; return @{ Ok = $false; Text = ('The registry file could not be read: ' + $_.Exception.Message); Way = 'none' } }
+    }
+    $r = Invoke-IrlLoad $Key $File
+    if (-not $r.Ok) { Remove-IrlCopy $Key }
+    return $r
+}
+
+function Invoke-IrlLoad([string]$Key, [string]$File) {
     $text = ''
     if ($env:IANITOR_REGLOAD_API -ne '1' -and $script:IrlHasLoad -ne $false) {
         $r = Invoke-IrlReg @('load', $Key, $File)
@@ -132,6 +216,12 @@ function Invoke-IanitorRegLoad {
 
 function Invoke-IanitorRegUnload {
     param([Parameter(Mandatory)][string]$Key)
+    $r = Invoke-IrlUnload $Key
+    if ($r.Ok) { Remove-IrlCopy $Key }
+    return $r
+}
+
+function Invoke-IrlUnload([string]$Key) {
     if ($env:IANITOR_REGLOAD_API -ne '1' -and $script:IrlHasLoad -ne $false) {
         $r = Invoke-IrlReg @('unload', $Key)
         if ($r.Code -eq 0) { $script:IrlHasLoad = $true; return @{ Ok = $true; Text = $r.Text; Way = 'reg' } }
