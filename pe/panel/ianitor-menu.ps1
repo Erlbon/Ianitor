@@ -274,7 +274,7 @@ $Tools = @{
                       Desc = 'Browse, open and copy files on any disk or the stick' }
     # Find files (821A, built 3 Dec 2026): RodaFind, Roda's file search window, on the Data retrieval tab. Its tile
     # shows only when the build carries RodaFind.exe beside Roda.exe.
-    'findfiles'  = @{ Name = 'Find files'; Path = (Join-Path $Pf 'Roda\RodaFind.exe')
+    'findfiles'  = @{ Name = 'Find files'; Path = (Join-Path $Pf 'Roda\RodaFind.exe'); Icon = 'ianitor-findfiles'
                       Desc = 'Search every disk for a file by its name' }
     'regedit'    = @{ Name = 'Registry Editor'; Path = (Join-Path $env:SystemRoot 'regedit.exe')
                       Desc = 'Windows settings in the registry (for experts)' }
@@ -1128,7 +1128,7 @@ function Get-ToolIcon($t) {
     # (305: art\Make-ToolIcons.ps1 makes one per own tool; a tool with no script of its own, the memory test, names its
     # icon with Icon = '<base name>')
     $icoBase = if ($t.Icon) { [string]$t.Icon } elseif ($t.Check) { [IO.Path]::GetFileNameWithoutExtension([string]$t.Check) } else { $null }
-    if ($t.Own -and $icoBase) { try { $c = Join-Path $Dir ($icoBase + '.ico'); if (Test-Path -LiteralPath $c) { $ownIco = $c } } catch { } }
+    if ($t.Icon -or ($t.Own -and $icoBase)) { try { $c = Join-Path $Dir ($icoBase + '.ico'); if (Test-Path -LiteralPath $c) { $ownIco = $c } } catch { } }
     $key = if ($ownIco) { $ownIco } elseif ($t.Own) { '*own' } else { [string]$t.Path }
     if ($Ui.Icons.ContainsKey($key)) { return $Ui.Icons[$key] }
     $bmp = $null

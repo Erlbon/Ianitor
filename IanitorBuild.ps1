@@ -903,7 +903,8 @@ function Write-IbRodaMenus {
                                (Own 'Viper (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
         'Disks: Get the files off it' = @((Prog 'dossier' 'Dossier' ''),
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
-                               $(if ($FindFiles) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '') }),
+                               # (with our icon: the RodaFind.exe in the pinned RodaPE has none)
+                               $(if ($FindFiles) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '', 'ianitor-findfiles.ico') }),
                                $(if ($NewTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
                                $(if ($NewTool.unformat) { (Own 'Salvage (recover formatted disk)' 'ianitor-unformat.ps1') }),
                                # 1430B: our build has no QPhotoRec; "PhotoRec-I" (our window) or the bare console PhotoRec
@@ -953,10 +954,10 @@ function Write-IbRodaMenus {
     foreach ($c in @($apps.Keys)) {
         $list = @()
         foreach ($a in $apps[$c]) {
-            if ($a.Count -ge 3 -and $a[2]) {
-                # Roda does not pass <Target> as arguments (VM 30 Nov): entries with arguments get a real .lnk
+            if ($a.Count -ge 3 -and ($a[2] -or $a[3])) {
+                # Roda does not pass <Target> as arguments (VM 30 Nov): entries with arguments, or an icon file, get a real .lnk
                 $base = ($a[0] -replace '[\\/:*?"<>|]', '').Trim()
-                $icon = $a[1] + ',0'; $style = 1
+                $icon = $(if ($a[3]) { 'X:\Windows\Web\Ianitor\' + $a[3] } else { $a[1] }) + ',0'; $style = 1
                 if ($a[2] -match 'Web\\Ianitor\\([^\\"]+)\.ps1') {
                     # the tool's own icon when the build put one beside it (ianitor-footgun.ico), else the doorway
                     $ownIco = $Matches[1] + '.ico'
