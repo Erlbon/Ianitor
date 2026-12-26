@@ -45,7 +45,7 @@ try {
     $c = [pscustomobject]@{ Letter = 'D'; Repair = $true; Stopped = $false }
     Check ((Get-IanitorChkdskVerdict $c ($cleanLines -join "`n") 0).Result -eq 'clean') 'verdict clean'
     $vl = Get-IanitorChkdskVerdict $c ($leftLines -join "`n") 1
-    Check ($vl.Result -eq 'left' -and $vl.Kind -eq 'bad' -and $vl.Text -like 'Some errors on D: remain*') 'verdict errors left after a repair'
+    Check ($vl.Result -eq 'left' -and $vl.Kind -eq 'bad' -and $vl.Text -like 'Some errors on D: are still there.*') 'verdict errors left after a repair'
     $c.Repair = $false
     Check ((Get-IanitorChkdskVerdict $c ($leftLines -join "`n") 1).Result -eq 'found') 'verdict errors found by a read-only check'
     Check ((Get-IanitorChkdskVerdict $c ($useLines -join "`n") 3).Result -eq 'inuse') 'verdict volume in use'
@@ -64,6 +64,8 @@ try {
     $script:Log = New-Object System.Collections.Generic.List[string]
     function Write-FixLog([string]$T) { $script:Log.Add($T) }
     function Set-BfLayout { }
+    $script:MockLive = $true
+    function Test-IanitorLive { return $script:MockLive }
     function Save-LogToStick { $script:Saved++ }
     $IanitorTheme = @{ Text = 'T'; Good = 'G'; Bad = 'B'; Warn = 'W' }
     $LogFile = Join-Path $tmp 'ianitor-bootfix-test.txt'
@@ -92,6 +94,11 @@ try {
         while ($script:BfChk -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 300; Update-BfChkdsk }
         return @{ Started = $ok; First = $first; Final = $script:BfRunText.Text; Color = $script:BfRunText.ForeColor; Report = $script:BfRunBtn.Visible }
     }
+
+    $script:MockLive = $false
+    $a = Run-Case 'notlive' $cleanLines 0
+    Check (-not $a.Started -and @($script:Log | Where-Object { $_ -like '*refused outside a live Ianitor system*' }).Count -eq 1) 'not a live system: refused, nothing started'
+    $script:MockLive = $true
 
     $a = Run-Case 'clean' $cleanLines 0
     Check ($a.Started -and $a.First -like 'Check disk on C: starting*') 'the click: a progress line at once' $a.First

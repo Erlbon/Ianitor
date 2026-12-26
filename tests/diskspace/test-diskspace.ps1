@@ -59,7 +59,8 @@ try {
     Check '4a the "Disk space" tile opens our GUI (ianitor-diskspace.ps1)' ($m -match "'diskspace'\s+= \(New-OwnTool 'Disk space' 'ianitor-diskspace\.ps1' 'What fills a disk: a map of every folder and file'\)")
     Check '4b ... the tile no longer starts WinDirStat itself' (-not $m.Contains("Join-Path `$Pf 'WinDirStat\WinDirStat.exe'"))
     Check '4c ... right after Disk Generalmajor in "Check or change the disk"' ($m.Contains("Tools = @('diskshw', 'diskspace', 'cdi', 'testdisk', 'footgun')"))
-    Check '4d the Programs menu: Disk space after Disk Generalmajor, then WinDirStat' ($b -match "\(Own 'Disk Generalmajor' 'ianitor-disks-hardware\.ps1'\),[\s\S]{0,200}\`$\(if \(\`$newTool\.diskspace\) \{ \(Own 'Disk space' 'ianitor-diskspace\.ps1'\) \}\),\s+\(Prog 'windirstat' 'WinDirStat' ''\)")
+    $ib = [IO.File]::ReadAllText((Join-Path $repo 'IanitorBuild.ps1'))
+    Check '4d the Programs menu: Disk space after Disk Generalmajor, then WinDirStat' ($ib -match "\(Own 'Disk Generalmajor' 'ianitor-disks-hardware\.ps1'\),[\s\S]{0,200}\`$\(if \(\`$newTool\.diskspace\) \{ \(Own 'Disk space' 'ianitor-diskspace\.ps1'\) \}\),\s+\(Prog 'windirstat' 'WinDirStat' ''\)")
     Check '4e the build copies the GUI and its engine (non-fatal) and keeps it only with gdu or WinDirStat' ($b.Contains("'ianitor-diskspace.ps1', 'IanitorDiskSpace.ps1'") -and $b.Contains("diskspace = [bool](`$newIn['ianitor-diskspace.ps1'] -and `$newIn['IanitorDiskSpace.ps1'] -and `$newIn['IanitorFakeCheck.ps1'] -and (`$placed['gdu'] -or `$placed['windirstat']))"))
     Check '4f its own icon is there (the tile and the title bar use it)' (Test-Path -LiteralPath (Join-Path $repo 'owntools\ianitor-diskspace.ico'))
 
