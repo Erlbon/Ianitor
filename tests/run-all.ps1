@@ -18,8 +18,10 @@
     jsonmodes  tests\common\test-json-modes.ps1  (-Json of Hardware and Startup doctor, 1854A)
     buildersource tests\builder\test-source-and-signatures.ps1 (the version of a zip, ClamAV before the first build)
     bcdcopy    tests\bootfix\test-bootfix-bcdcopy.ps1 (Boot repair stops when the old boot settings are not copied)
+    bfchkdsk   tests\bootfix\test-bootfix-chkdsk.ps1 (Boot repair's disk check in its window, refused outside a live system)
     tdbackup   tests\testdisk\test-testdisk-backup.ps1 (TestDisk-I: a saved sector first, never on the disk being changed)
     downloadspage tests\docs\test-downloads-page.ps1 (docs\DOWNLOADS.md matches tools-manifest.json, 1855B)
+    diskspace  tests\diskspace\test-diskspace.ps1 (Disk space: its tile and menu entry, the map, the window off screen)
     libernt    tests\libernt\test-libernt.ps1    (Ianitor on LiberNT amd64: live test, chkdsk, Storage stand-in, hive
                loader, DISM, power; 2600-2607)
     peroxide   tests\peroxide\locked_file_test.py (needs the prototype engine folder in the environment variable
@@ -64,9 +66,11 @@ $tests = @(
     @{ Name = 'lookpc'; File = 'tests\panel\test-lookpc.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'buildersource'; File = 'tests\builder\test-source-and-signatures.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'bcdcopy'; File = 'tests\bootfix\test-bootfix-bcdcopy.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'bfchkdsk'; File = 'tests\bootfix\test-bootfix-chkdsk.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
     @{ Name = 'tdbackup'; File = 'tests\testdisk\test-testdisk-backup.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'downloadspage'; File = 'tests\docs\test-downloads-page.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'jsonmodes'; File = 'tests\common\test-json-modes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
+    @{ Name = 'diskspace'; File = 'tests\diskspace\test-diskspace.ps1'; Kind = 'ps'; Extra = ''; Timeout = 900 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 },
     @{ Name = 'peroxiderules'; File = 'tests\peroxide\winapp2_caches_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
