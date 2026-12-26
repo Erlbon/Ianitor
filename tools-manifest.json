@@ -102,8 +102,8 @@
     },
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/peroxide-engine.zip",
-      "sha256": "edad92b5c8dbee259bd873b971ffd712bce91a456155a7fde0259285b5bf14a7", "size": 17008804, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-26/peroxide-engine.zip",
+      "sha256": "4a8960721df29e4f0001b3240f829fc03f831b54354ffc2043d9e8e410f0956d", "size": 16057768, "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\peroxide\\engine", "page": "https://www.bleachbit.org/",
       "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
     },
