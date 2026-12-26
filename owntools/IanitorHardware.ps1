@@ -26,7 +26,7 @@ function Get-HwClean([string]$S) {
     # SMBIOS strings full of filler ("To be filled by O.E.M.", "Default string", "System Product Name") -> $null
     if (-not $S) { return $null }
     $t = ($S -replace '\((R|TM|C)\)', '' -replace '\s+', ' ').Trim()
-    if ($t -match '^(To be filled.*|Default string|System (manufacturer|Product Name|Version|Serial Number)|Not Applicable|None|N/A|0+|x+|Unknown|INVALID)$') { return $null }
+    if ($t -match '^(To be filled.*|Default string|System (manufacturer|Product Name|Version)|(System )?Serial Number|Not Applicable|None|N/A|0+|x+|Unknown|INVALID)$') { return $null }
     return $t
 }
 
@@ -1042,7 +1042,8 @@ function Get-HwSecureBoot {
     $e = $vars['db.err']
     if ($e -eq 1314) { return (& $fail 'Not readable here. Start IanitorPE, or run this tool as administrator.') }
     if ($e -eq 1) { return (& $fail 'This PC started in BIOS mode: Secure Boot does not apply, and the lists cannot be read.') }
-    if (-not $vars['db'] -and -not $vars['PK']) { return (& $fail ('The firmware gave no Secure Boot lists (error ' + $e + ').')) }
+    # a PC with no keys at all is in Setup Mode: an answer, not a failure
+    if (-not $vars['db'] -and -not $vars['PK'] -and -not ($vars['SetupMode'] -and $vars['SetupMode'][0] -eq 1)) { return (& $fail ('The firmware gave no Secure Boot lists (error ' + $e + ').')) }
     return (ConvertTo-HwSecureBoot -Vars $vars -RegistryOn $regOn)
 }
 

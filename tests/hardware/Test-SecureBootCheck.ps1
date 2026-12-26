@@ -137,6 +137,14 @@ $rep = (Format-HwSbReport (ConvertTo-HwSecureBoot -Vars $v -Known $known)) -join
 Check 'report: thumbprint of PCA 2011' ($rep -match [regex]::Escape($certs['pca2011'].Thumbprint))
 Check 'report: valid until + dbx count' ($rep -match 'valid until' -and $rep -match 'Revoked file hashes \(dbx\): 3')
 
+# 10b. a PC with no keys at all (Gigabyte B450, 26 Dec 2026): PK and db are not there, but SetupMode is 1: Setup Mode, not an error
+$S = & {
+    function Read-UvVariable([string]$Name) { $b = $(if ($Name -eq 'SetupMode') { , [byte[]](1) } elseif ($Name -eq 'SecureBoot') { , [byte[]](0) }); [pscustomobject]@{ Bytes = $b; Error = $(if ($b) { 0 } else { 203 }) } }
+    Get-HwSecureBoot
+}
+Check 'no keys, SetupMode 1: read, Setup Mode, any stick starts' ($S.Read -and $S.SetupMode -and $S.Win2011 -and $S.Win2023 -and $S.Linux) ([string]$S.Why)
+Check 'the board maker''s "Serial number" is not a serial number' ($null -eq (Get-HwClean 'Serial number') -and (Get-HwClean 'S41GNX0K') -eq 'S41GNX0K')
+
 # 11. the reader itself: one read-only call, must not throw (1314 unelevated, 0 elevated, 1 on a BIOS boot)
 $r = $null; try { $r = Read-UvVariable 'SecureBoot' } catch {}
 Check 'Read-UvVariable answers' ($null -ne $r -and @(0, 1, 203, 1314) -contains [int]$r.Error) $(if ($r) { 'error ' + $r.Error } else { 'threw' })

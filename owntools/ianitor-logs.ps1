@@ -403,6 +403,11 @@ function Read-LgEvents([string]$Path, [string]$Mode) {
         catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $r.Error = $_.Exception.Message; return $r } }
         if ($ev.Count) { $r.Note = 'Nothing in the chosen days, so these are the newest ' + $ev.Count + ' of any age.' }
     }
+    if (-not $ev.Count) {
+        # LiberNT cannot open event log files, but with a filter Get-WinEvent only says that nothing matched (26 Dec 2026)
+        try { $null = Get-WinEvent -Path $Path -MaxEvents 1 -ErrorAction Stop }
+        catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $r.Error = $_.Exception.Message; return $r } }
+    }
     [array]::Reverse($ev)
     $noText = @{}   # providers whose message text this PE cannot build (their DLLs live on the installed Windows)
     foreach ($e in $ev) {

@@ -13,7 +13,8 @@
   The writing commands Ianitor uses (Format-Volume, Initialize-Disk, Set-Disk, ...) get a stand-in too, which changes
   NOTHING and says plainly: "There is no Format-Volume command on this system ...". The buttons stay (every action has
   a button); they explain instead of failing with PowerShell's "not recognized" text.
-  Objects carry IanitorStandIn = $true. Health is never guessed: HealthStatus 'Unknown'. A disk also carries
+  Objects carry IanitorStandIn = $true. Health is the disk's own answer (the NVMe health log, or SMART's failure
+  prediction); a disk that gives none is 'Unknown', never guessed. A disk also carries
   IsLiberNtStick: $true when it holds the LiberNT start CD (Get-IanitorStickDisks refuses it as the IanitorPE stick).
 
   On Windows (and WinPE with the Storage module) this file defines NOTHING. IANITOR_STORAGE_STANDIN=1 forces it (tests).
@@ -83,15 +84,15 @@ function Close-IssDevice($Dev) {
     try { $Dev.H.Dispose() } catch { }
 }
 
-function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [int]$ZeroIn = 0) {
-    # -> the output bytes, or $null when the call failed. -ZeroIn: the size of an input block of zeros.
+function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [byte[]]$InBytes = @()) {
+    # -> the output bytes, or $null when the call failed
     $in = [IntPtr]::Zero
     try {
         $api = Initialize-IssNative
-        if ($ZeroIn) { $in = [Runtime.InteropServices.Marshal]::AllocHGlobal($ZeroIn); [Runtime.InteropServices.Marshal]::Copy((New-Object byte[] $ZeroIn), 0, $in, $ZeroIn) }
+        if ($InBytes.Length) { $in = [Runtime.InteropServices.Marshal]::AllocHGlobal($InBytes.Length); [Runtime.InteropServices.Marshal]::Copy($InBytes, 0, $in, $InBytes.Length) }
         $out = New-Object byte[] $OutSize
         $ret = [uint32[]]@(0)
-        $ok = $api::DeviceIoControl($Dev.H, $Code, $in, [uint32]$ZeroIn, $out, [uint32]$OutSize, $ret, [IntPtr]::Zero)
+        $ok = $api::DeviceIoControl($Dev.H, $Code, $in, [uint32]$InBytes.Length, $out, [uint32]$OutSize, $ret, [IntPtr]::Zero)
         if (-not $ok) { return $null }
         return , $out
     } catch { return $null } finally { [Runtime.InteropServices.Marshal]::FreeHGlobal($in) }
@@ -104,10 +105,46 @@ $script:IssBus = @{ 1 = 'SCSI'; 2 = 'ATAPI'; 3 = 'ATA'; 4 = '1394'; 5 = 'SSA'; 6
 function Get-IssBus($Dev, $Cim) {
     # the disk's own answer first: LiberNT's Win32_DiskDrive says SCSI for an NVMe disk (21 Dec 2026).
     # IOCTL_STORAGE_QUERY_PROPERTY with zeros = the device descriptor; BusType is the DWORD at 28
-    $x = Invoke-IssIoctl $Dev ([uint32]0x002D1400) 1024 -ZeroIn 12
+    $x = Invoke-IssIoctl $Dev ([uint32]0x002D1400) 1024 (New-Object byte[] 12)
     if ($x) { $name = $script:IssBus[[BitConverter]::ToInt32($x, 28)]; if ($name) { return $name } }
     if ($Cim) { switch ([string]$Cim.InterfaceType) { 'USB' { return 'USB' } 'SCSI' { return 'SCSI' } 'IDE' { return 'ATA' } '1394' { return '1394' } } }
     return 'Unknown'
+}
+
+function ConvertFrom-IssNvmeLog([byte[]]$Log) {
+    # the NVMe health log (page 2): 0 warning bits, 1 temperature in kelvin, 5 life used in %, 128 hours of use
+    $bits = $Log[0]; $used = [int]$Log[5]; $kelvin = [int][BitConverter]::ToUInt16($Log, 1)
+    # bit 2 = the disk calls itself unreliable, bit 3 = it only allows reading; the others are warnings (spare blocks low, too hot, ...)
+    $health = $(if ($bits -band 0x0C) { 'Unhealthy' } elseif ($bits -or $used -ge 100) { 'Warning' } else { 'Healthy' })
+    return @{ Health = $health; Temperature = $(if ($kelvin) { $kelvin - 273 }); PowerOnHours = [BitConverter]::ToUInt64($Log, 128); Wear = $used }
+}
+
+function ConvertFrom-IssSmart([byte[]]$Answer) {
+    # STORAGE_PREDICT_FAILURE: a DWORD that is not 0 when the disk predicts its own failure, then the SMART table: from byte 2
+    # 30 entries of 12 bytes (id at 0, raw value at 5). 9 = hours of use, 194 = temperature
+    $r = @{ Health = $(if ([BitConverter]::ToUInt32($Answer, 0)) { 'Unhealthy' } else { 'Healthy' }); Temperature = $null; PowerOnHours = $null; Wear = $null }
+    for ($o = 6; $o -lt 366; $o += 12) {
+        if ($Answer[$o] -eq 9) { $r.PowerOnHours = [BitConverter]::ToUInt32($Answer, $o + 5) -band 0xFFFFFF }   # some disks count minutes in the byte above
+        elseif ($Answer[$o] -eq 194 -and $Answer[$o + 5]) { $r.Temperature = [int]$Answer[$o + 5] }
+    }
+    return $r
+}
+
+function Get-IssHealth($Dev, [string]$Bus) {
+    # the disk's own health answer, or $null. Both requests only read and work on a read-only handle.
+    if ($Bus -eq 'NVMe') {
+        # IOCTL_STORAGE_QUERY_PROPERTY, StorageDeviceProtocolSpecificProperty (50): protocol 3 = NVMe, data type 2 = log page,
+        # page 2, sub-value 0, data at 40 bytes, 512 bytes of it; then four fields of 0. The log is at 48 in the answer.
+        $ask = New-Object byte[] 48; $o = 0
+        foreach ($v in 50, 0, 3, 2, 2, 0, 40, 512) { [BitConverter]::GetBytes([int]$v).CopyTo($ask, $o); $o += 4 }
+        $x = Invoke-IssIoctl $Dev ([uint32]0x002D1400) 560 $ask
+        if (-not $x) { return $null }
+        $log = New-Object byte[] 512; [Array]::Copy($x, 48, $log, 0, 512)
+        return (ConvertFrom-IssNvmeLog $log)
+    }
+    $x = Invoke-IssIoctl $Dev ([uint32]0x002D1100) 516      # IOCTL_STORAGE_PREDICT_FAILURE
+    if (-not $x) { return $null }
+    return (ConvertFrom-IssSmart $x)
 }
 
 function Read-IssBytes($Dev, [long]$Offset, [int]$Length, [int]$Sector) {
@@ -318,7 +355,8 @@ function Get-IssState([switch]$Fresh) {
         # a stick written as an image keeps the CD's label 32 KB in ("CD001" at byte 1, the name at byte 40)
         $label = Read-IssBytes $h 32768 72 $sector
         $isStart = ($label -and [Text.Encoding]::ASCII.GetString($label, 1, 5) -ceq 'CD001' -and [Text.Encoding]::ASCII.GetString($label, 40, 32).Trim() -eq 'LiberNT')
-        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Bus = (Get-IssBus $h $c); Table = $table; IsStart = $isStart }
+        $bus = Get-IssBus $h $c
+        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Bus = $bus; Counters = (Get-IssHealth $h $bus); Table = $table; IsStart = $isStart }
     }
     $letters = @{}
     if (-not $fake.Count) { $letters = Get-IssLetterMap $disks }   # image files (tests) have no drive letters
@@ -360,7 +398,7 @@ function Get-IssState([switch]$Fresh) {
             PartitionStyle = $dk.Table.Style; Guid = $dk.Table.Guid; Signature = $dk.Table.Signature; BusType = $dk.Bus
             UniqueId = $(if ($dk.Table.Guid) { $dk.Table.Guid } elseif ($serial) { $serial } else { 'PhysicalDrive' + $dk.Number + ':' + $dk.Size })
             IsOffline = $false; OfflineReason = $null; IsReadOnly = $false; IsSystem = $boot; IsBoot = $boot; IsClustered = $false
-            OperationalStatus = 'Online'; HealthStatus = 'Unknown'; NumberOfPartitions = $parts.Count
+            OperationalStatus = 'Online'; HealthStatus = $(if ($dk.Counters) { $dk.Counters.Health } else { 'Unknown' }); Counters = $dk.Counters; NumberOfPartitions = $parts.Count
             LogicalSectorSize = [uint32]$dk.Sector; PhysicalSectorSize = [uint32]$dk.Sector; ProvisioningType = 'Fixed'
             IsLiberNtStick = $dk.IsStart; Location = ''; Path = ('\\.\PhysicalDrive' + $dk.Number); MediaType = 'Unspecified'; IanitorStandIn = $true
         }
@@ -459,7 +497,7 @@ function Get-Volume {
 }
 
 function Get-PhysicalDisk {
-    # IanitorStandIn (2600B): one per disk of Get-Disk's stand-in; media type and health are not known here
+    # IanitorStandIn (2600B): one per disk of Get-Disk's stand-in; the media type is not known here
     [CmdletBinding()]
     param([string[]]$DeviceNumber, [string[]]$SerialNumber, [Parameter(ValueFromPipeline = $true)]$InputObject)
     process {
@@ -468,11 +506,20 @@ function Get-PhysicalDisk {
             if ($null -ne $SerialNumber -and -not ($SerialNumber -contains $d.SerialNumber)) { continue }
             [pscustomobject]@{
                 DeviceId = [string]$d.Number; FriendlyName = $d.FriendlyName; Model = $d.Model; SerialNumber = $d.SerialNumber
-                MediaType = 'Unspecified'; BusType = $d.BusType; Size = $d.Size; HealthStatus = 'Unknown'; OperationalStatus = 'Unknown'
+                MediaType = 'Unspecified'; BusType = $d.BusType; Size = $d.Size; HealthStatus = $d.HealthStatus; OperationalStatus = 'Unknown'; Counters = $d.Counters
                 SpindleSpeed = $null; CanPool = $false; LogicalSectorSize = $d.LogicalSectorSize; PhysicalSectorSize = $d.PhysicalSectorSize
                 PhysicalLocation = ''; IanitorStandIn = $true
             }
         }
+    }
+}
+
+function Get-StorageReliabilityCounter {
+    # IanitorStandIn: temperature, hours of use and wear, for a disk of Get-PhysicalDisk that gave them
+    [CmdletBinding()] param([Parameter(ValueFromPipeline = $true)]$InputObject)
+    process {
+        $c = $InputObject.Counters
+        if ($c) { [pscustomobject]@{ DeviceId = $InputObject.DeviceId; Temperature = $c.Temperature; PowerOnHours = $c.PowerOnHours; Wear = $c.Wear; IanitorStandIn = $true } }
     }
 }
 
@@ -496,6 +543,5 @@ function Get-PartitionSupportedSize { Stop-IssNoCommand 'Get-PartitionSupportedS
 function Mount-DiskImage { Stop-IssNoCommand 'Mount-DiskImage' }
 function Dismount-DiskImage { Stop-IssNoCommand 'Dismount-DiskImage' }
 function Get-DiskImage { Stop-IssNoCommand 'Get-DiskImage' }
-function Get-StorageReliabilityCounter { Stop-IssNoCommand 'Get-StorageReliabilityCounter' }
 
 }

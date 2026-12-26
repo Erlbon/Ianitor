@@ -66,6 +66,60 @@ $c = @('Healthy', 'Warning', 'Unhealthy', 'Unknown', '' | ForEach-Object { Get-I
 $want = @($IanitorTheme.Good, $IanitorTheme.Warn, $IanitorTheme.Bad, $IanitorTheme.TextDim, $IanitorTheme.TextDim)
 Check (($c -join '|') -eq ($want -join '|')) 'Health colour: Healthy good, Warning amber, Unhealthy red, Unknown and no answer grey'
 
+# the Storage stand-in: health, temperature, hours and wear from the disk itself; a disk that gives nothing stays Unknown
+$img = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-health-' + [Guid]::NewGuid().ToString('N') + '.img')
+[IO.File]::WriteAllBytes($img, (New-Object byte[] 1MB))
+$env:IANITOR_STORAGE_STANDIN = '1'; $env:IANITOR_STORAGE_STANDIN_DISKS = $img
+try {
+    $ps = [powershell]::Create()   # a session of its own: the stand-in loads once per session, and this one has it already
+    $got = @($ps.AddScript({
+        param($File)
+        . $File
+        function Get-IssBus { $script:BusNow }
+        function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [byte[]]$InBytes) { if ($script:Answer -and $Code -eq $script:AnswerTo) { return , $script:Answer } }
+        function Read-Disk { $script:IssCache = $null; $d = Get-PhysicalDisk; $c = $d | Get-StorageReliabilityCounter; '{0},{1},{2},{3}' -f $d.HealthStatus, $c.Temperature, $c.PowerOnHours, $c.Wear }
+        $script:BusNow = 'NVMe'; $script:AnswerTo = 0x002D1400
+        $script:Answer = New-Object byte[] 560
+        $script:Answer[49] = 0x34; $script:Answer[50] = 1; $script:Answer[53] = 2; $script:Answer[176] = 0x93; $script:Answer[177] = 4
+        Read-Disk
+        $script:Answer[48] = 1; Read-Disk
+        $script:Answer[48] = 4; Read-Disk
+        $script:BusNow = 'SATA'; $script:AnswerTo = 0x002D1100
+        $script:Answer = New-Object byte[] 516
+        $script:Answer[6] = 9; $script:Answer[11] = 0x10; $script:Answer[12] = 0x27; $script:Answer[18] = 194; $script:Answer[23] = 31
+        Read-Disk
+        $script:Answer[0] = 1; Read-Disk
+        $script:Answer = $null; Read-Disk
+    }.ToString()).AddArgument((Join-Path $repo 'owntools\IanitorStorageStandIn.ps1')).Invoke())
+    $ps.Dispose()
+} finally { $env:IANITOR_STORAGE_STANDIN = ''; $env:IANITOR_STORAGE_STANDIN_DISKS = ''; Remove-Item -LiteralPath $img }
+Check (($got[0..2] -join ' ') -eq 'Healthy,35,1171,2 Warning,35,1171,2 Unhealthy,35,1171,2') ('NVMe health log: good, a warning, unreliable (' + ($got[0..2] -join ' ') + ')')
+Check (($got[3..4] -join ' ') -eq 'Healthy,31,10000, Unhealthy,31,10000,') ('SMART: good, and a disk that predicts its own failure (' + ($got[3..4] -join ' ') + ')')
+Check ($got[5] -eq 'Unknown,,,') ('a disk with no health answer: Unknown, not guessed (' + $got[5] + ')')
+
+# the desktop's facts: drawn again when the PC's addresses change, once per change, and never twice at the same time
+. ([scriptblock]::Create((Get-FunctionText 'pe\panel\ianitor-menu.ps1' 'Update-DesktopFacts')))
+$Sys = [Environment]::SystemDirectory; $Dir = $repo; $PsExe = Join-Path $Sys 'where.exe'   # any program that ends by itself
+function Get-Ipv4Text { $script:IpNow }
+function Write-MenuLog { $script:Redraws++ }
+function Get-Wall { New-Object System.Drawing.Bitmap 1, 1 }
+$script:Redraws = 0; $seen = @()
+$Ui = @{ FactsIp = ''; Wall = (Get-Wall); Form = (New-Object System.Windows.Forms.Panel) }
+foreach ($ip in '', '192.168.1.220', '192.168.1.220', '10.0.0.5') {
+    $script:IpNow = $ip; if ($Ui.FactsProc) { [void]$Ui.FactsProc.WaitForExit(10000) }
+    Update-DesktopFacts; $seen += $script:Redraws
+}
+Check (($seen -join ',') -eq '0,1,1,2') ('desktop facts: drawn again for each new address (' + ($seen -join ',') + ')')
+
+# Logs: an event log that cannot be opened is not a log without errors (LiberNT: "nothing matched" with a filter, an error without)
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-logs.ps1' 'Read-LgEvents')))
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-logs.ps1' 'Get-LgEventVerdict')))
+function Get-WinEvent { [CmdletBinding()] param($FilterHashtable, $Path, $MaxEvents)
+    if ($FilterHashtable -or $script:CanOpen) { Write-Error 'nothing matched' -ErrorId 'NoMatchingEventsFound' } else { Write-Error 'Unknown error (0x1a9)' -ErrorId 'Other' } }
+$kinds = foreach ($c in $false, $true) { $script:CanOpen = $c; (Get-LgEventVerdict (Read-LgEvents 'X:\none.evtx' 'err7')).Kind }
+Remove-Item function:Get-WinEvent
+Check (($kinds -join ',') -eq 'bad,good') ('Logs: an unreadable event log says so, an empty one is fine (' + ($kinds -join ',') + ')')
+
 # 4. Esc closes a tool's window by its own closing rule: the rule can keep it open, and a name being typed takes Esc first
 . (Join-Path $PSScriptRoot 'TestWindow.ps1')
 $oldOff = $env:IANITOR_TEST_OFFSCREEN; $oldAns = $env:IANITOR_TEST_CLOSEANSWERS; $env:IANITOR_TEST_OFFSCREEN = '1'

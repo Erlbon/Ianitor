@@ -298,8 +298,8 @@ $Tools = @{
                     })
     # 2480 (mockup B/D) 2483A 2486A (9 Dec 2026): the "Disk space" tile, after Disk Generalmajor: our map over gdu, with
     # WinDirStat one button away inside it. A separate tool for now (Erlend: "we can probably fold this in to another app
-    # afterwards"). Beta until a VM round has run it.
-    'diskspace'  = (& { $h = New-OwnTool 'Disk space' 'ianitor-diskspace.ps1' 'What fills a disk: a map of every folder and file'; $h.Status = 'beta'; $h.Missing = 'a VM round'; $h })
+    # afterwards"). Ran on a real PC from the LiberNT CD, 26 Dec 2026.
+    'diskspace'  = (New-OwnTool 'Disk space' 'ianitor-diskspace.ps1' 'What fills a disk: a map of every folder and file')
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
                       Desc = 'Is the disk healthy? Shows good, caution or bad' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
@@ -333,11 +333,11 @@ $Tools = @{
     # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
-    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, the old Windows folder and crash files'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'peroxide'   = (& { $h = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
     # Vigil (2506-2515, 9 Dec 2026): our window over vigil.exe (Spoke-Vigil); read only. Beside the Startup doctor, which stays its own tool (2514A).
-    'vigil'      = (& { $h = New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors'; $h.Status = 'beta'; $h.Missing = 'a real Windows to test'; $h })
+    'vigil'      = (New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors')
     'pluteus'    = @{ Name = 'Pluteus'; Planned = $true; Desc = "Share this PC's files with other PCs" }
     # Wi-Fi, Web browser, Tailscale, Remote desktop, PuTTY and VNC viewer have no tile: Wi-Fi is Roda's top bar item,
     # the others are Roda's Programs menu (the builder writes that menu itself, Build-Ianitor.ps1).
@@ -1545,6 +1545,31 @@ function Get-Wall {
     return $bmp
 }
 
+function Get-Ipv4Text {
+    # this PC's IPv4 addresses, sorted, as ianitor-notae.ps1 writes them beside the picture (169.254 = none yet)
+    $all = [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' } |
+        ForEach-Object { $_.GetIPProperties().UnicastAddresses } | ForEach-Object { $_.Address.ToString() }
+    return ((@($all) -match '^\d+\.\d+\.\d+\.\d+$' -notmatch '^(127\.|169\.254\.)' | Sort-Object) -join ' ')
+}
+
+function Update-DesktopFacts {
+    # the desktop picture shows this PC's addresses, and Wi-Fi is often joined after the start: draw it again when they change
+    if ($Ui.FactsProc) {
+        if (-not $Ui.FactsProc.HasExited) { return }
+        $Ui.FactsProc.Dispose(); $Ui.FactsProc = $null
+        $old = $Ui.Wall; $Ui.Wall = Get-Wall; $old.Dispose()
+        $Ui.Form.Invalidate()
+    }
+    $ip = Get-Ipv4Text
+    if ($ip -eq $Ui.FactsIp) { return }
+    $Ui.FactsIp = $ip
+    Write-MenuLog ('addresses now: ' + $(if ($ip) { $ip } else { 'none' }) + '; drawing the desktop again')
+    $si = New-Object System.Diagnostics.ProcessStartInfo $PsExe
+    $si.Arguments = '-NoProfile -ExecutionPolicy Bypass -File "' + (Join-Path $Sys 'ianitor-notae.ps1') + '" -Dir "' + $Dir + '" -BuildFile "' + (Join-Path $Sys 'ianitor-build.txt') + '" -WaitForIpSeconds 10'
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true
+    $Ui.FactsProc = [System.Diagnostics.Process]::Start($si)
+}
+
 function Hide-Panel {
     Write-MenuLog 'hide'
     $Ui.Confirm = $null; $Ui.Screen = 'main'; $Ui.Sel = 0; $Ui.Top = 0
@@ -1694,6 +1719,7 @@ function Show-Menu {
     # it also logs any stall: a tick more than 2 s late means this window's thread (or the whole PC) stood still
     # (second VM run, 28 Nov: the strip took no clicks for a while, then came back by itself)
     $Ui.LastTick = [DateTime]::Now
+    $Ui.FactsIp = [string](Get-Content -LiteralPath ([IO.Path]::ChangeExtension($Background, '.ip')) -ErrorAction SilentlyContinue)
     $Ui.InTick = $false
     $timer.Add_Tick({
         if ($Ui.InTick) { return }
@@ -1754,6 +1780,10 @@ function Show-Menu {
                 # the logs to the stick (<stick>\ianitorpe\logs), so they outlive a frozen or restarted PE; X: is in memory.
                 # The VM went black twice about 20 minutes after boot, CPU 0, memory fine (28 Nov): these show what ran last.
                 if ($InPE) { try { Start-LogCopy } catch { Write-MenuLog ('log copy: ' + $_.Exception.Message) } }
+            }
+            if ($InPE -and (-not $Ui.LastIp -or ($now - $Ui.LastIp).TotalSeconds -ge 5)) {
+                $Ui.LastIp = $now
+                try { Update-DesktopFacts } catch { Write-MenuLog ('desktop facts: ' + $_.Exception.Message) }
             }
             # 312: the BitLocker re-check's answer (and a re-check after the unlock console closed)
             Update-LockCheck
