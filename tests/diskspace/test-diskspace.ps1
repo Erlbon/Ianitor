@@ -56,7 +56,7 @@ try {
 
     # 4. the tile (2483A) and the Programs menu: our Disk space GUI (2480 mockup B/D), WinDirStat beside it
     $m = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
-    Check '4a the "Disk space" tile opens our GUI (ianitor-diskspace.ps1), beta until a VM round' ($m -match "'diskspace'\s+= \(& \{ \`$h = New-OwnTool 'Disk space' 'ianitor-diskspace\.ps1' 'What fills a disk: a map of every folder and file'; \`$h\.Status = 'beta'; \`$h\.Missing = 'a VM round'")
+    Check '4a the "Disk space" tile opens our GUI (ianitor-diskspace.ps1)' ($m -match "'diskspace'\s+= \(New-OwnTool 'Disk space' 'ianitor-diskspace\.ps1' 'What fills a disk: a map of every folder and file'\)")
     Check '4b ... the tile no longer starts WinDirStat itself' (-not $m.Contains("Join-Path `$Pf 'WinDirStat\WinDirStat.exe'"))
     Check '4c ... right after Disk Generalmajor in "Check or change the disk"' ($m.Contains("Tools = @('diskshw', 'diskspace', 'cdi', 'testdisk', 'footgun')"))
     Check '4d the Programs menu: Disk space after Disk Generalmajor, then WinDirStat' ($b -match "\(Own 'Disk Generalmajor' 'ianitor-disks-hardware\.ps1'\),[\s\S]{0,200}\`$\(if \(\`$newTool\.diskspace\) \{ \(Own 'Disk space' 'ianitor-diskspace\.ps1'\) \}\),\s+\(Prog 'windirstat' 'WinDirStat' ''\)")

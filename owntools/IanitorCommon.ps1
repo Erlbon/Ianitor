@@ -660,14 +660,15 @@ function Dismount-IanitorHive {
 
 function Mount-IanitorHive {
     # 268: reg load HKLM\<Name> from a hive file; a stale mount of the same name is unloaded first. Throws on failure.
-    param([string]$Name, [string]$File)
+    # -ReadOnly: the caller changes nothing in it (LiberNT then loads a copy, IanitorRegLoad.ps1)
+    param([string]$Name, [string]$File, [switch]$ReadOnly)
     if (Test-IanitorHiveLoaded $Name) {
         if (-not (Dismount-IanitorHive $Name)) { throw 'Ianitor could not close the Windows registry it opened earlier. Restart Ianitor, then try again.' }
     }
     $ErrorActionPreference = 'Continue'
     if (Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue) {
         # 2603A: reg.exe load, or RegLoadKeyW where reg.exe has none (LiberNT)
-        $r = Invoke-IanitorRegLoad -Key ('HKLM\' + $Name) -File $File
+        $r = Invoke-IanitorRegLoad -Key ('HKLM\' + $Name) -File $File -ReadOnly:$ReadOnly
         if (-not $r.Ok) { throw ('The Windows registry could not be opened: ' + ([string]$r.Text).Trim()) }
         return
     }

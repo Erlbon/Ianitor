@@ -528,7 +528,7 @@ function Read-FgComputerName {
     # 2603A: RegLoadKeyW where reg.exe has no load (IanitorRegLoad.ps1, loaded through IanitorDiskShared.ps1)
     $api = [bool](Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue)
     try {
-        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive).Ok }
+        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive -ReadOnly).Ok }
         else { $null = & reg.exe load $key $hive 2>&1; $loaded = ($LASTEXITCODE -eq 0) }
         if ($loaded) {
             $out = & reg.exe query ($key + '\ControlSet001\Control\ComputerName\ComputerName') /v ComputerName 2>&1 | Out-String

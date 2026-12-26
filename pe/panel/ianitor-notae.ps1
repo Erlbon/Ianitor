@@ -132,7 +132,11 @@ Show-Splash 1 6 'Reading model and firmware ...'
 $cs = Get-Safe { Get-CimInstance Win32_ComputerSystem } $null
 $maker = Get-Safe { $cs.Manufacturer.Trim() }
 $model = Get-Safe { $cs.Model.Trim() }
-$serial = Get-Safe { (Get-CimInstance Win32_BIOS).SerialNumber.Trim() }
+# Get-HwClean: a board maker's filler ("Default string", "Serial number") is not a serial number
+foreach ($hw in @((Join-Path $Dir 'IanitorHardware.ps1'), (Join-Path $PSScriptRoot '..\..\owntools\IanitorHardware.ps1'))) {
+    if (Test-Path -LiteralPath $hw) { . $hw; break }
+}
+$serial = Get-Safe { Get-HwClean (Get-CimInstance Win32_BIOS).SerialNumber } ''
 
 # the IP: wait a little for DHCP (a 169.254 address means none yet)
 Show-Splash 2 6 'Waiting for the network ...'
@@ -294,7 +298,7 @@ if ($OverrideFile -and (Test-Path -LiteralPath $OverrideFile)) {
     if ($ov.Count) { $facts.Add(@('Override', ("{1} test {2} from {0}" -f $ov[0], ($ov.Count - 1), $(if (($ov.Count - 1) -eq 1) { 'file' } else { 'files' })), 'amber')) }
 }
 $facts.Add(@('PC', $pcName))
-$facts.Add(@('Model', "$maker $model  $([char]0x00B7)  serial $serial"))
+$facts.Add(@('Model', $("$maker $model" + $(if ($serial) { "  $([char]0x00B7)  serial $serial" }))))
 $ips = @($ip)
 for ($i = 0; $i -lt $ips.Count; $i++) { $facts.Add(@($(if ($i -eq 0) { 'IP' } else { '' }), $ips[$i])) }
 if ($gw) { $facts.Add(@('Gateway', $gw)) }
@@ -423,6 +427,8 @@ $canvas.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 $bmp = [IO.Path]::ChangeExtension($Out, '.bmp')
 $canvas.Save($bmp, [System.Drawing.Imaging.ImageFormat]::Bmp)
 $canvas.Dispose()
+# the panel draws the desktop again when the PC's addresses are no longer these (Wi-Fi is joined after the start)
+Set-Content -LiteralPath ([IO.Path]::ChangeExtension($Out, '.ip')) -Value ((@($v4.Ip) | Sort-Object) -join ' ') -Encoding ASCII
 Write-NotaeLog "desktop drawn: $Out ($Width x $Height)"
 $isLive = $(try { [bool](Test-IanitorWinLiveSystem) } catch { $false })
 if ($isLive -or $SetWallpaper) {

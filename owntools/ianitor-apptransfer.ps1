@@ -58,7 +58,7 @@ function Read-AtOfflineName([string]$SystemHive) {
     # the old PC's computer name from its SYSTEM hive (in the PE the running name is the PE's own MININT-...)
     if (-not (Test-Path -LiteralPath $SystemHive)) { return $null }
     $m = 'IANITOR_ATS'; $n = $null
-    try { Mount-IanitorHive -Name $m -File $SystemHive } catch { return $null }
+    try { Mount-IanitorHive -Name $m -File $SystemHive -ReadOnly } catch { return $null }
     try {
         # 2449: the set in use (SYSTEM\Select\Current) first, then 001, 002
         $sets = @()
@@ -112,7 +112,7 @@ function Get-AtSource {
     if (-not (Test-Path -LiteralPath $hivePath)) { $s.Problem = 'The registry file is not there: ' + $hivePath; return $s }
     $m = 'IANITOR_AT'
     $badMsg = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'
-    try { Mount-IanitorHive -Name $m -File $hivePath } catch { Write-AtLog ('Mount of ' + $hivePath + ' failed: ' + $_.Exception.Message); $s.Problem = $badMsg + ' (The real message is in ' + (Get-AtLogPath) + '.)'; return $s }
+    try { Mount-IanitorHive -Name $m -File $hivePath -ReadOnly } catch { Write-AtLog ('Mount of ' + $hivePath + ' failed: ' + $_.Exception.Message); $s.Problem = $badMsg + ' (The real message is in ' + (Get-AtLogPath) + '.)'; return $s }
     try {
         $s.Programs = @(Get-IatInstalledPrograms -Root "HKLM:\$m")
         try { $s.Appx = @(Get-IatAppxPrograms -Root "HKLM:\$m") } catch { }
@@ -143,7 +143,7 @@ function Get-AtSource {
             $nt = Join-Path $u.FullName 'NTUSER.DAT'
             if (-not (Test-Path -LiteralPath $nt)) { continue }
             $um = 'IANITOR_ATU'
-            try { Mount-IanitorHive -Name $um -File $nt } catch { Write-AtLog ('Mount of ' + $nt + ' failed: ' + $_.Exception.Message); $skipped += $u.Name; continue }
+            try { Mount-IanitorHive -Name $um -File $nt -ReadOnly } catch { Write-AtLog ('Mount of ' + $nt + ' failed: ' + $_.Exception.Message); $skipped += $u.Name; continue }
             try { $s.Programs += @(Get-IatInstalledPrograms -Root "HKLM:\$um\Software" -User $u.Name) } catch { Write-AtLog ('Reading ' + $nt + ' failed: ' + $_.Exception.Message); $skipped += $u.Name }
             $ok = $false; try { $ok = Dismount-IanitorHive $um } catch { }
             if (-not $ok) { $script:AtWarn = $AtUnloadText; break }

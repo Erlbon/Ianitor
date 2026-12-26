@@ -110,7 +110,7 @@ function Read-WrVersion([string]$Root) {
     $loaded = $false
     try {
         # 268: the shared mount (a stale HKLM\IanitorWR from a killed run is unloaded first; throws on failure)
-        try { Mount-IanitorHive -Name 'IanitorWR' -File $hive; $loaded = $true } catch { $loaded = $false }
+        try { Mount-IanitorHive -Name 'IanitorWR' -File $hive -ReadOnly; $loaded = $true } catch { $loaded = $false }
         if ($loaded) {
             $out = & reg.exe query "$key\Microsoft\Windows NT\CurrentVersion" 2>&1 | Out-String
             foreach ($ln in ($out -split "`r?`n")) {
@@ -654,6 +654,8 @@ function Test-WrDismCanService {
     if ($TestTool) { $script:WrDismOk = $true; return $true }
     $exe = Join-Path $Sys 'dism.exe'
     if (-not (Test-Path -LiteralPath $exe)) { $script:WrDismOk = $false; return $false }
+    # LiberNT's dism lists /Image in its help but answers "unavailable in LiberNT DISM" (error 50; real PC, 26 Dec 2026)
+    if (Test-IrlLiberNt) { $script:WrDismOk = $false; return $false }
     $ok = $true
     try {
         $psi = New-Object System.Diagnostics.ProcessStartInfo
@@ -694,6 +696,8 @@ function Format-WrCode([int]$Code) { return ('0x{0:X8}' -f $Code) }
 function Test-WrStepSkip($Step) {
     # a reason not to run this step now, or $null
     if ($WrDismKinds -contains $Step.Kind -and -not (Test-WrDismCanService)) { return ('Not run: ' + $WrNoDismText + '.') }   # 2604A
+    # Windows' own sfc.exe does not start on LiberNT: an "Entry Point Not Found" box holds up the run (26 Dec 2026)
+    if ($Step.Kind -like 'sfc*' -and (Test-IrlLiberNt)) { return 'Not run: SFC cannot run from this rescue system. Run "sfc /scannow" inside Windows later.' }
     switch ($Step.Kind) {
         'restore' {
             if ($script:WrMode -eq 'repair' -and -not $script:WrNeedRepair) { return 'Not needed: the scan found no damage.' }
@@ -718,7 +722,7 @@ function Get-WrJudgement($Step, [int]$Code, [string]$Text) {
     $r = @{ Kind = 'info'; Text = ''; Stop = $false }
     switch ($Step.Kind) {
         'disk' {
-            if ($Code -eq 0 -and $Text -notmatch 'found problems|errors found|Errors found') { $r.Kind = 'good'; $r.Text = 'No file system problems found.' }
+            if ($Code -eq 0 -and $Text -notmatch '(?im)found problems|errors found|^\s*Problems were found') { $r.Kind = 'good'; $r.Text = 'No file system problems found.' }
             elseif ($Code -eq 2) { $r.Kind = 'good'; $r.Text = 'No errors; chkdsk suggests a small clean-up (harmless).' }
             else {
                 $r.Kind = 'bad'; $r.Stop = $true; $btnDisks.Visible = $true
@@ -865,7 +869,8 @@ function Start-WrRun([string]$Mode) {
         }
     }
     $script:WrScratch = $null
-    if (@($plan | Where-Object { $_.Exe -match 'dism\.exe$' }).Count) { $script:WrScratch = Get-WrScratchDir; Write-WrLog ('Scratch: ' + $script:WrScratch) }
+    # not made when DISM cannot run: LiberNT's chkdsk takes a folder made just before it for an error
+    if (@($plan | Where-Object { $_.Exe -match 'dism\.exe$' }).Count -and (Test-WrDismCanService)) { $script:WrScratch = Get-WrScratchDir; Write-WrLog ('Scratch: ' + $script:WrScratch) }
     $script:WrSteps.Controls.Clear()
     foreach ($p in $plan) { $p.Row = New-WrRow $p.Title; $script:WrSteps.Controls.Add($p.Row) }
     $script:WrRaw.Clear()

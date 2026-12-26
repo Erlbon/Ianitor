@@ -6,6 +6,10 @@ set "LOG=%SystemDrive%\ianitor-start.log"
 echo libernt-start %date% %time%> "%LOG%"
 for %%f in ("%~dp0icu\*.msi") do start "" /wait msiexec /i "%%f" /qn REBOOT=ReallySuppress
 >> "%LOG%" echo icu: msiexec exit %errorlevel%
+rem LiberNT's registry puts .NET Framework on C:, which here is this PC's own Windows: programs then load that Windows'
+rem files (Hardware: "VCRUNTIME140_CLR0400.dll was not found"). Point it at the running system.
+reg add "HKLM\SOFTWARE\Microsoft\.NETFramework" /v InstallRoot /d "%SystemRoot%\Microsoft.NET\Framework64\\" /f >nul
+reg add "HKLM\SOFTWARE\Wow6432Node\Microsoft\.NETFramework" /v InstallRoot /d "%SystemRoot%\Microsoft.NET\Framework\\" /f >nul
 set POWERSHELL_TELEMETRY_OPTOUT=1
 set POWERSHELL_UPDATECHECK=Off
 rem The menus' shortcuts: made here, because LiberNT's shell cannot read ones made on the build PC. Only when the CD has the list.

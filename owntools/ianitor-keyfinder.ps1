@@ -42,6 +42,8 @@ function ConvertFrom-DigitalProductId {
     if (-not $Id -or $Id.Length -lt 67) { return $null }
     $map = 'BCDFGHJKMPQRTVWXY2346789'
     $offset = 52
+    # no key stored (volume licences): all zeros, which would decode to BBBBB-BBBBB-BBBBB-BBBBB-BBBBB
+    if (-not @($Id[52..66] | Where-Object { $_ }).Count) { return $null }
     $b = @($Id)
     $isWin8 = [int](([math]::Floor($b[66] / 6)) -band 1)
     $b[66] = ($b[66] -band 0xF7) -bor (($isWin8 -band 2) * 4)
@@ -256,7 +258,7 @@ function Read-OfflineHive {
     $readErr = 'Could not read the Windows registry on this disk. Is the disk locked by BitLocker?'
     if (-not (Test-Path -LiteralPath $HivePath)) { return @{ Error = $readErr } }
     $mount = 'IANITOR_KF'
-    try { Mount-IanitorHive -Name $mount -File $HivePath }
+    try { Mount-IanitorHive -Name $mount -File $HivePath -ReadOnly }
     catch { Write-KfLog ('Mount of ' + $HivePath + ' failed: ' + $_.Exception.Message); return @{ Error = ($readErr + ' (The real message is in ' + (Get-KfLogPath) + '.)') } }
     $res = $null
     try {

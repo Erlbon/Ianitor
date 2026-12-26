@@ -240,7 +240,7 @@ function Read-IanitorWinComputerName([string]$Letter) {
     $name = ''; $loaded = $false
     $api = [bool](Get-Command Invoke-IanitorRegLoad -ErrorAction SilentlyContinue)   # 2603A: RegLoadKeyW where reg.exe has no load
     try {
-        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive).Ok }
+        if ($api) { $loaded = (Invoke-IanitorRegLoad -Key $key -File $hive -ReadOnly).Ok }
         else { $null = & reg.exe load $key $hive 2>&1; $loaded = ($LASTEXITCODE -eq 0) }
         if ($loaded) {
             $out = & reg.exe query ($key + '\ControlSet001\Control\ComputerName\ComputerName') /v ComputerName 2>&1 | Out-String

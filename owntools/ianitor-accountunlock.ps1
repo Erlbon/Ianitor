@@ -222,7 +222,7 @@ function Update-AuSelection {
     if ($null -eq $a) { $script:AuDetail.Text = 'Select an account above.'; return }
     $script:AuDetail.Text = ('{0}  -  {1}' -f $a.Name, (Format-AcctState $a))
     $mk = {
-        param($text, $act)
+        param($text, $act, $a)   # $a too: GetNewClosure keeps only this block's own variables
         $b = New-IanitorButton -Text $text -Width 150 -Height 30; $b.Margin = New-Object System.Windows.Forms.Padding(2, 2, 6, 2)
         $b.Add_Click({ Invoke-AuAction $act $a }.GetNewClosure()); return $b
     }
@@ -235,10 +235,10 @@ function Update-AuSelection {
             $script:AuActions.Controls.Add($g)
         }
     } else {
-        $script:AuActions.Controls.Add((& $mk 'Blank password' 'blank'))
+        $script:AuActions.Controls.Add((& $mk 'Blank password' 'blank' $a))
     }
-    if ($a.Locked) { $script:AuActions.Controls.Add((& $mk 'Unlock' 'unlock')) }
-    if ($a.Disabled) { $script:AuActions.Controls.Add((& $mk 'Enable' 'enable')) }
+    if ($a.Locked) { $script:AuActions.Controls.Add((& $mk 'Unlock' 'unlock' $a)) }
+    if ($a.Disabled) { $script:AuActions.Controls.Add((& $mk 'Enable' 'enable' $a)) }
 }
 
 function Load-Accounts([string]$samPath) {
