@@ -209,4 +209,31 @@ try {
     Check (Confirm-IanitorChkdskClose $run) 'Check disk has ended: the window closes without a question'
 } finally { $env:IANITOR_TEST_OFFSCREEN = $oldOff; $env:IANITOR_TEST_CLOSEANSWERS = $oldAns }
 
+# 5. Hardware: after a sensor driver restart the tool opens again in a new process, and that window must be visible.
+# The real restart code starts a stand-in for the tool: a window off the screen that reports whether it is visible
+$hwDir = (New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('ihw-' + [guid]::NewGuid().ToString('N')))).FullName
+try {
+    $hwOut = Join-Path $hwDir 'seen.txt'
+    [IO.File]::WriteAllText((Join-Path $hwDir 'ianitor-hardware.ps1'), @"
+param([string]`$Page)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace T -Name U -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+`$f = New-Object System.Windows.Forms.Form
+`$f.StartPosition = 'Manual'; `$f.Location = New-Object System.Drawing.Point(-30000, -30000)
+`$t = New-Object System.Windows.Forms.Timer; `$t.Interval = 100
+`$t.Add_Tick({ `$t.Stop(); [IO.File]::WriteAllText('$hwOut.tmp', (`$Page + ' ' + [T.U]::IsWindowVisible(`$f.Handle))); [IO.File]::Move('$hwOut.tmp', '$hwOut'); `$f.Close() })
+`$f.Add_Load({ `$t.Start() })
+[void]`$f.ShowDialog()
+"@)
+    [IO.File]::WriteAllText((Join-Path $hwDir 'action.ps1'), (Get-FunctionText 'owntools\ianitor-hardware.ps1' 'Invoke-HwDriverAction'))
+    . (Join-Path $hwDir 'action.ps1')
+    function Get-HwDriverState { [pscustomobject]@{ Code = 'Restart' } }
+    function Set-HwStatus { $script:HwErr = $args -join ' ' }
+    $script:HwSample = $false; $script:HwRender = $false; $script:HwErr = ''; $script:HwForm = New-Object System.Windows.Forms.Form
+    Invoke-HwDriverAction
+    $until = (Get-Date).AddSeconds(60); while (-not (Test-Path -LiteralPath $hwOut) -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 100 }
+    $seen = $(if (Test-Path -LiteralPath $hwOut) { [IO.File]::ReadAllText($hwOut) } else { 'no answer ' + $script:HwErr })
+    Check ($seen -eq 'Sensors True') ('Hardware: the window that opens after a driver restart is visible (' + $seen + ')')
+} finally { Remove-Item -LiteralPath $hwDir -Recurse -Force -ErrorAction SilentlyContinue }
+
 exit $(if ($script:Fail) { 1 } else { 0 })
