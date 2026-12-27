@@ -921,7 +921,8 @@ function Write-IbRodaMenus {
         'Windows: Put it on again' = @((Own 'Licence transfer' 'ianitor-keyfinder.ps1'),
                                $(if ($NewTool.apptransfer) { (Own 'App Transfer' 'ianitor-apptransfer.ps1') }),
                                @('IanitorPE menu', $menuLnk))
-        'Hardware' = @(, $(if ($NewTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }))
+        'Hardware' = @($(if ($NewTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }),
+                               $(if ($NewTool.bios) { (Own 'BIOS settings' 'ianitor-bios.ps1') }))   # the LiberNT stick only
         # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
         # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
         'More: Internet' = @()

@@ -89,6 +89,12 @@ if ($ToolsCache) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }
     }
+    # uefisettings, for BIOS settings: our build, which finds the list that only LiberNT keeps (uefisettings\README.md)
+    $uefi = Join-Path $ToolsCache 'uefisettings\uefisettings.exe'
+    Save-IbDownload 'https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-27/uefisettings.exe' $uefi '5c4d84466ee0466a67e7445471145da1e7974d4f4b4ffd257ac1b5d3029f1a83' 3868672
+    $uefiTo = Join-Path $pf 'UefiSettings'
+    New-Item -ItemType Directory -Force -Path $uefiTo | Out-Null
+    Copy-Item -LiteralPath $uefi, (Join-Path $repo 'uefisettings\LICENSE.txt') -Destination $uefiTo
     # Roda, which the panel starts: the settings it runs with on the stick, so no first-run welcome
     $rodaLocal = Join-Path $sys 'config\systemprofile\AppData\Local\Roda'
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
@@ -103,7 +109,7 @@ if ($ToolsCache) {
     [IO.File]::WriteAllText((Join-Path $web 'ianitor-run.vbs'), (Get-IbRodaLauncher $psExe), [Text.Encoding]::ASCII)
     # Effigi's copy programs come from a local ianitor-tools build only, so this CD has none of them
     $newTool = @{ peroxide = $true; virusscan = $true; startupdoctor = $true; hardware = $true; unformat = $true
-        apptransfer = $true; effigi = $false; pwsh7 = $false; vigil = [bool]$placed['vigil']
+        apptransfer = $true; effigi = $false; pwsh7 = $false; bios = $true; vigil = [bool]$placed['vigil']
         testdisk = [bool]$placed['testdisk']; photorec = [bool]$placed['testdisk']
         diskspace = [bool]($placed['gdu'] -or $placed['windirstat']) }
     $rodaDir = Join-Path $pf 'Roda'

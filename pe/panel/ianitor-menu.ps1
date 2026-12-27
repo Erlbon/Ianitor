@@ -308,6 +308,9 @@ $Tools = @{
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
+    # Erlend, 27 Dec 2026: the BIOS settings, read and changed live. On the LiberNT stick only (its engine file says why),
+    # so there is no tile in Windows PE. Beta until a real PC's settings have been changed.
+    'bios'       = (& { $h = New-OwnTool 'BIOS settings' 'ianitor-bios.ps1' 'Read and change them, for stability or speed'; $h.Status = 'beta'; $h.Missing = 'a change on a real PC'; $h })
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
     # 1184J (Erlend 4 Dec): Rescue record is "Licence mover"; it is for reinstalling THIS PC (OEM keys belong to the PC).
     # Erlend 6 Dec 2026 23:39: Licence mover becomes "Licence transfer", to match App Transfer
@@ -367,7 +370,7 @@ $ToolKinds = @{
     cdi = 'read'; diskspace = 'read'; photorec = 'read'; unformat = 'read'; hardware = 'read'; sensors = 'read'
     record = 'read'; apptransfer = 'read'; minidump = 'read'; logs = 'read'; vigil = 'read'
     diskshw = 'change'; testdisk = 'change'; effigi = 'change'; footgun = 'change'; bitlocker = 'change'; install = 'change'
-    bootfix = 'change'; winrepair = 'change'; startupdoc = 'change'; virusscan = 'change'; peroxide = 'change'; samreset = 'change'
+    bootfix = 'change'; winrepair = 'change'; startupdoc = 'change'; virusscan = 'change'; peroxide = 'change'; samreset = 'change'; bios = 'change'
 }
 foreach ($id in $ToolKinds.Keys) { if ($Tools.ContainsKey($id)) { $Tools[$id].Kind = $ToolKinds[$id] } }
 
@@ -399,7 +402,7 @@ $Tabs = @(
     # 1186A: Hardware (Sensors when a build has no Hardware tool) and Memory test; 1204: Erlend's own line
     @{ Name = 'Hardware'; Groups = @(
         @{ Title = ''; Sub = 'It is not supposed to do that.'
-           Tools = @('hardware', 'sensors', 'memtest') }) }
+           Tools = @('hardware', 'sensors', 'bios', 'memtest') }) }
 )
 
 # ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt

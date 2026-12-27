@@ -81,6 +81,11 @@ These are the owner's words or decisions, with dates.
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
   `RUNS.md`.
 - The laptop's `build-payloads.ps1` deletes the whole `payloads-amd64` folder before it writes.
+- 27 Dec, BIOS settings (`owntools\ianitor-bios.ps1`, only on the LiberNT stick): it needs the LiberNT branch
+  `uefi-hii-database`, whose loader puts the list of settings in the registry. Built CD in a VM with UEFI and made-up
+  settings, 23:03 to 23:07: opened from its tile, one value changed, read back, and put back from the saved copy. The same
+  CD starts with an old BIOS too. **Not tested on a real PC.** Known limit: a BIOS can accept a value and ignore it (AMD
+  boards keep some settings in a second place, the APCB, which this tool does not write).
 
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 

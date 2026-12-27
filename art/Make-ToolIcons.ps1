@@ -41,6 +41,7 @@ $Icons = [ordered]@{
     'ianitor-photorec'       = 'shovel'
     'ianitor-install'        = 'install'
     'ianitor-bitlocker'      = 'unlock'
+    'ianitor-bios'           = 'sliders'
 }
 
 function New-Pen([System.Drawing.Color]$C, [single]$W) {
@@ -166,6 +167,15 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $wp = New-Pen $AmberC 9
             foreach ($r in @(16, 31, 46)) { $G.DrawArc($wp, (50 - $r), (80 - $r), (2 * $r), (2 * $r), 225, 90) }
             $G.FillEllipse($light, 43, 73, 14, 14)
+        }
+        'sliders' {
+            # BIOS settings: three sliders
+            $pn = New-Pen $AmberC 7
+            foreach ($r in @(@(26, 64), @(50, 34), @(74, 56))) {
+                $G.DrawLine($pn, 14, $r[0], 86, $r[0])
+                $G.FillEllipse($slate, ($r[1] - 14), ($r[0] - 14), 28, 28); $G.FillEllipse($light, ($r[1] - 10), ($r[0] - 10), 20, 20)
+            }
+            $pn.Dispose()
         }
         'eye' {
             # Vigil (2506-2515): the watchman's eye

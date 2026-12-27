@@ -20,7 +20,7 @@ function Check([bool]$Pass, [string]$Name, [string]$Detail = '') {
 # not on the list fails too (add it here, or say it is not a window).
 $windowFiles = @(
     'owntools\ianitor-aboutpe.ps1', 'owntools\ianitor-accountunlock.ps1', 'owntools\ianitor-apptransfer.ps1',
-    'owntools\ianitor-bootfix.ps1', 'owntools\ianitor-changelog.ps1', 'owntools\ianitor-contact.ps1',
+    'owntools\ianitor-bios.ps1', 'owntools\ianitor-bootfix.ps1', 'owntools\ianitor-changelog.ps1', 'owntools\ianitor-contact.ps1',
     'owntools\ianitor-diskman.ps1', 'owntools\ianitor-diskspace.ps1', 'owntools\ianitor-disks-hardware.ps1', 'owntools\ianitor-docs.ps1',
     'owntools\ianitor-effigi.ps1', 'owntools\ianitor-fakecheck.ps1', 'owntools\ianitor-hardware.ps1',
     'owntools\ianitor-health.ps1', 'owntools\ianitor-keyfinder.ps1', 'owntools\ianitor-logs.ps1', 'owntools\ianitor-lookpc.ps1',

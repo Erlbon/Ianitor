@@ -1,0 +1,341 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 706b9f9..e5abfc7 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -81,6 +81,7 @@ windows-sys = { version = "0.61", features = [
+     "Win32_Storage_FileSystem",
+     "Win32_System_IO",
+     "Win32_System_Ioctl",
++    "Win32_System_Registry",
+     "Win32_System_Threading",
+     "Win32_System_WindowsProgramming",
+ ] }
+diff --git a/src/lib/exports.rs b/src/lib/exports.rs
+index f0fdb23..c67aef3 100644
+--- a/src/lib/exports.rs
++++ b/src/lib/exports.rs
+@@ -1435,6 +1435,7 @@ fn question_of(descriptor: forms::QuestionDescriptor, include: IncludedStates) -
+         question_id: Some(i32::from(descriptor.identity.question_id)),
+         form_set_guid: descriptor.identity.form_set.map(|guid| guid.to_string()),
+         keywords: listed_keywords(descriptor.identity.keywords),
++        form_title: descriptor.identity.form_title,
+         ..Default::default()
+     }
+ }
+diff --git a/src/lib/exports/windows.rs b/src/lib/exports/windows.rs
+index b49319d..197869b 100644
+--- a/src/lib/exports/windows.rs
++++ b/src/lib/exports/windows.rs
+@@ -25,6 +25,7 @@ use crate::efi_variables::VariableInfoSource;
+ use crate::firmware_width::FirmwareWidth;
+ use crate::hii::package::db_file;
+ use crate::hii::read_hiidb;
++use crate::hii::read_registry_hiidb;
+ use crate::hii::EfivarSource;
+ use crate::hii::FirmwareEnvironment;
+ use crate::hii::FirmwareVariables;
+@@ -34,9 +35,13 @@ use crate::hii::VariableReach;
+ /// What set and get read and write when no file names them: this machine's HiiDB, through
+ /// the HiiDB driver, and its firmware environment variables.
+ impl HiiBackend {
+-    /// This machine's HiiDB, through the HiiDB driver.
++    /// This machine's HiiDB: the one that LiberNT's boot loader left in the registry, else
++    /// through the HiiDB driver.
+     pub(super) fn system_hiidb() -> Result<Vec<u8>> {
+-        read_hiidb()
++        match read_registry_hiidb()? {
++            Some(hiidb) => Ok(hiidb),
++            None => read_hiidb(),
++        }
+     }
+ 
+     /// This machine's firmware environment variables.
+diff --git a/src/lib/hii.rs b/src/lib/hii.rs
+index 3ab3bec..a820875 100644
+--- a/src/lib/hii.rs
++++ b/src/lib/hii.rs
+@@ -44,6 +44,8 @@ pub(crate) mod firmware_memory;
+ pub mod forms;
+ #[cfg(any(target_os = "windows", test))]
+ mod hiidb_driver;
++#[cfg(target_os = "windows")]
++mod hiidb_registry;
+ // Linux's symbol table, which tells whether Linux keeps a read-only efivarfs read-only.
+ #[cfg(target_os = "linux")]
+ mod kallsyms;
+@@ -105,6 +107,8 @@ pub(crate) use firmware_environment::RealFirmwareEnvironmentCalls;
+ pub use firmware_memory::MemoryMapUnavailable;
+ #[cfg(target_os = "windows")]
+ pub(crate) use hiidb_driver::read_hiidb;
++#[cfg(target_os = "windows")]
++pub(crate) use hiidb_registry::read_hiidb as read_registry_hiidb;
+ #[cfg(target_os = "uefi")]
+ pub(crate) use keyword_access::get_keywords;
+ #[cfg(target_os = "uefi")]
+diff --git a/src/lib/hii/forms.rs b/src/lib/hii/forms.rs
+index 3185c2c..18781b3 100644
+--- a/src/lib/hii/forms.rs
++++ b/src/lib/hii/forms.rs
+@@ -1003,7 +1003,6 @@ pub enum ParsedOperation {
+     ShortVarStoreEfi(ShortVarStoreEfi),
+     DefaultStore(DefaultStore),
+     IFRDefault(IFRDefault),
+-    #[expect(dead_code, reason = "decoded IFR payload; nothing reads it yet")]
+     Form(Form),
+     #[expect(dead_code, reason = "decoded IFR payload; nothing reads it yet")]
+     Text(Text),
+diff --git a/src/lib/hii/forms/question_values.rs b/src/lib/hii/forms/question_values.rs
+index 6e18a09..431a165 100644
+--- a/src/lib/hii/forms/question_values.rs
++++ b/src/lib/hii/forms/question_values.rs
+@@ -19,6 +19,7 @@ use std::fmt;
+ use std::num::IntErrorKind;
+ use std::num::NonZeroU16;
+ use std::rc::Rc;
++use std::rc::Weak;
+ use std::str::FromStr;
+ 
+ use anyhow::Result;
+@@ -790,6 +791,8 @@ pub(crate) struct QuestionIdentity {
+     /// Its prompt in each strings package of a configuration language, with that language, of
+     /// those that a `<KeywordRequest>` can name (keyword_of)
+     pub(crate) keywords: Vec<Keyword>,
++    /// The title of the Form that shows it, which tells apart questions of the same prompt
++    pub(crate) form_title: Option<String>,
+ }
+ 
+ /// A keyword string's NAMESPACE, the configuration language of a strings package, and KEYWORD,
+@@ -814,10 +817,23 @@ impl QuestionIdentity {
+                     keyword: keyword.to_string(),
+                 })
+                 .collect(),
++            form_title: form_title(op, texts),
+         }
+     }
+ }
+ 
++/// The title of the Form that holds `op`.
++fn form_title(op: &IFROperation, texts: &ListTexts<'_>) -> Option<String> {
++    let mut parent = op.parent.as_ref().and_then(Weak::upgrade);
++    while let Some(op) = parent {
++        if let ParsedOperation::Form(form) = &op.borrow().parsed_data {
++            return Some(texts.display(form.title_string_id).to_string());
++        }
++        parent = op.borrow().parent.as_ref().and_then(Weak::upgrade);
++    }
++    None
++}
++
+ /// The GUID of the FormSet that holds `op`.
+ pub(super) fn form_set_guid(op: &IFROperation) -> Option<Guid> {
+     enclosing_form_set(op).and_then(|form_set| match &form_set.borrow().parsed_data {
+diff --git a/src/lib/hii/forms/storage.rs b/src/lib/hii/forms/storage.rs
+index 707b7e5..9c575d8 100644
+--- a/src/lib/hii/forms/storage.rs
++++ b/src/lib/hii/forms/storage.rs
+@@ -1078,6 +1078,7 @@ mod non_efi_varstore_tests {
+                 question_id: 1,
+                 form_set: None,
+                 keywords: Vec::new(),
++                form_title: None,
+             },
+             possible_options: vec![AnswerOption {
+                 value: "Enabled".to_string(),
+diff --git a/src/lib/hii/hiidb_registry.rs b/src/lib/hii/hiidb_registry.rs
+new file mode 100644
+index 0000000..de4c547
+--- /dev/null
++++ b/src/lib/hii/hiidb_registry.rs
+@@ -0,0 +1,107 @@
++//! The HiiDB that LiberNT's boot loader exported in this boot and left in the registry, as the
++//! configuration data of the MultifunctionAdapter whose Identifier is "UEFI HII Database".
++
++use std::ptr;
++
++use anyhow::anyhow;
++use anyhow::Context;
++use anyhow::Result;
++use windows_sys::Win32::System::Registry::RegGetValueW;
++use windows_sys::Win32::System::Registry::HKEY_LOCAL_MACHINE;
++use windows_sys::Win32::System::Registry::RRF_RT_ANY;
++
++use crate::hii::win32::nul_terminated_utf16;
++use crate::hii::win32::Win32Error;
++
++const ADAPTERS: &str = r"HARDWARE\DESCRIPTION\System\MultifunctionAdapter";
++const IDENTIFIER: &str = "UEFI HII Database";
++/// The CM_FULL_RESOURCE_DESCRIPTOR with its one partial descriptor, before the HiiDB.
++const HEADER_LEN: usize = 36;
++/// u.DeviceSpecificData.DataSize of that partial descriptor: the size of the HiiDB.
++const DATA_SIZE_AT: usize = 20;
++
++/// The HiiDB, or None if no adapter holds one, as on Windows.
++pub(crate) fn read_hiidb() -> Result<Option<Vec<u8>>> {
++    let identifier: Vec<u8> = nul_terminated_utf16(IDENTIFIER)
++        .context("the identifier holds a NUL")?
++        .iter()
++        .flat_map(|unit| unit.to_le_bytes())
++        .collect();
++    for index in 0.. {
++        let key = format!(r"{ADAPTERS}\{index}");
++        match value(&key, "Identifier")? {
++            None => break,
++            Some(found) if found == identifier => {
++                let data = value(&key, "Configuration Data")?
++                    .context("the UEFI HII Database in the registry has no data")?;
++                return hiidb_of(&data).map(Some);
++            }
++            Some(_) => {}
++        }
++    }
++    Ok(None)
++}
++
++/// The HiiDB in the configuration data `data`.
++fn hiidb_of(data: &[u8]) -> Result<Vec<u8>> {
++    let size = data
++        .get(DATA_SIZE_AT..DATA_SIZE_AT + 4)
++        .and_then(|bytes| bytes.try_into().ok())
++        .map(u32::from_le_bytes);
++    match (size, data.get(HEADER_LEN..)) {
++        (Some(size), Some(hiidb)) if u32::try_from(hiidb.len()) == Ok(size) => Ok(hiidb.to_vec()),
++        _ => Err(anyhow!(
++            "the UEFI HII Database in the registry is damaged: {} bytes that state {size:?}",
++            data.len()
++        )),
++    }
++}
++
++/// The bytes of a value under HKEY_LOCAL_MACHINE, or None if the key or the value is missing.
++fn value(key: &str, name: &str) -> Result<Option<Vec<u8>>> {
++    let key_utf16 = nul_terminated_utf16(key).context("the key holds a NUL")?;
++    let name_utf16 = nul_terminated_utf16(name).context("the value name holds a NUL")?;
++    let read = |data: *mut u8, size: &mut u32| {
++        // SAFETY: NUL-terminated strings, no type wanted, and `data` null or `size` bytes long.
++        Win32Error(unsafe {
++            RegGetValueW(
++                HKEY_LOCAL_MACHINE,
++                key_utf16.as_ptr(),
++                name_utf16.as_ptr(),
++                RRF_RT_ANY,
++                ptr::null_mut(),
++                data.cast(),
++                size,
++            )
++        })
++    };
++    let mut size = 0;
++    match read(ptr::null_mut(), &mut size) {
++        Win32Error::SUCCESS => {}
++        Win32Error::FILE_NOT_FOUND => return Ok(None),
++        error => return Err(anyhow!(error).context(format!("cannot read {name} of {key}"))),
++    }
++    let mut data = vec![0; size as usize];
++    match read(data.as_mut_ptr(), &mut size) {
++        Win32Error::SUCCESS => {}
++        error => return Err(anyhow!(error).context(format!("cannot read {name} of {key}"))),
++    }
++    data.truncate(size as usize);
++    Ok(Some(data))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn hiidb_is_what_follows_the_header() {
++        let mut data = vec![0; HEADER_LEN];
++        data[DATA_SIZE_AT] = 3;
++        data.extend([1, 2, 3]);
++        assert_eq!(hiidb_of(&data).unwrap(), [1, 2, 3]);
++        data.pop();
++        assert!(hiidb_of(&data).is_err());
++        assert!(hiidb_of(&data[..10]).is_err());
++    }
++}
+diff --git a/thrift/rust/uefisettings_backend_thrift/src/lib.rs b/thrift/rust/uefisettings_backend_thrift/src/lib.rs
+index 7b94252..4a21363 100644
+--- a/thrift/rust/uefisettings_backend_thrift/src/lib.rs
++++ b/thrift/rust/uefisettings_backend_thrift/src/lib.rs
+@@ -65,6 +65,7 @@ pub struct Question {
+     pub keywords: ::std::option::Option<::std::vec::Vec<crate::types::QuestionKeyword>>,
+     pub defaults: ::std::option::Option<::std::vec::Vec<crate::types::QuestionDefault>>,
+     pub items: ::std::option::Option<::std::vec::Vec<::std::string::String>>,
++    pub form_title: ::std::option::Option<::std::string::String>,
+     // This field forces `..Default::default()` when instantiating this
+     // struct, to make code future-proof against new fields added later to
+     // the definition in Thrift. If you don't want this, add the annotation
+@@ -904,6 +905,7 @@ impl ::std::default::Default for self::Question {
+             keywords: ::std::option::Option::None,
+             defaults: ::std::option::Option::None,
+             items: ::std::option::Option::None,
++            form_title: ::std::option::Option::None,
+             _dot_dot_Default_default: self::dot_dot::OtherFields(()),
+         }
+     }
+@@ -923,6 +925,7 @@ impl ::std::fmt::Debug for self::Question {
+             .field("keywords", &self.keywords)
+             .field("defaults", &self.defaults)
+             .field("items", &self.items)
++            .field("form_title", &self.form_title)
+             .finish()
+     }
+ }
+@@ -983,6 +986,11 @@ where
+             ::fbthrift::Serialize::write(some, p);
+             p.write_field_end();
+         }
++        if let ::std::option::Option::Some(some) = &self.form_title {
++            p.write_field_begin("form_title", ::fbthrift::TType::String, 11);
++            ::fbthrift::Serialize::write(some, p);
++            p.write_field_end();
++        }
+         p.write_field_stop();
+         p.write_struct_end();
+     }
+@@ -998,6 +1006,7 @@ where
+             ::fbthrift::Field::new("defaults", ::fbthrift::TType::List, 9),
+             ::fbthrift::Field::new("flags", ::fbthrift::TType::List, 5),
+             ::fbthrift::Field::new("form_set_guid", ::fbthrift::TType::String, 7),
++            ::fbthrift::Field::new("form_title", ::fbthrift::TType::String, 11),
+             ::fbthrift::Field::new("help", ::fbthrift::TType::String, 4),
+             ::fbthrift::Field::new("items", ::fbthrift::TType::List, 10),
+             ::fbthrift::Field::new("keywords", ::fbthrift::TType::List, 8),
+@@ -1015,6 +1024,7 @@ where
+         let mut field_keywords = ::std::option::Option::None;
+         let mut field_defaults = ::std::option::Option::None;
+         let mut field_items = ::std::option::Option::None;
++        let mut field_form_title = ::std::option::Option::None;
+         let _ = p.read_struct_begin(|_| ())?;
+         loop {
+             let (_, fty, fid) = p.read_field_begin(|_| (), FIELDS)?;
+@@ -1030,6 +1040,7 @@ where
+                 (::fbthrift::TType::List, 8) => field_keywords = ::std::option::Option::Some(::fbthrift::Deserialize::read(p)?),
+                 (::fbthrift::TType::List, 9) => field_defaults = ::std::option::Option::Some(::fbthrift::Deserialize::read(p)?),
+                 (::fbthrift::TType::List, 10) => field_items = ::std::option::Option::Some(::fbthrift::Deserialize::read(p)?),
++                (::fbthrift::TType::String, 11) => field_form_title = ::std::option::Option::Some(::fbthrift::Deserialize::read(p)?),
+                 (fty, _) => p.skip(fty)?,
+             }
+             p.read_field_end()?;
+@@ -1046,6 +1057,7 @@ where
+             keywords: field_keywords,
+             defaults: field_defaults,
+             items: field_items,
++            form_title: field_form_title,
+             _dot_dot_Default_default: self::dot_dot::OtherFields(()),
+         })
+     }
+diff --git a/thrift/uefisettings_backend.thrift b/thrift/uefisettings_backend.thrift
+index 00bde49..9e5d373 100644
+--- a/thrift/uefisettings_backend.thrift
++++ b/thrift/uefisettings_backend.thrift
+@@ -104,6 +104,8 @@ struct Question {
+   // up to the first empty one, without their states; unset for other questions, and while its
+   // value cannot be read.
+   10: optional list<string> items;
++  // hii - the title of the form, the page of the setup browser, that shows the question
++  11: optional string form_title;
+ }
+ 
+ struct SetResponse {

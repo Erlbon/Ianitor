@@ -18,6 +18,7 @@
     jsonmodes  tests\common\test-json-modes.ps1  (-Json of Hardware and Startup doctor, 1854A)
     evtx       tests\evtx\test-evtx.ps1          (reads .evtx without the Windows Event Log API; needs a python, else SKIP)
     batterymonitor  tests\hardware\Test-BatteryMonitor.ps1  (the Hardware tool's battery and monitor rows)
+    bios       tests\bios\test-bios.ps1         (BIOS settings: what may be changed, the saved copy, the window off screen)
     buildersource tests\builder\test-source-and-signatures.ps1 (the version of a zip, ClamAV before the first build)
     bcdcopy    tests\bootfix\test-bootfix-bcdcopy.ps1 (Boot repair stops when the old boot settings are not copied)
     bfchkdsk   tests\bootfix\test-bootfix-chkdsk.ps1 (Boot repair's disk check in its window, refused outside a live system)
@@ -64,6 +65,7 @@ $tests = @(
     @{ Name = 'picker'; File = 'tests\common\test-folderpicker.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
     @{ Name = 'toolfixes'; File = 'tests\common\test-tool-fixes.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
     @{ Name = 'mask'; File = 'tests\common\test-mask.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
+    @{ Name = 'bios'; File = 'tests\bios\test-bios.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'toolkinds'; File = 'tests\panel\test-tool-kinds.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'lookpc'; File = 'tests\panel\test-lookpc.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'buildersource'; File = 'tests\builder\test-source-and-signatures.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
