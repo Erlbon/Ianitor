@@ -254,6 +254,72 @@ function Get-HwGraphics {
     return [pscustomobject]@{ Gpus = $gpus; Displays = $disp }
 }
 
+function ConvertFrom-HwBattery([byte[]]$Info, [string]$Name, [string]$Maker) {
+    # BATTERY_INFORMATION -> one battery, or $null when it is not the PC's own (a UPS). 0 and 0xFFFFFFFF = not known
+    $caps = [BitConverter]::ToUInt32($Info, 0)
+    if (-not ($caps -band 2147483648)) { return $null }   # BATTERY_SYSTEM_BATTERY
+    $known = { param($at) $v = [BitConverter]::ToUInt32($Info, $at); if ($v -gt 0 -and $v -ne [uint32]::MaxValue) { [double]$v } }
+    $new = & $known 12; $full = & $known 16; $wear = $null
+    if ($new -and $full) { $wear = [int][Math]::Round([Math]::Max(0, 100.0 * (1 - $full / $new))) }
+    $relative = [bool]($caps -band 1073741824)            # BATTERY_CAPACITY_RELATIVE: the numbers are not mWh
+    return [pscustomobject]@{
+        Name = (Get-HwClean $Name); Maker = (Get-HwClean $Maker); WearPct = $wear; Cycles = (& $known 32)
+        NewWh = $(if ($new -and -not $relative) { $new / 1000 }); FullWh = $(if ($full -and -not $relative) { $full / 1000 })
+    }
+}
+
+function Get-HwBatteries {
+    # asked from the battery driver itself: Win32_Battery leaves both capacities empty on many laptops
+    $class = 'HKLM:\SYSTEM\CurrentControlSet\Control\DeviceClasses\{72631e54-78a4-11d0-bcf7-00aa00b7b32a}'
+    foreach ($k in @(Get-ChildItem -LiteralPath $class -ErrorAction SilentlyContinue)) {
+        $dev = Open-IssDevice ($k.PSChildName -replace '^##\?#', '\\?\')
+        if (-not $dev) { continue }   # an old entry: that battery is not in the PC now
+        try {
+            $tag = Invoke-IssIoctl $dev ([uint32]0x294040) 4 (New-Object byte[] 4)   # IOCTL_BATTERY_QUERY_TAG
+            if (-not $tag) { continue }
+            $ask = { param([int]$Level, [int]$Size) Invoke-IssIoctl $dev ([uint32]0x294044) $Size ([byte[]]($tag + [BitConverter]::GetBytes($Level) + (New-Object byte[] 4))) }
+            $text = { param([int]$Level) $x = & $ask $Level 512; if ($x) { ([Text.Encoding]::Unicode.GetString($x) -split [char]0)[0] } }
+            $info = & $ask 0 36
+            if ($info) { ConvertFrom-HwBattery $info (& $text 4) (& $text 6) }   # 4 = device name, 6 = maker
+        } finally { Close-IssDevice $dev }
+    }
+}
+
+# the three-letter maker codes monitors use; one that is not here is shown as the code
+$script:HwMonitorMakers = @{ ACR = 'Acer'; AOC = 'AOC'; APP = 'Apple'; AUO = 'AU Optronics'; AUS = 'ASUS'; BNQ = 'BenQ'; BOE = 'BOE'; CMN = 'Innolux'
+    DEL = 'Dell'; ENC = 'Eizo'; GSM = 'LG'; HPN = 'HP'; HWP = 'HP'; IVM = 'iiyama'; LEN = 'Lenovo'; LGD = 'LG Display'; PHL = 'Philips'
+    SAM = 'Samsung'; SDC = 'Samsung Display'; SHP = 'Sharp'; SNY = 'Sony'; VSC = 'ViewSonic' }
+
+function ConvertFrom-HwEdid([byte[]]$Edid, [string]$Name) {
+    # the data block every monitor sends (EDID) -> one monitor, or $null. $Name: used when the monitor gives none
+    if (-not $Edid -or $Edid.Length -lt 128 -or [BitConverter]::ToString($Edid, 0, 8) -ne '00-FF-FF-FF-FF-FF-FF-00') { return $null }
+    $w = $Edid[8] * 256 + $Edid[9]
+    $code = -join (10, 5, 0 | ForEach-Object { [char](64 + (($w -shr $_) -band 31)) })
+    $text = @{}
+    foreach ($at in 54, 72, 90, 108) {
+        if ($Edid[$at] -eq 0 -and $Edid[$at + 1] -eq 0) { $text[[int]$Edid[$at + 3]] = Get-HwClean (([Text.Encoding]::ASCII.GetString($Edid, $at + 5, 13) -split [char]10)[0]) }
+    }
+    $made = $null
+    if ($Edid[17]) {
+        $made = [string](1990 + $Edid[17])
+        if ($Edid[16] -eq 255) { $made += ' (model year)' } elseif ($Edid[16] -ge 1 -and $Edid[16] -le 54) { $made += ', week ' + $Edid[16] }
+    }
+    return [pscustomobject]@{
+        Name = $(if ($text[0xFC]) { $text[0xFC] } else { Get-HwClean $Name })
+        Maker = $(if ($script:HwMonitorMakers[$code]) { $script:HwMonitorMakers[$code] } else { $code })
+        Serial = $text[0xFF]; Made = $made
+    }
+}
+
+function Get-HwMonitors {
+    # from the registry, not WMI's monitor class; Win32_PnPEntity lists only the monitors that are connected now
+    foreach ($d in (Get-HwCim Win32_PnPEntity -Filter "PNPDeviceID LIKE 'DISPLAY\\%'")) {
+        $key = 'HKLM:\SYSTEM\CurrentControlSet\Enum\' + $d.PNPDeviceID + '\Device Parameters'
+        $edid = $null; try { $edid = [byte[]](Get-ItemProperty -LiteralPath $key -Name EDID -ErrorAction Stop).EDID } catch {}
+        ConvertFrom-HwEdid $edid ([string]$d.Name)
+    }
+}
+
 function Get-HwStickRoot {
     # the stick's data partition root ('E:\'), or $null. 300: Find-IanitorStick (IanitorCommon.ps1) - a builder stick
     # holds \ianitorpe\stick.id, a W11PPI stick \w11ppi\stick.id
@@ -393,6 +459,7 @@ function Get-HwModel {
         Sample = $false; ReadAt = (Get-Date).ToString('HH:mm', $script:HwIc); Title = $title
         Windows = @(Get-HwWindowsFound); Running = (Get-HwRunning)
         Cpu = (Get-HwCpu); Memory = (Get-HwMemory); Board = $b; Graphics = (Get-HwGraphics)
+        Batteries = @(Get-HwBatteries); Monitors = @(Get-HwMonitors)
         Storage = @(Get-HwStorage); Network = @(Get-HwNetwork)
         SecureBootCheck = (Get-HwSecureBoot $b)
     }
@@ -415,6 +482,10 @@ function Get-HwSampleModel {
         Graphics = [pscustomobject]@{
             Gpus = @([pscustomobject]@{ Name = 'Intel Graphics (sample)'; Maker = 'Intel Corporation'; VramBytes = 128MB; Driver = '32.0.101.5768'; DriverDate = '4 Feb 2026'; Mode = '1920 x 1200'; Hz = 60 })
             Displays = @([pscustomobject]@{ Name = 'Display 1'; W = 1920; H = 1200; Primary = $true }, [pscustomobject]@{ Name = 'Display 2'; W = 2560; H = 1440; Primary = $false }) }
+        Batteries = @([pscustomobject]@{ Name = 'BAT-SAMPLE'; Maker = 'SMP'; WearPct = 25; Cycles = 412; NewWh = 57.0; FullWh = 42.8 })
+        Monitors = @(
+            [pscustomobject]@{ Name = 'Laptop panel (sample)'; Maker = 'BOE'; Serial = $null; Made = '2024' },
+            [pscustomobject]@{ Name = 'DELL U2720Q (sample)'; Maker = 'Dell'; Serial = 'MON-SAMPLE'; Made = '2021, week 12' })
         Storage = @(
             [pscustomobject]@{ Number = 0; Name = 'Samsung NVMe 1 TB (sample)'; Kind = 'NVMe SSD'; Bus = 'NVMe'; Bytes = 1e12; Health = 'Healthy'; Temp = 61; TempMax = 79; Hours = 3120; Wear = 4; Letters = @('C:'); IsStick = $false },
             [pscustomobject]@{ Number = 1; Name = 'USB stick 64 GB (sample)'; Kind = 'USB drive'; Bus = 'USB'; Bytes = 64e9; Health = 'Healthy'; Temp = $null; TempMax = $null; Hours = $null; Wear = $null; Letters = @('E:'); IsStick = $true })
@@ -817,6 +888,10 @@ function Format-HwReport {
     & $A 'MOTHERBOARD'
     foreach ($r in (Get-HwBoardFacts $M.Board)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }
     & $A ''
+    if ($M.Batteries.Count) {
+        & $A 'BATTERY'
+        foreach ($b in $M.Batteries) { foreach ($r in (Get-HwBatteryFacts $b)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }; & $A '' }
+    }
     if ($M.SecureBootCheck) {
         & $A 'SECURE BOOT (firmware lists, read only)'
         foreach ($l in (Format-HwSbReport $M.SecureBootCheck)) { & $A $l }
@@ -825,6 +900,7 @@ function Format-HwReport {
     & $A 'GRAPHICS'
     foreach ($g in $M.Graphics.Gpus) { foreach ($r in (Get-HwGpuFacts $g)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) } }
     foreach ($d in $M.Graphics.Displays) { & $A ('  ' + $d.Name + ': ' + $d.W + ' x ' + $d.H + $(if ($d.Primary) { ' (main)' } else { '' })) }
+    foreach ($d in $M.Monitors) { foreach ($r in (Get-HwMonitorFacts $d)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) } }
     & $A ''
     & $A 'STORAGE'
     foreach ($d in $M.Storage) { foreach ($r in (Get-HwDiskFacts $d)) { & $A (('  {0,-16} {1}' -f $r[0], $r[1])) }; & $A '' }
@@ -902,6 +978,23 @@ function Get-HwGpuFacts($G) {
     if ($G.VramBytes -gt 0) { $r += , @('Video memory', ((Format-HwBytes $G.VramBytes -Binary) + $(if ($G.VramBytes -ge 4GB - 1MB) { ' or more' } else { '' }))) }
     if ($G.Mode) { $r += , @('Screen mode', ($G.Mode + $(if ($G.Hz -gt 1) { ', ' + $G.Hz + ' Hz' } else { '' }))) }
     if ($G.Driver) { $r += , @('Driver', ($G.Driver + $(if ($G.DriverDate) { ', ' + $G.DriverDate } else { '' }))) }
+    return $r
+}
+
+function Get-HwBatteryFacts($B) {
+    $r = @(, @('Battery', $(if ($B.Name) { $B.Name } else { 'Built in' })))
+    if ($B.Maker) { $r += , @('Maker', $B.Maker) }
+    if ($B.FullWh -and $B.NewWh) { $r += , @('Full charge', [string]::Format($script:HwIc, '{0:0.0} Wh now, {1:0.0} Wh when new', $B.FullWh, $B.NewWh)) }
+    if ($null -ne $B.WearPct) { $r += , @('Wear', ([string]$B.WearPct + ' %')) }
+    if ($B.Cycles) { $r += , @('Charge cycles', [string]$B.Cycles) }
+    return $r
+}
+
+function Get-HwMonitorFacts($D) {
+    $r = @(, @('Monitor', $(if ($D.Name) { $D.Name } else { 'No name given' })))
+    $r += , @('Maker', $D.Maker)
+    if ($D.Serial) { $r += , @('Serial number', $D.Serial) }
+    if ($D.Made) { $r += , @('Made', $D.Made) }
     return $r
 }
 
