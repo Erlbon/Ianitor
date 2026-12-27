@@ -141,13 +141,15 @@ foreach ($ip in '', '192.168.1.220', '192.168.1.220', '10.0.0.5') {
 }
 Check (($seen -join ',') -eq '0,1,1,2') ('desktop facts: drawn again for each new address (' + ($seen -join ',') + ')')
 
-# Logs: an event log that cannot be opened is not a log without errors (LiberNT: "nothing matched" with a filter, an error without)
+# Logs: a log Get-WinEvent cannot open is read from its bytes instead (Get-LgPyEvents); only when that also finds
+# nothing is it "could not read" (LiberNT: a filter says "nothing matched", a bare read errors).
 . ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-logs.ps1' 'Read-LgEvents')))
 . ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-logs.ps1' 'Get-LgEventVerdict')))
 function Get-WinEvent { [CmdletBinding()] param($FilterHashtable, $Path, $MaxEvents)
     if ($FilterHashtable -or $script:CanOpen) { Write-Error 'nothing matched' -ErrorId 'NoMatchingEventsFound' } else { Write-Error 'Unknown error (0x1a9)' -ErrorId 'Other' } }
+function Get-LgPyEvents { $script:LgPyErr = 'no .evtx reader in this test'; return @() }   # the reader finds nothing here
 $kinds = foreach ($c in $false, $true) { $script:CanOpen = $c; (Get-LgEventVerdict (Read-LgEvents 'X:\none.evtx' 'err7')).Kind }
-Remove-Item function:Get-WinEvent
+Remove-Item function:Get-WinEvent; Remove-Item function:Get-LgPyEvents
 Check (($kinds -join ',') -eq 'bad,good') ('Logs: an unreadable event log says so, an empty one is fine (' + ($kinds -join ',') + ')')
 
 # A registry file that Windows did not close, on LiberNT: its load would empty the log Windows repairs the file with.

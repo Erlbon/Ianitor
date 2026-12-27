@@ -13,6 +13,10 @@ $script:Fail = 0
 function Check([bool]$C, [string]$What) { if ($C) { Write-Host "  OK   $What" } else { $script:Fail++; Write-Host "  FAIL $What" -ForegroundColor Red } }
 
 if (-not $Python) {
+    $eng = [string]$env:IANITOR_PEROXIDE_ENGINE
+    if ($eng -and (Test-Path -LiteralPath (Join-Path $eng 'python.exe'))) { $Python = Join-Path $eng 'python.exe' }
+}
+if (-not $Python) {
     foreach ($n in 'python.exe', 'python3.exe') { $c = Get-Command $n -ErrorAction SilentlyContinue; if ($c) { $Python = $c.Source; break } }
 }
 if (-not $Python -or -not (Test-Path -LiteralPath $Python)) {
