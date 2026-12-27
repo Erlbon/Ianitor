@@ -140,6 +140,24 @@ Check '3d Effigi gets the key of the disk with its number (1501)' (($a.Args -joi
 $code = [IO.File]::ReadAllText((Join-Path $repo 'owntools\IanitorDisks.ps1'))
 Check '3e Start-DmHubTool passes -DiskKey (Get-IanitorDiskKeyArg) to both Get-IanitorDiskToolArgs and Start-IanitorDiskTool' ($code -match 'Get-IanitorDiskToolArgs -Tool \$Tool -Disk \(\[int\]\$Disk\.Number\) -DiskKey \$key' -and $code -match 'Start-IanitorDiskTool -Tool \$Tool -Disk \(\[int\]\$Disk\.Number\) -DiskKey \$key' -and $code -match '\$key = Get-IanitorDiskKeyArg \$Disk')
 
+# a real window (off the screen) opened through the launcher every hub button uses, which reports whether it is visible
+$winPs = Join-Path $Work 'hub-window.ps1'; $winOut = Join-Path $Work 'hub-window.txt'
+[IO.File]::WriteAllText($winPs, @'
+param([string]$Out)
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -Namespace T -Name U -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h);'
+$f = New-Object System.Windows.Forms.Form
+$f.StartPosition = 'Manual'; $f.Location = New-Object System.Drawing.Point(-30000, -30000)
+$t = New-Object System.Windows.Forms.Timer; $t.Interval = 100
+$t.Add_Tick({ $t.Stop(); [IO.File]::WriteAllText($Out, [string][T.U]::IsWindowVisible($f.Handle)); $f.Close() })
+$f.Add_Load({ $t.Start() })
+[void]$f.ShowDialog()
+'@)
+$p = Start-IanitorWinScript -Script $winPs -Arguments @('-Out', ('"' + $winOut + '"'))
+if (-not $p.WaitForExit(60000)) { $p.Kill() }
+$seen = $(if (Test-Path -LiteralPath $winOut) { [IO.File]::ReadAllText($winOut) } else { 'no answer' })
+Check '3f the window of a tool opened from the hub is visible' ($seen -eq 'True') $seen
+
 # ---------------------------------------------------------------------------
 # 4. what changed (1428A 1516)
 # ---------------------------------------------------------------------------

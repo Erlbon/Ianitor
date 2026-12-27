@@ -220,7 +220,8 @@ function Get-IanitorWinMediaMap {
 function Start-IanitorWinScript([string]$Script, [string[]]$Arguments) {
     # a PowerShell script in its own hidden console (Start-Process -WindowStyle Hidden: no console flash); the Process
     $ps = Join-Path $PSHOME $(if ($PSVersionTable.PSEdition -eq 'Core') { 'pwsh.exe' } else { 'powershell.exe' })   # the running shell (rule of Get-IanitorPsExe, IanitorTheme.ps1)
-    $all = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', ('"' + $Script + '"')) + @($Arguments)
+    # -WindowStyle Hidden on both: with Start-Process's alone the tool's own window stays hidden too (see Start-Builder.ps1)
+    $all = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + $Script + '"')) + @($Arguments)
     return (Start-Process -FilePath $ps -WindowStyle Hidden -PassThru -ArgumentList $all)
 }
 
