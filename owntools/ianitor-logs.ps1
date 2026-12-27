@@ -6,7 +6,8 @@
   - 62C: Ianitor's own logs (the stick's ianitor\logs, and X: for this session), this PE's own system logs, and the
     installed Windows' logs (event logs, CBS, DISM, Setup/Panther, Startup Repair, driver installs, crash reports).
   - 63A: the installed Windows' event logs (.evtx) are read with Get-WinEvent -Path: System and Application, errors and
-    critical events of the last 7 days first, any log and any level on request. If the PE cannot read them, it says so.
+    critical events of the last 7 days first, any log and any level on request. Where the PE cannot read them through
+    Get-WinEvent (LiberNT, whose event log API is incomplete), it reads the .evtx binary itself (evtx\ianitor_evtx_dump.py).
   - 64C: a card on top of each log (what it is, who writes it, when, the verdict pulled out, Next error) and a table of
     common error codes and event IDs in plain words (in the card, and as a tooltip over a code in the text).
   - 65C: the list on the left, grouped by where the logs come from, newest first, with an error count; the log on the
@@ -381,8 +382,50 @@ function Get-LgVerdict($Item, [string]$Plain, $Marks, [bool]$Trunc) {
 
 $LgModes = @(@('errors7', 'Errors and critical, last 7 days'), @('warn30', 'Errors and warnings, last 30 days'), @('all', 'Everything, the newest 3000'))
 
+function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Max) {
+    # Read an .evtx WITHOUT the Windows Event Log API, for a PE that cannot (LiberNT): run ianitor_evtx_dump.py on the
+    # stick's Python. Returns event-like objects NEWEST first, so Read-LgEvents' [array]::Reverse puts them oldest first
+    # as Get-WinEvent does, or @() with $script:LgPyErr set. Message is left $null so Read-LgEvents builds the data line:
+    # this reader cannot resolve a provider's message text (that needs the provider's DLLs on the installed Windows).
+    $script:LgPyErr = $null
+    $hasFind = [bool](Get-Command Find-IanitorPart -ErrorAction SilentlyContinue)
+    $py = if ($hasFind) { Find-IanitorPart 'peroxide\engine\python.exe' } else { $null }
+    if (-not $py) { $c = Get-Command python.exe -ErrorAction SilentlyContinue; if ($c) { $py = $c.Source } }
+    $worker = if ($hasFind) { Find-IanitorPart 'evtx\ianitor_evtx_dump.py' } else { $null }
+    if (-not $worker) { $p = Join-Path (Split-Path -Parent $PSScriptRoot) 'evtx\ianitor_evtx_dump.py'; if (Test-Path -LiteralPath $p) { $worker = $p } }
+    if (-not $py -or -not $worker) { $script:LgPyErr = 'this PE has no .evtx reader (the Python engine is missing from the stick).'; return @() }
+    $a = '-I "' + $worker + '" "' + $Path + '" --max ' + $Max
+    if ($Levels) { $a += ' --levels ' + $Levels }
+    if ($Since) { $a += ' --since ' + $Since }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $py; $psi.Arguments = $a; $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $out = ''
+    try {
+        $proc = [System.Diagnostics.Process]::Start($psi)
+        $out = $proc.StandardOutput.ReadToEnd(); [void]$proc.StandardError.ReadToEnd(); $proc.WaitForExit()
+        if ($proc.ExitCode -ne 0) { $script:LgPyErr = 'the .evtx reader failed (exit ' + $proc.ExitCode + ').'; return @() }
+    } catch { $script:LgPyErr = 'the .evtx reader could not be started: ' + $_.Exception.Message; return @() }
+    $recs = $null; try { $recs = $out | ConvertFrom-Json } catch { $script:LgPyErr = 'the .evtx reader returned no readable events.'; return @() }
+    $recs = @($recs)
+    if (-not $recs.Count) { return @() }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $objs = New-Object System.Collections.Generic.List[object]
+    foreach ($rec in $recs) {
+        $when = $null
+        if ($rec.t) { try { $when = [System.DateTimeOffset]::Parse([string]$rec.t, $inv).LocalDateTime } catch { } }
+        $props = @(foreach ($d in @($rec.d)) { [pscustomobject]@{ Value = [string]$d } })
+        $objs.Add([pscustomobject]@{
+                Level = [int]$rec.l; ProviderName = [string]$rec.p; Id = [int]$rec.i
+                TimeCreated = $when; Message = $null; Properties = $props })
+    }
+    $objs.Reverse()   # python gives oldest first; Read-LgEvents reverses again to oldest first, matching Get-WinEvent
+    return $objs.ToArray()
+}
+
 function Read-LgEvents([string]$Path, [string]$Mode) {
-    # a binary .evtx of the installed Windows, read with Get-WinEvent -Path, as text lines (oldest first)
+    # a binary .evtx of the installed Windows, read with Get-WinEvent -Path, as text lines (oldest first). When this PE
+    # cannot read it through Get-WinEvent (LiberNT), Get-LgPyEvents reads the .evtx binary itself (no Windows API).
     $r = @{ Lines = New-Object System.Collections.Generic.List[string]; Note = ''; Error = $null; Stats = @{}; Crit = 0; Err = 0; Warn = 0
             Count = 0; First = $null; Last = $null }
     $fh = @{ Path = $Path }; $max = 2000
@@ -392,21 +435,39 @@ function Read-LgEvents([string]$Path, [string]$Mode) {
         default  { $fh.Level = @(1, 2); $fh.StartTime = (Get-Date).AddDays(-7) }
     }
     $ev = @()
+    $winErr = $null
     try { $ev = @(Get-WinEvent -FilterHashtable $fh -MaxEvents $max -ErrorAction Stop) }
-    catch {
-        if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $r.Error = $_.Exception.Message; return $r }
-    }
-    if ($ev.Count -eq 0 -and $Mode -ne 'all') {
+    catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $winErr = $_.Exception.Message } }
+    if ($ev.Count -eq 0 -and $Mode -ne 'all' -and -not $winErr) {
         # a PC that has been dead a while: the newest errors of any age
         $fh.Remove('StartTime')
         try { $ev = @(Get-WinEvent -FilterHashtable $fh -MaxEvents 300 -ErrorAction Stop) }
-        catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $r.Error = $_.Exception.Message; return $r } }
+        catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $winErr = $_.Exception.Message } }
         if ($ev.Count) { $r.Note = 'Nothing in the chosen days, so these are the newest ' + $ev.Count + ' of any age.' }
     }
     if (-not $ev.Count) {
-        # LiberNT cannot open event log files, but with a filter Get-WinEvent only says that nothing matched (26 Dec 2026)
-        try { $null = Get-WinEvent -Path $Path -MaxEvents 1 -ErrorAction Stop }
-        catch { if ($_.FullyQualifiedErrorId -notlike 'NoMatchingEventsFound*') { $r.Error = $_.Exception.Message; return $r } }
+        # Get-WinEvent read nothing. On a PE whose Windows Event Log API is incomplete (LiberNT, 26 Dec 2026) a filter
+        # only reports "nothing matched", so -Path -MaxEvents 1 is the real read test; when it too reads nothing from a
+        # log that holds events, read the .evtx binary ourselves (Get-LgPyEvents, no Windows API).
+        $canRead = $false
+        if (-not $winErr) {
+            try { $null = Get-WinEvent -Path $Path -MaxEvents 1 -ErrorAction Stop; $canRead = $true }
+            catch { if ($_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*') { $canRead = $true } else { $winErr = $_.Exception.Message } }
+        }
+        if (-not $canRead) {
+            $lv = switch ($Mode) { 'warn30' { '1,2,3' } 'all' { '' } default { '1,2' } }
+            $days = switch ($Mode) { 'warn30' { 30 } 'all' { 0 } default { 7 } }
+            $since = if ($days) { (Get-Date).ToUniversalTime().AddDays(-$days).ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
+            $ev = @(Get-LgPyEvents $Path $lv $since $max)
+            if (-not $ev.Count -and $Mode -ne 'all' -and -not $script:LgPyErr) {
+                $ev = @(Get-LgPyEvents $Path $lv '' 300)
+                if ($ev.Count) { $r.Note = 'Nothing in the chosen days, so these are the newest ' + $ev.Count + ' of any age.' }
+            }
+            if (-not $ev.Count) {
+                $r.Error = if ($script:LgPyErr) { $script:LgPyErr } elseif ($winErr) { $winErr } else { 'the event log could not be read' }
+                return $r
+            }
+        }
     }
     [array]::Reverse($ev)
     $noText = @{}   # providers whose message text this PE cannot build (their DLLs live on the installed Windows)
