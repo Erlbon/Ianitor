@@ -17,6 +17,7 @@
     lookpc     tests\panel\test-lookpc.ps1       (Look at this PC findings, 1856B)
     jsonmodes  tests\common\test-json-modes.ps1  (-Json of Hardware and Startup doctor, 1854A)
     evtx       tests\evtx\test-evtx.ps1          (reads .evtx without the Windows Event Log API; needs a python, else SKIP)
+    batterymonitor  tests\hardware\Test-BatteryMonitor.ps1  (the Hardware tool's battery and monitor rows)
     buildersource tests\builder\test-source-and-signatures.ps1 (the version of a zip, ClamAV before the first build)
     bcdcopy    tests\bootfix\test-bootfix-bcdcopy.ps1 (Boot repair stops when the old boot settings are not copied)
     bfchkdsk   tests\bootfix\test-bootfix-chkdsk.ps1 (Boot repair's disk check in its window, refused outside a live system)
@@ -74,6 +75,7 @@ $tests = @(
     @{ Name = 'evtx'; File = 'tests\evtx\test-evtx.ps1'; Kind = 'ps'; Extra = ''; Timeout = 300 },
     @{ Name = 'diskspace'; File = 'tests\diskspace\test-diskspace.ps1'; Kind = 'ps'; Extra = ''; Timeout = 900 },
     @{ Name = 'libernt'; File = 'tests\libernt\test-libernt.ps1'; Kind = 'ps'; Extra = ''; Timeout = 600 },
+    @{ Name = 'batterymonitor'; File = 'tests\hardware\Test-BatteryMonitor.ps1'; Kind = 'ps'; Extra = ''; Timeout = 120 },
     @{ Name = 'peroxide'; File = 'tests\peroxide\locked_file_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 },
     @{ Name = 'peroxiderules'; File = 'tests\peroxide\winapp2_caches_test.py'; Kind = 'py'; Extra = ''; Timeout = 300 }
 )

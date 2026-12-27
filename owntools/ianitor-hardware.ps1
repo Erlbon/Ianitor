@@ -770,6 +770,10 @@ function Build-HwBoard {
     $sub = (@($b.Firmware, $(if ($null -ne $b.SecureBoot) { if ($b.SecureBoot) { 'Secure Boot on' } else { 'Secure Boot off' } })) | Where-Object { $_ }) -join ', '
     Add-HwHeader $pg $t $sub
     Add-HwItem $pg (New-HwFactGrid (Get-HwBoardFacts $b) 'board') -Wide -Gap 18
+    if ($script:HwModel.Batteries.Count) {
+        [void](Add-HwSection $pg 'battery' 'Battery')
+        foreach ($x in $script:HwModel.Batteries) { Add-HwItem $pg (New-HwFactGrid (Get-HwBatteryFacts $x) 'battery') -Wide -Gap 16 }
+    }
     Add-HwLiveSensors $pg 'board'
     Add-HwPageButtons $pg 'Motherboard'
 }
@@ -842,6 +846,10 @@ function Build-HwGraphics {
         $g = New-HwGrid -Head -Cols @(@{ Head = 'Display'; W = 190 }, @{ Head = 'Resolution'; W = 0 })
         [void](Set-HwGridRows $g @($gx.Displays | ForEach-Object { @{ Cells = @(($_.Name + $(if ($_.Primary) { ' (main)' } else { '' })), ([string]$_.W + ' x ' + [string]$_.H)) } }))
         Add-HwItem $pg $g -Wide -Gap 18
+    }
+    if ($script:HwModel.Monitors.Count) {
+        [void](Add-HwSection $pg 'windows' 'Monitors')
+        foreach ($x in $script:HwModel.Monitors) { Add-HwItem $pg (New-HwFactGrid (Get-HwMonitorFacts $x) 'windows') -Wide -Gap 16 }
     }
     Add-HwLiveSensors $pg 'gpu'
     Add-HwPageButtons $pg 'Graphics'
