@@ -115,6 +115,7 @@ if ($ToolsCache) {
     New-Item -ItemType Directory -Force -Path $stick | Out-Null
     [IO.File]::WriteAllText((Join-Path $stick 'stick.id'), "IanitorPE stick, made by the LiberNT overlay`r`n")
     Copy-OverlayTree (Join-Path $repo 'recuperabit') (Join-Path $stick 'recuperabit')
+    Copy-OverlayTree (Join-Path $repo 'evtx') (Join-Path $stick 'evtx')
     Copy-OverlayTree (Join-Path $repo 'peroxide') (Join-Path $stick 'peroxide\source\peroxide')
     New-Item -ItemType Directory -Path (Join-Path $stick 'clamav\conf') -Force | Out-Null
     Copy-Item -LiteralPath (Join-Path $repo 'clamav\conf\freshclam.conf') -Destination (Join-Path $stick 'clamav\conf')

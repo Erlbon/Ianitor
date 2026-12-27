@@ -1,0 +1,19 @@
+Logs (read Windows event logs .evtx) - what is in this folder (on the stick: \ianitorpe\evtx)
+
+engine\Evtx\   python-evtx 0.8.1 by Willi Ballenthin, https://github.com/williballenthin/python-evtx
+               Licence: Apache-2.0 (engine\LICENSE-python-evtx.txt). UNCHANGED upstream source. It parses the binary
+               EvtxChunk/BinXml format directly, so it reads an .evtx without the Windows Event Log API (wevtapi).
+               Pure Python, so these files are both the program and its complete source.
+
+engine\hexdump.py
+               hexdump 3.3 by anatoly techtonik, Public Domain (the __license__ line in the file). python-evtx imports
+               it; it is used only for a debug hex dump, never on the read path. Pure Python source, re-encoded from
+               latin-1 to UTF-8 (same characters, in its doctests) for the repo's UTF-8 tooling; otherwise unchanged.
+
+ianitor_evtx_dump.py
+               Ianitor's own worker: puts engine\ on sys.path, imports python-evtx and prints the events the "Logs"
+               window asks for (X:\Windows\Web\Ianitor\ianitor-logs.ps1) as one JSON array. python-evtx is Apache-2.0
+               (permissive, no copyleft), so this file stays MIT like the rest of Ianitor.
+
+It runs on PEroxide's embeddable Python 3.13 (\ianitorpe\peroxide\engine\python.exe). Nothing is installed. The Logs
+window uses it only when Get-WinEvent cannot read the log, which is the case on a LiberNT live CD.

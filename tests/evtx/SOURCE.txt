@@ -1,0 +1,10 @@
+Test fixtures for test-evtx.ps1 - real .evtx sample logs, not made by Ianitor.
+
+Both files are python-evtx's own test data (https://github.com/williballenthin/python-evtx, tests\data), Apache-2.0,
+copied unchanged. They are used only by the test; they are not shipped on the stick.
+
+system.evtx              A Windows System event log with a fixed, known set of 1601 events (Level 1: 2, Level 2: 8,
+                         Level 3: 5, Level 4: 1586). The test's exact counts come from this file, so they must be
+                         updated if it is ever replaced.
+dns_log_malformed.evtx   A log with records python-evtx cannot parse, to prove the reader skips the bad ones and still
+                         returns the good records instead of failing the whole log.
