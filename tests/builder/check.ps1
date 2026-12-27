@@ -214,7 +214,7 @@ $panelTxt = [IO.File]::ReadAllText((Join-Path $here 'pe\panel\ianitor-menu.ps1')
 $notCopied = @([regex]::Matches($panelTxt, '(?i)ianitor[-a-z0-9]*\.ps1') | ForEach-Object { $_.Value } | Sort-Object -Unique |
     Where-Object { (Test-Path -LiteralPath (Join-Path $here ('owntools\' + $_))) -and $engTxt -notmatch [regex]::Escape($_) })
 # BIOS settings works on LiberNT only: the overlay puts it there, and Windows PE must not get it (Erlend, 27 Dec 2026)
-Check 'engine: every own script the panel names goes into the build, but not BIOS settings' (($notCopied -join ',') -eq 'ianitor-bios.ps1') ($notCopied -join ', ')
+Check 'engine: every own script the panel names goes into the build, but not the two of BIOS settings' ((@($notCopied | Sort-Object Length) -join ',') -eq 'IanitorBios.ps1,ianitor-bios.ps1') ($notCopied -join ', ')
 Check 'Wi-Fi packages: vwifibus found by pattern, the newest'((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
 # the services' keys without one PC's own state (rule fix, job 4 check: 31 blocks slipped through the old two drops)
 $rg = Join-Path $Work 'regcheck'; New-Item -ItemType Directory -Force -Path $rg | Out-Null

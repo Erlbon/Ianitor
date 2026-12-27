@@ -51,10 +51,50 @@ try {
     Check 'speed and voltage are warned about' ((Get-BsRisk $ids['Memory frequency']) -match 'damage')
     Check 'the disk mode is warned about' ((Get-BsRisk $ids['SATA mode']) -match 'Windows')
 
-    $png = Join-Path $work 'window.png'
+    # tuning: profiles and switches only, and never a step that stops Windows
+    $list = @(Get-BsSample)
+    $ids = @{}; foreach ($x in $list) { $ids[$x.Name] = $x }
+    $csm = [pscustomobject]@{ Id = 'G:90'; Menu = 'Boot'; Name = 'CSM Support'; Value = 'Enabled'; Options = @('Enabled', 'Disabled'); Help = ''; Default = 'Enabled'; Locked = '' }
+    $volt = [pscustomobject]@{ Id = 'G:91'; Menu = 'Memory'; Name = 'DRAM Voltage'; Value = '1.45'; Options = @(); Help = ''; Default = '1.20'; Locked = '' }
+    $fast = @(Get-BsSuggestions ($list + $csm + $volt) 'Speed' $false)
+    $all = @{}; foreach ($g in $fast) { foreach ($id in $g.Changes.Keys) { $all[$id] = $g.Changes[$id] } }
+    Check 'speed: the memory profile, the graphics memory with all it needs, and the fan' ($all[$ids['Memory profile'].Id] -eq 'XMP profile 1' -and
+        $all[$ids['Re-Size BAR Support'].Id] -eq 'Auto' -and $all[$ids['Above 4G Decoding'].Id] -eq 'Enabled' -and $all['G:90'] -eq 'Disabled' -and $all[$ids['Processor fan'].Id] -eq 'Full speed') ($all | Out-String)
+    Check 'speed: no voltage, clock speed or power limit' ($all.Count -eq 5) ($all | Out-String)
+    Check 'speed: CSM stays on when an old-style disk is in the PC' (@(Get-BsSuggestions ($list + $csm) 'Speed' $true | Where-Object { $_.Changes.ContainsKey('G:90') -and -not $_.Blocked }).Count -eq 0)
+    Check 'speed: a locked setting is not suggested' (@(Get-BsSuggestions @(Get-BsSample | ForEach-Object { $_.Locked = 'locked'; $_ }) 'Speed' $false).Count -eq 0)
+    $ids['Memory profile'].Value = 'XMP profile 1'
+    Check 'speed: what is on already is not suggested' (@(Get-BsSuggestions $list 'Speed' $false | Where-Object { $_.Changes.ContainsKey($ids['Memory profile'].Id) }).Count -eq 0)
+    $calm = @(Get-BsSuggestions ($list + $volt) 'Stability' $false)
+    Check 'stability: what was changed goes back to the default' ($calm.Count -eq 2 -and $calm[0].Changes[$ids['Memory profile'].Id] -eq 'Disabled' -and $calm[1].Changes['G:91'] -eq '1.20') ($calm | Out-String)
+
+    # after the restart: the check must find this PC, and only this PC
+    $bytes = New-Object byte[] 8                                        # Windows' own part of the SMBIOS table
+    $bytes += [byte[]](0, 6, 0, 0, 1, 0, 65, 0, 0)                      # a structure before it, with one text
+    $bytes += [byte[]](1, 27, 1, 0, 0, 0, 0, 0) + [byte[]](1..16) + [byte[]](0, 0, 0, 0, 0)
+    $key = Get-BsKeyFromSmbios $bytes
+    $sha = [Security.Cryptography.SHA256]::Create()
+    $want = ([BitConverter]::ToString($sha.ComputeHash([byte[]](1..16)), 0, 6) -replace '-', '').ToLowerInvariant()
+    Check 'the code of a PC comes from its UUID' ($key -eq $want) $key
+    $mine = @{ Name = 'Made-up PC'; Bios = '1.0'; Key = $key }
+    $list = @(Get-BsSample); $m = $list[0]; $f = $list[7]
+    $m.Value = 'XMP profile 1'; Save-BsCheck $work $mine @{ $m.Id = 'Disabled' } $list
+    $f.Value = 'Full speed'; Save-BsCheck $work $mine @{ $f.Id = 'Standard' } $list
+    $check = Find-BsCheck $mine @($work)
+    Check 'a second write before the restart is added to the first' (@((Read-BsCheck $check).Settings).Count -eq 2)
+    Check 'another PC of the same model does not get this check' (-not (Find-BsCheck @{ Name = 'Made-up PC'; Bios = '1.0'; Key = 'ffffffffffff' } @($work)))
+    $f.Value = 'Standard'
+    $rows = @(Compare-BsCheck (Read-BsCheck $check) $list)
+    Check 'it shows which value the BIOS did not keep' ($rows.Count -eq 2 -and $rows[0].Kept -and -not $rows[1].Kept -and $rows[1].Now -eq 'Standard') ($rows | Out-String)
+    $m.Value = 'Disabled'; Save-BsCheck $work $mine @{ $m.Id = 'XMP profile 1' } $list
+    Check 'with every old value back there is nothing left to ask' (-not (Find-BsCheck $mine @($work)))
+
     $env:IANITOR_TEST_OFFSCREEN = '1'
-    $out = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'owntools\ianitor-bios.ps1') -Sample -RenderPng $png 2>&1 | Out-String
-    Check 'the window opens and draws' ((Test-Path -LiteralPath $png) -and $out -notmatch 'error') $out
+    foreach ($v in 'Tuning', 'Settings', 'After') {
+        $png = Join-Path $work ($v + '.png')
+        $out = & (Get-Process -Id $PID).Path -NoProfile -ExecutionPolicy Bypass -File (Join-Path $repo 'owntools\ianitor-bios.ps1') -Sample -View $v -RenderPng $png 2>&1 | Out-String
+        Check ('the window opens and draws: ' + $v) ((Test-Path -LiteralPath $png) -and $out -notmatch 'error') $out
+    }
 } finally { Remove-Item -LiteralPath $work -Recurse -Force }
 if ($script:fail) { Write-Host "$script:fail failed" } else { Write-Host 'all passed' }
 exit $script:fail

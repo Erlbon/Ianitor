@@ -358,7 +358,7 @@ $Tools = @{
     'w11di'     = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
     # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
-    # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu.
+    # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu; the LiberNT stick has it in LiberNT's boot menu.
     'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true; Icon = 'ianitor-memtest'
                       Desc = 'Restart and test the RAM for faults' }
 }
@@ -490,6 +490,13 @@ function Invoke-Power([string]$What) {
             # when it is first in the boot order; after the test it comes back to the stick's normal menu). The entry is
             # the well-known {memdiag}; made here if the stick's menu lacks it. device boot = the partition the boot
             # manager started from, so no drive letter is written into the entry.
+            if (Test-Path -LiteralPath (Join-Path $Pf 'MemTest86+\memtest.efi')) {
+                # the LiberNT stick: MemTest86+, from LiberNT's own boot menu
+                foreach ($l in 'IanitorUefiVars.ps1', 'IanitorUefiWrite.ps1') { . (Join-Path $WebI $l) }
+                $why = Set-UwMemoryTest -Log { param($t) Write-MenuLog $t }
+                if ($why) { $Ui.Message = 'Memory test: ' + $why } else { Invoke-PowerCommand 'restart' }
+                return
+            }
             $bcd = Join-Path $Sys 'bcdedit.exe'
             if (-not (Test-Path -LiteralPath $bcd)) { $Ui.Message = 'Memory test needs Windows bcdedit.exe, which is not on this live system.'; Write-MenuLog $Ui.Message; return }
             $store = $null
@@ -1715,6 +1722,16 @@ function Show-Menu {
         param($sender, $e)
         # Alt+F4 hides it (it is brought back by the doorway icon); only Windows closing it ends it
         if ($e.CloseReason -eq 'UserClosing' -and -not $Ui.Quit) { $e.Cancel = $true; Hide-Panel }
+    })
+    # 4435A: BIOS settings were changed before this start. Their window checks them and offers a test (the LiberNT stick
+    # only). Started when the panel stands, so that it opens on top of the panel, and once.
+    $form.Add_Shown({
+        if (-not $Boot -or $Ui.BiosAsked -or -not $Tools.bios -or -not (Test-Path -LiteralPath $Tools.bios.Check)) { return }
+        $Ui.BiosAsked = $true
+        try {
+            . (Join-Path $WebI 'IanitorBios.ps1')
+            if (Find-BsCheck (Get-BsPc)) { [void](Start-Thing 'BIOS settings (after a change)' $Tools.bios.Path $Tools.bios.Args) }
+        } catch { Write-MenuLog ('BIOS check: ' + $_.Exception.Message) }
     })
     # a second start of this script (the doorway icon) sets the event: bring the panel back
     $timer = New-Object System.Windows.Forms.Timer

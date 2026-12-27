@@ -1,6 +1,7 @@
 # New-IanitorLiberNtOverlay.ps1 - puts Ianitor into a LiberNT live CD without changing LiberNT's source.
 # Writes <Out>\root (the files, laid out as on the CD), <Out>\livecd-files.lst and <Out>\livecd-run.inf. Then build
 # LiberNT with -DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf
+# and, with -ToolsCache, "-DBOOTLOADER_MEMORY_TEST=<Out>/root/Program Files/MemTest86+/memtest.efi"
 #   -PwshZip  PowerShell 7 win-x64 zip     -IcuMsi  LiberNT's amd64 ICU MSI     -Out  a new folder
 #   -ToolsCache  a folder: also puts every tool of tools-manifest.json on the CD, laid out as in the PE (downloads, hash
 #   checked, into <ToolsCache>\<id>). The GPL source packages are left out: this is a test CD, not one to give away.
@@ -95,6 +96,14 @@ if ($ToolsCache) {
     $uefiTo = Join-Path $pf 'UefiSettings'
     New-Item -ItemType Directory -Force -Path $uefiTo | Out-Null
     Copy-Item -LiteralPath $uefi, (Join-Path $repo 'uefisettings\LICENSE.txt') -Destination $uefiTo
+    # MemTest86+: LiberNT's boot menu starts it, and the BIOS settings tool and the Memory test tile ask for it
+    $mt = Join-Path $ToolsCache 'memtest\mt86plus_9.20.binaries.zip'
+    Save-IbDownload 'https://memtest.org/download/v9.20/mt86plus_9.20.binaries.zip' $mt '343618e528bc8960c29a99eed86a35b78f39f39cf15ca21395e4876b26e5b3e3' 500857
+    $mtTo = Join-Path $pf 'MemTest86+'
+    New-Item -ItemType Directory -Force -Path $mtTo | Out-Null
+    $zip = [IO.Compression.ZipFile]::OpenRead($mt)
+    # the unsigned one: the signed one has a wrong image checksum, and LiberNT's boot manager refuses that
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('mt86p_920_x86_64_unsigned'), (Join-Path $mtTo 'memtest.efi')) } finally { $zip.Dispose() }
     # Roda, which the panel starts: the settings it runs with on the stick, so no first-run welcome
     $rodaLocal = Join-Path $sys 'config\systemprofile\AppData\Local\Roda'
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null

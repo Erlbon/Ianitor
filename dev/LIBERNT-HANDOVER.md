@@ -86,6 +86,12 @@ These are the owner's words or decisions, with dates.
   settings, 23:03 to 23:07: opened from its tile, one value changed, read back, and put back from the saved copy. The same
   CD starts with an old BIOS too. **Not tested on a real PC.** Known limit: a BIOS can accept a value and ignore it (AMD
   boards keep some settings in a second place, the APCB, which this tool does not write).
+- 28 Dec, BIOS tuning and MemTest86+ (cards 4430 to 4435): the same tool has a Tuning view, and the first start after a
+  change shows what the BIOS kept. `check-bios-<PC>.json` in `ianitorpe\backups` holds the change until it is answered.
+  The memory test needs the LiberNT branch `memory-test-entry`: build with `BOOTLOADER_MEMORY_TEST` (the overlay
+  script says how). Ianitor sets the UEFI variable `LiberNTBootOnce` to the id of the entry, and LiberNT's boot manager
+  deletes it and starts that entry once. The firmware must start the stick again, so put the stick first in the boot
+  order. A stick for other people must also carry the source of MemTest86+ (GPL): `mt86plus_9.20.src.zip`.
 
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 
