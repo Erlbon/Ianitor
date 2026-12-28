@@ -93,5 +93,22 @@ Check ($l0 -match '\(0 s\)' -and $l0 -match '\.') 'the scan line shows the secon
 Check ((Get-LgScanLabel 'Reading' 90) -match '1 min 30 s') 'past a minute it reads as minutes and seconds'
 Check ((Get-LgScanLabel 'R' 1) -ne (Get-LgScanLabel 'R' 2) -and (Get-LgScanLabel 'R' 3) -match 'R\.  ') 'the dots cycle 1-2-3 so the line keeps moving'
 
+Write-Host '8. what is picked while a log is being read is shown when the read has ended'
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\ianitor-logs.ps1') -Name 'Show-LgEvents')))
+Add-Type -AssemblyName System.Windows.Forms
+foreach ($n in 'Set-LgTools', 'Show-LgScanTick', 'Get-LgEventVerdict', 'Format-LgWhen', 'Format-LgSize', 'Set-LgVerdict', 'Set-LgView', 'Set-LgNode', 'Set-LgCodesLine', 'Update-LgCard') { Set-Item "function:$n" { } }
+function Read-LgEvents($Path, $Mode) { $script:Reads += "$Path $Mode"; if ($script:During) { $d = $script:During; $script:During = $null; & $d }; return @{ Lines = @(); Count = 0 } }
+function Show-LgItem($It) { $script:LgCur = $It; Show-LgEvents $It }
+$LgModes = @(@('errors7', 'Errors'), @('all', 'Everything'))
+$cVerdict = @{}; $cMeta = @{}; $form = @{ Visible = $true }; $cbMode = @{ SelectedIndex = 0 }
+$sys = @{ Path = 'System' }; $app = @{ Path = 'Application' }
+$tree = @{ SelectedNode = @{ Tag = $sys } }; $script:LgScanning = $false; $script:LgMode = 'errors7'
+$script:Reads = @(); $script:During = { $tree.SelectedNode = @{ Tag = $app } }
+Show-LgItem $sys
+Check (($script:Reads -join ', ') -eq 'System errors7, Application errors7') ('another log: ' + ($script:Reads -join ', '))
+$script:Reads = @(); $script:During = { $cbMode.SelectedIndex = 1 }
+Show-LgItem $app
+Check (($script:Reads -join ', ') -eq 'Application errors7, Application all') ('another choice of events: ' + ($script:Reads -join ', '))
+
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0
