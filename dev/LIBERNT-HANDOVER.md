@@ -99,8 +99,8 @@ These are the owner's words or decisions, with dates.
 
 ### Space tally: the GPL and LGPL sources
 
-The sources are not on the stick while we test (Erlend, 28 Dec). This is what they would take, as packed files. Update
-the table when a GPL or LGPL part comes in, goes out or gets a new version. 1 MB = 1,000,000 bytes.
+The sources are not on the stick while we test, and "we are not putting out a stick that has more code than programs on
+it" (Erlend, 28 Dec). This is what they would take, as packed files. Update the table when a GPL or LGPL part comes in, goes out or gets a new version. 1 MB = 1,000,000 bytes.
 
 | Source of | MB | Where the size comes from |
 |---|---:|---|
