@@ -91,7 +91,7 @@ These are the owner's words or decisions, with dates.
   The memory test needs the LiberNT branch `memory-test-entry`: build with `BOOTLOADER_MEMORY_TEST` (the overlay
   script says how). Ianitor sets the UEFI variable `LiberNTBootOnce` to the id of the entry, and LiberNT's boot manager
   deletes it and starts that entry once. The firmware must start the stick again, so put the stick first in the boot
-  order. A stick for other people must also carry the source of MemTest86+ (GPL): `mt86plus_9.20.src.zip`.
+  order. MemTest86+ is GPL-2.0. Its source: <https://memtest.org/download/v9.20/mt86plus_9.20.src.zip>.
   Tried in a VM on 28 Dec with a made-up BIOS (the last CD's system with these scripts and a new boot part): write,
   restart, the check, the processor test, one start of the memory test, Keep, and the old value back. With 1.5 GB of
   memory the processor test crashed (PowerShell 7 got no memory for its heap); with 2.5 GB it ran. Not tried: a real
