@@ -26,6 +26,13 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
     'art\background.png') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $web }
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
+# the start console's banner without the stick's "PE" (Erlend's logo, 26 Dec 2026)
+$notae = Join-Path $sys 'ianitor-notae.ps1'
+$logo = ([IO.File]::ReadAllLines((Join-Path $repo 'art\ianitor-logo.txt')) | ForEach-Object { "        '$_'" }) -join "`r`n"
+$text = [IO.File]::ReadAllText($notae)
+$banner = [regex]::Match($text, '(?s)(?<=\$Banner = @\(\r?\n).*?(?=\r?\n    \))')
+if (-not $banner.Success) { throw 'no banner in ianitor-notae.ps1' }
+[IO.File]::WriteAllText($notae, $text.Remove($banner.Index, $banner.Length).Insert($banner.Index, $logo))
 [IO.File]::WriteAllText((Join-Path $sys 'ianitor-build.txt'), ('{0}  {1}  build {2:yyyy-MM-dd HH:mm}  {1}  LiberNT' -f (Get-IbVersionLabel $repo), [char]0x00B7, (Get-Date)))
 Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.vbs'), (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-progress.ps1'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'docs\SOURCES.md') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
@@ -141,6 +148,7 @@ if ($ToolsCache) {
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
     $rodaSettings = Get-IbRodaSettings
     $rodaSettings['Theme'] = 'Ianitor'
+    $rodaSettings['MenuBrandText'] = 'Ianitor'   # without it, Roda's menu button says IanitorPE
     $rodaSettings['EnableDesktop'] = $true   # Roda is the shell here, so nothing else draws the desktop icons
     [IO.File]::WriteAllText((Join-Path $rodaLocal 'settings.json'), ($rodaSettings | ConvertTo-Json -Compress))
     # and its menus, the same as on the stick, with the CD's PowerShell
@@ -148,9 +156,8 @@ if ($ToolsCache) {
     $prof = Join-Path $sys 'config\systemprofile'
     New-Item -ItemType Directory -Force -Path (Join-Path $prof 'AppData\Roaming\Roda') | Out-Null
     [IO.File]::WriteAllText((Join-Path $web 'ianitor-run.vbs'), (Get-IbRodaLauncher $psExe), [Text.Encoding]::ASCII)
-    # Effigi's copy programs come from a local ianitor-tools build only, so this CD has none of them
     $newTool = @{ peroxide = $true; virusscan = $true; startupdoctor = $true; hardware = $true; unformat = $true
-        apptransfer = $true; effigi = $false; pwsh7 = $false; bios = $true; vigil = [bool]$placed['vigil']
+        apptransfer = $true; effigi = (Test-Path -LiteralPath (Join-Path $web 'effigi\ddrescue.exe')); pwsh7 = $false; bios = $true; vigil = [bool]$placed['vigil']
         testdisk = [bool]$placed['testdisk']; photorec = [bool]$placed['testdisk']
         diskspace = [bool]($placed['gdu'] -or $placed['windirstat']) }
     $rodaDir = Join-Path $pf 'Roda'
@@ -158,6 +165,13 @@ if ($ToolsCache) {
     $menus = Write-IbRodaMenus -Web $web -RodaDir $rodaDir -Prof $prof -PsExe $psExe -Manifest $manifest -Placed $placed -NewTool $newTool `
         -Quiet $true -Wifi $false -FindFiles (Test-Path -LiteralPath (Join-Path $rodaDir 'RodaFind.exe')) -Shell $null
     [IO.File]::WriteAllLines((Join-Path $own 'shortcuts.txt'), [string[]]$menus.Links)
+    # LiberNT's stand-ins for Calibri, Segoe UI and Tahoma have no U+25CF, WPF's password dot: a network key typed in Roda was invisible
+    foreach ($theme in (Get-ChildItem -LiteralPath (Join-Path $rodaDir 'Themes') -Filter *.xaml).FullName) {
+        $xaml = [IO.File]::ReadAllText($theme)
+        $end = $xaml.LastIndexOf('</ResourceDictionary>')
+        if ($end -lt 0) { throw "not a theme: $theme" }
+        [IO.File]::WriteAllText($theme, $xaml.Insert($end, "    <Style TargetType=`"PasswordBox`"><Setter Property=`"PasswordChar`" Value=`"&#x2022;`" /></Style>`r`n"), [Text.Encoding]::UTF8)
+    }
     # what Build-Ianitor stages beside them on the stick: the id the tools find the stick by, and our own parts
     New-Item -ItemType Directory -Force -Path $stick | Out-Null
     [IO.File]::WriteAllText((Join-Path $stick 'stick.id'), "IanitorPE stick, made by the LiberNT overlay`r`n")
@@ -169,6 +183,13 @@ if ($ToolsCache) {
 }
 
 [IO.File]::WriteAllText((Join-Path $root 'reactos\ianitor-rodashell.flag'), '')   # the panel starts Roda as the shell
+# "IanitorPE" is the Windows PE stick; this system calls itself Ianitor. Latin-1 keeps every other byte as it is
+$latin1 = [Text.Encoding]::GetEncoding(28591)
+foreach ($f in Get-ChildItem -Path $root -Recurse -File -Include *.ps1, *.cmd, *.txt, *.xml, *.xaml, *.py, *.md, *.id) {
+    $t = $latin1.GetString([IO.File]::ReadAllBytes($f.FullName))
+    if ($t.Contains('IanitorPE')) { [IO.File]::WriteAllBytes($f.FullName, $latin1.GetBytes($t.Replace('IanitorPE', 'Ianitor'))) }
+}
+
 $list = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File) {
     $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
     "$rel=root/$rel"

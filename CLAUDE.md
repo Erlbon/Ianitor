@@ -36,7 +36,7 @@ Keys are shortcuts only; no function key is ever the only way to do something.
   text #A5ACBA. Calibri. An icon on everything (it helps technicians with weak English). Corners cut at 45 degrees, never rounded; thin double lines
   after headings and round a panel; what can be pressed looks raised; amber means selection, status or an alert, not
   decoration (Roda's design rules, 19 Dec 2026).
-- Ianitor = the project; IanitorPE = the rescue stick. Nothing of ours is named after the shell Roda was forked from.
+- Ianitor = the project, and the name the LiberNT CD shows; IanitorPE = the rescue stick. Nothing of ours is named after the shell Roda was forked from.
 - Docs, window text and commit messages follow `docs\STYLE.md` (plain English, the STE writing rules, the terms list).
 
 ## Versions

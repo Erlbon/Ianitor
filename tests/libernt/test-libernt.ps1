@@ -352,6 +352,14 @@ try {
         Sync-ShellFallback
         Check ($script:fbStarted -eq 0) 'on the WinPE stick, where Roda is not the shell, nothing is started'
     } finally { $env:SystemDrive = $oldDrive; $env:SystemRoot = $oldRoot; Remove-Item function:Start-Process, function:Test-ShellWindow }
+    # Erlend 26 Dec 2026: the LiberNT version calls itself Ianitor; IanitorPE is the Windows PE stick
+    $pe = @(Get-ChildItem -LiteralPath (Join-Path $ov 'root') -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('IanitorPE') } | ForEach-Object { $_.Name })
+    Check ($pe.Count -eq 0 -and [IO.File]::ReadAllText((Join-Path $ov 'root\reactos\system32\ianitor-menu.ps1')).Contains("`$form.Text = 'Ianitor'")) 'nothing on the CD says IanitorPE; the panel is called Ianitor' ($pe -join ', ')
+    Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1')).Contains("`$form.Text = 'IanitorPE'")) 'the stick keeps the name IanitorPE'
+    $logo = ([IO.File]::ReadAllLines((Join-Path $repo 'art\ianitor-logo.txt')) | ForEach-Object { "        '$_'" }) -join "`n"
+    $notae = Join-Path $ov 'root\reactos\system32\ianitor-notae.ps1'; $bad = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($notae, [ref]$null, [ref]$bad)
+    Check (@($bad).Count -eq 0 -and [IO.File]::ReadAllText($notae).Replace("`r`n", "`n").Contains("`$Banner = @(`n" + $logo + "`n    )")) 'the start console prints the logo without PE'
     # LiberNT cannot read shortcuts made on the build PC, so the CD lists them and its start script makes them there
     Check ($lst -contains 'Ianitor/libernt-shortcuts.ps1=root/Ianitor/libernt-shortcuts.ps1') 'the shortcut script is on the CD'
     Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('libernt-shortcuts.ps1')) 'the start script runs it'
