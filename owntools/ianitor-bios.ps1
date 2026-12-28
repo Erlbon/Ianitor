@@ -93,6 +93,16 @@ function New-BsButton([string]$Text, [string]$Icon, [int]$Width, [scriptblock]$O
     $b.ImageAlign = 'MiddleLeft'; $b.TextImageRelation = 'ImageBeforeText'
     $b.Padding = New-Object System.Windows.Forms.Padding(6, 0, 4, 0)
     Set-BsAmber $b ([bool]$Amber)
+    $b.Add_Paint({
+        # Windows puts the icon too low and against the word: both are drawn again where a greyed button has them
+        param($s, $e)
+        if (-not $s.Enabled) { return }
+        $over = $s.ClientRectangle.Contains($s.PointToClient([System.Windows.Forms.Cursor]::Position))
+        $face = $(if (-not $over) { $s.BackColor } elseif ([System.Windows.Forms.Control]::MouseButtons -eq 'Left') { $s.FlatAppearance.MouseDownBackColor } else { $s.FlatAppearance.MouseOverBackColor })
+        $f = New-Object System.Drawing.SolidBrush($face); $e.Graphics.FillRectangle($f, 5, 5, ($s.Width - 10), ($s.Height - 10)); $f.Dispose()
+        $e.Graphics.DrawImage($s.Image, (Get-IanitorGreyedRect $s).Left, [int](($s.Height - $s.Image.Height) / 2))
+        [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $s.Text, $s.Font, (Get-IanitorGreyedRect $s -Text), $s.ForeColor, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis'))
+    })
     $b.Add_Click($OnClick)
     $form.Controls.Add($b)
     return $b
@@ -123,6 +133,48 @@ function New-BsText([switch]$Dim, [switch]$Heading) {
     return $l
 }
 
+function Show-BsTick($G, [int]$X, [int]$Y, [bool]$On, [bool]$Free = $true) {
+    # a tick box in the colours of the theme: Windows makes it white
+    $b = New-Object System.Drawing.SolidBrush($IanitorTheme.SlateRise); $G.FillRectangle($b, $X, $Y, 14, 14); $b.Dispose()
+    $pen = New-Object System.Drawing.Pen($(if ($On) { $IanitorTheme.Amber } elseif ($Free) { $IanitorTheme.TextDim } else { $IanitorTheme.Line }))
+    $G.DrawRectangle($pen, $X, $Y, 14, 14)
+    if ($On) {
+        $was = $G.SmoothingMode; $G.SmoothingMode = 'AntiAlias'; $pen.Width = 2
+        $G.DrawLine($pen, ($X + 3), ($Y + 7), ($X + 6), ($Y + 10.5)); $G.DrawLine($pen, ($X + 6), ($Y + 10.5), ($X + 11.5), ($Y + 3.5))
+        $G.SmoothingMode = $was
+    }
+    $pen.Dispose()
+}
+
+$Ux = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorUx'), 'Run').DefineDynamicModule('IanitorUx').DefineType('Ux', 'Public, Class')
+$m = $Ux.DefinePInvokeMethod('SetWindowTheme', 'uxtheme.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl', [Reflection.CallingConventions]::Standard,
+    [int], [Type[]]@([IntPtr], [string], [IntPtr]), [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+$m.SetImplementationFlags('PreserveSig')
+$Ux = $Ux.CreateType()
+function Set-BsDarkParts($Control) {
+    # the parts that Windows draws (scroll bar, arrow) follow the dark theme
+    if ((Get-IanitorThemeName) -eq 'light') { return }
+    $set = { param($s, $e) [void]$Ux::SetWindowTheme($s.Handle, $(if ($s -is [System.Windows.Forms.ComboBox]) { 'DarkMode_CFD' } else { 'DarkMode_Explorer' }), [IntPtr]::Zero) }
+    if ($Control.IsHandleCreated) { & $set $Control }
+    $Control.Add_HandleCreated($set)
+}
+
+function Show-BsLine($List, $E, [bool]$Amber) {
+    # one line of a list, drawn here: Windows would mark the chosen one in its own blue
+    if ($E.Index -lt 0) { return }
+    $on = [bool]($E.State -band [System.Windows.Forms.DrawItemState]::Selected)
+    $b = New-Object System.Drawing.SolidBrush($(if ($on) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })); $E.Graphics.FillRectangle($b, $E.Bounds); $b.Dispose()
+    $r = New-Object System.Drawing.Rectangle(($E.Bounds.X + 6), $E.Bounds.Y, ($E.Bounds.Width - 8), $E.Bounds.Height)
+    [System.Windows.Forms.TextRenderer]::DrawText($E.Graphics, [string]$List.Items[$E.Index], $IanitorTheme.UiFont, $r,
+        $(if ($on -or $Amber) { $IanitorTheme.Amber } else { $IanitorTheme.Text }), ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, NoPrefix'))
+}
+
+$RowHeight = 26
+function Get-BsTableHeight($Table, [int]$Most) {
+    # the header and the rows (Windows adds a line to each), but not more rows than this
+    return 28 + ($RowHeight + 1) * [Math]::Min($Most, $Table.Items.Count)
+}
+
 function New-BsTable($Columns) {
     # a plain table to read; the first column is the wide one
     $t = New-Object System.Windows.Forms.ListView
@@ -137,8 +189,22 @@ function New-BsTable($Columns) {
         $r = New-Object System.Drawing.Rectangle(($e.Bounds.X + 5), $e.Bounds.Y, ($e.Bounds.Width - 6), $e.Bounds.Height)
         [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $e.Header.Text, $IanitorTheme.UiFont, $r, $IanitorTheme.Text, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis'))
     })
-    $t.Add_DrawItem({ param($s, $e) $e.DrawDefault = $true })
-    $t.Add_DrawSubItem({ param($s, $e) $e.DrawDefault = $true })
+    # so are the rows: Windows makes the chosen one white or bright blue. The empty picture sets their height.
+    $t.SmallImageList = New-Object System.Windows.Forms.ImageList; $t.SmallImageList.ImageSize = New-Object System.Drawing.Size(1, $RowHeight)
+    $t.Add_DrawSubItem({
+        param($s, $e)
+        $on = $e.Item.Selected
+        $b = New-Object System.Drawing.SolidBrush($(if ($on) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })); $e.Graphics.FillRectangle($b, $e.Bounds); $b.Dispose()
+        $x = 5
+        if ($e.ColumnIndex -eq 0) {
+            if ($on -and $s.Focused) { $b = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber); $e.Graphics.FillRectangle($b, $e.Bounds.X, $e.Bounds.Y, 2, $e.Bounds.Height); $b.Dispose() }
+            if ($s.CheckBoxes) { Show-BsTick $e.Graphics ($e.Bounds.X + 5) ($e.Bounds.Y + [int](($e.Bounds.Height - 15) / 2)) $e.Item.Checked (-not $e.Item.Tag.Blocked); $x = 24 }
+        }
+        $r = New-Object System.Drawing.Rectangle(($e.Bounds.X + $x), $e.Bounds.Y, ($e.Bounds.Width - $x - 1), $e.Bounds.Height)
+        $col = $(if ($on -and $e.Item.ForeColor -eq $s.ForeColor) { $IanitorTheme.Amber } else { $e.Item.ForeColor })
+        [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $e.SubItem.Text, $IanitorTheme.UiFont, $r, $col, ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, SingleLine, EndEllipsis, NoPrefix'))
+    })
+    Set-BsDarkParts $t
     return $t
 }
 
@@ -162,26 +228,24 @@ $findLab = New-IanitorLabel -Text 'Search'; $form.Controls.Add($findLab)
 $find = New-Object System.Windows.Forms.TextBox; $find.BorderStyle = 'FixedSingle'; $find.Width = 260
 $find.BackColor = $IanitorTheme.SlateRise; $find.ForeColor = $IanitorTheme.Text; $find.Font = $IanitorTheme.UiFont; $form.Controls.Add($find)
 $all = New-Object System.Windows.Forms.CheckBox
-$all.Text = 'Show locked settings too'; $all.AutoSize = $true; $all.ForeColor = $IanitorTheme.Text; $all.Font = $IanitorTheme.UiFont; $form.Controls.Add($all)
+$all.Text = ' Show locked settings too'; $all.AutoSize = $true; $all.ForeColor = $IanitorTheme.Text; $all.Font = $IanitorTheme.UiFont; $form.Controls.Add($all)
+$all.Add_Paint({
+    param($s, $e)
+    $b = New-Object System.Drawing.SolidBrush($form.BackColor); $e.Graphics.FillRectangle($b, 0, 0, 15, $s.Height); $b.Dispose()
+    Show-BsTick $e.Graphics 0 ([int](($s.Height - 15) / 2)) $s.Checked
+})
 $count = New-BsText -Dim
 $menu = New-Object System.Windows.Forms.ListBox
 $menu.BackColor = $IanitorTheme.SlateDark; $menu.ForeColor = $IanitorTheme.Text; $menu.Font = $IanitorTheme.UiFont; $menu.BorderStyle = 'FixedSingle'
 $menu.IntegralHeight = $false; $menu.DrawMode = 'OwnerDrawFixed'; $menu.ItemHeight = 24
-$menu.Add_DrawItem({
-    # drawn here: Windows would mark the chosen menu in its own blue
-    param($s, $e)
-    if ($e.Index -lt 0) { return }
-    $on = [bool]($e.State -band [System.Windows.Forms.DrawItemState]::Selected)
-    $b = New-Object System.Drawing.SolidBrush($(if ($on) { $IanitorTheme.SlateSel } else { $IanitorTheme.SlateDark })); $e.Graphics.FillRectangle($b, $e.Bounds); $b.Dispose()
-    $r = New-Object System.Drawing.Rectangle(($e.Bounds.X + 6), $e.Bounds.Y, ($e.Bounds.Width - 8), $e.Bounds.Height)
-    [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, [string]$s.Items[$e.Index], $IanitorTheme.UiFont, $r,
-        $(if ($on) { $IanitorTheme.Amber } else { $IanitorTheme.Text }), ([System.Windows.Forms.TextFormatFlags]'Left, VerticalCenter, EndEllipsis, NoPrefix'))
-})
+$menu.Add_DrawItem({ param($s, $e) Show-BsLine $s $e ($e.Index -ge 0 -and $s.Items[$e.Index] -like $WaitLine) })
+$WaitLine = 'Not written yet (*)'   # the menu line with the changes that wait for Write; * = how many
+Set-BsDarkParts $menu
 $form.Controls.Add($menu)
 
 $grid = New-Object System.Windows.Forms.DataGridView
 $grid.AllowUserToAddRows = $false; $grid.AllowUserToDeleteRows = $false; $grid.AllowUserToResizeRows = $false; $grid.RowHeadersVisible = $false
-$grid.MultiSelect = $false; $grid.SelectionMode = 'FullRowSelect'; $grid.EditMode = 'EditProgrammatically'; $grid.StandardTab = $true; $grid.ColumnHeadersHeightSizeMode = 'DisableResizing'
+$grid.MultiSelect = $false; $grid.SelectionMode = 'FullRowSelect'; $grid.EditMode = 'EditProgrammatically'; $grid.StandardTab = $true; $grid.ShowCellToolTips = $false; $grid.ColumnHeadersHeightSizeMode = 'DisableResizing'
 $grid.EnableHeadersVisualStyles = $false; $grid.BorderStyle = 'FixedSingle'; $grid.CellBorderStyle = 'SingleHorizontal'; $grid.ColumnHeadersBorderStyle = 'Single'
 $grid.BackgroundColor = $IanitorTheme.SlateDark; $grid.GridColor = $IanitorTheme.Line; $grid.ColumnHeadersHeight = 26; $grid.RowTemplate.Height = 26
 foreach ($st in $grid.DefaultCellStyle, $grid.ColumnHeadersDefaultCellStyle) { $st.Font = $IanitorTheme.UiFont; $st.ForeColor = $st.SelectionForeColor = $IanitorTheme.Text }
@@ -193,11 +257,42 @@ foreach ($c in @(@('Menu', 170), @('Setting', 260), @('Now', 160), @('New', 190)
     if ($c[0] -eq 'Setting') { $col.AutoSizeMode = 'Fill' }
     [void]$grid.Columns.Add($col)
 }
+# its scroll bar is drawn here too: LiberNT leaves a part of its own one white, also in the dark theme
+$grid.ScrollBars = 'None'
+$bar = New-Object System.Windows.Forms.Panel; $bar.Width = 14; $bar.BackColor = $IanitorTheme.SlateDark; $form.Controls.Add($bar)
+function Get-BsBar {
+    # the handle: Y and High; Rows = how many rows are out of sight (0 = no handle)
+    $fit = $grid.DisplayedRowCount($false); $out = [Math]::Max(0, $grid.RowCount - $fit)
+    $high = [Math]::Max(24, [int]($bar.Height * $fit / [Math]::Max(1, $grid.RowCount)))
+    return @{ Rows = $out; High = $high; Y = $(if ($out) { [int](($bar.Height - $high) * [Math]::Min($out, $grid.FirstDisplayedScrollingRowIndex) / $out) }) }
+}
+function Move-BsGrid([int]$Row) {
+    $out = (Get-BsBar).Rows
+    if ($out) { $grid.FirstDisplayedScrollingRowIndex = [Math]::Max(0, [Math]::Min($out, $Row)) }
+}
+$bar.Add_Paint({
+    param($s, $e)
+    $h = Get-BsBar
+    if ($h.Rows) { $b = New-Object System.Drawing.SolidBrush($IanitorTheme.LineSoft); $e.Graphics.FillRectangle($b, 4, $h.Y, 7, $h.High); $b.Dispose() }
+})
+$drag = { param($s, $e) $h = Get-BsBar; if ($e.Button -eq 'Left' -and $h.Rows) { Move-BsGrid ([int](($e.Y - $h.High / 2) * $h.Rows / [Math]::Max(1, $bar.Height - $h.High))) } }
+$bar.Add_MouseDown($drag); $bar.Add_MouseMove($drag)
+$grid.Add_MouseWheel({ param($s, $e) Move-BsGrid ($grid.FirstDisplayedScrollingRowIndex - 3 * [Math]::Sign($e.Delta)) })
+$grid.Add_Paint({ $bar.Invalidate() })
+$grid.Add_CellPainting({
+    # the arrow of a list of choices is drawn here: Windows makes it white
+    param($s, $e)
+    if ($e.RowIndex -lt 0 -or $e.ColumnIndex -ne 3 -or $s.Rows[$e.RowIndex].Cells[3] -isnot [System.Windows.Forms.DataGridViewComboBoxCell]) { return }
+    $e.Paint($e.CellBounds, 'All'); $e.Handled = $true
+    $x = $e.CellBounds.Right - 18; $y = $e.CellBounds.Y + [int]($e.CellBounds.Height / 2) - 2
+    $pen = New-Object System.Drawing.Pen($IanitorTheme.Amber, 1.6); $e.Graphics.SmoothingMode = 'AntiAlias'
+    $e.Graphics.DrawLine($pen, $x, $y, ($x + 4), ($y + 4)); $e.Graphics.DrawLine($pen, ($x + 4), ($y + 4), ($x + 8), $y); $pen.Dispose()
+})
 $form.Controls.Add($grid)
 
 # under both lists: the chosen line
-$name = New-BsText -Heading
-$help = New-BsText -Dim
+$name = New-BsText -Heading; $name.Font = New-Object System.Drawing.Font('Calibri', 14, [System.Drawing.FontStyle]::Bold)
+$help = New-BsText; $help.Font = New-Object System.Drawing.Font('Calibri', 12)
 $risk = New-BsWarning ''; $form.Controls.Add($risk)
 $defBtn = New-BsButton 'Use the default' 'factory' 150 { Set-BsNew (Get-BsPicked) (Get-BsPicked).Default }
 $oneBtn = New-BsButton 'Undo this one' 'undo' 136 { Set-BsNew (Get-BsPicked) (Get-BsPicked).Value }
@@ -213,7 +308,7 @@ $readBtn = New-BsButton 'Read again' 'read' 120 { Start-BsRead }
 $closeBtn = New-IanitorButton -Text 'Close' -Width 90 -Height 30; $closeBtn.Add_Click({ $form.Close() }); $form.Controls.Add($closeBtn)
 
 $TuneOnly = $speedBtn, $safeBtn, $goalLab, $hints
-$ListOnly = $findLab, $find, $all, $count, $menu, $grid, $defBtn, $oneBtn
+$ListOnly = $findLab, $find, $all, $count, $menu, $grid, $bar, $defBtn, $oneBtn
 
 function Set-BsLayout {
     $w = $form.ClientSize.Width; $h = $form.ClientSize.Height; $in = $w - 40
@@ -237,15 +332,26 @@ function Set-BsLayout {
     $status.Size = New-Object System.Drawing.Size(($w - 20 - $status.Left), 40)
     $risk.Width = $in
     $r = $s - 44; & $at $risk 20 $r
-    $help.Size = New-Object System.Drawing.Size($in, 58); & $at $help 20 ($r - 62)
-    & $at $name 20 ($r - 88)
-    & $at $oneBtn ($w - 20 - $oneBtn.Width) ($r - 94); & $at $defBtn ($oneBtn.Left - 8 - $defBtn.Width) ($r - 94)
-    $name.Size = New-Object System.Drawing.Size($(if ($script:Tab -eq 'Tuning') { $in } else { $defBtn.Left - 30 }), 22)
-    $top = $y + 40; $size = [Math]::Max(80, ($r - 102 - $top))
-    & $at $hints 20 $top; $hints.Size = New-Object System.Drawing.Size($in, $size)
-    $hints.Columns[0].Width = [Math]::Max(200, $hints.ClientSize.Width - 360)
+    $top = $y + 40; $help.AutoEllipsis = ($script:Tab -ne 'Tuning')   # in Tuning the text always fits, and its tip would cover the risk
+    if ($script:Tab -eq 'Tuning') {
+        # the list is as high as its lines; the explanation follows it, and then the risk
+        $text = [System.Windows.Forms.TextRenderer]::MeasureText($help.Text, $help.Font, (New-Object System.Drawing.Size(($in - 40), 0)), 'WordBreak, NoPrefix').Height + 6
+        $size = [Math]::Max(30, [Math]::Min((Get-BsTableHeight $hints 20), ($r - 48 - $text - $top)))
+        & $at $hints 20 $top; $hints.Size = New-Object System.Drawing.Size($in, $size)
+        $hints.Columns[0].Width = [Math]::Max(200, $hints.ClientSize.Width - 360)
+        & $at $name 20 ($top + $size + 12); $name.Size = New-Object System.Drawing.Size($in, 28)
+        & $at $help 20 ($name.Bottom + 2); $help.Size = New-Object System.Drawing.Size($in, $text)
+        & $at $risk 20 ([Math]::Min($r, $help.Bottom + 8))
+        return
+    }
+    $help.Size = New-Object System.Drawing.Size($in, 64); & $at $help 20 ($r - 68)
+    & $at $name 20 ($r - 98)
+    & $at $oneBtn ($w - 20 - $oneBtn.Width) ($r - 102); & $at $defBtn ($oneBtn.Left - 8 - $defBtn.Width) ($r - 102)
+    $name.Size = New-Object System.Drawing.Size(($defBtn.Left - 30), 28)
+    $size = [Math]::Max(80, ($r - 110 - $top))
     & $at $menu 20 $top; $menu.Size = New-Object System.Drawing.Size(190, $size)
-    & $at $grid 218 $top; $grid.Size = New-Object System.Drawing.Size(($w - 20 - 218), $size)
+    & $at $grid 218 $top; $grid.Size = New-Object System.Drawing.Size(($w - 20 - 218 - $bar.Width), $size)
+    $bar.Height = $size; & $at $bar $grid.Right $top
 }
 
 function Set-BsView([string]$View) {
@@ -299,23 +405,29 @@ function Set-BsRow($Row) {
 }
 
 function Update-BsMenus {
-    # only the menus that have something to show
-    $was = [string]$menu.SelectedItem
+    # only the menus that have something to show, and the changes that wait
+    param([switch]$Stay)   # the line of the changes stays also when the last one was undone: the list beside it is not filled again
+    $was = [string]$menu.SelectedItem; $wait = $was -like $WaitLine
     $script:Filling = $true
+    $menu.BeginUpdate()
     $menu.Items.Clear(); [void]$menu.Items.Add('All menus')
+    if ($script:New.Count -or ($wait -and $Stay)) { [void]$menu.Items.Add($WaitLine.Replace('*', [string]$script:New.Count)) } else { $wait = $false }
     foreach ($m in @($script:Settings | Where-Object { $all.Checked -or -not $_.Locked } | ForEach-Object { $_.Menu } | Select-Object -Unique | Where-Object { $_ })) { [void]$menu.Items.Add($m) }
-    $menu.SelectedIndex = [Math]::Max(0, $menu.Items.IndexOf($was))
+    $menu.SelectedIndex = $(if ($wait) { 1 } else { [Math]::Max(0, $menu.Items.IndexOf($was)) })
+    $menu.EndUpdate()
     $script:Filling = $false
 }
 
 function Update-BsGrid {
     $keep = (Get-BsPicked).Id
     $words = @($find.Text.Trim() -split '\s+' | Where-Object { $_ })
-    $one = $(if ($menu.SelectedIndex -gt 0) { [string]$menu.SelectedItem })
+    $wait = [string]$menu.SelectedItem -like $WaitLine
+    $one = $(if ($menu.SelectedIndex -gt 0 -and -not $wait) { [string]$menu.SelectedItem })
     $rows = New-Object System.Collections.Generic.List[System.Windows.Forms.DataGridViewRow]
     foreach ($s in $script:Settings) {
         if ($s.Locked -and -not $all.Checked) { continue }
         if ($one -and $s.Menu -ne $one) { continue }
+        if ($wait -and -not $script:New.ContainsKey($s.Id)) { continue }
         if ($words.Count) {
             $text = $s.Menu + ' ' + $s.Name + ' ' + (Get-BsHelp $s)
             if (@($words | Where-Object { $text.IndexOf($_, [StringComparison]::OrdinalIgnoreCase) -lt 0 }).Count) { continue }
@@ -325,7 +437,7 @@ function Update-BsGrid {
         $row.Height = 26; $row.Tag = $s
         if ($s.Options.Count -and -not $s.Locked) {
             $c = New-Object System.Windows.Forms.DataGridViewComboBoxCell
-            $c.FlatStyle = 'Flat'; $c.DisplayStyle = 'DropDownButton'; $c.Items.AddRange($s.Options)
+            $c.FlatStyle = 'System'; $c.DisplayStyle = 'Nothing'; $c.Items.AddRange($s.Options)
             $row.Cells[3] = $c
         }
         Set-BsRow $row
@@ -338,7 +450,7 @@ function Update-BsGrid {
     Update-BsPick
 }
 
-function Update-BsLists { Update-BsHints; Update-BsGrid }
+function Update-BsLists { Update-BsHints; Update-BsMenus; Update-BsGrid }
 
 function Update-BsPick {
     # the part under the list: the chosen line, and which buttons work
@@ -352,7 +464,7 @@ function Update-BsPick {
             $g = $hints.SelectedItems[0].Tag
             $title = $g.Title; $text = $g.Why; $bad = $(if ($g.Blocked) { $g.Blocked } else { $g.Risk })
             $more = @($script:Settings | Where-Object { $g.Changes.ContainsKey($_.Id) } | ForEach-Object { $_.Name + ': ' + $_.Value + ' -> ' + $g.Changes[$_.Id] })
-            $text += [Environment]::NewLine + 'In the BIOS: ' + ($more -join ', ') + '.'
+            $text += [Environment]::NewLine + [Environment]::NewLine + 'In the BIOS:' + [Environment]::NewLine + ($more -join [Environment]::NewLine)
         } elseif ($hints.Items.Count) { $title = 'Choose a line in the list' }
         elseif (-not @($script:Settings | Where-Object { (Get-BsKnown $_).Key }).Count) {
             $title = 'No suggestions'; $text = 'Ianitor knows none of the tuning settings of this BIOS by their names. Look in "All settings".'
@@ -361,7 +473,7 @@ function Update-BsPick {
             $text = $(if ($script:Goal -eq 'Speed') { 'The settings that Ianitor knows already have their fast values, or the BIOS has locked them.' } else { 'The settings for speed, voltage and power that Ianitor can read have the default values of the BIOS maker.' })
         }
     } elseif ($s) {
-        $title = $s.Name; $text = $(if ($s.Locked) { $s.Locked + ' ' }) + (Get-BsHelp $s) + $(if ($s.Default) { ' Default: ' + $s.Default + '.' })
+        $title = $(if ($s.Menu) { $s.Menu + ': ' }) + $s.Name; $text = $(if ($s.Locked) { $s.Locked + ' ' }) + (Get-BsHelp $s) + $(if ($s.Default) { ' Default: ' + $s.Default + '.' })
         if ($can) { $bad = Get-BsRisk $s }
     } elseif ($script:Settings.Count) { $title = 'Choose a setting in the list' }
     $name.Text = $title; $help.Text = $text; $risk.Text = $bad; $risk.Visible = [bool]$bad
@@ -373,6 +485,7 @@ function Update-BsPick {
     $writeBtn.Enabled = $undoBtn.Enabled = [bool]($free -and $n)
     $backBtn.Enabled = $saveBtn.Enabled = $speedBtn.Enabled = $safeBtn.Enabled = $hints.Enabled = $grid.Enabled = [bool]$free
     $readBtn.Enabled = [bool](-not $script:Job -and -not $Block)
+    Set-BsLayout
 }
 
 function Set-BsWaiting {
@@ -384,6 +497,7 @@ function Set-BsNew($Setting, [string]$Value) {
     if ($Value -ceq $Setting.Value) { $script:New.Remove($Setting.Id) }
     elseif ($Value) { $script:New[$Setting.Id] = $Value }
     foreach ($row in $grid.Rows) { if ($row.Tag.Id -eq $Setting.Id) { Set-BsRow $row } }
+    Update-BsMenus -Stay
     Set-BsWaiting
     Update-BsHints
 }
@@ -428,7 +542,6 @@ function Set-BsSettings($List) {
     $script:Settings = @($List)
     # a value that is there already (one setting can follow another) no longer waits for Write
     foreach ($s in $script:Settings) { if ($script:New.ContainsKey($s.Id) -and $script:New[$s.Id] -ceq $s.Value) { $script:New.Remove($s.Id) } }
-    Update-BsMenus
     Update-BsLists
 }
 
@@ -486,25 +599,26 @@ function Confirm-BsWrite {
     $dlg = New-IanitorForm -Title 'Write these BIOS settings?' -Width 760 -Height 440
     $dlg.MinimizeBox = $false; $dlg.MaximizeBox = $false
     if (-not (Test-IanitorOffscreen)) { $dlg.StartPosition = 'CenterParent'; $dlg.ShowInTaskbar = $false }
-    $list = New-BsTable @(@('Setting', 340), @('Now', 180), @('New', 202))
+    $list = New-BsTable @(@('Setting', 270), @('Menu', 150), @('Now', 140), @('New', 162))
     $risks = New-Object System.Collections.Generic.List[string]
     foreach ($s in $script:Settings) {
         if (-not $script:New.ContainsKey($s.Id)) { continue }
-        $it = New-Object System.Windows.Forms.ListViewItem($s.Name + ' (' + $s.Menu + ')')
-        [void]$it.SubItems.Add($s.Value); [void]$it.SubItems.Add($script:New[$s.Id]); [void]$list.Items.Add($it)
+        $it = New-Object System.Windows.Forms.ListViewItem($s.Name)
+        [void]$it.SubItems.Add($s.Menu); [void]$it.SubItems.Add($s.Value); [void]$it.SubItems.Add($script:New[$s.Id]); [void]$list.Items.Add($it)
         $k = Get-BsRisk $s
         if ($k -and -not $risks.Contains($k)) { $risks.Add($k) }
     }
-    $list.SetBounds(18, 18, 724, 190); $dlg.Controls.Add($list)
-    $y = 220
+    $list.SetBounds(18, 18, 724, (Get-BsTableHeight $list 8)); $dlg.Controls.Add($list)
+    $y = $list.Bottom + 12
     foreach ($t in @($risks) + 'A wrong BIOS setting can stop this PC from starting. A copy of the values as they are now is saved first.') {
         $l = New-BsWarning $t; $l.Width = 724; $l.Location = New-Object System.Drawing.Point(18, $y)
         $dlg.Controls.Add($l); $y = $l.Bottom + 4
     }
+    $y += 12; $dlg.MinimumSize = [System.Drawing.Size]::Empty; $dlg.ClientSize = New-Object System.Drawing.Size(760, ($y + 46))
     $yes = New-BsButton 'Write to the BIOS' 'apply' 176 { } -Amber
-    $yes.DialogResult = 'OK'; $yes.Location = New-Object System.Drawing.Point(18, 394); $dlg.Controls.Add($yes)
+    $yes.DialogResult = 'OK'; $yes.Location = New-Object System.Drawing.Point(18, $y); $dlg.Controls.Add($yes)
     $no = New-IanitorButton -Text 'Cancel' -Width 100 -Height 30
-    $no.DialogResult = 'Cancel'; $no.Location = New-Object System.Drawing.Point(642, 394); $dlg.Controls.Add($no)
+    $no.DialogResult = 'Cancel'; $no.Location = New-Object System.Drawing.Point(642, $y); $dlg.Controls.Add($no)
     $dlg.CancelButton = $no; $dlg.ActiveControl = $no
     return ($dlg.ShowDialog($form) -eq 'OK')
 }
@@ -594,11 +708,11 @@ function Show-BsAfter([string]$File, $Check) {
     $title = New-IanitorHeader -Text $(if ($rows.Count -eq 1) { 'You changed 1 BIOS setting on this PC' } else { 'You changed {0} BIOS settings on this PC' -f $rows.Count })
     $title.AutoSize = $false; $title.SetBounds(18, 12, 762, 32); $dlg.Controls.Add($title)
     $when = New-IanitorLabel -Text ('Written on ' + $Check.Saved) -Dim; $when.Location = New-Object System.Drawing.Point(20, 46); $dlg.Controls.Add($when)
-    $t = New-BsTable @(@('Setting', 330), @('Before', 140), @('Written', 140), @('Now', 148))
-    $t.SetBounds(20, 74, 760, 150); $dlg.Controls.Add($t)
+    $t = New-BsTable @(@('Setting', 250), @('Menu', 130), @('Before', 120), @('Written', 130), @('Now', 128))
+    $dlg.Controls.Add($t)
     foreach ($r in $rows) {
         $it = New-Object System.Windows.Forms.ListViewItem($r.Name)
-        foreach ($v in $r.Old, $r.New, $(if ($r.Now) { $r.Now } else { '(no longer there)' })) { [void]$it.SubItems.Add($v) }
+        foreach ($v in $r.Menu, $r.Old, $r.New, $(if ($r.Now) { $r.Now } else { '(no longer there)' })) { [void]$it.SubItems.Add($v) }
         $it.ForeColor = $IanitorTheme[$(if ($r.Kept) { 'Good' } else { 'Warn' })]
         [void]$t.Items.Add($it)
     }
@@ -606,7 +720,7 @@ function Show-BsAfter([string]$File, $Check) {
     $said.ForeColor = $IanitorTheme[$(if ($lost) { 'Warn' } else { 'Good' })]
     $ask = New-IanitorLabel -Text $('Test the PC before you trust it. If it stops, freezes or restarts during a test, put the old values back.' +
         $(if (Test-UwMemoryTest) { ' The memory test restarts this PC. Files that you saved on drive X: are then erased.' }))
-    $y = 234
+    $t.SetBounds(20, 74, 760, (Get-BsTableHeight $t 8)); $y = $t.Bottom + 14
     foreach ($l in $said, $ask) { $l.AutoSize = $false; $l.SetBounds(20, $y, 760, 40); $dlg.Controls.Add($l); $y += 44 }
 
     # Tag of the window = what the user chose; closing it without a choice asks again at the next start
@@ -615,15 +729,16 @@ function Show-BsAfter([string]$File, $Check) {
     foreach ($b in @(@('cpu', 'Test the processor (10 min)', 'cpu', 226), @('memory', 'Restart and test the memory', 'memory', 232))) {
         if ($b[0] -eq 'memory' -and -not (Test-UwMemoryTest)) { continue }
         $c = New-BsButton $b[1] $b[2] $b[3] $pick -Amber:($b[0] -eq 'cpu')
-        $c.Name = $b[0]; $c.Location = New-Object System.Drawing.Point($x, 332); $dlg.Controls.Add($c); $x = $c.Right + 8
+        $c.Name = $b[0]; $c.Location = New-Object System.Drawing.Point($x, $y); $dlg.Controls.Add($c); $x = $c.Right + 8
     }
-    $x = 20
+    $x = 20; $y += 46
     foreach ($b in @(@('keep', 'Keep the new values', 'apply', 190), @('back', 'Put the old values back...', 'restore', 210))) {
         $c = New-BsButton $b[1] $b[2] $b[3] $pick
-        $c.Name = $b[0]; $c.Location = New-Object System.Drawing.Point($x, 382); $dlg.Controls.Add($c); $x = $c.Right + 8
+        $c.Name = $b[0]; $c.Location = New-Object System.Drawing.Point($x, $y); $dlg.Controls.Add($c); $x = $c.Right + 8
     }
     $later = New-IanitorButton -Text 'Ask me next time' -Width 140 -Height 30
-    $later.DialogResult = 'Cancel'; $later.Location = New-Object System.Drawing.Point(640, 382); $dlg.Controls.Add($later); $dlg.CancelButton = $later
+    $later.DialogResult = 'Cancel'; $later.Location = New-Object System.Drawing.Point(640, $y); $dlg.Controls.Add($later); $dlg.CancelButton = $later
+    $dlg.ClientSize = New-Object System.Drawing.Size(800, ($y + 46))
     if ($RenderPng) { $dlg.Add_Shown({ param($s, $e) Save-BsPicture $s; $s.Close() }) }
 
     while ($true) {
@@ -674,7 +789,8 @@ $grid.Add_EditingControlShowing({
     param($s, $e)
     $e.CellStyle.ForeColor = $IanitorTheme.Text
     if ($e.Control -isnot [System.Windows.Forms.ComboBox] -or $e.Control.Tag) { return }
-    $e.Control.Tag = 'set up'
+    $e.Control.Tag = 'set up'; Set-BsDarkParts $e.Control
+    $e.Control.DrawMode = 'OwnerDrawFixed'; $e.Control.ItemHeight = 20; $e.Control.Add_DrawItem({ param($s, $e) Show-BsLine $s $e })
     $e.Control.Add_DropDownClosed({ [void]$grid.BeginInvoke([Action]{ [void]$grid.EndEdit() }) })
 })
 $grid.Add_CellValueChanged({
@@ -688,9 +804,11 @@ $hints.Add_ItemCheck({ param($s, $e) if (-not $script:Filling -and $hints.Items[
 $hints.Add_ItemChecked({
     param($s, $e)
     if ($script:Filling) { return }
+    $e.Item.Selected = $true   # so that its risk shows: a click on the box alone does not choose the line
     $c = $e.Item.Tag.Changes
     foreach ($id in $c.Keys) { if ($e.Item.Checked) { $script:New[$id] = $c[$id] } else { $script:New.Remove($id) } }
     Set-BsWaiting
+    Update-BsMenus
     Update-BsGrid
 })
 $form.Add_Resize({ Set-BsLayout })
