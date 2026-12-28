@@ -6,18 +6,20 @@ ntfscat and ntfscluster (GPL 2; libntfs-3g LGPL 2), with the MSYS2 runtime
 Built for Windows by the Ianitor project. Our patches are GPL like the code
 they change.
 
-The complete source of every file above, with our patches and the scripts
-that built them, is on every stick made for giving away (the Ianitor
-builder's "Include the GPL source"), in \ianitorpe\effigi\source.
-BUILD.txt there says how to build them again.
+The page X:\Ianitor\SOURCES.md has a link to the source of every file above. It is also at
+https://github.com/Erlbon/Ianitor/blob/main/docs/SOURCES.md
+ddrescue, GPT fdisk, libiconv and gettext have no official repository on
+GitHub, so their source is on the stick too, in the folder boot\source.
+Our patches, the scripts that built the files, and BUILD.txt, which says how
+to build them again, are at
+https://github.com/Erlbon/Ianitor/tree/main/effigi/source
 
 libewf 20260924 (LGPL 3 or later; the programs ewfacquire.exe, ewfexport.exe,
 ewfverify.exe and ewfinfo.exe, which read and write E01 and Ex01 images), built
 for Windows by the Ianitor project from the unchanged release, with zlib (zlib
-licence) linked in. Their source, libewf-experimental-20260924.tar.gz, is on
-every stick made for giving away, in \ianitorpe\effigi\ewf-source. The build
-recipe is the libewf section of BUILD.txt in \ianitorpe\effigi\source. Licence
-texts: licenses\libewf\libewf-COPYING.LESSER-LGPLv3.txt (the licence of libewf
+licence) linked in. Their source is at
+https://github.com/libyal/libewf/tree/20260924 and the build recipe is the libewf
+section of BUILD.txt, at the address above. Licence texts: licenses\libewf\libewf-COPYING.LESSER-LGPLv3.txt (the licence of libewf
 and of these programs), libewf-COPYING-GPLv3.txt (the GPL text the LGPL builds on,
 shipped in libewf's source as COPYING) and zlib-LICENSE.txt. The programs run on
 the same msys-2.0.dll as ddrescue.
@@ -43,7 +45,7 @@ statically links Macrium's prebuilt libraries for Zstandard (BSD), OpenSSL 3.2.1
 It lies in the effigi\macrium folder. Licence texts: licenses\macrium\mrimgx-LICENSE.txt
 (Macrium's own file, which names the four libraries and where their licences are) and
 licenses\macrium\NOTICE.txt. The source is on the page above; the build recipe is the
-Macrium section of BUILD.txt in \ianitorpe\effigi\source.
+Macrium section of BUILD.txt, at the address above.
 
 The GCC runtime (msys-gcc_s-seh-1.dll, msys-stdc++-6.dll) is GPL 3 with the
 GCC Runtime Library Exception; see GPLv3.txt and

@@ -61,8 +61,7 @@ libewf (E01 and Ex01 images)
       libewf, release 20260924 of https://github.com/libyal/libewf, unchanged, no patch
       -> ewfacquire.exe, ewfexport.exe, ewfverify.exe, ewfinfo.exe (LGPL 3 or later),
          with zlib linked in statically (zlib licence; zlib's own source is at https://zlib.net/)
-      This file is NOT in the effigi\source folder; it is in \ianitorpe\effigi\ewf-source
-      on a stick made for giving away, and it is the whole source of the four programs.
+      It is the whole source of the four programs: https://github.com/libyal/libewf/releases/tag/20260924
 
   How it was built (tested 9 Dec 2026; ianitor\BUILD-NOTES.md has the failed attempt and the details):
 

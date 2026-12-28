@@ -63,6 +63,23 @@ function Write-UwVariable {
     return $err
 }
 
+# MemTest86+ on the LiberNT stick (4435A). LiberNT's boot menu has an entry for it. This variable names the entry that its
+# boot manager starts once; the boot manager deletes the variable before it starts it.
+$UwMemoryTestFile = Join-Path $env:SystemDrive 'Program Files\MemTest86+\memtest.efi'
+$UwMemoryTestEntry = '{b2721d73-1db4-4c62-bf78-c548a880142d}'    # {memdiag}
+$UwLiberNtGuid = '{6E0F1B52-3C0D-4B0B-9A35-6C1B7C1D2F40}'
+
+function Test-UwMemoryTest { return (Test-Path -LiteralPath $UwMemoryTestFile) }
+
+function Set-UwMemoryTest {
+    # the next start of the stick goes into the memory test, once. Returns '' or why not.
+    param([scriptblock]$Log = { param($t) })
+    $r = Write-UwVariable -Name 'LiberNTBootOnce' -Guid $UwLiberNtGuid -Bytes ([Text.Encoding]::Unicode.GetBytes($UwMemoryTestEntry + [char]0)) -Log $Log
+    if ($r -eq 0) { return '' }
+    if ($r -eq 1) { return 'this PC started the stick in the old BIOS mode. The memory test needs the "UEFI:" line for the stick in the boot menu.' }
+    return 'the BIOS did not take the request (error ' + $r + '). Restart, and choose "Memory test" in the first menu of the stick.'
+}
+
 function Get-EfiBcdMap {
     # bcdedit /enum firmware /v -> @{ Ok; Error; Map (Boot number -> '{guid}') }
     # -Text: bcdedit's output (tests); otherwise bcdedit is run (read only).

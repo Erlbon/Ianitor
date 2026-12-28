@@ -141,6 +141,7 @@ Say that you use the newest code from `main`, and on which day you downloaded it
 - [The builder window](docs/BUILDER.md): each section and choice.
 - [What is on the stick](docs/STICK.md): the folders, and your own drivers.
 - [What the build downloads](docs/DOWNLOADS.md): each tool, its address, licence and fingerprint.
+- [Where the source code is](docs/SOURCES.md): a link for each GPL, LGPL and MPL part.
 - [Security](SECURITY.md): how to report a security problem.
 - [For developers](docs/DEVELOPING.md): build from the command line, the files, tests and writing rules.
 

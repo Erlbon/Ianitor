@@ -28,6 +28,7 @@
 param(
     [ValidateSet('Summary', 'Processor', 'Memory', 'Motherboard', 'SecureBoot', 'Graphics', 'Storage', 'Network', 'Sensors')]
     [string]$Page = 'Summary',
+    [switch]$Stress,            # open on Sensors with the CPU stress test running (BIOS settings, after a change)
     [switch]$Probe,
     [switch]$Json,              # 1854A: no UI: the model and the sensor snapshot as JSON on the console, for a script
     [string]$Save,
@@ -1358,7 +1359,7 @@ if ($script:HwRender) {
 }
 
 Show-HwPage $Page
-$script:HwForm.Add_Shown({ $script:HwTimer.Start() })
+$script:HwForm.Add_Shown({ $script:HwTimer.Start(); if ($Stress) { Show-HwPage 'Sensors'; Start-HwStress } })
 
 if ($SelfTest) {
     $script:HwSt = @{ Step = 0; Log = (New-Object System.Collections.ArrayList); File = $SelfTest }

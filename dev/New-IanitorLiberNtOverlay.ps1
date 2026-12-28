@@ -1,9 +1,11 @@
 # New-IanitorLiberNtOverlay.ps1 - puts Ianitor into a LiberNT live CD without changing LiberNT's source.
 # Writes <Out>\root (the files, laid out as on the CD), <Out>\livecd-files.lst and <Out>\livecd-run.inf. Then build
 # LiberNT with -DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf
+# and, with -ToolsCache, "-DBOOTLOADER_MEMORY_TEST=<Out>/root/Program Files/MemTest86+/memtest.efi"
 #   -PwshZip  PowerShell 7 win-x64 zip     -IcuMsi  LiberNT's amd64 ICU MSI     -Out  a new folder
 #   -ToolsCache  a folder: also puts every tool of tools-manifest.json on the CD, laid out as in the PE (downloads, hash
-#   checked, into <ToolsCache>\<id>). The GPL source packages are left out: this is a test CD, not one to give away.
+#   checked, into <ToolsCache>\<id>), and the source of the parts without an official repository on GitHub (boot\source).
+#   SOURCES.md on the CD links to the source of the others.
 # Lists use relative paths, so a build in WSL reads them through /mnt. ASCII only.
 param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out, [string]$ToolsCache)
 $ErrorActionPreference = 'Stop'
@@ -25,7 +27,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
 [IO.File]::WriteAllText((Join-Path $sys 'ianitor-build.txt'), ('{0}  {1}  build {2:yyyy-MM-dd HH:mm}  {1}  LiberNT' -f (Get-IbVersionLabel $repo), [char]0x00B7, (Get-Date)))
-Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE') -Destination $own
+Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'docs\SOURCES.md') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
@@ -89,12 +91,35 @@ if ($ToolsCache) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }
     }
+    Copy-OverlayTree (Join-Path $repo 'effigi\licenses') (Join-Path $web 'effigi\licenses')
+    # the source of the parts that have no official repository on GitHub (docs\SOURCES.md). In boot\, because LiberNT's
+    # build packs the other folders into boot.wim, which is loaded into memory
+    $srcTo = Join-Path $root 'boot\source'
+    New-Item -ItemType Directory -Path $srcTo | Out-Null
+    foreach ($s in @(
+            @('effigi-source', @('ddrescue-1.30.tar.lz', 'gptfdisk-1.0.10.2-e32052d.tar.gz', 'libiconv-1.19.1-1.src.tar.zst', 'gettext-0.22.5-1.src.tar.zst')),
+            @('effigi-qemu-source', @('mingw-w64-gettext-1.0-1.src.tar.zst', 'mingw-w64-gmp-6.3.0-2.src.tar.zst', 'mingw-w64-libiconv-1.19-1.src.tar.zst',
+                'mingw-w64-libtasn1-4.21.0-1.src.tar.zst', 'mingw-w64-libunistring-1.4.2-1.src.tar.zst')))) {
+        $t = @($manifest | Where-Object { $_.id -eq $s[0] })[0]
+        $file = Join-Path $ToolsCache ($t.id + '\' + $t.id + '.zip')
+        Save-IbDownload $t.url $file $t.sha256 ([int64]$t.size)
+        $zip = [IO.Compression.ZipFile]::OpenRead($file)
+        try { foreach ($n in $s[1]) { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($n), (Join-Path $srcTo $n)) } } finally { $zip.Dispose() }
+    }
     # uefisettings, for BIOS settings: our build, which finds the list that only LiberNT keeps (uefisettings\README.md)
     $uefi = Join-Path $ToolsCache 'uefisettings\uefisettings.exe'
     Save-IbDownload 'https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-27/uefisettings.exe' $uefi '5c4d84466ee0466a67e7445471145da1e7974d4f4b4ffd257ac1b5d3029f1a83' 3868672
     $uefiTo = Join-Path $pf 'UefiSettings'
     New-Item -ItemType Directory -Force -Path $uefiTo | Out-Null
     Copy-Item -LiteralPath $uefi, (Join-Path $repo 'uefisettings\LICENSE.txt') -Destination $uefiTo
+    # MemTest86+: LiberNT's boot menu starts it, and the BIOS settings tool and the Memory test tile ask for it
+    $mt = Join-Path $ToolsCache 'memtest\mt86plus_9.20.binaries.zip'
+    Save-IbDownload 'https://memtest.org/download/v9.20/mt86plus_9.20.binaries.zip' $mt '343618e528bc8960c29a99eed86a35b78f39f39cf15ca21395e4876b26e5b3e3' 500857
+    $mtTo = Join-Path $pf 'MemTest86+'
+    New-Item -ItemType Directory -Force -Path $mtTo | Out-Null
+    $zip = [IO.Compression.ZipFile]::OpenRead($mt)
+    # the unsigned one: the signed one has a wrong image checksum, and LiberNT's boot manager refuses that
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('mt86p_920_x86_64_unsigned'), (Join-Path $mtTo 'memtest.efi')) } finally { $zip.Dispose() }
     # Roda, which the panel starts: the settings it runs with on the stick, so no first-run welcome
     $rodaLocal = Join-Path $sys 'config\systemprofile\AppData\Local\Roda'
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null

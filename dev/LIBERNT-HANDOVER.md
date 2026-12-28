@@ -86,6 +86,50 @@ These are the owner's words or decisions, with dates.
   settings, 23:03 to 23:07: opened from its tile, one value changed, read back, and put back from the saved copy. The same
   CD starts with an old BIOS too. **Not tested on a real PC.** Known limit: a BIOS can accept a value and ignore it (AMD
   boards keep some settings in a second place, the APCB, which this tool does not write).
+- 28 Dec, BIOS tuning and MemTest86+ (cards 4430 to 4435): the same tool has a Tuning view, and the first start after a
+  change shows what the BIOS kept. `check-bios-<PC>.json` in `ianitorpe\backups` holds the change until it is answered.
+  The memory test needs the LiberNT branch `memory-test-entry`: build with `BOOTLOADER_MEMORY_TEST` (the overlay
+  script says how). Ianitor sets the UEFI variable `LiberNTBootOnce` to the id of the entry, and LiberNT's boot manager
+  deletes it and starts that entry once. The firmware must start the stick again, so put the stick first in the boot
+  order. MemTest86+ is GPL-2.0. Its source: <https://memtest.org/download/v9.20/mt86plus_9.20.src.zip>.
+  Tried in a VM on 28 Dec with a made-up BIOS (the last CD's system with these scripts and a new boot part): write,
+  restart, the check, the processor test, one start of the memory test, Keep, and the old value back. With 1.5 GB of
+  memory the processor test crashed (PowerShell 7 got no memory for its heap); with 2.5 GB it ran. Not tried: a real
+  PC, and a full CD build with `BOOTLOADER_MEMORY_TEST`.
+
+### Space tally: the GPL and LGPL sources
+
+The sources are not on the stick while we test, and "we are not putting out a stick that has more code than programs on
+it" (Erlend, 28 Dec). `docs/SOURCES.md` links to each source, and the overlay script puts that page on the CD.
+
+**On the CD (Erlend, 28 Dec: "for the ones that has no sources, we can include the sources unless they are
+gigantic"):** the source of the seven parts without an official GitHub repository, 51.1 MB in `boot\source`: gettext 32.0
+(two versions), libiconv 10.2 (two versions), libunistring 4.8, GMP 2.1, libtasn1 1.7, GPT fdisk 0.2, ddrescue 0.1. The
+folder is in `boot`, because LiberNT's build packs the other folders into `boot.wim`, which is loaded into memory. With
+`-ToolsCache` only.
+
+Still open: the overlay script does not copy the licence texts of LibreHardwareMonitor, PawnIO and libbde, and
+`lhm/licenses` still says that their source is on a stick made for giving away.
+
+This is what all the sources would take, as packed files. Update the table and that page when a GPL or LGPL part comes in, goes
+out or gets a new version. 1 MB = 1,000,000 bytes.
+
+| Source of | MB | Where the size comes from |
+|---|---:|---|
+| LiberNT itself | 227.6 | measured 28 Dec: our fork at `1c06d634759`, `git archive` with gzip |
+| qemu-img and its libraries | 170.0 | `tools-manifest.json` |
+| ClamAV | 45.7 | `tools-manifest.json` |
+| Effigi tools (ddrescue, GPT fdisk, ntfs-3g, MSYS2 runtime) | 35.7 | `tools-manifest.json` |
+| TestDisk and PhotoRec | 24.4 | `tools-manifest.json` |
+| BleachBit (PEroxide) | 4.7 | `tools-manifest.json` |
+| libewf | 2.6 | `tools-manifest.json` |
+| Dossier | 1.9 | measured 28 Dec: `git archive` with gzip |
+| libbde | 1.7 | `tools-manifest.json` |
+| 7-Zip | 1.6 | `tools-manifest.json` |
+| PawnIO and its modules | 1.1 | `tools-manifest.json` |
+| WinDirStat | 1.0 | `tools-manifest.json` |
+| MemTest86+ | 0.5 | the download on memtest.org |
+| **Total** | **518.5** | |
 
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 
