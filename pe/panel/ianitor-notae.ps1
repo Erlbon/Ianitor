@@ -426,7 +426,9 @@ $canvas.Save($Out, [System.Drawing.Imaging.ImageFormat]::Png)
 # Windows' own wallpaper too (a BMP), so the picture shows even when Cairo draws no desktop (first VM run, 28 Nov).
 # Only inside WinPE, or with -SetWallpaper: on a normal PC this would change that PC's wallpaper. SystemParametersInfo
 # is bound with Reflection.Emit, not Add-Type with C# source, which needs a C# compiler WinPE-NetFX may not have.
-$bmp = [IO.Path]::ChangeExtension($Out, '.bmp')
+# A new name each time: Roda shows a file it has read before from memory, and can hold it open, so it can't be written over.
+$bmp = [IO.Path]::ChangeExtension($Out, '.' + (Get-Date).Ticks + '.bmp')
+Remove-Item -Path ([IO.Path]::ChangeExtension($Out, '.*.bmp')) -ErrorAction SilentlyContinue
 $canvas.Save($bmp, [System.Drawing.Imaging.ImageFormat]::Bmp)
 $canvas.Dispose()
 # the panel draws the desktop again when the PC's addresses are no longer these (Wi-Fi is joined after the start)

@@ -392,6 +392,17 @@ try {
     $st = [IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')); $wall = $st.IndexOf('ianitor-notae.ps1"')
     Check ($wall -gt 0 -and $wall -lt $st.IndexOf('ianitor-menu.ps1"')) 'the start script draws the wallpaper with the PC''s facts before the panel starts'
     Check ($lst -contains 'reactos/system32/ianitor-notae.ps1=root/reactos/system32/ianitor-notae.ps1' -and [IO.File]::ReadAllText((Join-Path $ov 'root\reactos\system32\ianitor-build.txt')) -match ' build \d{4}-\d\d-\d\d .* LiberNT$') 'the wallpaper script and its build line are on the CD'
+    # Roda shows a wallpaper from memory while its file name stays the same, and can hold the file open: a redraw needs a new name
+    $wallDir = Join-Path $tmp 'wall'; $draw = @{ Dir = (Join-Path $repo 'art'); Out = (Join-Path $wallDir 'desktop.png'); BuildFile = (Join-Path $tmp 'none.txt'); FontDir = (Join-Path $env:SystemRoot 'Fonts'); Width = 640; Height = 480; WaitForIpSeconds = 0 }
+    & (Join-Path $repo 'pe\panel\ianitor-notae.ps1') @draw *> $null
+    $first = @(Get-ChildItem -LiteralPath $wallDir -Filter '*.bmp')
+    $held = [IO.File]::Open($first[0].FullName, 'Open', 'Read', 'Read')
+    try { & (Join-Path $repo 'pe\panel\ianitor-notae.ps1') @draw *> $null } catch { } finally { $held.Dispose() }
+    $second = @(Get-ChildItem -LiteralPath $wallDir -Filter '*.bmp' | Where-Object { $_.Name -ne $first[0].Name })
+    Check ($first.Count -eq 1 -and $second.Count -eq 1 -and $second[0].Length -eq $first[0].Length) 'the desktop drawn again is a new wallpaper file, also while Roda holds the old one open'
+    & (Join-Path $repo 'pe\panel\ianitor-notae.ps1') @draw *> $null
+    $left = @(Get-ChildItem -LiteralPath $wallDir -Filter '*.bmp')
+    Check ($left.Count -eq 1) 'old wallpaper files do not pile up in memory' ($left.Name -join ', ')
     # two manifest entries can name one folder (effigi-qemu and effigi-ewf): the second must land beside the first
     . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') 'Copy-OverlayTree')))
     $one = Join-Path $tmp 'tool1'; $two = Join-Path $tmp 'tool2'; $to = Join-Path $tmp 'shared\tool'
