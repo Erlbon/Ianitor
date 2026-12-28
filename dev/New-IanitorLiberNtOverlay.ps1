@@ -4,7 +4,7 @@
 # and, with -ToolsCache, "-DBOOTLOADER_MEMORY_TEST=<Out>/root/Program Files/MemTest86+/memtest.efi"
 #   -PwshZip  PowerShell 7 win-x64 zip     -IcuMsi  LiberNT's amd64 ICU MSI     -Out  a new folder
 #   -ToolsCache  a folder: also puts every tool of tools-manifest.json on the CD, laid out as in the PE (downloads, hash
-#   checked, into <ToolsCache>\<id>). The GPL source packages are left out: this is a test CD, not one to give away.
+#   checked, into <ToolsCache>\<id>). The GPL source packages are left out: SOURCES.md on the CD says where they are.
 # Lists use relative paths, so a build in WSL reads them through /mnt. ASCII only.
 param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out, [string]$ToolsCache)
 $ErrorActionPreference = 'Stop'
@@ -26,7 +26,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
 [IO.File]::WriteAllText((Join-Path $sys 'ianitor-build.txt'), ('{0}  {1}  build {2:yyyy-MM-dd HH:mm}  {1}  LiberNT' -f (Get-IbVersionLabel $repo), [char]0x00B7, (Get-Date)))
-Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE') -Destination $own
+Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'docs\SOURCES.md') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
