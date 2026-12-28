@@ -97,6 +97,28 @@ These are the owner's words or decisions, with dates.
   memory the processor test crashed (PowerShell 7 got no memory for its heap); with 2.5 GB it ran. Not tried: a real
   PC, and a full CD build with `BOOTLOADER_MEMORY_TEST`.
 
+### Space tally: the GPL and LGPL sources
+
+The sources are not on the stick while we test (Erlend, 28 Dec). This is what they would take, as packed files. Update
+the table when a GPL or LGPL part comes in, goes out or gets a new version. 1 MB = 1,000,000 bytes.
+
+| Source of | MB | Where the size comes from |
+|---|---:|---|
+| LiberNT itself | 227.6 | measured 28 Dec: our fork at `1c06d634759`, `git archive` with gzip |
+| qemu-img and its libraries | 170.0 | `tools-manifest.json` |
+| ClamAV | 45.7 | `tools-manifest.json` |
+| Effigi tools (ddrescue, GPT fdisk, ntfs-3g, MSYS2 runtime) | 35.7 | `tools-manifest.json` |
+| TestDisk and PhotoRec | 24.4 | `tools-manifest.json` |
+| BleachBit (PEroxide) | 4.7 | `tools-manifest.json` |
+| libewf | 2.6 | `tools-manifest.json` |
+| Dossier | 1.9 | measured 28 Dec: `git archive` with gzip |
+| libbde | 1.7 | `tools-manifest.json` |
+| 7-Zip | 1.6 | `tools-manifest.json` |
+| PawnIO and its modules | 1.1 | `tools-manifest.json` |
+| WinDirStat | 1.0 | `tools-manifest.json` |
+| MemTest86+ | 0.5 | the download on memtest.org |
+| **Total** | **518.5** | |
+
 ### LiberNT fork (https://github.com/Erlbon/LiberNT)
 
 - **Partition type after a format: verified on amd64, fork only.** Branch `fmifs-parttype`, commit cac80a73, on
