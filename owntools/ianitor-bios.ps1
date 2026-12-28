@@ -562,6 +562,7 @@ function Complete-BsWrite {
     else { Set-BsStatus ($said + ' Now restart with this stick in the PC. Ianitor then checks the values and offers a test.') 'Good' }
     [IO.File]::WriteAllText($WroteMark, '')
     Save-BsCheck $script:CheckRoot $Pc $script:Before $script:Settings
+    if (-not $script:WriteError -and -not $wrong -and -not (Find-BsCheck $Pc @($script:CheckRoot))) { Set-BsStatus 'The old values are back. Restart the PC to use them.' 'Good' }
 }
 
 function Invoke-BsPutBack {
