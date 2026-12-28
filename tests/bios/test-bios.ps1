@@ -20,6 +20,10 @@ try {
     $s = Get-One 'On' ',"defaults":[{"default_id":0,"value":"Auto"}]'
     Check 'a plain setting can be changed' ($s.Value -eq 'On' -and -not $s.Locked -and $s.Id -eq 'G:7' -and $s.Default -eq 'Auto') ($s | Out-String)
     Check 'a choice that the BIOS greys out is not offered' (($s.Options -join ',') -eq 'On,Auto') ($s.Options -join ',')
+    # Gigabyte B450 I AORUS PRO WIFI, 28 Dec 2026: the BIOS stores the choice as "Enabled ", the program gives the value trimmed
+    $s = ConvertFrom-BsList ('[{"name":"LAN Power Enable","answer":"Enabled","options":["Disabled","Enabled "],"question_id":8,"form_set_guid":"G"}]' | ConvertFrom-Json)
+    Check 'a choice stored with a space after it is the value it has now' ($s.Options -ccontains $s.Value -and -not $s.Locked) ('[' + ($s.Options -join '][') + ']')
+    Check 'locked: its value now is a choice that the BIOS greys out' ([bool](Get-One 'Off <option grayed-out>').Locked)
     Check 'locked by the BIOS' ((Get-One 'On <grayed-out>').Locked -and (Get-One 'On <grayed-out>').Value -eq 'On')
     Check 'locked: a value that cannot be read, so cannot be put back' ((Get-One '<ValueUnavailable: no VarStore>').Locked -and (Get-One '<ValueUnavailable: x>').Value -eq '')
     Check 'locked: a value outside its choices' ([bool](Get-One '42 (no matching option)').Locked)

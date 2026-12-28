@@ -83,10 +83,13 @@ function ConvertFrom-BsList($Data) {
         if ($null -ne $q.items) { $locked = 'This is a list in an order. This window does not change those. For the start order, use Boot repair.' }
         if (-not $q.form_set_guid) { $locked = 'The BIOS gives this setting no number, so it cannot be addressed safely.' }
         $default = [string]@($q.defaults | Where-Object { $_.default_id -eq 0 })[0].value
+        # the program gives the value trimmed, but a choice as the BIOS stores it ("Enabled "); when it writes, it matches without those spaces too
+        $options = [string[]]@($q.options | Where-Object { $_ -and $_ -notmatch ' <[a-z -]+>$' } | ForEach-Object { $_.Trim() })
+        if (-not $locked -and $options.Count -and $options -cnotcontains $value) { $locked = 'The value it has now is not one of its choices, so it could not be put back.' }
         [pscustomobject]@{
             Id = [string]$q.form_set_guid + ':' + [string]$q.question_id
             Menu = ([string]$q.form_title).Trim(); Name = ([string]$q.name).Trim(); Value = $value
-            Options = [string[]]@($q.options | Where-Object { $_ -and $_ -notmatch ' <[a-z -]+>$' })
+            Options = $options
             Help = ([string]$q.help).Trim(); Default = $(if ($default.StartsWith('<')) { '' } else { $default }); Locked = $locked
         }
     }
