@@ -20,7 +20,10 @@ When you change a version in `tools-manifest.json`, change it here too.
 | BitLocker: libbde 20260916 | LGPL-3.0-or-later | [libyal/libbde](https://github.com/libyal/libbde/tree/20260916) |
 | Dossier | GPL-3.0-or-later | [Erlbon/dossier](https://github.com/Erlbon/dossier/tree/v2026-11-23-04) |
 | Hardware: LibreHardwareMonitor 0.9.6 | MPL-2.0 | [LibreHardwareMonitor/LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6) |
-| Hardware: PawnIO 2.2.0 | GPL-2.0 | [namazso/PawnIO](https://github.com/namazso/PawnIO/tree/2.2.0) |
+| Hardware: DiskInfoToolkit 1.1.2 | MPL-2.0 | [Blacktempel/DiskInfoToolkit](https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea) |
+| Hardware: RAMSPDToolkit 1.4.2 | MPL-2.0 | [Blacktempel/RAMSPDToolkit](https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce) |
+| Hardware: BlackSharp.Core 1.0.7 | MPL-2.0 | [Blacktempel/BlackSharp](https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0) |
+| Hardware: PawnIO 2.2.0, with its part PawnPP (MPL-2.0) | GPL-2.0 | [namazso/PawnIO](https://github.com/namazso/PawnIO/tree/2.2.0) |
 | Hardware: PawnIO modules 0.2.2 | LGPL-2.1 | [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules/tree/0.2.2) |
 | PEroxide: BleachBit 6.0.6 | GPL-3.0-or-later | [bleachbit/bleachbit](https://github.com/bleachbit/bleachbit/tree/v6.0.6), our part: [peroxide](https://github.com/Erlbon/Ianitor/tree/main/peroxide) |
 | Salvage: RecuperaBit 1.1.6 | GPL-3.0-or-later | [Lazza/RecuperaBit](https://github.com/Lazza/RecuperaBit/tree/90930dc8e104bb2198c1596004d355066d314d4b) |
@@ -56,7 +59,7 @@ The makers of these parts work in other places. The source of these parts is on 
 
 | Part | Licence | Package | The maker's page |
 |---|---|---|---|
-| GNU ddrescue 1.30 | GPL-3.0 | Copy tools | [gnu.org](https://www.gnu.org/software/ddrescue/) |
+| GNU ddrescue 1.30 | GPL-2.0-or-later | Copy tools | [gnu.org](https://www.gnu.org/software/ddrescue/) |
 | GPT fdisk 1.0.10.2 | GPL-2.0 | Copy tools | [SourceForge](https://sourceforge.net/projects/gptfdisk/) |
 | libiconv 1.19.1 and 1.19 | LGPL-2.1-or-later | Copy tools, qemu-img | [gnu.org](https://www.gnu.org/software/libiconv/) |
 | gettext 0.22.5 and 1.0 | LGPL-2.1-or-later | Copy tools, qemu-img | [gnu.org](https://www.gnu.org/software/gettext/) |

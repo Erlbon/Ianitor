@@ -7,7 +7,7 @@ Files beside this folder (\ianitorpe\effigi\source on the stick):
 
   ddrescue-1.30.tar.lz
       GNU ddrescue 1.30, unchanged, from https://ftp.gnu.org/gnu/ddrescue/
-      -> ddrescue.exe (GPL 3 or later)
+      -> ddrescue.exe (GPL 2 or later)
 
   gptfdisk-1.0.10.2-e32052d.tar.gz
       GPT fdisk, git https://git.code.sf.net/p/gptfdisk/code at commit

@@ -64,6 +64,8 @@ if ($ToolsCache) {
         }
         if ($t.pe -and $t.pe.folder -eq 'system32') {
             foreach ($f in '7z.exe', '7z.dll') { Copy-Item -LiteralPath (Join-Path $un $f) -Destination $sys }
+            New-Item -ItemType Directory -Force -Path (Join-Path $stick '7zip') | Out-Null
+            Copy-Item -LiteralPath (Join-Path $un 'License.txt') -Destination (Join-Path $stick '7zip')
         } elseif ($t.pe) {
             Copy-OverlayTree (Get-IbPeFrom $t $un) (Join-Path $pf $t.pe.folder)
             $placed[$t.id] = $true
@@ -91,7 +93,6 @@ if ($ToolsCache) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }
     }
-    Copy-OverlayTree (Join-Path $repo 'effigi\licenses') (Join-Path $web 'effigi\licenses')
     # the source of the parts that have no official repository on GitHub (docs\SOURCES.md). In boot\, because LiberNT's
     # build packs the other folders into boot.wim, which is loaded into memory
     $srcTo = Join-Path $root 'boot\source'
@@ -120,6 +121,17 @@ if ($ToolsCache) {
     $zip = [IO.Compression.ZipFile]::OpenRead($mt)
     # the unsigned one: the signed one has a wrong image checksum, and LiberNT's boot manager refuses that
     try { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry('mt86p_920_x86_64_unsigned'), (Join-Path $mtTo 'memtest.efi')) } finally { $zip.Dispose() }
+    # the licence texts that the downloads do not have (the GPL is one text for every program that uses it)
+    Copy-OverlayTree (Join-Path $repo 'effigi\licenses') (Join-Path $web 'effigi\licenses')
+    Copy-OverlayTree (Join-Path $repo 'lhm\licenses') (Join-Path $web 'lhm\licenses')
+    Copy-OverlayTree (Join-Path $repo 'bitlocker\licenses') (Join-Path $stick 'bitlocker\licenses')
+    foreach ($l in @(
+            @('theming\gdu\LICENSE.md', 'gdu\LICENSE.md'), @('theming\vigil\LICENSE.txt', 'Vigil\LICENSE.txt'),
+            @('theming\vigil\THIRD-PARTY-NOTICES.md', 'Vigil\THIRD-PARTY-NOTICES.md'), @('theming\vigil\LICENSE.txt', 'Roda\LICENSE.txt'),
+            @('effigi\licenses\GPLv3.txt', 'Dossier\LICENSE.txt'), @('effigi\licenses\GPLv3.txt', 'WinDirStat\LICENSE.txt'),
+            @('effigi\licenses\ddrescue-GPL.txt', 'MemTest86+\LICENSE.txt'))) {
+        Copy-Item -LiteralPath (Join-Path $repo $l[0]) -Destination (Join-Path $pf $l[1])
+    }
     # Roda, which the panel starts: the settings it runs with on the stick, so no first-run welcome
     $rodaLocal = Join-Path $sys 'config\systemprofile\AppData\Local\Roda'
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
