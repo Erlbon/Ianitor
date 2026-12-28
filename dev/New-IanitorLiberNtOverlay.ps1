@@ -4,7 +4,8 @@
 # and, with -ToolsCache, "-DBOOTLOADER_MEMORY_TEST=<Out>/root/Program Files/MemTest86+/memtest.efi"
 #   -PwshZip  PowerShell 7 win-x64 zip     -IcuMsi  LiberNT's amd64 ICU MSI     -Out  a new folder
 #   -ToolsCache  a folder: also puts every tool of tools-manifest.json on the CD, laid out as in the PE (downloads, hash
-#   checked, into <ToolsCache>\<id>). The GPL source packages are left out: SOURCES.md on the CD says where they are.
+#   checked, into <ToolsCache>\<id>), and the source of the parts without an official repository on GitHub (boot\source).
+#   SOURCES.md on the CD links to the source of the others.
 # Lists use relative paths, so a build in WSL reads them through /mnt. ASCII only.
 param([Parameter(Mandatory)][string]$PwshZip, [Parameter(Mandatory)][string]$IcuMsi, [Parameter(Mandatory)][string]$Out, [string]$ToolsCache)
 $ErrorActionPreference = 'Stop'
@@ -89,6 +90,21 @@ if ($ToolsCache) {
         } elseif ($t.web) {
             Copy-OverlayTree $un (Join-Path $web $t.web)
         }
+    }
+    Copy-OverlayTree (Join-Path $repo 'effigi\licenses') (Join-Path $web 'effigi\licenses')
+    # the source of the parts that have no official repository on GitHub (docs\SOURCES.md). In boot\, because LiberNT's
+    # build packs the other folders into boot.wim, which is loaded into memory
+    $srcTo = Join-Path $root 'boot\source'
+    New-Item -ItemType Directory -Path $srcTo | Out-Null
+    foreach ($s in @(
+            @('effigi-source', @('ddrescue-1.30.tar.lz', 'gptfdisk-1.0.10.2-e32052d.tar.gz', 'libiconv-1.19.1-1.src.tar.zst', 'gettext-0.22.5-1.src.tar.zst')),
+            @('effigi-qemu-source', @('mingw-w64-gettext-1.0-1.src.tar.zst', 'mingw-w64-gmp-6.3.0-2.src.tar.zst', 'mingw-w64-libiconv-1.19-1.src.tar.zst',
+                'mingw-w64-libtasn1-4.21.0-1.src.tar.zst', 'mingw-w64-libunistring-1.4.2-1.src.tar.zst')))) {
+        $t = @($manifest | Where-Object { $_.id -eq $s[0] })[0]
+        $file = Join-Path $ToolsCache ($t.id + '\' + $t.id + '.zip')
+        Save-IbDownload $t.url $file $t.sha256 ([int64]$t.size)
+        $zip = [IO.Compression.ZipFile]::OpenRead($file)
+        try { foreach ($n in $s[1]) { [IO.Compression.ZipFileExtensions]::ExtractToFile($zip.GetEntry($n), (Join-Path $srcTo $n)) } } finally { $zip.Dispose() }
     }
     # uefisettings, for BIOS settings: our build, which finds the list that only LiberNT keeps (uefisettings\README.md)
     $uefi = Join-Path $ToolsCache 'uefisettings\uefisettings.exe'

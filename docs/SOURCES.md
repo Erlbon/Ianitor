@@ -1,7 +1,7 @@
 # Where the source code is
 
-The stick has programs with a GPL, LGPL or MPL licence. Their source code is not on the stick. This page says where to get
-it. Each link goes to the version that is on the stick.
+The stick has programs with a GPL, LGPL or MPL licence. This page says where their source code is. Each link goes to the
+version that is on the stick. The source of a part without an official repository on GitHub is on the stick itself.
 
 When you change a version in `tools-manifest.json`, change it here too.
 
@@ -48,8 +48,8 @@ Our changes to these programs, and how we build them: [effigi/source](https://gi
 
 ### Parts without an official repository on GitHub
 
-The makers of these parts work in other places. Our release on GitHub has the source of the version on the stick, in one
-of two packages:
+The makers of these parts work in other places. The source of these parts is on the stick, in the folder `boot\source`
+(51 MB). Our release on GitHub has it too, in one of two packages:
 
 - **Copy tools:** [effigi-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip) (36 MB)
 - **qemu-img:** [effigi-qemu-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu-source.zip) (170 MB)

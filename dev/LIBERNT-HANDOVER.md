@@ -100,8 +100,18 @@ These are the owner's words or decisions, with dates.
 ### Space tally: the GPL and LGPL sources
 
 The sources are not on the stick while we test, and "we are not putting out a stick that has more code than programs on
-it" (Erlend, 28 Dec). `docs/SOURCES.md` links to each source, and the overlay script puts that page on the CD. This is
-what the sources would take, as packed files. Update the table and that page when a GPL or LGPL part comes in, goes
+it" (Erlend, 28 Dec). `docs/SOURCES.md` links to each source, and the overlay script puts that page on the CD.
+
+**On the CD (Erlend, 28 Dec: "for the ones that has no sources, we can include the sources unless they are
+gigantic"):** the source of the seven parts without an official GitHub repository, 51.1 MB in `boot\source`: gettext 32.0
+(two versions), libiconv 10.2 (two versions), libunistring 4.8, GMP 2.1, libtasn1 1.7, GPT fdisk 0.2, ddrescue 0.1. The
+folder is in `boot`, because LiberNT's build packs the other folders into `boot.wim`, which is loaded into memory. With
+`-ToolsCache` only.
+
+Still open: the overlay script does not copy the licence texts of LibreHardwareMonitor, PawnIO and libbde, and
+`lhm/licenses` still says that their source is on a stick made for giving away.
+
+This is what all the sources would take, as packed files. Update the table and that page when a GPL or LGPL part comes in, goes
 out or gets a new version. 1 MB = 1,000,000 bytes.
 
 | Source of | MB | Where the size comes from |

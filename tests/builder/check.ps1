@@ -457,7 +457,7 @@ $btText = $(if (Test-Path -LiteralPath $bt) { [IO.File]::ReadAllText($bt) } else
 $unnamed = @($(if ($es) { @($es.pin.Keys) | Where-Object { $btText.IndexOf($_) -lt 0 } }))
 Check 'effigi BUILD.txt names every pinned source file' ($btText -and $unnamed.Count -eq 0) ($unnamed -join ', ')
 $stx = Join-Path $here 'effigi\licenses\SOURCE.txt'
-Check 'effigi licences: SOURCE.txt says where the source is' ((Test-Path -LiteralPath $stx) -and [IO.File]::ReadAllText($stx) -match 'ianitorpe\\effigi\\source') 'missing'
+Check 'effigi licences: SOURCE.txt says where the source is' ((Test-Path -LiteralPath $stx) -and [IO.File]::ReadAllText($stx) -match 'docs/SOURCES\.md') 'missing'
 $patches = @(Get-ChildItem -LiteralPath (Join-Path $here 'effigi\source\patches') -Filter *.patch -ErrorAction SilentlyContinue)
 Check 'effigi source: our patches are in the repo' ($patches.Count -ge 2) ([string]$patches.Count)
 
