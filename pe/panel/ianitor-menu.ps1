@@ -1252,15 +1252,18 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             $kt = $row.Tool.Kind.ToUpper(); $kf = $F.TBadge
             $kw = (Measure-W $kt $kf) + 10 * $s
             $kcol = switch ($row.Tool.Kind) { 'change' { $Col.Amber } 'read' { $Col.Grey } default { $Col.Dim } }
-            # a name that would be cut even in the small font ("Disk Generalmajor" at 1024 px, first VM round) puts its tag on the explanation line
+            # a name that would be cut even in the small font ("Disk Generalmajor" at 1024 px, first VM round) puts its tag under
+            # the icon, or on the explanation line when the beta badge is there. Beside the explanation it cut the third line.
             $lowTag = (-not $Ui.Compact) -and ((Measure-W $row.Title $F.TNameS) * 1.06 -gt ($nw - $kw - 16 * $s))
+            $iconTag = $lowTag -and $status -eq 'ready'
             $ky = if ($Ui.Compact) { $r.Y + 8 * $s + $nh + 2 * $s } elseif ($lowTag) { $r.Y + 10 * $s + $nh + 2 * $s } else { $r.Y + 10 * $s + 2 * $s }
             $kr = [System.Drawing.RectangleF]::new($r.Right - $kw - 10 * $s, $ky, $kw, 18 * $s)
+            if ($iconTag) { $kw -= 6 * $s; $kr = [System.Drawing.RectangleF]::new($ix + $ib / 2 - $kw / 2, $iy + $ib + 8 * $s, $kw, 18 * $s) }
             $kpen = New-Object System.Drawing.Pen $kcol, ([single](1 * $s))
             $kpath = New-CutPath $kr.X $kr.Y $kr.Width $kr.Height (3 * $s)
             $kbrush = New-Object System.Drawing.SolidBrush $kcol
-            try { $g.DrawPath($kpen, $kpath); $g.DrawString($kt, $kf, $kbrush, $kr, $sfCenter) } finally { $kpen.Dispose(); $kpath.Dispose(); $kbrush.Dispose() }
-            if ($Ui.Compact -or $lowTag) { $dw = $tw - $kw - 6 * $s } else { $nw = [Math]::Min($nw, $kr.X - $tx - 6 * $s) }
+            try { $g.DrawPath($kpen, $kpath); $g.DrawString($kt, $kf, $kbrush, [System.Drawing.RectangleF]::Inflate($kr, 6 * $s, 0), $sfCenter) } finally { $kpen.Dispose(); $kpath.Dispose(); $kbrush.Dispose() }
+            if ($Ui.Compact -or ($lowTag -and -not $iconTag)) { $dw = $tw - $kw - 6 * $s } elseif (-not $iconTag) { $nw = [Math]::Min($nw, $kr.X - $tx - 6 * $s) }
         }
         # a name still too long for the tile ("Recover formatted disk") is drawn one size smaller instead of being cut
         $nf = $F.TName; if ((Measure-W $row.Title $nf) * 1.06 -gt $nw) { $nf = $F.TNameS }   # 1.06: DrawString needs more than GenericTypographic
