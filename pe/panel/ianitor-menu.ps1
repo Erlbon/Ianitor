@@ -1279,17 +1279,24 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
             }
         }
         $lh = $F.TDesc.GetHeight($g)
+        $df = $F.TDesc
+        if (-not $Ui.Compact) {
+            # LiberNT draws text wider than it measures it, so a line ran up to the tile's edge. A text that then needs a
+            # third line is drawn one size smaller, like a long name
+            $dw *= 0.95
+            if ($g.MeasureString($row.Sub, $df, [int]$dw).Height -gt 2.5 * $lh) { $df = $F.TDescS }
+        }
         if ($Ui.Compact) {
             # 857C: one line of explanation. The "Missing:" line shows on full-size tiles only; the beta badge stays
             $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 8 * $s + $nh, $dw, $lh + 1), $sfClip)
         } elseif ($status -eq 'beta' -and $row.Tool.Missing) {
             # 1208A: the description keeps up to two lines (the row is taller), then what is still missing in amber - so
             # the gap is visible on the tile itself without costing the line that says what the tool does
-            $dl = if ($g.MeasureString($row.Sub, $F.TDesc, [int]$dw).Height -gt 1.5 * $lh) { 2 } else { 1 }
-            $g.DrawString($row.Sub, $F.TDesc, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, ($dl * $lh + 1)), $sfWrap)
+            $dl = if ($g.MeasureString($row.Sub, $df, [int]$dw).Height -gt 1.5 * $lh) { 2 } else { 1 }
+            $g.DrawString($row.Sub, $df, $brush.Grey, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, ($dl * $lh + 1)), $sfWrap)
             $g.DrawString(('Missing: ' + $row.Tool.Missing), $F.TDesc, $brush.Amber, [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh + $dl * $lh, $tw, $lh + 1), $sfClip)
         } else {
-            $g.DrawString($row.Sub, $F.TDesc, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, (2 * $lh + 1)), $sfWrap)
+            $g.DrawString($row.Sub, $df, $(if ($plan) { $brush.Dim } else { $brush.Grey }), [System.Drawing.RectangleF]::new($tx, $r.Y + 10 * $s + $nh, $dw, (2 * $lh + 1)), $sfWrap)
         }
     }
     if ($Ui.TileClip) {
@@ -1316,7 +1323,7 @@ function Update-Layout {
         $Ui.Fonts = @{ Title = (New-F 32); Sub = (New-F 20); Key = (New-F 30 -Bold); Link = (New-F 24); Hint = (New-F 20)
                       Head = (New-F 30); ITitle = (New-F 26); ISub = (New-F 18); IKey = (New-F 26 -Bold)
                       TName = (New-F 22 -Bold); TDesc = (New-F 17); GHead = (New-F 19 -Bold); GSub = (New-F 17); Tab = (New-F 22)
-                      BTitle = (New-F 21 -Bold); TBadge = (New-F 14); TNameS = (New-F 19 -Bold); TMark = (New-F 15 -Bold) }
+                      BTitle = (New-F 21 -Bold); TBadge = (New-F 14); TNameS = (New-F 19 -Bold); TDescS = (New-F 16); TMark = (New-F 15 -Bold) }
         $Ui.FontScale = $s
     }
     # 954A: the keyboard screen's one-line header text must fit the panel (the rows' own sub-lines are empty now)
