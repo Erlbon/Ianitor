@@ -665,7 +665,13 @@ function Invoke-Act([hashtable]$Entry) {
             # a crashed Cairo lingers in memory and blocks a new start (one copy only, VM 28 Nov), so kill it first, then
             # reuse Start-Roda (it re-registers the shell proxy, re-applies the work area, and waits for Roda's window).
             Write-MenuLog 'Restart Roda: killing any running Roda, then Start-Roda'
-            Get-Process -Name Roda -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+            $script:RodaProc = $null
+            if (Get-ShellFallback $env:SystemRoot) {
+                # on the LiberNT CD Explorer took over; taskkill ends both with exit code 1, so winlogon starts no shell
+                foreach ($exe in 'Roda.exe', 'explorer.exe') { & (Join-Path $Sys 'taskkill.exe') /f /im $exe 2>&1 | Out-Null }
+            } else {
+                Get-Process -Name Roda -ErrorAction SilentlyContinue | ForEach-Object { try { $_.Kill() } catch {} }
+            }
             Start-Sleep -Milliseconds 700
             try { Start-Roda } catch { Write-MenuLog ('Restart desktop: ' +$_.Exception.Message) }
         }
@@ -1736,6 +1742,8 @@ function Show-Menu {
     # 4435A: BIOS settings were changed before this start. Their window checks them and offers a test (the LiberNT stick
     # only). Started when the panel stands, so that it opens on top of the panel, and once.
     $form.Add_Shown({
+        # the LiberNT CD's start text below the door (libernt-progress.ps1) goes when its file does
+        if ($env:IANITOR_PROGRESS) { Remove-Item -LiteralPath $env:IANITOR_PROGRESS -ErrorAction SilentlyContinue }
         if (-not $Boot -or $Ui.BiosAsked -or -not $Tools.bios -or -not (Test-Path -LiteralPath $Tools.bios.Check)) { return }
         $Ui.BiosAsked = $true
         try {
@@ -1783,6 +1791,7 @@ function Show-Menu {
                         Write-MenuLog ('Roda ended: exit code {0} (0x{1:X8}), pid {2}' -f $code, $code, $script:RodaProc.Id)
                         try { $script:RodaProc.Dispose() } catch { }
                         $script:RodaProc = $null
+                        $Ui.ShellGone = $now; $Ui.ShellGoneCode = $code
                         if ($script:RodaDumpDir) {
                             $dumps = @(Get-ChildItem $script:RodaDumpDir -Filter '*-crash-*.dmp' -ErrorAction SilentlyContinue)
                             Write-MenuLog ('Roda crash dumps on the stick: ' + $dumps.Count)
@@ -1790,6 +1799,7 @@ function Show-Menu {
                     }
                 } catch { Write-MenuLog ('Roda exit check: ' + $_.Exception.Message); $script:RodaExitLogged = $true }
             }
+            Sync-ShellFallback
             # memory, every 30 s: WinPE has no page file, and the VM froze more than once (28 Nov); free RAM and the three
             # biggest processes say whether memory runs out
             if (-not $Ui.LastMem -or ($now - $Ui.LastMem).TotalSeconds -ge 30) {

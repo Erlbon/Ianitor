@@ -46,14 +46,20 @@ These are the owner's words or decisions, with dates.
   and a registry INF. Add to the release live CD's configure line (below)
   `-DLIVECD_EXTRA_FILE_LIST=<Out>/livecd-files.lst -DLIVECD_EXTRA_REGISTRY_INF=<Out>/livecd-run.inf`, then
   `ninja -C <outdir> liberntiso`. A WSL build reads the folder through `/mnt`. LiberNT's source is not changed.
-- At boot a `Run` entry starts `pe\libernt-start.cmd`: ICU is installed (PowerShell cannot start before that, so
-  it is a `.cmd`), the menus' shortcuts are made, and the panel starts with `-Boot`.
+- **Roda is the shell** since 28 Dec 2026, so Explorer's desktop no longer shows before Ianitor. The user's `Shell` value
+  runs `pe\libernt-start.vbs`, which runs `pe\libernt-start.cmd` without a console: ICU is installed (PowerShell cannot
+  start before that, so it is a `.cmd`), `pe\libernt-progress.ps1` shows the steps below the door, the menus' shortcuts
+  are made, and the panel starts Roda. The panel starts Explorer when no shell is left: 5 s after exit code 1, for
+  which LiberNT's winlogon starts none, and 20 s after any other. "Restart desktop" brings Roda back.
+- This needs a LiberNT that opens folder windows while another program is the shell. Before that fix they never appear.
 - **The compositor (`dwm`) stays on** since 23 Dec 2026. From 13 to 23 Dec the script switched it off, because the
   screen stopped at its first frame with the LiberNT of that time. LiberNT 71376d482bb does not do that. With the
   compositor off, Roda's lower bar is not drawn, and its Programs menu redraws as a whole at each mouse move (it flickers).
-- **LiberNT's own programs:** Roda hides Explorer's taskbar, and the Start menu with it. `pe\libernt-shortcuts.ps1` puts
+- **LiberNT's own programs:** Explorer's Start menu is not there while Roda is the shell. `pe\libernt-shortcuts.ps1` puts
   the shortcuts from LiberNT's Start menu folder, and its Control Panel, in a LiberNT column of Roda's Programs menu.
-  Explorer draws the desktop icons; Roda's own are off (`EnableDesktop`).
+  Roda draws the desktop icons (`EnableDesktop`); This PC, Network and the browser are shortcuts from the same script.
+- **Sign-out does nothing** on the live CD, and a shut down after it does not work either (28 Dec, `shutdown /l`; a
+  comment in LiberNT's winlogon says so too). Roda's menu there does not offer it.
 - The CD built at 19:41 (391 MB, 261 MB without Ianitor) started the panel by itself at 19:42 (BIOS) and 19:45
   (UEFI), screen live, about 1,150 MB of 2 GB free with the panel running. From a second CD the panel opened Disk
   Generalmajor (18:29 and 18:55).

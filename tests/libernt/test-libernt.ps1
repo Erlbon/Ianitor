@@ -254,12 +254,36 @@ try {
     $ov = Join-Path $tmp 'overlay'
     [void](& (Join-Path $repo 'dev\New-IanitorLiberNtOverlay.ps1') -PwshZip (Join-Path $tmp 'pwsh.zip') -IcuMsi (Join-Path $tmp 'icu.msi') -Out $ov)
     $lst = @([IO.File]::ReadAllLines((Join-Path $ov 'livecd-files.lst')))
-    $need = 'Ianitor/libernt-start.cmd', 'Ianitor/pwsh/pwsh.exe', 'Ianitor/icu/icu.msi', 'Ianitor/LICENSE', 'reactos/system32/ianitor-menu.ps1', 'reactos/Web/Ianitor/IanitorLive.ps1'
+    $need = 'Ianitor/libernt-start.vbs', 'Ianitor/libernt-start.cmd', 'Ianitor/libernt-progress.ps1', 'reactos/ianitor-rodashell.flag', 'Ianitor/pwsh/pwsh.exe', 'Ianitor/icu/icu.msi', 'Ianitor/LICENSE', 'reactos/system32/ianitor-menu.ps1', 'reactos/Web/Ianitor/IanitorLive.ps1'
     $miss = @($need | Where-Object { $lst -notcontains ($_ + '=root/' + $_) })
     Check ($miss.Count -eq 0) 'the list has the start script, PowerShell, ICU, the panel and the own tools' ($miss -join ', ')
     $gone = @($lst | Where-Object { -not (Test-Path -LiteralPath (Join-Path $ov ($_ -split '=', 2)[1])) })
     Check ($gone.Count -eq 0) 'every listed source exists, relative to the list' ($gone -join ', ')
-    Check ([IO.File]::ReadAllText((Join-Path $ov 'livecd-run.inf')).Contains('CurrentVersion\Run","Ianitor"')) 'the Run entry that starts it'
+    $inf = [IO.File]::ReadAllText((Join-Path $ov 'livecd-run.inf'))
+    Check ($inf.Contains('HKCU,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","Shell",0x00020000,"%SystemRoot%\system32\wscript.exe //B //NoLogo %SystemDrive%\Ianitor\libernt-start.vbs"') -and -not $inf.Contains('CurrentVersion\Run"')) 'Ianitor''s start is the shell, not a Run entry behind Explorer'
+    # Explorer takes over when Roda ends. LiberNT's winlogon does not do that after exit code 1, so the panel does
+    foreach ($fn in 'Get-ShellFallback', 'Sync-ShellFallback') { . ([scriptblock]::Create((Get-FunctionText (Join-Path $repo 'pe\panel\IanitorShellHost.ps1') $fn))) }
+    $script:fbShell = $false; $script:fbStarted = 0
+    function Test-ShellWindow { return $script:fbShell }
+    function Write-MenuLog { }
+    function Start-Process { $script:fbStarted++ }
+    $oldDrive = $env:SystemDrive; $oldRoot = $env:SystemRoot
+    $Sys = $tmp
+    try {
+        $env:SystemDrive = Join-Path $ov 'root'; $env:SystemRoot = Join-Path $ov 'root\reactos'
+        foreach ($t in @(
+                @('exit code 1, just now: it may be a sign-out', 1, 0, $false, 0), @('exit code 1', 1, 6, $false, 1), @('another exit code: first winlogon''s turn', 0, 0, $false, 0),
+                @('another exit code and no shell after 20 s', 0, 21, $false, 1), @('a shell is there', 1, 6, $true, 0))) {
+            $Ui = @{ ShellGone = [DateTime]::Now.AddSeconds(-$t[2]); ShellGoneCode = $t[1] }
+            $script:fbShell = $t[3]; $script:fbStarted = 0
+            Sync-ShellFallback; Sync-ShellFallback
+            Check ($script:fbStarted -eq $t[4]) ('Roda ended, ' + $t[0] + ': Explorer started ' + $t[4] + ' times') $script:fbStarted
+        }
+        Remove-Item -LiteralPath (Join-Path $env:SystemRoot 'ianitor-rodashell.flag')
+        $Ui = @{ ShellGone = [DateTime]::Now; ShellGoneCode = 1 }; $script:fbShell = $false; $script:fbStarted = 0
+        Sync-ShellFallback
+        Check ($script:fbStarted -eq 0) 'on the WinPE stick, where Roda is not the shell, nothing is started'
+    } finally { $env:SystemDrive = $oldDrive; $env:SystemRoot = $oldRoot; Remove-Item function:Start-Process, function:Test-ShellWindow }
     # LiberNT cannot read shortcuts made on the build PC, so the CD lists them and its start script makes them there
     Check ($lst -contains 'Ianitor/libernt-shortcuts.ps1=root/Ianitor/libernt-shortcuts.ps1') 'the shortcut script is on the CD'
     Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('libernt-shortcuts.ps1')) 'the start script runs it'
