@@ -160,8 +160,8 @@ Our own code has the MIT licence (`LICENSE`). These parts have the licence of th
   [Cairo Desktop Environment](https://github.com/cairoshell/cairoshell) (Apache-2.0).
 - TestDisk-I and PhotoRec-I: TestDisk and PhotoRec by Christophe Grenier (GPL-2.0), with our patches.
 - Salvage: RecuperaBit by Andrea Lazzarotto (GPL-3.0-or-later).
-- Effigi: GNU ddrescue (GPL-3.0), sgdisk from GPT fdisk by Rod Smith (GPL-2.0), ntfsclone and ntfsresize from ntfs-3g
-  (GPL-2.0), and qemu-img (GPL-2.0).
+- Effigi: GNU ddrescue (GPL-2.0-or-later), sgdisk from GPT fdisk by Rod Smith (GPL-2.0), ntfsclone and ntfsresize from
+  ntfs-3g (GPL-2.0), and qemu-img (GPL-2.0).
 - PEroxide dejunker: BleachBit (GPL-3.0-or-later). Its community rules are
   [Winapp2](https://github.com/MoscaDotTo/Winapp2) (CC BY-SA 4.0). The filter that chooses the rules comes from
   [Kestrel](https://github.com/mustafamelihcetin/kestrel-app) (MIT).

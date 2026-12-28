@@ -81,21 +81,28 @@ These are the owner's words or decisions, with dates.
   `panel.ps1`, `screentest.ps1` (counts different screenshots); `run.ps1` and `vm.ps1` got `-Vga`. The runs are in
   `RUNS.md`.
 - The laptop's `build-payloads.ps1` deletes the whole `payloads-amd64` folder before it writes.
-- 27 Dec, BIOS settings (`owntools\ianitor-bios.ps1`, only on the LiberNT stick): it needs the LiberNT branch
-  `uefi-hii-database`, whose loader puts the list of settings in the registry. Built CD in a VM with UEFI and made-up
+- 27 Dec, BIOS settings (`owntools\ianitor-bios.ps1`, only on the LiberNT stick): it needs LiberNT from
+  our fork's `master`, whose loader puts the list of settings in the registry. Built CD in a VM with UEFI and made-up
   settings, 23:03 to 23:07: opened from its tile, one value changed, read back, and put back from the saved copy. The same
   CD starts with an old BIOS too. **Not tested on a real PC.** Known limit: a BIOS can accept a value and ignore it (AMD
   boards keep some settings in a second place, the APCB, which this tool does not write).
 - 28 Dec, BIOS tuning and MemTest86+ (cards 4430 to 4435): the same tool has a Tuning view, and the first start after a
   change shows what the BIOS kept. `check-bios-<PC>.json` in `ianitorpe\backups` holds the change until it is answered.
-  The memory test needs the LiberNT branch `memory-test-entry`: build with `BOOTLOADER_MEMORY_TEST` (the overlay
+  The memory test needs LiberNT from our fork's `master` (since 28 Dec): build with `BOOTLOADER_MEMORY_TEST` (the overlay
   script says how). Ianitor sets the UEFI variable `LiberNTBootOnce` to the id of the entry, and LiberNT's boot manager
   deletes it and starts that entry once. The firmware must start the stick again, so put the stick first in the boot
   order. MemTest86+ is GPL-2.0. Its source: <https://memtest.org/download/v9.20/mt86plus_9.20.src.zip>.
   Tried in a VM on 28 Dec with a made-up BIOS (the last CD's system with these scripts and a new boot part): write,
   restart, the check, the processor test, one start of the memory test, Keep, and the old value back. With 1.5 GB of
   memory the processor test crashed (PowerShell 7 got no memory for its heap); with 2.5 GB it ran. Not tried: a real
-  PC, and a full CD build with `BOOTLOADER_MEMORY_TEST`.
+  PC.
+- 28 Dec, the first full CD with every tool (`-ToolsCache`) and the memory test: Ianitor `ff19255`, our LiberNT fork
+  `25df32adf6e`, built in WSL 10:25 to 11:11, 785 MB. Its `boot.wim`, which is loaded into memory, is 718 MB. Tried in a VM
+  (UEFI, 4 GB, made-up BIOS) 11:13 to 11:18: Roda and the full menu start; BIOS settings shows its suggestion;
+  `qemu-img` makes and reads a qcow2 file; `ddrescue` prints its version; the source files, `SOURCES.md` and Effigi's
+  `SOURCE.txt` are there; the memory test starts once, and the CD starts normally after it. Seen: the tile of Disk
+  Generalmajor cuts off its last line when the tab has all its tiles. Not tried: a real PC, a USB stick, a PC with
+  little memory. That CD does not have the licence texts that the overlay script adds since then.
 
 ### Space tally: the GPL and LGPL sources
 
@@ -107,9 +114,6 @@ gigantic"):** the source of the seven parts without an official GitHub repositor
 (two versions), libiconv 10.2 (two versions), libunistring 4.8, GMP 2.1, libtasn1 1.7, GPT fdisk 0.2, ddrescue 0.1. The
 folder is in `boot`, because LiberNT's build packs the other folders into `boot.wim`, which is loaded into memory. With
 `-ToolsCache` only.
-
-Still open: the overlay script does not copy the licence texts of LibreHardwareMonitor, PawnIO and libbde, and
-`lhm/licenses` still says that their source is on a stick made for giving away.
 
 This is what all the sources would take, as packed files. Update the table and that page when a GPL or LGPL part comes in, goes
 out or gets a new version. 1 MB = 1,000,000 bytes.
