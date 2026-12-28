@@ -10,8 +10,11 @@
     - the drive letters: IOCTL_VOLUME_GET_VOLUME_DISK_EXTENTS on \\.\L:, else IOCTL_STORAGE_GET_DEVICE_NUMBER, else the
       volume's first sector compared with each partition's first sector;
     - the volumes: [IO.DriveInfo].
-  The writing commands Ianitor uses (Format-Volume, Initialize-Disk, Set-Disk, ...) get a stand-in too, which changes
-  NOTHING and says plainly: "There is no Format-Volume command on this system ...". The buttons stay (every action has
+  Set-Disk takes a disk offline or online, or sets it read-only, with LiberNT's own IOCTL_DISK_SET_DISK_ATTRIBUTES.
+  Initialize-Disk writes an empty table with IOCTL_DISK_CREATE_DISK; New-Partition and Format-Volume run LiberNT's own
+  diskpart, and read the disk again afterwards (its exit code is 0 also when it failed).
+  The other writing commands Ianitor uses (Remove-Partition, Resize-Partition, ...) get a stand-in too, which changes
+  NOTHING and says plainly: "There is no Resize-Partition command on this system ...". The buttons stay (every action has
   a button); they explain instead of failing with PowerShell's "not recognized" text.
   Objects carry IanitorStandIn = $true. Health is the disk's own answer (the NVMe health log, or SMART's failure
   prediction); a disk that gives none is 'Unknown', never guessed. A disk also carries
@@ -66,13 +69,13 @@ function Initialize-IssNative {
     return $script:IssApi
 }
 
-function Open-IssDevice([string]$Path) {
-    # READ ONLY: GENERIC_READ, share read + write, OPEN_EXISTING. -> @{ H = the handle; S = one FileStream over it, made
+function Open-IssDevice([string]$Path, [switch]$Write) {
+    # READ ONLY (GENERIC_READ) unless -Write (the writing commands below); share read + write, OPEN_EXISTING. -> @{ H = the handle; S = one FileStream over it, made
     # on the first read and kept (a second stream on the same handle would close it when the first is collected) }, or
     # $null when it cannot be opened. Close-IssDevice ends both.
     try {
         $api = Initialize-IssNative
-        $h = $api::CreateFileW($Path, [uint32]2147483648, [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
+        $h = $api::CreateFileW($Path, [uint32]$(if ($Write) { 3221225472 } else { 2147483648 }), [uint32]3, [IntPtr]::Zero, [uint32]3, [uint32]0, [IntPtr]::Zero)
         if (-not $h -or $h.IsInvalid) { return $null }
         return @{ H = $h; S = $null }
     } catch { return $null }
@@ -313,6 +316,12 @@ function Get-IssLetterMap($Disks) {
     return $map
 }
 
+function Get-IssFakeDisks {
+    # test hook: IANITOR_STORAGE_STANDIN_DISKS = image files (';' between them) read as disks 0, 1, ... instead of the
+    # PC's own disks (nothing is ever written to them either)
+    return @(([string]$env:IANITOR_STORAGE_STANDIN_DISKS) -split ';' | Where-Object { $_ })
+}
+
 function Get-IssState([switch]$Fresh) {
     # every disk, its partitions and the letters, read once and kept 3 s (a window asks Get-Disk and Get-Partition
     # many times in a row)
@@ -328,9 +337,7 @@ function Get-IssState([switch]$Fresh) {
     } catch { }
     $disks = @()
     $miss = 0
-    # test hook: IANITOR_STORAGE_STANDIN_DISKS = image files (';' between them) read as disks 0, 1, ... instead of the
-    # PC's own disks (nothing is ever written to them either)
-    $fake = @(([string]$env:IANITOR_STORAGE_STANDIN_DISKS) -split ';' | Where-Object { $_ })
+    $fake = @(Get-IssFakeDisks)
     if ($fake.Count) { $cim = @{} }
     for ($n = 0; $n -lt 32; $n++) {
         if ($fake.Count) { if ($n -ge $fake.Count) { break }; $h = Open-IssDevice $fake[$n] }
@@ -356,7 +363,10 @@ function Get-IssState([switch]$Fresh) {
         $label = Read-IssBytes $h 32768 72 $sector
         $isStart = ($label -and [Text.Encoding]::ASCII.GetString($label, 1, 5) -ceq 'CD001' -and [Text.Encoding]::ASCII.GetString($label, 40, 32).Trim() -eq 'LiberNT')
         $bus = Get-IssBus $h $c
-        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Bus = $bus; Counters = (Get-IssHealth $h $bus); Table = $table; IsStart = $isStart }
+        # IOCTL_DISK_GET_DISK_ATTRIBUTES: the attributes at 8, bit 0 = offline, bit 1 = read-only
+        $at = Invoke-IssIoctl $h ([uint32]0x000700F0) 16
+        $attr = $(if ($at) { [int]$at[8] } else { 0 })
+        $disks += @{ Number = $n; Handle = $h; Size = $size; Sector = $sector; Cim = $c; Bus = $bus; Counters = (Get-IssHealth $h $bus); Table = $table; IsStart = $isStart; Offline = [bool]($attr -band 1); ReadOnly = [bool]($attr -band 2) }
     }
     $letters = @{}
     if (-not $fake.Count) { $letters = Get-IssLetterMap $disks }   # image files (tests) have no drive letters
@@ -392,13 +402,22 @@ function Get-IssState([switch]$Fresh) {
             if ([System.IO.File]::Exists($l + ':\boot.wim') -and [System.IO.File]::Exists($l + ':\efi\LiberNT\Boot\winload.efi')) { $dk.IsStart = $true }
         }
         $boot = [bool](@($parts | Where-Object { $_.IsBoot }).Count)
+        # the largest gap between the partitions, in whole MB from a whole MB (as LiberNT's diskpart places them); a GPT
+        # disk keeps its last sectors for the second copy of the table
+        $gap = [long]0; $from = [long]1MB
+        $end = $(if ($dk.Table.Style -eq 'GPT') { [long]$dk.Size - 16384 - $dk.Sector } else { [long][math]::Min([long]$dk.Size, [long]4294967296 * $dk.Sector) })
+        foreach ($p in @($parts | Where-Object { $_.Type -ne 'Logical' } | Sort-Object Offset) + @([pscustomobject]@{ Offset = $end; Size = 0 })) {
+            $gap = [math]::Max($gap, [long][math]::Floor([decimal]$p.Offset / 1MB) * 1MB - $from)
+            $from = [math]::Max($from, [long][math]::Ceiling([decimal]($p.Offset + $p.Size) / 1MB) * 1MB)
+        }
         $outDisks += [pscustomobject]@{
             Number = $dk.Number; FriendlyName = $model; Model = $model; SerialNumber = $serial; Manufacturer = ''; FirmwareVersion = ''
             Size = [uint64]$dk.Size; AllocatedSize = [uint64]((@($parts | ForEach-Object { [long]$_.Size }) | Measure-Object -Sum).Sum)
             PartitionStyle = $dk.Table.Style; Guid = $dk.Table.Guid; Signature = $dk.Table.Signature; BusType = $dk.Bus
             UniqueId = $(if ($dk.Table.Guid) { $dk.Table.Guid } elseif ($serial) { $serial } else { 'PhysicalDrive' + $dk.Number + ':' + $dk.Size })
-            IsOffline = $false; OfflineReason = $null; IsReadOnly = $false; IsSystem = $boot; IsBoot = $boot; IsClustered = $false
-            OperationalStatus = 'Online'; HealthStatus = $(if ($dk.Counters) { $dk.Counters.Health } else { 'Unknown' }); Counters = $dk.Counters; NumberOfPartitions = $parts.Count
+            IsOffline = $dk.Offline; OfflineReason = $null; IsReadOnly = $dk.ReadOnly; IsSystem = $boot; IsBoot = $boot; IsClustered = $false
+            OperationalStatus = $(if ($dk.Offline) { 'Offline' } else { 'Online' }); HealthStatus = $(if ($dk.Counters) { $dk.Counters.Health } else { 'Unknown' }); Counters = $dk.Counters; NumberOfPartitions = $parts.Count
+            LargestFreeExtent = [uint64]$(if ($dk.Table.Style -eq 'RAW') { 0 } else { $gap })
             LogicalSectorSize = [uint32]$dk.Sector; PhysicalSectorSize = [uint32]$dk.Sector; ProvisioningType = 'Fixed'
             IsLiberNtStick = $dk.IsStart; Location = ''; Path = ('\\.\PhysicalDrive' + $dk.Number); MediaType = 'Unspecified'; IanitorStandIn = $true
         }
@@ -409,7 +428,7 @@ function Get-IssState([switch]$Fresh) {
 }
 
 function Stop-IssNoCommand([string]$Name) {
-    # the writing commands: change nothing, say so plainly (2600B)
+    # the writing commands LiberNT has nothing for: change nothing, say so plainly (2600B)
     throw ('There is no ' + $Name + ' command on this system (it has no Windows Storage module), so nothing was changed.')
 }
 
@@ -529,11 +548,117 @@ function Update-HostStorageCache {
     $script:IssCache = $null
 }
 
-# the writing commands Ianitor uses: plain functions (any parameters, so the message below is what the button shows)
-function Format-Volume { Stop-IssNoCommand 'Format-Volume' }
-function Initialize-Disk { Stop-IssNoCommand 'Initialize-Disk' }
-function New-Partition { Stop-IssNoCommand 'New-Partition' }
-function Set-Disk { Stop-IssNoCommand 'Set-Disk' }
+function Lock-IssVolume([string]$Letter) {
+    # -> the volume, locked and dismounted until Close-IssDevice. Locking saves what is still in memory, and fails when a
+    # program has a file open on it
+    $v = Open-IssDevice ('\\.\' + $Letter + ':') -Write
+    if (-not $v -or $null -eq (Invoke-IssIoctl $v ([uint32]0x00090018) 0)) {   # FSCTL_LOCK_VOLUME
+        Close-IssDevice $v
+        throw ($Letter + ': is in use. Close the windows and programs that use it, then try again.')
+    }
+    [void](Invoke-IssIoctl $v ([uint32]0x00090020) 0)   # FSCTL_DISMOUNT_VOLUME
+    return $v
+}
+
+function Set-Disk {
+    # IanitorStandIn: offline or online, read-only or writable, until the next restart
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true, Position = 0)][uint32]$Number, [Nullable[bool]]$IsOffline, [Nullable[bool]]$IsReadOnly)
+    $fake = @(Get-IssFakeDisks)
+    $path = $(if ($fake.Count) { $fake[$Number] } else { '\\.\PhysicalDrive' + $Number })
+    $what = $(if ($IsOffline) { 'offline' } elseif ($null -ne $IsOffline) { 'online' } elseif ($IsReadOnly) { 'read-only' } else { 'writable' })
+    $in = New-Object byte[] 40   # SET_DISK_ATTRIBUTES: the size at 0, Persist at 4 (LiberNT refuses it), the new bits at 8, which bits at 16
+    $in[0] = 40
+    if ($null -ne $IsOffline) { $in[16] = 1; if ($IsOffline) { $in[8] = 1 } }
+    if ($null -ne $IsReadOnly) { $in[16] = $in[16] -bor 2; if ($IsReadOnly) { $in[8] = $in[8] -bor 2 } }
+    $volumes = @(); $disk = $null
+    try {
+        if ($IsOffline) {
+            $now = Get-IssState -Fresh
+            if (@($now.Disks | Where-Object { $_.Number -eq $Number -and $_.IsBoot }).Count) { throw ('This system is running from disk ' + $Number + ', so it stays online.') }
+            foreach ($p in @($now.Parts | Where-Object { $_.DiskNumber -eq $Number -and $_.DriveLetter -ne [char]0 })) { $volumes += Lock-IssVolume ([string]$p.DriveLetter) }
+        }
+        $disk = Open-IssDevice $path -Write
+        if ($disk -and $null -ne $IsOffline -and -not $IsOffline) {
+            # LiberNT keeps the partition table in memory, and writes that copy back when another disk has the same ID:
+            # IOCTL_DISK_UPDATE_PROPERTIES + IOCTL_DISK_GET_DRIVE_LAYOUT_EX make it read what is on the disk now
+            [void](Invoke-IssIoctl $disk ([uint32]0x00070140) 0)
+            [void](Invoke-IssIoctl $disk ([uint32]0x00070050) 65536)
+        }
+        if (-not $disk -or $null -eq (Invoke-IssIoctl $disk ([uint32]0x0007C0F4) 0 $in)) { throw ('This system did not take disk ' + $Number + ' ' + $what + '.') }
+    } finally {
+        foreach ($v in $volumes) { Close-IssDevice $v }
+        Close-IssDevice $disk
+        $script:IssCache = $null
+    }
+    if ($IsOffline) {
+        # the volumes go a moment after the disk
+        for ($i = 0; $i -lt 20 -and @((Get-IssState -Fresh).Parts | Where-Object { $_.DiskNumber -eq $Number -and $_.DriveLetter -ne [char]0 }).Count; $i++) { Start-Sleep -Milliseconds 500 }
+        if ($i -eq 20) { throw ('Disk ' + $Number + ' is offline, but its volumes are still open.') }
+    }
+}
+
+function Initialize-Disk {
+    # IanitorStandIn: a new, empty partition table on a disk that has none
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true, Position = 0)][uint32]$Number, [ValidateSet('GPT', 'MBR')][string]$PartitionStyle = 'GPT')
+    $d = @((Get-IssState -Fresh).Disks | Where-Object { $_.Number -eq $Number })[0]
+    if (-not $d) { throw ('Disk ' + $Number + ' is not there.') }
+    if ($d.PartitionStyle -ne 'RAW') { throw ('Disk ' + $Number + ' already has a partition table, so nothing was changed.') }
+    $in = New-Object byte[] 24   # CREATE_DISK: the style at 0 (0 MBR, 1 GPT), then the MBR signature, or the disk GUID and the number of entries
+    $id = [Guid]::NewGuid().ToByteArray()
+    if ($PartitionStyle -eq 'GPT') { $in[0] = 1; [Array]::Copy($id, 0, $in, 4, 16); $in[20] = 128 } else { [Array]::Copy($id, 0, $in, 4, 4) }
+    $disk = Open-IssDevice $d.Path -Write
+    try { $ok = ($disk -and $null -ne (Invoke-IssIoctl $disk ([uint32]0x0007C058) 0 $in)) } finally { Close-IssDevice $disk }   # IOCTL_DISK_CREATE_DISK
+    if (-not $ok -or @((Get-IssState -Fresh).Disks | Where-Object { $_.Number -eq $Number })[0].PartitionStyle -ne $PartitionStyle) { throw ('This system could not write a partition table on disk ' + $Number + '.') }
+}
+
+function Invoke-IssDiskpart([string[]]$Lines) {
+    $exe = Join-Path $env:SystemRoot 'System32\diskpart.exe'
+    if (-not (Test-Path -LiteralPath $exe)) { throw 'This system has no diskpart, so nothing was changed.' }
+    $f = [IO.Path]::GetTempFileName()
+    try { [IO.File]::WriteAllLines($f, $Lines, (New-Object Text.ASCIIEncoding)); [void](& $exe /s $f) } finally { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+
+function New-Partition {
+    # IanitorStandIn: one partition in the largest free space, with a drive letter (LiberNT gives every new one a letter)
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true, Position = 0)][uint32]$DiskNumber, [switch]$UseMaximumSize, [switch]$AssignDriveLetter)
+    $now = Get-IssState -Fresh
+    $d = @($now.Disks | Where-Object { $_.Number -eq $DiskNumber })[0]
+    if (-not $d -or $d.LargestFreeExtent -lt 1MB) { throw ('Disk ' + $DiskNumber + ' has no free space for a partition, so nothing was changed.') }
+    $old = @($now.Parts | Where-Object { $_.DiskNumber -eq $DiskNumber } | ForEach-Object { $_.Offset })
+    # diskpart takes the first gap that is large enough, so the size of the largest gap picks that one
+    Invoke-IssDiskpart @(('select disk ' + $DiskNumber), ('create partition primary size=' + [long]($d.LargestFreeExtent / 1MB) + $(if ($d.PartitionStyle -eq 'MBR') { ' id=07' } else { '' })))
+    for ($i = 0; $i -lt 20; $i++) {
+        $np = @((Get-IssState -Fresh).Parts | Where-Object { $_.DiskNumber -eq $DiskNumber -and $old -notcontains $_.Offset })[0]
+        if ($np -and $np.DriveLetter -ne [char]0) { return $np }
+        Start-Sleep -Milliseconds 500
+    }
+    if ($np) { throw ('The partition on disk ' + $DiskNumber + ' was made, but this system gave it no drive letter, so it is not formatted.') }
+    throw ('This system could not make a partition on disk ' + $DiskNumber + '.')
+}
+
+function Format-Volume {
+    # IanitorStandIn: a quick format of a partition that has a drive letter
+    [CmdletBinding()]
+    param([Parameter(Mandatory = $true)]$Partition, [string]$FileSystem = 'NTFS', [string]$NewFileSystemLabel = '', [switch]$Confirm)
+    $l = ([string]$Partition.DriveLetter).Trim([char]0)
+    if (-not $l) { throw 'This partition has no drive letter, and this system can only format one that has. Nothing was changed.' }
+    if ($Partition.IsBoot) { throw ('This system is running from ' + $l + ':, so it is not formatted.') }
+    $v = Lock-IssVolume $l
+    try { $old = [string](Read-IssBytes $v 0 512 4096) } finally { Close-IssDevice $v }
+    Invoke-IssDiskpart @(('select volume ' + $l), ('format fs=' + $FileSystem + ' quick'))
+    # a format writes a new serial number into the first sector
+    $v = Open-IssDevice ('\\.\' + $l + ':')
+    try { $new = [string](Read-IssBytes $v 0 512 4096) } finally { Close-IssDevice $v }
+    $vol = Get-Volume -DriveLetter $l
+    if (-not $new -or $new -eq $old -or $vol.FileSystem -ne $FileSystem) { throw ($l + ': could not be formatted as ' + $FileSystem + '.') }
+    if ($NewFileSystemLabel) { ([IO.DriveInfo]$l).VolumeLabel = $NewFileSystemLabel }   # diskpart would keep the quotes around a label with a space
+    Get-Volume -DriveLetter $l
+}
+
+# the other writing commands Ianitor uses: plain functions (any parameters, so the message below is what the button shows)
 function Remove-Partition { Stop-IssNoCommand 'Remove-Partition' }
 function Resize-Partition { Stop-IssNoCommand 'Resize-Partition' }
 function Set-Partition { Stop-IssNoCommand 'Set-Partition' }

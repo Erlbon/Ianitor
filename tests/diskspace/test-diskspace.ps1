@@ -262,6 +262,7 @@ try {
     Check '10k ... Save list wrote the list of Users' ((Test-Path -LiteralPath $saved) -and ([IO.File]::ReadAllText($saved) -match 'C:\\Users\\anna\\Videos\\') -and (Get-Line $o 'foot') -like '*The list is saved:*') (Get-Line $o 'foot')
     $o = Invoke-Ds @('-FromJson', ($j1 + ',' + $j3), '-RenderPng', (Join-Path $work 'two.png'))
     Check '10l two drives: This PC holds both' ((Get-Line $o 'path') -eq 'This PC' -and (Get-Line $o 'blocks') -like 'C: * | D: *') ((Get-Line $o 'path') + ' / ' + (Get-Line $o 'blocks'))
+    Check '10l2 ... and the foot says the reading is done' ((Get-Line $o 'foot') -like '*Read from a saved gdu list.*') (Get-Line $o 'foot')
     $o = Invoke-Ds @('-FromJson', $j1, '-Probe', '-Open', 'C:\Users\anna\Videos')
     Check '10m -Probe: no window, the biggest and the kinds as text' (($o -join "`n") -match 'Disk space: C:\\Users\\anna\\Videos, 5\.0 GB' -and ($o -join "`n") -match 'Videos \(\.mp4 \.mkv\)') ($o -join ' / ')
     # 2516A-2521A in the GUI

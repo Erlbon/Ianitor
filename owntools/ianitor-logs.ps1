@@ -382,7 +382,7 @@ function Get-LgVerdict($Item, [string]$Plain, $Marks, [bool]$Trunc) {
 
 $LgModes = @(@('errors7', 'Errors and critical, last 7 days'), @('warn30', 'Errors and warnings, last 30 days'), @('all', 'Everything, the newest 3000'))
 
-function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Max) {
+function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Max, [scriptblock]$Tick = $null) {
     # Read an .evtx WITHOUT the Windows Event Log API, for a PE that cannot (LiberNT): run ianitor_evtx_dump.py on the
     # stick's Python. Returns event-like objects NEWEST first, so Read-LgEvents' [array]::Reverse puts them oldest first
     # as Get-WinEvent does, or @() with $script:LgPyErr set. Message is left $null so Read-LgEvents builds the data line:
@@ -402,8 +402,17 @@ function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Ma
     $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
     $out = ''
     try {
-        $proc = [System.Diagnostics.Process]::Start($psi)
-        $out = $proc.StandardOutput.ReadToEnd(); [void]$proc.StandardError.ReadToEnd(); $proc.WaitForExit()
+        $proc = New-Object System.Diagnostics.Process; $proc.StartInfo = $psi; [void]$proc.Start()
+        if ($Tick) {
+            # keep the window alive while the pure-Python reader parses a large .evtx: ReadToEndAsync drains both pipes
+            # from a thread-pool thread (so the child never stalls on a full pipe), and $Tick repaints the elapsed-time
+            # line on this thread until stdout reaches end of file. Without this the UI thread blocks and looks hung.
+            $outTask = $proc.StandardOutput.ReadToEndAsync(); $errTask = $proc.StandardError.ReadToEndAsync()
+            while (-not $outTask.IsCompleted) { & $Tick; Start-Sleep -Milliseconds 150 }
+            $proc.WaitForExit(); $out = $outTask.Result; [void]$errTask.Result
+        } else {
+            $out = $proc.StandardOutput.ReadToEnd(); [void]$proc.StandardError.ReadToEnd(); $proc.WaitForExit()
+        }
         if ($proc.ExitCode -ne 0) { $script:LgPyErr = 'the .evtx reader failed (exit ' + $proc.ExitCode + ').'; return @() }
     } catch { $script:LgPyErr = 'the .evtx reader could not be started: ' + $_.Exception.Message; return @() }
     $recs = $null; try { $recs = $out | ConvertFrom-Json } catch { $script:LgPyErr = 'the .evtx reader returned no readable events.'; return @() }
@@ -423,7 +432,7 @@ function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Ma
     return $objs.ToArray()
 }
 
-function Read-LgEvents([string]$Path, [string]$Mode) {
+function Read-LgEvents([string]$Path, [string]$Mode, [scriptblock]$Tick = $null) {
     # a binary .evtx of the installed Windows, read with Get-WinEvent -Path, as text lines (oldest first). When this PE
     # cannot read it through Get-WinEvent (LiberNT), Get-LgPyEvents reads the .evtx binary itself (no Windows API).
     $r = @{ Lines = New-Object System.Collections.Generic.List[string]; Note = ''; Error = $null; Stats = @{}; Crit = 0; Err = 0; Warn = 0
@@ -458,9 +467,9 @@ function Read-LgEvents([string]$Path, [string]$Mode) {
             $lv = switch ($Mode) { 'warn30' { '1,2,3' } 'all' { '' } default { '1,2' } }
             $days = switch ($Mode) { 'warn30' { 30 } 'all' { 0 } default { 7 } }
             $since = if ($days) { (Get-Date).ToUniversalTime().AddDays(-$days).ToString('yyyy-MM-ddTHH:mm:ssZ', [System.Globalization.CultureInfo]::InvariantCulture) } else { '' }
-            $ev = @(Get-LgPyEvents $Path $lv $since $max)
+            $ev = @(Get-LgPyEvents $Path $lv $since $max $Tick)
             if (-not $ev.Count -and $Mode -ne 'all' -and -not $script:LgPyErr) {
-                $ev = @(Get-LgPyEvents $Path $lv '' 300)
+                $ev = @(Get-LgPyEvents $Path $lv '' 300 $Tick)
                 if ($ev.Count) { $r.Note = 'Nothing in the chosen days, so these are the newest ' + $ev.Count + ' of any age.' }
             }
             if (-not $ev.Count) {
@@ -913,6 +922,8 @@ $script:LgMarks = $null
 $script:LgTipWord = $null
 $script:LgMode = 'errors7'
 $script:LgModeBusy = $false
+$script:LgScanning = $false
+$script:LgScanSw = $null
 $script:LgOpened = $null
 
 $form = New-IanitorForm -Title 'Ianitor - Logs' -Width 1180 -Height 760
@@ -988,7 +999,7 @@ $tree.Add_DrawNode({
     $fc = $n.ForeColor; if ($fc.IsEmpty) { $fc = $IanitorTheme.Text }
     [System.Windows.Forms.TextRenderer]::DrawText($e.Graphics, $n.Text, $font, $r, $fc, [System.Windows.Forms.TextFormatFlags]'VerticalCenter, Left, NoPrefix, SingleLine, EndEllipsis')
 })
-$tree.Add_AfterSelect({ param($s, $e) if ($e.Node -and $e.Node.Tag) { Show-LgItem $e.Node.Tag } })
+$tree.Add_AfterSelect({ param($s, $e) if ($script:LgScanning) { return } if ($e.Node -and $e.Node.Tag) { Show-LgItem $e.Node.Tag } })
 $split.Panel1.Padding = New-Object System.Windows.Forms.Padding(6, 6, 0, 6)
 $split.Panel1.Controls.Add($tree)
 
@@ -1032,7 +1043,7 @@ $cbMode.BackColor = $IanitorTheme.SlateDark; $cbMode.ForeColor = $IanitorTheme.T
 foreach ($m in $LgModes) { [void]$cbMode.Items.Add($m[1]) }
 $cbMode.SelectedIndex = 0
 $cbMode.Add_SelectedIndexChanged({
-    if ($script:LgModeBusy) { return }
+    if ($script:LgModeBusy -or $script:LgScanning) { return }
     $script:LgMode = $LgModes[$cbMode.SelectedIndex][0]
     if ($script:LgCur -and $script:LgCur.Kind -eq 'evtx') { Show-LgEvents $script:LgCur }
 })
@@ -1211,15 +1222,33 @@ function Show-LgText($It, [bool]$Whole) {
     } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
 }
 
+function Get-LgScanLabel([string]$Base, [int]$Seconds) {
+    # the live "scanning" line: an animated run of dots (1-3, so a long read never looks frozen) and the time so far.
+    $dots = ('.' * (1 + ($Seconds % 3))).PadRight(3)
+    $t = if ($Seconds -lt 60) { "$Seconds s" } else { '{0} min {1:00} s' -f [int][math]::Floor($Seconds / 60), ($Seconds % 60) }
+    return "$Base$dots  ($t)"
+}
+
+function Show-LgScanTick([string]$Base) {
+    # repaint the scan line from the UI thread; called before a slow read and between reads of the worker's output.
+    $cMeta.Text = Get-LgScanLabel $Base ([int]$script:LgScanSw.Elapsed.TotalSeconds)
+    Update-LgCard; [System.Windows.Forms.Application]::DoEvents()
+}
+
 function Show-LgEvents($It) {
+    if ($script:LgScanning) { return }   # a click or mode change during a scan is ignored until it finishes
     Set-LgTools 'evtx' $false
     $script:LgModeBusy = $true
     for ($i = 0; $i -lt $LgModes.Count; $i++) { if ($LgModes[$i][0] -eq $script:LgMode) { $cbMode.SelectedIndex = $i } }
     $script:LgModeBusy = $false
-    $cMeta.Text = 'Reading the event log (this can take a moment) ...'; $cVerdict.Text = ''; Update-LgCard; [System.Windows.Forms.Application]::DoEvents()
+    $cVerdict.Text = ''
+    $script:LgScanSw = [System.Diagnostics.Stopwatch]::StartNew()
+    $base = 'Reading the event log (this can take a moment)'
+    Show-LgScanTick $base
     $form.Cursor = [System.Windows.Forms.Cursors]::WaitCursor
+    $script:LgScanning = $true
     try {
-        $r = Read-LgEvents $It.Path $script:LgMode
+        $r = Read-LgEvents $It.Path $script:LgMode { Show-LgScanTick $base }
         $v = Get-LgEventVerdict $r
         $cMeta.Text = 'Written by: ' + $It.Writer + '.  Last written: ' + (Format-LgWhen $It.Time) + '.  Size: ' + (Format-LgSize $It.Size) +
                       '.  Shown: ' + $LgModes[$cbMode.SelectedIndex][1].ToLowerInvariant() + ', oldest first.  Where: ' + $It.Path
@@ -1232,7 +1261,7 @@ function Show-LgEvents($It) {
         Set-LgCodesLine
         if ($r.Count) { Set-LgLine ((Get-LgCount $r.Count 'event') + '. [Ianitor: ...] after an event says what it means in plain words. Choose more above.') '' }
         Update-LgCard
-    } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default }
+    } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default; $script:LgScanning = $false }
 }
 
 function Move-LgError([int]$Dir) {

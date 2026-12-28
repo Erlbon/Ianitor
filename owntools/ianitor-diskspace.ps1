@@ -702,7 +702,9 @@ function Complete-DsRead {
     $n = $(if ($Open) { Find-DsNode $Open } else { $null })
     if (-not $n) { $n = Get-DsHome }
     Set-DsFolder $n $false
-    Update-DsButtons
+    # with several drives This PC is open already, so Set-DsFolder draws nothing
+    Update-DsCrumb; Update-DsButtons; Update-DsFoot
+    $script:DsMap.Invalidate(); $script:DsList.Invalidate()
 }
 
 function Step-DsRead {

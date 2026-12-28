@@ -129,6 +129,11 @@ function Get-UfPhotoRec {
     return ''
 }
 
+function Get-UfSaveText([bool]$InMemory) {
+    if ($InMemory) { return 'The scan is kept in memory while it runs, so it is gone when the PC restarts.' }
+    return 'The scan is saved on the stick while it runs. If the PC stops, pick this disk again and the scan continues from there.'
+}
+
 function Get-UfScanDir {
     # 819A: the scan's save file lives on the stick, so it survives a restart
     if ($script:Test) { $d = Join-Path $script:Work 'scans' }
@@ -463,7 +468,7 @@ function New-UfBar([int]$Pct, [int]$W) {
 # State
 # ---------------------------------------------------------------------------
 
-$script:Uf = @{ Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Status = $null; Note = ''; NoteBad = $false
+$script:Uf = @{ InMemory = $false; Patients = @(); Cur = $null; Step = 'idle'; Job = $null; Status = $null; Note = ''; NoteBad = $false
                 SmartOk = $false; ScanAnyway = $false; ScanResult = $null; Tree = $false; TreeBroken = $false; Filter = 'all'
                 Target = ''; TargetWhy = ''; Restore = $null; Pr = $null; PrJob = $null; FindAt = -1
                 # 1500 1501: what the hand-off came to (read once, at the first look); 1425A: the list folded on that disk
@@ -953,7 +958,7 @@ function Show-UfView {
         $c.Controls.Add((New-UfRow -Icon 'clock' -Text $msg -Width $w))
         if ($s -and $s.bad_blocks -and [int]$s.bad_blocks -gt 0) { $c.Controls.Add((New-UfRow -Icon 'warn' -Text ([string]$s.bad_blocks + ' blocks could not be read (they count as empty). The disk is failing: stop and copy it first if you can.') -Color $IanitorTheme.Warn -Width $w)) }
         if ($isTree) { $c.Controls.Add((New-UfRow -Icon 'info' -Text 'Rebuilding the file list from the saved scan. The disk is not read again.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
-        else { $c.Controls.Add((New-UfRow -Icon 'save' -Text 'The scan is saved on the stick while it runs. If the PC stops, pick this disk again and the scan continues from there.' -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
+        else { $c.Controls.Add((New-UfRow -Icon 'save' -Text (Get-UfSaveText $script:Uf.InMemory) -Color $IanitorTheme.TextDim -IconColor $IanitorTheme.TextDim -Width $w)) }
         $br = New-UfButtonRow; $b = New-UfButton 'Stop (keeps what was read)' 'stop' $IanitorTheme.Bad; $b.Add_Click({ Stop-UfJob }); $br.Controls.Add($b); $c.Controls.Add($br)
     } elseif ($script:Uf.Tree) {
         $r = $script:Uf.ScanResult
@@ -1136,7 +1141,8 @@ function Start-UfScan([switch]$Resume, [switch]$Fresh) {
     $rest = @('--state', $sp.State, '--tree', $sp.Tree); if ($Resume) { $rest += '--resume' }
     $script:Uf.Tree = $false; $script:Uf.Restore = $null; $script:M = @{}; $script:TreeView.Nodes.Clear()
     $script:Uf.Step = 'scanning'
-    if (-not $script:Test -and -not (Get-UfStick)) { $script:Uf.Note = 'No IanitorPE stick found: the scan is saved on X:, which is gone at restart.'; $script:Uf.NoteBad = $true }
+    $script:Uf.InMemory = (-not $script:Test -and -not (Get-UfStick))
+    if ($script:Uf.InMemory) { $script:Uf.Note = 'No IanitorPE stick found: the scan is saved on X:, which is gone at restart.'; $script:Uf.NoteBad = $true }
     Start-UfWorkerJob 'scan' $rest
     Show-UfView
 }

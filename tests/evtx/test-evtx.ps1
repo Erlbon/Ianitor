@@ -83,5 +83,15 @@ Check ($null -ne $one -and $one.Level -is [int] -and $one.Id -is [int] -and $one
 Check ($null -eq $one.Message) 'Message is left $null so the tool builds the data line itself'
 Check (@($ge)[0].TimeCreated -ge @($ge)[-1].TimeCreated) 'records come back newest first, as Get-WinEvent gives them'
 
+Write-Host '7. the slow read is driven without blocking the UI thread, and the scan line shows an elapsed time'
+# a $Tick makes Get-LgPyEvents drain the worker with ReadToEndAsync and pump between reads; same events must come back
+$gt = @(Get-LgPyEvents $good '1,2' '' 2000 { })
+Check (@($gt).Count -eq 10) ('the non-blocking (ticked) read returns the same 10 events (got ' + @($gt).Count + ')')
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\ianitor-logs.ps1') -Name 'Get-LgScanLabel')))
+$l0 = Get-LgScanLabel 'Reading' 0
+Check ($l0 -match '\(0 s\)' -and $l0 -match '\.') 'the scan line shows the seconds so far and a dot'
+Check ((Get-LgScanLabel 'Reading' 90) -match '1 min 30 s') 'past a minute it reads as minutes and seconds'
+Check ((Get-LgScanLabel 'R' 1) -ne (Get-LgScanLabel 'R' 2) -and (Get-LgScanLabel 'R' 3) -match 'R\.  ') 'the dots cycle 1-2-3 so the line keeps moving'
+
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0

@@ -159,10 +159,78 @@ try {
     $vol = Get-Volume -DriveLetter $sysL
     Check ($vol -and [string]$vol.DriveLetter -eq $sysL -and $vol.Size -gt 0 -and $vol.FileSystem) 'Get-Volume -DriveLetter: the system drive, with size and file system' ([string]$vol.FileSystem)
     Check (@(Get-PhysicalDisk).Count -eq 2 -and (Get-PhysicalDisk)[0].DeviceId -eq '0' -and (Get-PhysicalDisk)[0].MediaType -eq 'Unspecified') 'Get-PhysicalDisk: one per disk, media type not guessed'
-    foreach ($w in @('Format-Volume', 'Initialize-Disk', 'Set-Disk', 'New-Partition', 'Remove-Partition', 'Set-Partition')) {
+    foreach ($w in @('Remove-Partition', 'Resize-Partition', 'Set-Partition')) {
         $err = ''; try { & $w -DiskNumber 0 -IsOffline $false -Confirm:$false } catch { $err = $_.Exception.Message }
         Check ($err -eq ('There is no ' + $w + ' command on this system (it has no Windows Storage module), so nothing was changed.')) ($w + ': changes nothing and says so') $err
     }
+    $err = ''; try { Set-Disk -Number 0 -IsOffline $true } catch { $err = $_.Exception.Message }
+    Check ($err -match 'did not take disk 0 offline') 'Set-Disk: an image file cannot go offline, and it says so' $err
+    # Set-Disk against a pretend LiberNT: what it asks of the volume and the disk, in which order
+    $sd = & {
+        function Open-IssDevice([string]$Path, [switch]$Write) { return @{ H = $Path; S = $null } }
+        function Close-IssDevice($Dev) { $script:SdCalls += ('close ' + $Dev.H) }
+        function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [byte[]]$InBytes = @()) {
+            $script:SdCalls += ('{0:X} {1}' -f $Code, $Dev.H)
+            if ($Code -eq 0x90018 -and $script:SdBusy) { return $null }
+            if ($Code -eq 0x7C0F4) { $script:SdSet = $InBytes; $script:SdOff = [bool]($InBytes[8] -band 1) }
+            return , (New-Object byte[] $OutSize)
+        }
+        function Get-IssState([switch]$Fresh) {
+            return @{ Disks = @([pscustomobject]@{ Number = 0; IsBoot = $script:SdBoot })
+                Parts = @([pscustomobject]@{ DiskNumber = 0; DriveLetter = $(if ($script:SdOff) { [char]0 } else { [char]'T' }) }) }
+        }
+        foreach ($case in 'offline', 'busy', 'boot', 'online') {
+            $script:SdCalls = @(); $script:SdSet = $null; $script:SdBusy = ($case -eq 'busy'); $script:SdBoot = ($case -eq 'boot'); $script:SdOff = ($case -eq 'online')
+            $e = ''; try { Set-Disk -Number 0 -IsOffline ($case -ne 'online') } catch { $e = $_.Exception.Message }
+            [pscustomobject]@{ Error = $e; Codes = (@($script:SdCalls | Where-Object { $_ -notlike 'close*' } | ForEach-Object { ($_ -split ' ')[0] }) -join ','); Set = $script:SdSet }
+        }
+    }
+    Check (-not $sd[0].Error -and $sd[0].Codes -eq '90018,90020,7C0F4') 'Set-Disk offline: the volume is locked and closed before the disk goes offline' ($sd[0].Codes + ' ' + $sd[0].Error)
+    Check ($sd[0].Set.Length -eq 40 -and $sd[0].Set[0] -eq 40 -and $sd[0].Set[4] -eq 0 -and $sd[0].Set[8] -eq 1 -and $sd[0].Set[16] -eq 1) 'Set-Disk offline: SET_DISK_ATTRIBUTES, not kept after a restart' ([string]$sd[0].Set)
+    Check ($sd[1].Error -match 'T: is in use' -and -not $sd[1].Set) 'Set-Disk offline: a volume in use stops it, the disk stays online' $sd[1].Error
+    Check ($sd[2].Error -match 'running from disk 0' -and -not $sd[2].Codes) 'Set-Disk offline: never the disk the system runs from' $sd[2].Error
+    Check (-not $sd[3].Error -and $sd[3].Codes -eq '70140,70050,7C0F4' -and $sd[3].Set[8] -eq 0 -and $sd[3].Set[16] -eq 1) 'Set-Disk online: the partition table is read again first' ($sd[3].Codes + ' ' + $sd[3].Error)
+    Check ($d[1].LargestFreeExtent -eq 3MB) 'Get-Disk: the largest free space, without the end a GPT disk keeps' ([string]$d[1].LargestFreeExtent)
+    # Viper's "Make it usable" against a pretend LiberNT: a new table, one partition, a format
+    $mu = & {
+        function Open-IssDevice([string]$Path, [switch]$Write) { return @{ H = $Path; S = $null } }
+        function Close-IssDevice($Dev) { }
+        function Start-Sleep { }
+        function Invoke-IssIoctl($Dev, [uint32]$Code, [int]$OutSize, [byte[]]$InBytes = @()) {
+            if ($Code -eq 0x90018 -and $script:MuCase -eq 'busy') { return $null }
+            if ($Code -eq 0x7C058) { $script:MuCreate = $InBytes; $script:MuStyle = $(if ($InBytes[0] -eq 1) { 'GPT' } else { 'MBR' }) }
+            return , (New-Object byte[] $OutSize)
+        }
+        function Invoke-IssDiskpart([string[]]$Lines) {
+            $script:MuLines += ($Lines -join '; ')
+            if ($Lines[1] -like 'create*' -and $script:MuCase -ne 'nopart') { $script:MuPart = $true }
+            if ($Lines[1] -like 'format*' -and $script:MuCase -ne 'nofmt') { $script:MuBoot = 9 }
+        }
+        function Read-IssBytes { return , [byte[]]@($script:MuBoot) }
+        function Get-Volume { [pscustomobject]@{ FileSystem = 'NTFS' } }
+        function Get-IssState([switch]$Fresh) {
+            $parts = @([pscustomobject]@{ DiskNumber = 1; Offset = 1MB; DriveLetter = [char]'S'; IsBoot = $false })
+            if ($script:MuPart) { $parts += [pscustomobject]@{ DiskNumber = 1; Offset = 9MB; DriveLetter = [char]'T'; IsBoot = $false } }
+            return @{ Disks = @([pscustomobject]@{ Number = 1; Path = 'disk1'; PartitionStyle = $script:MuStyle; LargestFreeExtent = 254MB }); Parts = $parts }
+        }
+        foreach ($case in 'good', 'table', 'nopart', 'busy', 'nofmt') {
+            $script:MuCase = $case; $script:MuCreate = $null; $script:MuLines = @(); $script:MuPart = $false; $script:MuBoot = 1; $script:MuStyle = $(if ($case -eq 'table') { 'MBR' } else { 'RAW' })
+            $e = ''; try { Initialize-Disk -Number 1 -PartitionStyle GPT; $np = New-Partition -DiskNumber 1 -UseMaximumSize -AssignDriveLetter; [void](Format-Volume -Partition $np -FileSystem NTFS -Confirm:$false) } catch { $e = $_.Exception.Message }
+            [pscustomobject]@{ Error = $e; Create = $script:MuCreate; Lines = ($script:MuLines -join ' | ') }
+        }
+    }
+    Check (-not $mu[0].Error -and $mu[0].Lines -eq 'select disk 1; create partition primary size=254 | select volume T; format fs=NTFS quick') 'make it usable: one partition in the largest free space, and that one is formatted' ($mu[0].Lines + ' ' + $mu[0].Error)
+    Check ($mu[0].Create.Length -eq 24 -and $mu[0].Create[0] -eq 1 -and $mu[0].Create[20] -eq 128) 'make it usable: a GPT table for 128 partitions' ([string]$mu[0].Create)
+    Check ($mu[1].Error -match 'already has a partition table' -and -not $mu[1].Create) 'Initialize-Disk: a disk with a table keeps it' $mu[1].Error
+    Check ($mu[2].Error -match 'could not make a partition' -and $mu[2].Lines -notmatch 'format') 'New-Partition: no new partition is an error, nothing is formatted' $mu[2].Error
+    Check ($mu[3].Error -match 'T: is in use' -and $mu[3].Lines -notmatch 'format') 'Format-Volume: a volume in use is not formatted' $mu[3].Error
+    Check ($mu[4].Error -match 'could not be formatted') 'Format-Volume: an unchanged first sector is an error' $mu[4].Error
+    $state = & {
+        function Invoke-IssIoctl($Dev, [uint32]$Code) { if ($Code -eq 0x700F0) { $b = New-Object byte[] 16; $b[8] = 3; return , $b }; return $null }
+        (Get-IssState -Fresh).Disks[0]
+    }
+    Check ($state.IsOffline -and $state.IsReadOnly -and $state.OperationalStatus -eq 'Offline') 'Get-Disk: offline and read-only as the disk itself says' ($state.OperationalStatus)
+    $script:IssCache = $null
     Check ((Get-FileHash -LiteralPath $mbrImg).Hash -eq $mbrHash -and (Get-FileHash -LiteralPath $gptImg).Hash -eq $gptHash) 'the image files are unchanged (read only)'
     # the bus: what the disk says itself comes before WMI, which says SCSI for an NVMe disk on LiberNT
     $scsi = [pscustomobject]@{ InterfaceType = 'SCSI' }
@@ -284,6 +352,14 @@ try {
         Sync-ShellFallback
         Check ($script:fbStarted -eq 0) 'on the WinPE stick, where Roda is not the shell, nothing is started'
     } finally { $env:SystemDrive = $oldDrive; $env:SystemRoot = $oldRoot; Remove-Item function:Start-Process, function:Test-ShellWindow }
+    # Erlend 26 Dec 2026: the LiberNT version calls itself Ianitor; IanitorPE is the Windows PE stick
+    $pe = @(Get-ChildItem -LiteralPath (Join-Path $ov 'root') -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('IanitorPE') } | ForEach-Object { $_.Name })
+    Check ($pe.Count -eq 0 -and [IO.File]::ReadAllText((Join-Path $ov 'root\reactos\system32\ianitor-menu.ps1')).Contains("`$form.Text = 'Ianitor'")) 'nothing on the CD says IanitorPE; the panel is called Ianitor' ($pe -join ', ')
+    Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1')).Contains("`$form.Text = 'IanitorPE'")) 'the stick keeps the name IanitorPE'
+    $logo = ([IO.File]::ReadAllLines((Join-Path $repo 'art\ianitor-logo.txt')) | ForEach-Object { "        '$_'" }) -join "`n"
+    $notae = Join-Path $ov 'root\reactos\system32\ianitor-notae.ps1'; $bad = $null
+    [void][System.Management.Automation.Language.Parser]::ParseFile($notae, [ref]$null, [ref]$bad)
+    Check (@($bad).Count -eq 0 -and [IO.File]::ReadAllText($notae).Replace("`r`n", "`n").Contains("`$Banner = @(`n" + $logo + "`n    )")) 'the start console prints the logo without PE'
     # LiberNT cannot read shortcuts made on the build PC, so the CD lists them and its start script makes them there
     Check ($lst -contains 'Ianitor/libernt-shortcuts.ps1=root/Ianitor/libernt-shortcuts.ps1') 'the shortcut script is on the CD'
     Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\libernt-start.cmd')).Contains('libernt-shortcuts.ps1')) 'the start script runs it'
