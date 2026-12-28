@@ -185,6 +185,40 @@ function Sync-FullScreenWindows {
     } catch { Write-MenuLog ('window check: ' + $_.Exception.Message) }
 }
 
+function Test-ShellWindow {
+    # user32!GetShellWindow: does a program (Explorer, or Roda with /Shell=true) hold the shell's window?
+    if (-not $Ui.ShellWin) {
+        $asm = [System.Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorShellWin'), 'Run')
+        $tb = $asm.DefineDynamicModule('IanitorShellWin').DefineType('ShellWin', 'Public, Class')
+        $m = $tb.DefinePInvokeMethod('GetShellWindow', 'user32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
+            [Reflection.CallingConventions]::Standard, [IntPtr], [Type[]]@(),
+            [Runtime.InteropServices.CallingConvention]::Winapi, [Runtime.InteropServices.CharSet]::Unicode)
+        $m.SetImplementationFlags('PreserveSig')
+        $Ui.ShellWin = $tb.CreateType().GetMethod('GetShellWindow')
+    }
+    return ($Ui.ShellWin.Invoke($null, @()) -ne [IntPtr]::Zero)
+}
+
+function Get-ShellFallback([string]$Dir) {
+    # the program that is the shell's fallback on the LiberNT CD, where Roda is the shell; $null elsewhere
+    $vbs = Join-Path $env:SystemDrive 'Ianitor\libernt-start.vbs'
+    if ((Test-Path -LiteralPath (Join-Path $Dir 'ianitor-rodashell.flag')) -and (Test-Path -LiteralPath $vbs)) { return $vbs }
+    return $null
+}
+
+function Sync-ShellFallback {
+    # LiberNT's winlogon starts the shell again a second after it ended, but not after exit code 1 (as Windows), nor when
+    # Roda ended before it had the shell's window. So: 5 s after a 1 (a sign-out gives 1 too), else after 20 s with no shell.
+    if (-not $Ui.ShellGone) { return }
+    if (Test-ShellWindow) { $Ui.ShellGone = $null; return }
+    if (([DateTime]::Now - $Ui.ShellGone).TotalSeconds -lt $(if ($Ui.ShellGoneCode -eq 1) { 5 } else { 20 })) { return }
+    $Ui.ShellGone = $null
+    $vbs = Get-ShellFallback $env:SystemRoot
+    if (-not $vbs) { return }
+    Write-MenuLog 'no shell: starting Explorer'
+    Start-Process -FilePath (Join-Path $Sys 'wscript.exe') -ArgumentList '//B', '//NoLogo', $vbs
+}
+
 function Start-Roda {
     $exe = Join-Path $env:SystemDrive 'Program Files\Roda\Roda.exe'     # Roda 439A (2 Dec 2026)
     if (Get-Process -Name Roda -ErrorAction SilentlyContinue) { return }
@@ -263,6 +297,7 @@ function Start-Roda {
     }
     Write-MenuLog 'starting Roda'
     $script:RodaExitLogged = $false
+    $Ui.ShellGone = $null
     if ($script:RodaProc) { try { $script:RodaProc.Dispose() } catch { }; $script:RodaProc = $null }
     try {
         if ($cargs) { $script:RodaProc = Start-Process -FilePath $exe -WorkingDirectory (Split-Path $exe) -ArgumentList $cargs -PassThru }

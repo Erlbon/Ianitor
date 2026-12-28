@@ -111,6 +111,8 @@ function Show-Splash([int]$Step, [int]$Total, [string]$Status) {
     $pct = [int](100 * $sc / [Math]::Max(1, $Total))
     $line1 = ('    [' + ('#' * $fill) + ('-' * ($barw - $fill)) + ('] {0,3}%' -f $pct)).PadRight(72)
     $line2 = ('    ' + $Status).PadRight(72)
+    # the LiberNT CD shows this line below the door instead of a console (libernt-progress.ps1)
+    if ($env:IANITOR_PROGRESS) { try { [IO.File]::WriteAllText($env:IANITOR_PROGRESS, ('{0}  {1}%' -f $Status, $pct)) } catch { } }
     if ($script:BarRow -ge 0) {
         try { [Console]::SetCursorPosition(0, $script:BarRow) } catch { }
     }

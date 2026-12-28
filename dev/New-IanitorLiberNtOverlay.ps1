@@ -27,7 +27,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
 [IO.File]::WriteAllText((Join-Path $sys 'ianitor-build.txt'), ('{0}  {1}  build {2:yyyy-MM-dd HH:mm}  {1}  LiberNT' -f (Get-IbVersionLabel $repo), [char]0x00B7, (Get-Date)))
-Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'docs\SOURCES.md') -Destination $own
+Copy-Item -LiteralPath (Join-Path $repo 'pe\libernt-start.vbs'), (Join-Path $repo 'pe\libernt-start.cmd'), (Join-Path $repo 'pe\libernt-progress.ps1'), (Join-Path $repo 'pe\libernt-shortcuts.ps1'), (Join-Path $repo 'LICENSE'), (Join-Path $repo 'docs\SOURCES.md') -Destination $own
 Copy-Item -LiteralPath $IcuMsi -Destination (Join-Path $own 'icu')
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $PwshZip).Path, (Join-Path $own 'pwsh'))
@@ -39,6 +39,10 @@ function Copy-OverlayTree([string]$From, [string]$To) {
 }
 if ($ToolsCache) {
     $manifest = @(Read-IbManifest (Join-Path $repo 'tools-manifest.json'))
+    # the CD's own RodaPE: the stick's has no fixes for LiberNT, and does not show the Recycle Bin on its desktop
+    $roda = @($manifest | Where-Object { $_.id -eq 'rodape' })[0]
+    $roda.url = 'https://github.com/Erlbon/Roda/releases/download/rodape-0.4.1637/rodape-0.4.1637-x64.zip'
+    $roda.sha256 = '555b471d3aaa9b715b873b22e462a2acbbcfee794f6feecea426b63b84bebe64'; $roda.size = 74403121
     $pf = Join-Path $root 'Program Files'
     $placed = @{}
     $stick = Join-Path $root 'ianitorpe'
@@ -137,7 +141,7 @@ if ($ToolsCache) {
     New-Item -ItemType Directory -Force -Path $rodaLocal | Out-Null
     $rodaSettings = Get-IbRodaSettings
     $rodaSettings['Theme'] = 'Ianitor'
-    $rodaSettings['EnableDesktop'] = $false   # LiberNT's Explorer draws the desktop icons here; Roda's would lie on top of them
+    $rodaSettings['EnableDesktop'] = $true   # Roda is the shell here, so nothing else draws the desktop icons
     [IO.File]::WriteAllText((Join-Path $rodaLocal 'settings.json'), ($rodaSettings | ConvertTo-Json -Compress))
     # and its menus, the same as on the stick, with the CD's PowerShell
     $psExe = 'X:\Ianitor\pwsh\pwsh.exe'
@@ -164,6 +168,7 @@ if ($ToolsCache) {
     Copy-Item -LiteralPath (Join-Path $repo 'clamav\conf\freshclam.conf') -Destination (Join-Path $stick 'clamav\conf')
 }
 
+[IO.File]::WriteAllText((Join-Path $root 'reactos\ianitor-rodashell.flag'), '')   # the panel starts Roda as the shell
 $list = foreach ($f in Get-ChildItem -LiteralPath $root -Recurse -File) {
     $rel = $f.FullName.Substring($root.Length + 1).Replace('\', '/')
     "$rel=root/$rel"
@@ -178,7 +183,8 @@ if ($odd) { throw ('file names the CD list cannot carry: ' + ($odd -join ', ')) 
     '[AddReg]'
     # LiberNT has no Calibri; its stand-in draws bold wider than the labels measure, and text is cut off
     'HKLM,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\FontSubstitutes","Calibri",0x00000000,"Source Sans Pro"'
-    'HKCU,"SOFTWARE\Microsoft\Windows\CurrentVersion\Run","Ianitor",0x00020000,"%SystemRoot%\system32\cmd.exe /c %SystemDrive%\Ianitor\libernt-start.cmd"'
+    # the user's shell: Ianitor's start, which ends in Roda as the shell. LiberNT's Explorer never opens its desktop first
+    'HKCU,"SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon","Shell",0x00020000,"%SystemRoot%\system32\wscript.exe //B //NoLogo %SystemDrive%\Ianitor\libernt-start.vbs"'
     # Ianitor's own background from the first sign-in on, so LiberNT's blue one is not seen before the PC's facts are drawn
     'HKCU,"Control Panel\Desktop","Wallpaper",0x00020000,"%SystemRoot%\Web\Ianitor\desktop.png"'
 ))
