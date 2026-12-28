@@ -235,5 +235,7 @@ Add-Type -Namespace T -Name U -MemberDefinition '[System.Runtime.InteropServices
     $seen = $(if (Test-Path -LiteralPath $hwOut) { [IO.File]::ReadAllText($hwOut) } else { 'no answer ' + $script:HwErr })
     Check ($seen -eq 'Sensors True') ('Hardware: the window that opens after a driver restart is visible (' + $seen + ')')
 } finally { Remove-Item -LiteralPath $hwDir -Recurse -Force -ErrorAction SilentlyContinue }
+. ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-unformat.ps1' 'Get-UfSaveText')))
+Check ((Get-UfSaveText $true) -like '*gone when the PC restarts*' -and (Get-UfSaveText $false) -like '*saved on the stick*') 'Salvage: without a stick it does not promise that the scan survives a restart'
 
 exit $(if ($script:Fail) { 1 } else { 0 })

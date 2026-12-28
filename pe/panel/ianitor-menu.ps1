@@ -282,7 +282,7 @@ $Tools = @{
     # small raised amber "i" (Mark). A build without our window keeps the bare console tile.
     'testdisk'   = $(if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-testdisk.ps1')) {
                         $h = New-OwnTool 'TestDisk' 'ianitor-testdisk.ps1' 'Find lost partitions and make a disk start again'
-                        $h.Status = 'beta'; $h.Missing = 'a VM round'; $h.Mark = 'i'; $h
+                        $h.Mark = 'i'; $h
                     } else {
                         @{ Name = 'TestDisk'; Path = (Join-Path $Pf 'TestDisk\testdisk_win.exe'); Console = $true
                            Desc = 'Find lost partitions and make a disk start again' }
@@ -291,7 +291,7 @@ $Tools = @{
     # (ianitor-photorec.ps1, PhotoRec-I) with the raised "i"; a build without it keeps the bare console PhotoRec.
     'photorec'   = $(if (Test-Path -LiteralPath (Join-Path $WebI 'ianitor-photorec.ps1')) {
                         $h = New-OwnTool 'PhotoRec' 'ianitor-photorec.ps1' 'Dig photos and documents out of a damaged disk or card'
-                        $h.Status = 'beta'; $h.Missing = 'a VM round'; $h.Mark = 'i'; $h
+                        $h.Mark = 'i'; $h
                     } else {
                         @{ Name = 'PhotoRec'; Path = (Join-Path $Pf 'TestDisk\photorec_win.exe'); Console = $true
                            Desc = 'Dig photos and documents out of a damaged disk or card' }
@@ -337,7 +337,7 @@ $Tools = @{
     'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'event logs on LiberNT'; $h })
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
     'peroxide'   = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'
-    'virusscan'  = (& { $h = New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone'; $h.Status = 'beta'; $h.Missing = 'a scan for viruses'; $h })
+    'virusscan'  = (New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone')
     'startupdoc' = (& { $h = New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1' 'Turn off what starts with Windows. You can undo it'; $h.Status = 'beta'; $h.Missing = 'a start afterwards'; $h })
     # Vigil (2506-2515, 9 Dec 2026): our window over vigil.exe (Spoke-Vigil); read only. Beside the Startup doctor, which stays its own tool (2514A).
     'vigil'      = (New-OwnTool 'Vigil' 'ianitor-vigil.ps1' 'Check a Windows for spying and open doors')
@@ -345,13 +345,13 @@ $Tools = @{
     # Wi-Fi, Web browser, Tailscale, Remote desktop, PuTTY and VNC viewer have no tile: Wi-Fi is Roda's top bar item,
     # the others are Roda's Programs menu (the builder writes that menu itself, Build-Ianitor.ps1).
     # Viper (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
-    # disk" (1182B). Beta until the VM wipes a scratch disk. 1206A: the tile says "Viper" (the badge cut the long name).
-    'footgun'    = (& { $h = New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper'; $h.Status = 'beta'; $h.Missing = 'a VM test'; $h })
+    # disk" (1182B). 1206A: the tile says "Viper" (the badge cut the long name).
+    'footgun'    = (New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper')
     # Fake drive check (800A-807B): no tile since 1210A/1211A (Erlend 4 Dec 2026, "more a practical afterthought than a
     # main function"). Disk Generalmajor opens it from a USB stick or SD card's card ("Fake drive check..." button).
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
-    # the second try. Beta until a real formatted disk has been read in the PE (raw disk reads untested).
-    'unformat'   = (& { $h = New-OwnTool 'Salvage' 'ianitor-unformat.ps1' 'Files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a test on a real disk'; $h })
+    # the second try. Beta until files are restored from a disk that was formatted.
+    'unformat'   = (& { $h = New-OwnTool 'Salvage' 'ianitor-unformat.ps1' 'Files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a restore after a format'; $h })
     # Effigi, Copy to a new disk (card 504, 860: Data retrieval tab): a failing disk's used space onto a new disk with
     # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
     'effigi'     = (& { $h = New-OwnTool 'Effigi' 'ianitor-effigi.ps1' 'Copy one disk onto another'; $h.Status = 'beta'; $h.Missing = 'a real failing disk'; $h })
