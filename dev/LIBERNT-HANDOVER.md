@@ -103,6 +103,12 @@ These are the owner's words or decisions, with dates.
   `SOURCE.txt` are there; the memory test starts once, and the CD starts normally after it. Seen: the tile of Disk
   Generalmajor cuts off its last line when the tab has all its tiles. Not tried: a real PC, a USB stick, a PC with
   little memory. That CD does not have the licence texts that the overlay script adds since then.
+- 28 Dec, the BIOS window, round two (seven flaws in its look). The window now draws its rows, tick boxes, arrows and the
+  scroll bar of the settings list itself: LiberNT's own scroll bar stays partly white under its handle, also with the
+  theme `DarkMode_Explorer`. The menu list has a line "Not written yet" with the changes that wait. Tried in a VM (the CD
+  of 28 Dec with these scripts copied over its own) 12:42 to 13:01: mouse, wheel and keyboard, a list of choices, scrolling with
+  all three, one write, a restart, and the check after it. Not tried: a real PC, dragging the bar, a BIOS with
+  hundreds of settings.
 
 ### Space tally: the GPL and LGPL sources
 

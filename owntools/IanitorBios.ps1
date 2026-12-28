@@ -326,12 +326,12 @@ function Remove-BsCheck([string]$File) {
 function Read-BsCheck([string]$File) { return ([IO.File]::ReadAllText($File) | ConvertFrom-Json) }
 
 function Compare-BsCheck($Check, $Settings) {
-    # one row for each changed setting: Name, Old, New, Now ('' = no longer there), Kept
+    # one row for each changed setting: Name, Menu, Old, New, Now ('' = no longer there), Kept
     $now = @{}; foreach ($s in $Settings) { $now[$s.Id] = $s }
     foreach ($c in $Check.Settings) {
         $s = $now[$c.Id]
         $v = $(if ($s -and $s.Name -ceq $c.Name) { $s.Value } else { '' })
-        [pscustomobject]@{ Id = $c.Id; Name = $c.Name + ' (' + $c.Menu + ')'; Old = $c.Old; New = $c.New; Now = $v; Kept = ($v -ceq $c.New) }
+        [pscustomobject]@{ Id = $c.Id; Name = $c.Name; Menu = $c.Menu; Old = $c.Old; New = $c.New; Now = $v; Kept = ($v -ceq $c.New) }
     }
 }
 
