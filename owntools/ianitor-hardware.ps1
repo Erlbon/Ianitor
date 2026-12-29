@@ -517,6 +517,7 @@ function Update-HwStrips {
         $t.B2.Visible = [bool]$o.Why
         if ($p.Width -gt 0) { Update-HwStripLayout $p }
     }
+    $script:HwPages['Sensors'].Card.Tag.Graph.Invalidate()   # its text depends on the driver's state
 }
 
 function Invoke-HwDriverAction {
@@ -730,7 +731,7 @@ function ConvertTo-HwSensorRow($S, [string]$Kind) {
     $dim = $IanitorTheme.TextDim
     $now = Format-LhmValue $S.Type $S.Value
     $nowC = $IanitorTheme.Text; $maxC = $dim
-    if ($S.Type -eq 'Temperature') {
+    if ($S.Type -eq 'Temperature' -and (Test-HwTempIsReading $Kind $S.Name)) {
         if ($null -ne $S.Value) { $nowC = Get-HwTempColor $Kind $S.Value }
         if ($null -ne $S.Max -and (Get-HwTempColor $Kind $S.Max) -eq $IanitorTheme.Bad) { $maxC = $IanitorTheme.Bad }
     }

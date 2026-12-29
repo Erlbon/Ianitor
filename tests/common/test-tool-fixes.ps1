@@ -238,4 +238,34 @@ Add-Type -Namespace T -Name U -MemberDefinition '[System.Runtime.InteropServices
 . ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-unformat.ps1' 'Get-UfSaveText')))
 Check ((Get-UfSaveText $true) -like '*gone when the PC restarts*' -and (Get-UfSaveText $false) -like '*saved on the stick*') 'Salvage: without a stick it does not promise that the scan survives a restart'
 
+# 6. Hardware, disk temperatures (seen on a real PC, 29 Dec 2026): a Kingston at 25 C gave 65 C on the Summary, its limits
+# were red, and every lowest value was 0
+foreach ($n in 'Test-HwTempIsReading', 'Get-HwHottest') { if ($f = Get-FunctionText 'owntools\IanitorHardware.ps1' $n) { . ([scriptblock]::Create($f)) } }
+foreach ($n in 'Get-LhmKind', 'Get-LhmSnapshot', 'Format-LhmValue') { . ([scriptblock]::Create((Get-FunctionText 'owntools\IanitorLhm.ps1' $n))) }
+foreach ($n in 'Get-HwTempColor', 'ConvertTo-HwSensorRow', 'Update-HwStrips') { . ([scriptblock]::Create((Get-FunctionText 'owntools\ianitor-hardware.ps1' $n))) }
+$script:LhmShownTypes = @('Temperature', 'Fan', 'Voltage', 'Current', 'Power', 'Clock', 'Load', 'Control', 'Level', 'Flow')
+function New-FakeSensor([string]$Name, [string]$Type, $Value) {
+    $s = [pscustomobject]@{ Identifier = $Name; Name = $Name; SensorType = $Type; Value = $Value; Min = 0; Max = $Value }
+    $s | Add-Member ScriptMethod ResetMin { $this.Min = $null } -PassThru
+}
+$disk = [pscustomobject]@{ Identifier = '/nvme/0'; Name = 'KINGSTON'; HardwareType = 'Storage'; SubHardware = @()
+                           Sensors = @((New-FakeSensor 'Composite Temperature' 'Temperature' 25), (New-FakeSensor 'Temperature #2' 'Temperature' 64.9),
+                                       (New-FakeSensor 'Warning Temperature' 'Temperature' 83), (New-FakeSensor 'Read Activity' 'Load' 1)) }
+$disk | Add-Member ScriptMethod Update { }
+$script:LhmComputer = [pscustomobject]@{ Hardware = @($disk) }
+$snap = @(Get-LhmSnapshot); $by = @{}; foreach ($s in $snap[0].Sensors) { $by[$s.Name] = $s }
+Check ((Get-HwHottest $snap @([pscustomobject]@{ Temp = 23 }))['storage'] -eq 25) 'Hardware: the Summary shows the disk''s own temperature, not an extra sensor inside it'
+$c = @('Composite Temperature', 'Temperature #2', 'Warning Temperature' | ForEach-Object { (ConvertTo-HwSensorRow $by[$_] 'storage').Cells })
+Check ($c[1].C -eq $IanitorTheme.Good -and $c[5].C -eq $IanitorTheme.Text -and $c[9].C -eq $IanitorTheme.Text -and $c[11].C -eq $IanitorTheme.TextDim) 'Hardware: only the disk''s own temperature is coloured, not its limits or extra sensors'
+Check ($by['Composite Temperature'].Min -eq 25 -and $by['Read Activity'].Min -eq 0) 'Hardware: a disk''s lowest temperature is a real reading, and an idle load stays 0'
+$script:LhmComputer = $null
+
+# the stress test's box says whether there is a CPU temperature, so it is drawn again when the sensor driver is ready
+$script:Drawn = 0
+$graph = [pscustomobject]@{}; $graph | Add-Member ScriptMethod Invalidate { $script:Drawn++ }
+$script:HwStrips = @(); $script:HwPages = @{ Sensors = [pscustomobject]@{ Card = [pscustomobject]@{ Tag = @{ Graph = $graph } } } }
+function Get-HwDriverState { @{ Code = 'Ready'; Color = $IanitorTheme.Good; Text = ''; B1 = ''; Why = $false } }
+Update-HwStrips
+Check ($script:Drawn -eq 1) 'Hardware: the stress test''s box is drawn again when the sensor driver is ready'
+
 exit $(if ($script:Fail) { 1 } else { 0 })

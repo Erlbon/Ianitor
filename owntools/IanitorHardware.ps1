@@ -615,13 +615,20 @@ function Get-HwSnapPick {
     return $best
 }
 
+function Test-HwTempIsReading([string]$Kind, [string]$Name) {
+    # $false for a part's fixed limits, and for the numbered sensors inside a disk: a disk's limits hold for its own
+    # (composite) temperature, and an inner sensor can be 40 C hotter (a Kingston NVMe, 29 Dec 2026)
+    if ($Name -match 'Distance|Limit|Critical|Warning') { return $false }
+    return -not ($Kind -eq 'storage' -and $Name -match '^Temperature #\d')
+}
+
 function Get-HwHottest {
     # hottest temperature per kind (cpu, memory, board, gpu, storage) from a snapshot, plus SMART disk temps
     param($Snap, $Storage)
     $h = @{}
     foreach ($g in @($Snap)) {
         foreach ($s in $g.Sensors) {
-            if ($s.Type -ne 'Temperature' -or $null -eq $s.Value -or $s.Name -match 'Distance|Limit|Critical|Warning') { continue }
+            if ($s.Type -ne 'Temperature' -or $null -eq $s.Value -or -not (Test-HwTempIsReading $g.Kind $s.Name)) { continue }
             $v = [double]$s.Value; if ($v -le 0 -or $v -gt 150) { continue }
             if (-not $h.ContainsKey($g.Kind) -or $v -gt $h[$g.Kind]) { $h[$g.Kind] = $v }
         }
