@@ -114,19 +114,23 @@ function Save-BsCopy($Settings, $Pc, [string]$Dir) {
     # the values that can be changed, as they are now, in a file -> its path
     [void](New-Item -ItemType Directory -Force -Path $Dir)
     $file = Join-Path $Dir ('bios-' + ($Pc.Name -replace '[^A-Za-z0-9]+', '-').Trim('-') + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json')
-    $copy = [ordered]@{ Schema = 1; Pc = $Pc.Name; Bios = $Pc.Bios; Saved = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
+    $copy = [ordered]@{ Schema = 1; Pc = $Pc.Name; Code = $Pc.Key; Bios = $Pc.Bios; Saved = (Get-Date -Format 'yyyy-MM-dd HH:mm:ss')
         Settings = @($Settings | Where-Object { -not $_.Locked } | Select-Object Id, Menu, Name, Value) }
     [IO.File]::WriteAllText($file, ($copy | ConvertTo-Json -Depth 4), (New-Object System.Text.UTF8Encoding $false))
     return $file
 }
 
 function Compare-BsCopy([string]$File, $Settings, $Pc) {
-    # what must change to get the values of a copy back -> @{ Error; Changes = @{ Id = value }; Missing = count }
+    # what must change to get the values of a copy back -> @{ Error; Ask; Changes = @{ Id = value }; Missing = count; OtherBios }
+    # Ask = the user must say first that the copy is from this very PC ('' = its code proves it)
     try { $copy = [IO.File]::ReadAllText($File) | ConvertFrom-Json } catch { $copy = $null }
     if ($copy.Schema -ne 1) { return @{ Error = 'This file is not a copy of BIOS settings.' } }
     if ($copy.Pc -ne $Pc.Name) { return @{ Error = ('This copy is from another PC (' + $copy.Pc + '). This PC is ' + $Pc.Name + '.') } }
+    if ($copy.Code -and $Pc.Key -and $copy.Code -ne $Pc.Key) { return @{ Error = 'This copy is from another PC of the same model. Its values can stop this PC from starting, so they are not used.' } }
     $now = @{}; foreach ($s in $Settings) { $now[$s.Id] = $s }
-    $r = @{ Error = ''; Changes = @{}; Missing = 0 }
+    $r = @{ Error = ''; Ask = ''; Changes = @{}; Missing = 0; OtherBios = $(if ([string]$copy.Bios -cne $Pc.Bios) { [string]$copy.Bios } else { '' }) }
+    if (-not $copy.Code) { $r.Ask = 'This copy does not say which PC it is from, only the model: ' + $copy.Pc + ', saved ' + $copy.Saved + '. An older Ianitor made it, or that PC has no number of its own.' }
+    elseif (-not $Pc.Key) { $r.Ask = 'This PC has no number of its own, so Ianitor cannot see if the copy is from this PC or from another ' + $copy.Pc + '.' }
     foreach ($o in $copy.Settings) {
         $s = $now[$o.Id]
         # a BIOS update can give a number to another setting, so the name must fit too
@@ -205,8 +209,8 @@ function New-BsSuggestion([string]$Title, [string]$Why, [string]$Risk, $Pairs) {
     return [pscustomobject]@{ Title = $Title; Why = $Why; Risk = $Risk; Changes = $c; Now = $s[0].Value; New = $s[1] + $(if ($Pairs.Count -gt 1) { ' (and {0} more)' -f ($Pairs.Count - 1) }) }
 }
 
-function Get-BsSuggestions($Settings, [string]$Goal, [bool]$OldDisk) {
-    # Goal = Speed or Stability. OldDisk = an old-style (MBR) disk is in the PC, so Windows may need CSM.
+function Get-BsSuggestions($Settings, [string]$Goal, $OldDisk) {
+    # Goal = Speed or Stability. OldDisk (Test-BsOldDisk) = $true: Windows may need CSM; $null: nobody knows, so CSM stays too.
     $by = @{}
     foreach ($s in $Settings) {
         if ($s.Locked) { continue }
@@ -233,7 +237,9 @@ function Get-BsSuggestions($Settings, [string]$Goal, [bool]$OldDisk) {
     if ($bar -and $csm -and $csm.Value -match $on -and ($o = Find-BsOption $csm '^(disabled?|off)$')) { $pairs += , @($csm, $o) }
     if ($pairs.Count) {
         $r = New-BsSuggestion 'Let the processor reach all the graphics memory at once' $(if ($bar) { 'Some games run faster. Only for a PC with a separate graphics card that supports "Resizable BAR".' } else { 'This is the first of two steps. After the restart, look here again: the BIOS may then show "Resizable BAR" too.' }) 'If the screen stays black after the restart, reset the BIOS on the motherboard.' $pairs
-        $r | Add-Member Blocked $(if ($csm -and $r.Changes.ContainsKey($csm.Id) -and $OldDisk) { 'Not possible yet: this PC has an old-style (MBR) disk. If Windows is on it, Windows would no longer start.' } else { '' })
+        $r | Add-Member Blocked $(if (-not $csm -or -not $r.Changes.ContainsKey($csm.Id) -or $OldDisk -eq $false) { '' }
+            elseif ($OldDisk) { 'Not possible yet: this PC has an old-style (MBR) disk. If Windows is on it, Windows would no longer start.' }
+            else { 'Not possible now: Ianitor cannot see how every disk in this PC is set up. If Windows is on an old-style (MBR) disk, it would no longer start.' })
         $r
     }
 
@@ -248,8 +254,12 @@ function Get-BsSuggestions($Settings, [string]$Goal, [bool]$OldDisk) {
 }
 
 function Test-BsOldDisk {
-    # a disk inside the PC with an old-style (MBR) table. Get-Disk: Windows' own, or the stand-in on LiberNT
-    return [bool]@(Get-IanitorWinDisks | Where-Object { [string]$_.PartitionStyle -eq 'MBR' -and [string]$_.BusType -ne 'USB' }).Count
+    # is a disk with an old-style (MBR) table inside the PC? $null = not known: no disk is seen (the list failed, or the
+    # BIOS hides the disks behind RAID), or a disk's table could not be read (it then counts as RAW)
+    $styles = @(Get-IanitorWinDisks | Where-Object { [string]$_.BusType -ne 'USB' } | ForEach-Object { [string]$_.PartitionStyle })
+    if ($styles -contains 'MBR') { return $true }
+    if (-not $styles.Count -or @($styles | Where-Object { $_ -ne 'GPT' }).Count) { return $null }
+    return $false
 }
 
 # ---------------------------------------------------------------- after the restart (4435A) ---------------------------
@@ -258,7 +268,8 @@ function Test-BsOldDisk {
 # finds it, on whatever letter the drive has then. The file goes away when the user keeps the values or puts them back.
 
 function Get-BsPcKey {
-    # a short code for this very PC: two PCs of the same model differ. From the UUID in the SMBIOS table ('' = none)
+    # a short code for this very PC: two PCs of the same model differ. From the UUID in the SMBIOS table ('' = none).
+    # It is a hash, so the number itself is in no file
     $mod = [Reflection.Emit.AssemblyBuilder]::DefineDynamicAssembly((New-Object Reflection.AssemblyName 'IanitorSmbios'), 'Run').DefineDynamicModule('IanitorSmbios')
     $tb = $mod.DefineType('Smbios', 'Public, Class')
     $m = $tb.DefinePInvokeMethod('GetSystemFirmwareTable', 'kernel32.dll', [Reflection.MethodAttributes]'Public, Static, PinvokeImpl',
@@ -279,6 +290,8 @@ function Get-BsKeyFromSmbios([byte[]]$Table) {
     $p = 8
     while ($p + 24 -le $Table.Length -and $Table[$p + 1] -ge 4) {
         if ($Table[$p] -eq 1 -and $Table[$p + 1] -ge 24) {
+            # a maker that sets no UUID leaves it all 00 or all FF (SMBIOS), or at the example 00020003000400050006...: many PCs share those
+            if ([BitConverter]::ToString($Table, $p + 8, 16) -match '^(00-){15}00$|^(FF-){15}FF$|^00-02-00-03-00-04-00-05-00-06-00-07-00-08-00-09$') { return '' }
             $sha = [Security.Cryptography.SHA256]::Create()
             return ([BitConverter]::ToString($sha.ComputeHash($Table, $p + 8, 16), 0, 6) -replace '-', '').ToLowerInvariant()
         }

@@ -8,7 +8,9 @@ a small, standalone Win64 console executable built statically against upstream
 libyal/libbde (LGPL-3.0-or-later) that opens a BitLocker volume read-only
 (\\.\C: or a raw image file), unlocks it with a 48-digit recovery password or
 user passphrase passed on stdin, and writes the decrypted volume image to a
-destination file on another drive.
+destination file on another drive. A place that cannot be read becomes zeros in
+the image, so the size and all offsets stay right; stdout names each place
+("MISSING <offset> <length>") and the exit code is then 3.
 
 It requires no kernel filesystem driver (no Dokan, no WinFsp, no FUSE) and
 imports only KERNEL32.dll and the Windows Universal CRT (api-ms-win-crt-*).
@@ -68,6 +70,11 @@ How to Build (MSYS2 UCRT64 on Windows x64)
 
 Reference Build Verification (2026-12-19, MSYS2 UCRT64)
 -------------------------------------------------------
+  This build, the one in the tools release tools-2026-12-20, is from BEFORE the
+  "MISSING" change of 29 Dec 2026: it stops at the first place that cannot be
+  read, with exit code 1. The next tools release needs a new build, and its size
+  and SHA-256 here and in tools-manifest.json.
+
   bdeexport.exe:
     Size:     931328 bytes
     SHA-256:  c6d155f004ed6695ace670f7e16066888d34c4ec3c08e198934f3b252c226cef

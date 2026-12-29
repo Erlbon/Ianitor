@@ -252,7 +252,12 @@ switch ([string]$script:Wj.Mode) {
         }
         $txt = ('Put back ' + $rr.Written + ' saved blocks from ' + [string]$script:Wj.JournalPath + '.')
         if ($jr.Torn) { $txt += ' The last record was cut off and was left out.' }
-        try { Rename-Item -LiteralPath $script:Wj.JournalPath -NewName ((Split-Path -Leaf $script:Wj.JournalPath) + '.done') -Force } catch { }
+        if ($rr.Mismatch) {
+            $txt = ([string]$rr.Mismatch + ' of ' + $rr.Written + ' saved blocks did not read back the same, so files on this drive can be damaged. The saved blocks are still in ' + [string]$script:Wj.JournalPath + '. Try again, in another USB port if there is one. A fake or broken drive can have places that never keep anything.')
+            $script:St.Result = @{ Ok = $false; Text = $txt }
+            Stop-Job 'failed' $txt
+        }
+        try { Move-Item -LiteralPath $script:Wj.JournalPath -Destination ([string]$script:Wj.JournalPath + '.done') -Force } catch { }
         $script:St.Result = @{ Ok = $true; Text = $txt }
         Stop-Job 'done' $txt
     }

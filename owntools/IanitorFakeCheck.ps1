@@ -365,7 +365,8 @@ function Restore-FcJournal {
     # puts every saved block back, the LAST saved first: when two places are really one (the drive wraps), the
     # earliest copy - the one read before anything was written there - is written last and wins.
     # $Module / $Real (from the probe, when known): two places that are one cell are checked once, against the copy
-    # read first; places the drive does not keep are not checked.
+    # read first; places the drive does not keep are not checked. A saved block that holds the probe's own test data
+    # is not checked either: that place is the same cell as one saved before it, and the user's data is in that copy.
     param($Dev, $Items, [int64]$Module = 0, [int64]$Real = 0)
     $n = 0; $bad = 0
     for ($i = $Items.Count - 1; $i -ge 0; $i--) { Write-FcDevice $Dev $Items[$i].Off $Items[$i].Data; $n++ }
@@ -377,6 +378,7 @@ function Restore-FcJournal {
         $cell = $it.Off; if ($Module -gt 0) { $cell = $it.Off % $Module }
         if ($Real -gt 0 -and $cell -ge $Real) { continue }
         if ($seen.ContainsKey($cell)) { continue }; $seen[$cell] = $true
+        if ($it.Data.Length -eq $script:FcBlock -and [BitConverter]::ToInt32($it.Data, 0) -eq [BitConverter]::ToInt32($script:FcMagic, 0)) { continue }
         if (-not (Compare-FcFast (Read-FcDevice $Dev $it.Off $it.Data.Length) $it.Data)) { $bad++ }
     }
     return @{ Written = $n; Mismatch = $bad }

@@ -66,8 +66,8 @@ $manifest = @(Read-IbManifest (Join-Path $S.RepoRoot 'tools-manifest.json'))
 function Get-IbTool([string]$Id) { return @($manifest | Where-Object { $_.id -eq $Id })[0] }
 
 function Get-IbToolDir([string]$Id) {
-    # the folder the build copies a tool from: the user's local build (ToolPaths), else the download, unpacked once into
-    # <work>\cache\tools\<id>\unpacked. $null = the tool is not in this build.
+    # the folder the build copies a tool from: the user's local build (ToolPaths), else the download, unpacked by each
+    # build into <work>\cache\tools\<id>\unpacked. $null = the tool is not in this build.
     $t = Get-IbTool $Id
     if (-not $t) { return $null }
     if ($t.sourceOf -and -not $giveAway) { return $null }   # 1358B: the GPL source stays with the builder (even a local folder)
@@ -79,31 +79,22 @@ function Get-IbToolDir([string]$Id) {
     $out = Join-Path $dir 'unpacked'
     if ($Plan) { return $out }
     if (-not (Test-Path -LiteralPath $file)) { throw ($t.name + ' is not in the work folder (' + $file + '). Press Build Ianitor again: it downloads the tools first.') }
-    # 274: the folder is trusted only with a stamp of the download it came from (a new version with the same file name,
-    # or an unpack that was stopped half-way, is unpacked again); the unpack goes to unpacked.tmp and is renamed when whole
-    $stampFile = Join-Path $dir 'unpacked-from.txt'
-    $want = ([string]$t.sha256 + '|' + [IO.Path]::GetFileName($file))
-    $have = $(if (Test-Path -LiteralPath $stampFile) { [IO.File]::ReadAllText($stampFile).Trim() } else { '' })
-    if ((Test-Path -LiteralPath $out) -and $have -ne $want) { Remove-Item -LiteralPath $out -Recurse -Force }
-    if (-not (Test-Path -LiteralPath $out)) {
-        # 2433: the zip in the cache is checked just before it is unpacked: a tool zip keeps its name across releases, and a
-        # damaged or old one must not be unpacked and stamped with the new hash
-        if (-not (Test-IbCachedFileOk $file ([string]$t.sha256))) { throw ($t.name + ' is damaged or not complete (' + $file + '). Press Build Ianitor again: it downloads the file again.') }
-        $tmp = Join-Path $dir 'unpacked.tmp'
-        if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force }
-        New-Item -ItemType Directory -Force -Path $tmp | Out-Null
-        switch ($t.unpack) {
-            'zip'  { Expand-Archive -LiteralPath $file -DestinationPath $tmp -Force }
-            'copy' { Copy-Item -LiteralPath $file -Destination $tmp }
-            '7z'   {
-                $zr = Join-Path (Get-IbToolDir '7zr') '7zr.exe'
-                & $zr x -y ('-o' + $tmp) $file | Out-Null
-                if ($LASTEXITCODE -ne 0) { throw ('7zr could not open ' + $file + ' (exit ' + $LASTEXITCODE + ')') }
-            }
+    # each build unpacks again: 7zr and Dossier run here as administrator, and what was unpacked earlier can have been
+    # changed since. 2433: the download is checked just before; a tool zip keeps its name across releases
+    if (-not (Test-IbCachedFileOk $file ([string]$t.sha256))) { throw ($t.name + ' is damaged or not complete (' + $file + '). Press Build Ianitor again: it downloads the file again.') }
+    $tmp = Join-Path $dir 'unpacked.tmp'
+    foreach ($d in @($tmp, $out)) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
+    New-Item -ItemType Directory -Force -Path $tmp | Out-Null
+    switch ($t.unpack) {
+        'zip'  { Expand-Archive -LiteralPath $file -DestinationPath $tmp -Force }
+        'copy' { Copy-Item -LiteralPath $file -Destination $tmp }
+        '7z'   {
+            $zr = Join-Path (Get-IbToolDir '7zr') '7zr.exe'
+            & $zr x -y ('-o' + $tmp) $file | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw ('7zr could not open ' + $file + ' (exit ' + $LASTEXITCODE + ')') }
         }
-        Rename-Item -LiteralPath $tmp -NewName 'unpacked'
-        [IO.File]::WriteAllText($stampFile, $want)
     }
+    Rename-Item -LiteralPath $tmp -NewName 'unpacked'
     return $out
 }
 
@@ -246,6 +237,7 @@ try {
     if (-not $Plan -and -not (Test-IbAdmin)) { throw 'Run the builder as administrator: start it with Start-Builder.cmd.' }
     New-Item -ItemType Directory -Force -Path $logDir | Out-Null
     New-Item -ItemType Directory -Force -Path $tmpDir | Out-Null
+    if (-not $Plan) { foreach ($d in @((Join-Path $work 'cache'), $tmpDir)) { $open = Protect-IbFolder $d; if ($open) { Add-IbNote $open } } }   # DISM runs its own helper from its scratch folder
     $env:TEMP = $tmpDir; $env:TMP = $tmpDir
     Write-Log ('Ianitor build, ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + $(if ($Plan) { ' - PLAN ONLY, nothing is changed' } else { '' }))
     Write-Log ('Temporary files (DISM scratch, unpacking): ' + $tmpDir)

@@ -74,6 +74,27 @@ try {
     Check 'worker restore: done, bytes as before' ($s.State -eq 'done' -and (Get-FileHash $f3).Hash -eq $h3) ($s.State + ' ' + $s.Message)
     Check 'worker restore: journal renamed .done' ((Test-Path -LiteralPath ($jpath + '.done')) -and -not (Test-Path -LiteralPath $jpath))
 
+    # a place that no longer keeps data: the job says how many blocks failed, and the journal stays for another try
+    $f5 = New-TestFile 'restore-bad.bin' 8MB
+    $dev = New-FcFakeDevice -Path $f5 -Claimed 8MB -Real 8MB
+    $jbad = Join-Path $tmp 'j-bad.bin'; $J = New-FcJournal -Path $jbad -Claimed 8MB
+    foreach ($o in 65536, 6MB) { Add-FcJournal $J $o (Read-FcDevice $dev $o 4096); Write-FcDevice $dev $o (New-Object byte[] 4096) }
+    Close-FcJournal $J; Close-FcDevice $dev
+    $fs = [System.IO.File]::Open($f5, 'Open'); $fs.SetLength(4MB); $fs.Dispose()   # it now loses everything past 4 MB
+    $s = Invoke-Job @{ Mode = 'restore'; Drive = $d3; FakeMode = $true; Fake = @{ File = $f5; Real = 4MB; Module = 0; Cache = 0 }; JournalPath = $jbad }
+    Check 'worker restore: a block that did not go back is a failure with its number' ($s.State -eq 'failed' -and $s.Message -match '^1 of 2 saved blocks did not' -and -not $s.Result.Ok) ($s.State + ' ' + $s.Message)
+    Check 'worker restore: the journal stays for another try' ((Test-Path -LiteralPath $jbad) -and -not (Test-Path -LiteralPath ($jbad + '.done')))
+
+    # a fake that wraps, interrupted in the middle of its probe: the files come back, and that counts as done
+    $f6 = New-TestFile 'restore-wrap.bin' 8MB; $h6 = (Get-FileHash $f6).Hash
+    $dev = New-FcFakeDevice -Path $f6 -Claimed 64MB -Real 8MB -Module 8MB
+    $jwrap = Join-Path $tmp 'j-wrapcrash.bin'; $J = New-FcJournal -Path $jwrap -Claimed 64MB; $pat = New-FcPattern
+    foreach ($o in 65536, (65536 + 8MB), (65536 + 16MB)) { Add-FcJournal $J $o (Read-FcDevice $dev $o 4096); Write-FcDevice $dev $o (Get-FcPatternBytes $pat $o 4096) }
+    Close-FcJournal $J; Close-FcDevice $dev
+    $d6 = @{ Number = 8; Serial = 'W'; Size = [int64]64MB; UniqueId = ''; Model = 'test'; Bus = 'USB'; Letter = '' }
+    $s = Invoke-Job @{ Mode = 'restore'; Drive = $d6; FakeMode = $true; Fake = @{ File = $f6; Real = 8MB; Module = 8MB; Cache = 0 }; JournalPath = $jwrap }
+    Check 'worker restore: a drive that wraps gets its files back and is done' ($s.State -eq 'done' -and (Get-FileHash $f6).Hash -eq $h6) ($s.State + ' ' + $s.Message)
+
     # guard: a test job with no test file never reaches a real disk
     $s = Invoke-Job @{ Mode = 'probe'; Drive = $drive; FakeMode = $true; Fake = $null; JournalPath = (Join-Path $tmp 'j-none.bin') }
     Check 'worker guard: test job without a test file is refused' ($s.State -eq 'failed' -and $s.Message -match 'never goes to a real disk') $s.Message

@@ -5,6 +5,12 @@
  * BitLocker volume read-only and stream decrypted sectors to a raw NTFS/FAT
  * image file, without requiring manage-bde.exe or any kernel filesystem driver.
  *
+ * A place that cannot be read is zeros in the image, so every other byte keeps
+ * its offset and the image keeps its size. stdout: "MISSING <offset> <length>"
+ * for each such place.
+ * Exit codes: 0 = complete, 1 = not completed, 2 = wrong key, 3 = completed
+ * with missing places.
+ *
  * Licence: LGPL-3.0-or-later (matching libbde).
  * ASCII only.
  */
@@ -17,6 +23,15 @@
 #include <libbde.h>
 
 #define CHUNK_SIZE (1024 * 1024)
+#define PIECE_SIZE 4096             /* the smallest part that is given up */
+#define PIECE_SIZE_DEAD (64 * 1024) /* the same inside a long dead area, where each failed read takes seconds */
+#define DEAD_CHUNKS 16              /* so many chunks in a row without one good byte = a long dead area */
+
+typedef struct {
+    uint64_t start;
+    uint64_t length;
+    uint64_t total;
+} missing_t;
 
 static void secure_zero(void *p, size_t n) {
     volatile unsigned char *vp = (volatile unsigned char *)p;
@@ -52,6 +67,60 @@ static int read_line_stdin(char *buf, size_t cap) {
         buf[--len] = '\0';
     }
     return (int)len;
+}
+
+static void flush_missing(missing_t *m) {
+    if (m->length > 0) {
+        printf("MISSING %llu %llu\n",
+               (unsigned long long)m->start, (unsigned long long)m->length);
+        fflush(stdout);
+        m->total += m->length;
+        m->length = 0;
+    }
+}
+
+static void add_missing(missing_t *m, uint64_t offset, size_t length) {
+    if (m->length > 0 && m->start + m->length == offset) {
+        m->length += length;
+        return;
+    }
+    flush_missing(m);
+    m->start = offset;
+    m->length = length;
+}
+
+/* Fills buf. What cannot be read is halved down to min_piece, and then zeros.
+ * Returns the number of bytes that were read. */
+static size_t read_pieces(libbde_volume_t *volume, uint8_t *buf, size_t want,
+                          uint64_t offset, size_t min_piece, missing_t *m) {
+    size_t done = 0;
+    while (done < want) {
+        libbde_error_t *error = NULL;
+        ssize_t got = libbde_volume_read_buffer_at_offset(
+            volume, buf + done, want - done, (off64_t)(offset + done), &error);
+        if (error != NULL) {
+            libbde_error_free(&error);
+        }
+        if (got <= 0) {
+            break;
+        }
+        done += (size_t)got;
+    }
+    size_t left = want - done;
+    if (left == 0) {
+        return done;
+    }
+    if (left <= min_piece) {
+        memset(buf + done, 0, left);
+        add_missing(m, offset + done, left);
+        return done;
+    }
+    size_t half = (left / 2 + min_piece - 1) / min_piece * min_piece;
+    size_t good = done;
+    good += read_pieces(volume, buf + done, half, offset + done, min_piece, m);
+    good += read_pieces(volume, buf + done + half, left - half,
+                        offset + done + half, min_piece, m);
+    return good;
 }
 
 int main(int argc, char **argv) {
@@ -187,23 +256,38 @@ int main(int argc, char **argv) {
     }
 
     uint64_t offset = 0;
+    uint64_t last_good = 0; /* the last chunk that was read whole; before the first one, the end of the volume */
+    if ((uint64_t)vol_size > CHUNK_SIZE) {
+        last_good = (uint64_t)vol_size - CHUNK_SIZE;
+    }
+    unsigned int dead = 0;  /* chunks in a row without one good byte */
+    missing_t missing = {0, 0, 0};
     int last_pct = -1;
     while (offset < (uint64_t)vol_size) {
         size_t want = CHUNK_SIZE;
         if ((uint64_t)vol_size - offset < (uint64_t)want) {
             want = (size_t)((uint64_t)vol_size - offset);
         }
-        ssize_t got = libbde_volume_read_buffer_at_offset(
-            volume, buf, want, (off64_t)offset, &error);
-        if (got <= 0) {
-            print_libbde_error("Read error while decrypting BitLocker volume.", error);
-            goto cleanup;
-        }
-        if (fwrite(buf, 1, (size_t)got, out) != (size_t)got) {
+        size_t good = read_pieces(volume, buf, want, offset,
+                                  dead >= DEAD_CHUNKS ? PIECE_SIZE_DEAD : PIECE_SIZE, &missing);
+        dead = (good == 0) ? dead + 1 : 0;
+        if (fwrite(buf, 1, want, out) != want) {
             fprintf(stderr, "Write error on output file '%s': %s\n", dst_path, strerror(errno));
             goto cleanup;
         }
-        offset += (uint64_t)got;
+        if (dead > 0 && dead % DEAD_CHUNKS == 0) {
+            /* a dead area, or a drive that is gone? A chunk that was good before tells */
+            if (libbde_volume_read_buffer_at_offset(
+                    volume, buf, CHUNK_SIZE, (off64_t)last_good, &error) <= 0) {
+                flush_missing(&missing);
+                print_libbde_error("Read error: the drive no longer answers.", error);
+                goto cleanup;
+            }
+        }
+        if (good == CHUNK_SIZE) {
+            last_good = offset;
+        }
+        offset += (uint64_t)want;
         int pct = (vol_size > 0) ? (int)((offset * 100ULL) / (uint64_t)vol_size) : 100;
         if (pct != last_pct) {
             last_pct = pct;
@@ -217,7 +301,8 @@ int main(int argc, char **argv) {
         fprintf(stderr, "Flush error on output file '%s': %s\n", dst_path, strerror(errno));
         goto cleanup;
     }
-    rc = 0;
+    flush_missing(&missing);
+    rc = (missing.total > 0) ? 3 : 0;
 
 cleanup:
     secure_zero(key_buf, sizeof(key_buf));

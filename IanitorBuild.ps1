@@ -352,6 +352,42 @@ function Test-IbAdmin {
     return (New-Object Security.Principal.WindowsPrincipal($id)).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+$IbAdminSid = 'S-1-5-32-544'   # Administrators, by SID: the name is localized
+
+function Protect-IbFolder([string]$Dir) {
+    # The builder runs programs from this folder as administrator, and a new folder on C: or D: can be written by every
+    # program of every user. Afterwards only administrators and Windows itself can change it; everyone can still read it.
+    # What is in it already gets the same rights and owner (an owner can always give himself the rights back).
+    # -> '' or, in plain words, why it could not be done.
+    if (-not (Test-IbAdmin)) { return '' }   # without administrator rights nothing here runs as administrator
+    try {
+        New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+        $admins = New-Object Security.Principal.SecurityIdentifier($IbAdminSid)
+        $top = New-Object Security.AccessControl.DirectorySecurity
+        $top.SetAccessRuleProtection($true, $false); $top.SetOwner($admins)
+        foreach ($r in @(@($IbAdminSid, 'FullControl'), @('S-1-5-18', 'FullControl'), @('S-1-5-32-545', 'ReadAndExecute'))) {
+            $top.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule((New-Object Security.Principal.SecurityIdentifier($r[0])), $r[1], 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        }
+        $todo = New-Object 'System.Collections.Generic.Queue[object]'
+        $todo.Enqueue((Get-Item -LiteralPath $Dir -Force))
+        $first = $true
+        while ($todo.Count) {
+            $i = $todo.Dequeue()
+            # a link would lead the change to a folder that is not the builder's
+            if ($i.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw ($i.FullName + ' is a link to another place. Delete the link, then try again') }
+            if ($first) { $acl = $top; $first = $false }
+            else {
+                $acl = $(if ($i.PSIsContainer) { New-Object Security.AccessControl.DirectorySecurity } else { New-Object Security.AccessControl.FileSecurity })
+                $acl.SetAccessRuleProtection($false, $false); $acl.SetOwner($admins)
+            }
+            # not Set-Acl: that one also writes the audit list, and stops without the right to do so
+            if ($PSVersionTable.PSEdition -eq 'Core') { [System.IO.FileSystemAclExtensions]::SetAccessControl($i, $acl) } else { $i.SetAccessControl($acl) }
+            if ($i.PSIsContainer) { foreach ($c in @(Get-ChildItem -LiteralPath $i.FullName -Force)) { $todo.Enqueue($c) } }
+        }
+        return ''
+    } catch { return ('The folder ' + $Dir + ' could not be protected, so other programs on this PC can change the tools in it: ' + $_.Exception.Message.TrimEnd('.') + '.') }
+}
+
 function Get-IbKitsRoot {
     # the Windows Kits folder this PC has registered (the ADK's or the Windows SDK's), or $null
     try { $k = [string](Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows Kits\Installed Roots' -ErrorAction Stop).KitsRoot10; if ($k) { return $k } } catch { }
@@ -1191,8 +1227,8 @@ function Invoke-IbFetchTools($S) {
 
 function Get-IbFreshclam($S, $Tool) {
     # -> the path of freshclam.exe. Before the first build ClamAV is not here yet: it is downloaded, hash checked and
-    # unpacked into the same place, with the same stamp, as the build does it (Get-IbToolDir in Build-Ianitor.ps1), so the
-    # build uses it as it is. Throws, in plain words, when it cannot be had.
+    # unpacked, each time: a program that was unpacked earlier can have been changed since, and it runs as administrator.
+    # Throws, in plain words, when it cannot be had.
     if ($S.Contains('ToolPaths') -and $S.ToolPaths -and $S.ToolPaths.Contains('clamav') -and $S.ToolPaths['clamav']) {
         $fc = Join-Path ([string]$S.ToolPaths['clamav']) 'freshclam.exe'
         if (-not (Test-Path -LiteralPath $fc)) { throw ('Your local build of Virus scan has no freshclam.exe (' + $fc + '). Choose another folder under Developer, Local builds.') }
@@ -1201,7 +1237,6 @@ function Get-IbFreshclam($S, $Tool) {
     $dir = Join-Path $S.WorkDir 'cache\tools\clamav'
     $out = Join-Path $dir 'unpacked'
     $fc = Join-Path $out 'freshclam.exe'
-    if (Test-Path -LiteralPath $fc) { return $fc }
     if (-not $Tool.url -or -not $Tool.sha256 -or $Tool.unpack -ne 'zip') { throw 'Virus scan has no download yet, so the signatures cannot be downloaded.' }
     $file = Join-Path $dir ([IO.Path]::GetFileName(([Uri]$Tool.url).AbsolutePath))
     Save-IbDownload $Tool.url $file $Tool.sha256 ([int64]$Tool.size)
@@ -1209,7 +1244,6 @@ function Get-IbFreshclam($S, $Tool) {
     foreach ($d in @($tmp, $out)) { if (Test-Path -LiteralPath $d) { Remove-Item -LiteralPath $d -Recurse -Force } }
     Expand-Archive -LiteralPath $file -DestinationPath $tmp -Force
     Rename-Item -LiteralPath $tmp -NewName 'unpacked'
-    [IO.File]::WriteAllText((Join-Path $dir 'unpacked-from.txt'), ([string]$Tool.sha256 + '|' + [IO.Path]::GetFileName($file)))
     if (-not (Test-Path -LiteralPath $fc)) { throw ('The download of Virus scan has no freshclam.exe (' + $file + ').') }
     return $fc
 }
@@ -1242,6 +1276,8 @@ function Invoke-IbFetchPinget($S) {
     Write-IbStage 1 1 $true ('Downloading the helper that installs the Windows ADK (pinget ' + $IbPinget.Version + ', from Devolutions, MIT licence)')
     $zip = Join-Path $dir 'pinget-windows-x64.zip'
     Save-IbDownload $IbPinget.Url $zip $IbPinget.Sha256 $IbPinget.Size
+    # unpacked afresh from the checked zip: what lay here can have been changed, and it runs as administrator
+    Get-ChildItem -LiteralPath $dir -Force | Where-Object { $_.FullName -ne $zip } | Remove-Item -Recurse -Force
     Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
     $exe = Join-Path $dir 'pinget.exe'
     $sig = Get-AuthenticodeSignature -LiteralPath $exe
@@ -1257,6 +1293,7 @@ if ($IbDo) {
     $ErrorActionPreference = 'Stop'
     try {
         $S = Read-IbSettings $IbSettingsPath $PSScriptRoot -MustExist
+        $open = Protect-IbFolder (Join-Path $S.WorkDir 'cache'); if ($open) { Write-IbOut ('WARNING: ' + $open) }
         switch ($IbDo) {
             'FetchEsd'    { Invoke-IbFetchEsd $S }
             'FetchTools'  { Invoke-IbFetchTools $S }

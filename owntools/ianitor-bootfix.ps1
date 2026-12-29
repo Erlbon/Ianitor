@@ -109,6 +109,42 @@ function Get-LockedDrives {
     return @(Get-IanitorLockedDrives)
 }
 
+function Get-BfPartId([int]$Disk, [int]$Part) {
+    # what tells a partition again: a disk number can go to another disk when one is plugged in or out. '' = not there
+    try {
+        $d = Get-Disk -Number $Disk -ErrorAction Stop
+        $p = Get-Partition -DiskNumber $Disk -PartitionNumber $Part -ErrorAction Stop
+        return (@($d.UniqueId, $d.SerialNumber, $d.Size, $d.PartitionStyle, $d.Guid, $d.Signature, $p.Offset, $p.Size, $p.Guid) -join '|')
+    } catch { return '' }
+}
+
+function Test-BfLetterMoved([string]$Letter, [string]$Id) {
+    # right before a write: is this drive letter still on the partition that the window found? $true = no, or not known
+    if (-not $Id) { return $true }
+    try { $p = Get-Partition -DriveLetter $Letter.TrimEnd(':') -ErrorAction Stop } catch { return $true }
+    return ((Get-BfPartId $p.DiskNumber $p.PartitionNumber) -ne $Id)
+}
+
+function Test-BfMoved($i, $Part, [string]$BootLetter) {
+    # the same for everything a rebuild uses: this Windows and its boot partition, which can have no letter yet
+    if (Test-BfLetterMoved $i.Letter $i.WinId) { return $true }
+    if ($BootLetter -and (Test-BfLetterMoved $BootLetter $i.BootId)) { return $true }
+    return (-not $i.BootId -or (Get-BfPartId $Part.DiskNumber $Part.PartitionNumber) -ne $i.BootId)
+}
+
+function Write-BfMoved($i, [string]$Did) {
+    if (-not $i.WinId) { Write-FixLog ($Did + ': Boot repair cannot see which disk ' + $i.Letter + ' is on.'); return }
+    Write-FixLog ($Did + ': the disks are not the same as when this window opened, or they can no longer be read. Close Boot repair, open it again and look at the list.')
+}
+
+function Confirm-BfSession($i, [string]$What) {
+    # the saved-session question can delete hiberfil.sys, and it can wait for a long time: the disk is checked after the answer
+    $same = { if (Test-BfLetterMoved $i.Letter $i.WinId) { Write-BfMoved $i ($What + ': stopped, nothing was changed'); return $false }; return $true }
+    if (Confirm-IanitorSavedSession -Root $i.Letter -Owner $form -Before $same) { return $true }
+    Write-FixLog ($What + ': cancelled (saved Windows session kept)')
+    return $false
+}
+
 function Get-WindowsInstalls {
     # every drive with \Windows\System32\config\SYSTEM, except X: (this PE), the stick, and the running host's own drive
     $list = @()
@@ -145,8 +181,11 @@ function Get-WindowsInstalls {
         if ($disk -and $style -eq 'MBR') {
             $active = @(Get-Partition -DiskNumber $disk.Number -ErrorAction SilentlyContinue | Where-Object { $_.IsActive })[0]
         }
+        $boot = $(if ($esp) { $esp } else { $active })
         $list += [pscustomobject]@{ Letter = $root; Name = $name; Version = $ver; Disk = $(if ($disk) { $disk.Number } else { $null })
-                                    Style = $style; SizeGb = $sizeGb; Esp = $esp; Active = $active }
+                                    Style = $style; SizeGb = $sizeGb; Esp = $esp; Active = $active
+                                    WinId = $(if ($disk) { Get-BfPartId $disk.Number $part.PartitionNumber } else { '' })
+                                    BootId = $(if ($boot) { Get-BfPartId $boot.DiskNumber $boot.PartitionNumber } else { '' }) }
     }
     return $list
 }
@@ -310,14 +349,17 @@ function Invoke-Rebuild($i) {
     $esp = $plan.Part
     $what = $plan.PartName
     $letter = if ($esp.DriveLetter -and ([string]$esp.DriveLetter) -match '^[A-Za-z]$') { [string]$esp.DriveLetter } else { '' }
+    if (Test-BfMoved $i $esp $letter) { Write-BfMoved $i 'rebuild: stopped, nothing was changed'; return $false }
     $added = $false
+    $real = $letter   # what the check below looks at: the S: of a dry run is not a drive
     try {
         if (-not $letter) {
-            if ($DryRun) { $letter = 'S'; Write-FixLog "(dry run) would give the $what a drive letter, shown as S:" }
+            if ($DryRun) { $letter = 'S'; $real = ''; Write-FixLog "(dry run) would give the $what a drive letter, shown as S:" }
             else {
                 Add-PartitionAccessPath -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber -AssignDriveLetter -ErrorAction Stop
                 $dl = (Get-Partition -DiskNumber $esp.DiskNumber -PartitionNumber $esp.PartitionNumber).DriveLetter
                 $letter = if ($dl -and ([string]$dl) -match '^[A-Za-z]$') { [string]$dl } else { '' }
+                $real = $letter
                 if ($letter) {
                     $added = $true
                     Write-FixLog "the $what got drive letter $($letter):"
@@ -339,10 +381,13 @@ function Invoke-Rebuild($i) {
             # the first sector is saved BEFORE anything is written; no backup, no MBR write (the BCD part still goes on)
             if ($bootsect -and -not (Save-BfMbr $i)) { $bootsect = '' }
         }
+        # again: the questions above can have waited for a long time
+        if (Test-BfMoved $i $esp $real) { Write-BfMoved $i 'rebuild: stopped, the boot files were not changed'; return $false }
         $code = Invoke-Logged (Join-Path $Sys 'bcdboot.exe') @(($i.Letter + '\Windows'), '/s', ($letter + ':'), '/f', $plan.Flag)
         if ($code -ne 0) { Write-FixLog 'bcdboot reported an error (see above).'; return $false }
         if ($plan.Mode -eq 'BIOS') {
             if ($bootsect) {
+                if (Test-BfMoved $i $esp $real) { Write-BfMoved $i 'the boot configuration was rebuilt, but the MBR start code was not written'; return $false }
                 $code2 = Invoke-Logged $bootsect @('/nt60', ($letter + ':'), '/mbr', '/force')
                 if ($code2 -ne 0) { Write-FixLog 'bootsect reported an error (see above): the boot configuration was rebuilt, but it is not certain that the MBR start code was written.'; return $false }
                 Write-FixLog ('boot files and MBR start code rebuilt for ' + $i.Letter + '. Restart without the stick to try it.')
@@ -397,6 +442,7 @@ function Start-BfChkdsk($i) {
     $live = $false; try { $live = [bool](Test-IanitorLive) } catch { $live = $false }
     if (-not $DryRun -and -not $live) { Write-FixLog 'check disk: refused outside a live Ianitor system (use -DryRun on a normal Windows PC)'; return $false }
     $letter = $i.Letter.TrimEnd(':')
+    if (Test-BfLetterMoved $letter $i.WinId) { Write-BfMoved $i 'check disk: stopped, nothing was changed'; return $false }
     Write-FixLog ('> chkdsk ' + $letter + ': /f /x   (runs inside this window, no separate console; /f alone if this chkdsk does not know /x)')
     if ($DryRun) { Write-FixLog '  (dry run: not started)'; return $true }
     if (-not (Get-Command Start-IanitorChkdsk -ErrorAction SilentlyContinue)) { Write-FixLog 'check disk: IanitorChkdsk.ps1 is not in this build, so chkdsk cannot be run here'; return $false }
@@ -657,7 +703,7 @@ if ($Installs.Count -eq 0) {
             $msg = Get-BfRebuildMessage $it $Firmware
             $r =[System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'rebuild: cancelled'; return }
-            if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'rebuild: cancelled (saved Windows session kept)'; return }
+            if (-not (Confirm-BfSession $it 'rebuild')) { return }
             [void](Invoke-Rebuild $it); Save-LogToStick
         })
         $card.Controls.Add($rb)
@@ -676,7 +722,7 @@ if ($Installs.Count -eq 0) {
             $r = [System.Windows.Forms.MessageBox]::Show($msg, 'Boot repair', 'YesNo', 'Question')
             if ($r -ne 'Yes') { Write-FixLog 'check disk: cancelled'; return }
             # chkdsk /f writes to the Windows drive itself
-            if (-not (Confirm-IanitorSavedSession -Root $it.Letter -Owner $form)) { Write-FixLog 'check disk: cancelled (saved Windows session kept)'; return }
+            if (-not (Confirm-BfSession $it 'check disk')) { return }
             [void](Start-BfChkdsk $it); Save-LogToStick
         })
         $card.Controls.Add($cb)

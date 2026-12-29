@@ -376,7 +376,7 @@ function New-FcCard {
 # ---------------------------------------------------------------------------
 
 $script:Fc = @{ Drives = @(); Cur = $null; Probe = $null; Fill = $null; FixText = ''; Step = 'idle'; Job = $null; Status = $null
-                Report = ''; Note = ''; NoteBad = $false; FixCode = ''; FixTyped = ''; Journal = ''
+                Report = ''; Note = ''; NoteBad = $false; FixCode = ''; FixTyped = ''; Journal = ''; PutBackFailed = $false
                 Proc = $null; JobStart = $null; CloseAsked = $false; RunOn = $null
                 # 1425A: opened with -Disk N, only that drive's card shows until "Change disk..."; DiskDone = -Disk handled
                 Folded = $false; DiskDone = $false
@@ -417,8 +417,19 @@ function Reset-FcResults {
     $script:Fc.Report = ''; $script:Fc.Note = ''; $script:Fc.NoteBad = $false; $script:Fc.FixTyped = ''
     $d = $script:Fc.Cur
     $script:Fc.FixCode = ''; if ($d) { $script:Fc.FixCode = (Get-FgConfirmCode ([string]$d.Serial)).Code }
-    $script:Fc.Journal = ''
+    $script:Fc.Journal = ''; $script:Fc.PutBackFailed = $false
     if ($d) { $jp = Get-FcJournalFile $d; if (Test-Path -LiteralPath $jp) { $script:Fc.Journal = $jp } }
+}
+
+function Skip-FcJournal {
+    # the user goes on although some saved blocks did not go back: their copy stays, under a name no probe writes to
+    $to = $script:Fc.Journal + '.kept-' + (Get-Date -Format 'yyyyMMdd-HHmmss')
+    try {
+        Move-Item -LiteralPath $script:Fc.Journal -Destination $to -ErrorAction Stop
+        $script:Fc.Journal = ''; $script:Fc.PutBackFailed = $false
+        $script:Fc.Note = ('The saved blocks stay in ' + $to + '. Files on this drive can be damaged.'); $script:Fc.NoteBad = $true
+    } catch { $script:Fc.Note = ('The saved blocks could not be set aside: ' + $_.Exception.Message); $script:Fc.NoteBad = $true }
+    Show-FcView
 }
 
 function Update-FcDrives {
@@ -515,6 +526,11 @@ function New-FcDriveCard($D, [string]$Why = '') {
         $warn += ('A quick probe on this drive was interrupted. The blocks it had saved are in ' + $script:Fc.Journal + '. Put them back before anything else.')
         $b = New-FcButton 'Put the saved blocks back' 'undo'; $b.Enabled = (-not $busy)
         $b.Add_Click({ Start-FcJob 'restore' }); $buttons += $b
+        if ($script:Fc.PutBackFailed) {
+            # a fake drive can have places that never keep anything: without this the probe would stay closed for ever
+            $b = New-FcButton 'Go on without them' 'close'; $b.Enabled = (-not $busy)
+            $b.Add_Click({ Skip-FcJournal }); $buttons += $b
+        }
     }
     return (New-IanitorDiskCard -Disk $D -Width (Get-FcCardWidth) -Title $title -NoIdLine -Lines $lines -Warn $warn -Buttons $buttons -Chosen:$chosen -Why $Why `
         -Live:(-not $busy -and -not $chosen -and -not $Why) -OnClick { param($tag) Select-FcDrive ([int]$tag.Disk.Number) } -PartText { param($p) Get-FcPartText $p } -Data @{ FcNumber = [int]$D.Number })
@@ -767,7 +783,7 @@ function Update-FcStatus {
         'probe' { if ($s.Result) { $script:Fc.Probe = $s.Result } }
         'fill' { if ($s.Result) { $script:Fc.Fill = $s.Result } }
         'fix' { if ($s.Result) { $script:Fc.FixText = [string]$s.Result.Text } }
-        'restore' { $script:Fc.Journal = ''; $script:Fc.Note = [string]$s.Message }
+        'restore' { $script:Fc.Journal = ''; $script:Fc.Note = [string]$s.Message; $script:Fc.PutBackFailed = [bool]($s.State -eq 'failed' -and $s.Result) }
     }
     if ($s.State -eq 'failed' -and $mode -ne 'restore') { $script:Fc.Note = [string]$s.Message; $script:Fc.NoteBad = $true }
     if ($mode -eq 'restore' -and $s.State -eq 'failed') { $script:Fc.NoteBad = $true }

@@ -269,6 +269,44 @@ try {
     } finally {
         $script:BdeExportExe = $origExport
     }
+
+    # ---- a drive with places that cannot be read: the real bdeexport.c with a made-up libbde (fake-libbde\libbde.h) ----
+    $gaps = @(Get-BdeMissingText "UNLOCKED SIZE=1 METHOD=0x8005`nMISSING 4096 8192`nPCT 100 1 1`nMISSING 5000000000 4096")
+    Check ($gaps[0] -match 'in 2 places, 12 KB together' -and ($gaps[2..3] -join '|') -eq '4096  8192|5000000000  4096') '7p the missing places are named, with offset and length' ($gaps -join '|')
+    $gcc = [string]$env:IANITOR_GCC
+    if (-not $gcc) { $c = Get-Command gcc.exe -ErrorAction SilentlyContinue; if ($c) { $gcc = $c.Source } }
+    if (-not $gcc) { 'SKIP 7q-7t: no gcc.exe (put it on the PATH, or name it in IANITOR_GCC)' }
+    else {
+        $exe = Join-Path $mockDir 'bdeexport-test.exe'
+        $oldPath = $env:PATH; $env:PATH = (Split-Path $gcc) + ';' + $env:PATH
+        $eap = $ErrorActionPreference; $ErrorActionPreference = 'Continue'
+        try { $said = (& $gcc -O2 -Wall -Wextra -static ('-I' + (Join-Path $PSScriptRoot 'fake-libbde')) (Join-Path $repo 'bitlocker\source\bdeexport.c') -o $exe 2>&1 | Out-String); $code = $LASTEXITCODE }
+        finally { $env:PATH = $oldPath; $ErrorActionPreference = $eap }
+        Check ($code -eq 0 -and -not $said.Trim()) '7q bdeexport.c compiles without a warning' $said
+        function Invoke-Fake([string]$Name, [int64]$Size, [string]$Bad, [string]$Gone) {
+            $env:FAKE_BDE_SIZE = [string]$Size; $env:FAKE_BDE_BAD = $Bad; $env:FAKE_BDE_GONE = $Gone
+            $img = Join-Path $mockDir ($Name + '.img')
+            $r = Invoke-BdeRescueExport -ExePath $exe -SourcePath 'made-up' -DestPath $img -Mode Recovery -Secret $testKey
+            return @{ Code = $r.Code; Out = $r.Out; Err = $r.Err; Bytes = [IO.File]::ReadAllBytes($img) }
+        }
+        try {
+            $size = 5MB + 12288
+            $whole = Invoke-Fake 'whole' $size '' ''
+            Check ($whole.Code -eq 0 -and $whole.Bytes.Length -eq $size -and $whole.Out -notmatch 'MISSING') '7r a good drive: complete, exit code 0' ($whole.Out)
+            # one bad 512-byte sector, one place over the border of two 1 MB reads, and the very end
+            $r = Invoke-Fake 'gaps' $size ('1050112 512 2093056 8192 ' + ($size - 4096) + ' 4096') ''
+            $want = $whole.Bytes.Clone(); foreach ($g in @(@(1048576, 4096), @(2093056, 8192), @(($size - 4096), 4096))) { [Array]::Clear($want, $g[0], $g[1]) }
+            Check ($r.Code -eq 3 -and $r.Bytes.Length -eq $size -and [Convert]::ToBase64String($r.Bytes) -ceq [Convert]::ToBase64String($want)) '7s places that cannot be read: zeros there, every other byte at its own offset' ('code ' + $r.Code + ', ' + $r.Bytes.Length + ' bytes')
+            $m = @([regex]::Matches($r.Out, '(?m)^MISSING.*$') | ForEach-Object { $_.Value.Trim() }) -join '|'
+            Check ($m -eq ('MISSING 1048576 4096|MISSING 2093056 8192|MISSING ' + ($size - 4096) + ' 4096')) '7s and each of them is reported' $m
+            $r = Invoke-Fake 'dead' 60MB ([string](3MB) + ' ' + [string](40MB)) ''
+            Check ($r.Code -eq 3 -and $r.Bytes.Length -eq 60MB -and $r.Bytes[43MB] -ne 0 -and $r.Out -match "(?m)^MISSING 3145728 41943040\s*$") '7s a long dead area is passed, and what comes after it is read' ('code ' + $r.Code + ' ' + $r.Err)
+            $r = Invoke-Fake 'start' 60MB ('0 ' + [string](30MB)) ''
+            Check ($r.Code -eq 3 -and $r.Bytes.Length -eq 60MB -and $r.Bytes[30MB] -ne 0) '7s the same at the very start of the drive' ('code ' + $r.Code + ' ' + $r.Err)
+            $r = Invoke-Fake 'gone' 200MB '' ([string](3MB))
+            Check ($r.Code -eq 1 -and $r.Err -match '^Read error: the drive no longer answers' -and $r.Bytes.Length -lt 30MB) '7t a drive that is unplugged: it stops, and does not fill the image with zeros' ('code ' + $r.Code + ', ' + $r.Bytes.Length + ' bytes')
+        } finally { foreach ($n in 'SIZE', 'BAD', 'GONE') { Remove-Item ('env:FAKE_BDE_' + $n) -ErrorAction SilentlyContinue } }
+    }
 } finally {
     Remove-Item -LiteralPath $mockDir -Recurse -Force -ErrorAction SilentlyContinue
 }

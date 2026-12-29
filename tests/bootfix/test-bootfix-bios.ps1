@@ -46,6 +46,7 @@ try {
     function Add-PartitionAccessPath { param($DiskNumber, $PartitionNumber, [switch]$AssignDriveLetter, $ErrorAction) $script:Evt.Add('addletter ' + $DiskNumber + '/' + $PartitionNumber) }
     function Remove-PartitionAccessPath { param($DiskNumber, $PartitionNumber, $AccessPath, $ErrorAction) $script:Evt.Add('removeletter ' + $AccessPath) }
     function Get-Partition { param($DiskNumber, $PartitionNumber, $ErrorAction) return [pscustomobject]@{ DriveLetter = 'S' } }
+    function Test-BfMoved { return $false }   # test-bootfix-bcdcopy.ps1 tests it
     function Reset-Case { $script:Evt.Clear(); $script:LogL.Clear(); $script:Codes = @{ bcdboot = 0; bootsect = 0 }; $script:BackupOk = $true }
     function New-Install([string]$Style, $Active, $Esp) { return [pscustomobject]@{ Letter = 'D:'; Name = 'Windows 10'; Version = '10'; Disk = 1; Style = $Style; SizeGb = 100; Esp = $Esp; Active = $Active } }
     $act = [pscustomobject]@{ DiskNumber = 1; PartitionNumber = 1; Size = 500MB; DriveLetter = 'E' }

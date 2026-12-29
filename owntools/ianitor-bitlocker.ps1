@@ -465,6 +465,17 @@ function Invoke-BdeRescueExport {
     }
 }
 
+function Get-BdeMissingText([string]$Out) {
+    # bdeexport.exe's "MISSING <offset> <length>" lines as text for the user and for the file beside the image
+    $rows = @([regex]::Matches($Out, '(?m)^MISSING (\d+) (\d+)\s*$') | ForEach-Object { , @([int64]$_.Groups[1].Value, [int64]$_.Groups[2].Value) })
+    $sum = [int64]0; foreach ($r in $rows) { $sum += $r[1] }
+    $inv = [System.Globalization.CultureInfo]::InvariantCulture
+    $lines = @('The drive could not be read in {0} {1}, {2} KB together. The image has zeros there. Files that were in these places are damaged.' -f $rows.Count, $(if ($rows.Count -eq 1) { 'place' } else { 'places' }), ([math]::Ceiling($sum / 1KB)).ToString('N0', $inv))
+    $lines += 'Missing (bytes from the start of the drive, and length):'
+    foreach ($r in $rows) { $lines += ('{0}  {1}' -f $r[0], $r[1]) }
+    return $lines
+}
+
 # ---- console: unlock -----------------------------------------------------------------------------------------
 
 function Invoke-Unlock {
@@ -584,8 +595,17 @@ function Invoke-Unlock {
         } elseif ($res.Code -eq 2) {
             Write-Host ("  Could not unlock {0}:. Check the recovery key or password and try again." -f $drv) -ForegroundColor Yellow
             if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
+        } elseif ($res.Code -eq 3) {
+            $gaps = @(Get-BdeMissingText $res.Out); $list = $dest.Trim() + '.missing.txt'
+            Write-Host ("  Done, but not complete. Decrypted volume image saved to: {0}" -f $dest.Trim()) -ForegroundColor Yellow
+            foreach ($g in ($gaps | Select-Object -First 12)) { Write-Host ('  ' + $g) -ForegroundColor Yellow }
+            try { [IO.File]::WriteAllLines($list, [string[]]$gaps); Write-Host ("  The whole list is in {0}" -f $list) }
+            catch { Write-Host ("  The list could not be saved: {0}" -f $_.Exception.Message) -ForegroundColor Yellow }
         } else {
-            Write-Host ("  The image file was not completed (error code {0}). Do not use it. Check the free space and try again." -f $res.Code) -ForegroundColor Yellow
+            $why = $(if ($res.Err -match '(?i)^(write|flush) error') { 'Check the free space on the other drive and try again.' }
+                elseif ($res.Err -match '(?i)^read error') { 'A part of the locked drive cannot be read, or the drive was disconnected. The free space is not the cause.' }
+                else { 'The reason is below.' })
+            Write-Host ("  The image file was not completed (error code {0}). Do not use it. {1}" -f $res.Code, $why) -ForegroundColor Yellow
             if ($res.Err) { Write-Host ('  ' + $res.Err.Trim()) }
         }
         Write-Host ''; Write-Host '  Press Enter to close.'; [void](Read-Host); return

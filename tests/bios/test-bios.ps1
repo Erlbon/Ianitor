@@ -3,6 +3,7 @@
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path (Split-Path $PSScriptRoot)
 . (Join-Path $repo 'owntools\IanitorBios.ps1')
+. (Join-Path $repo 'tests\common\TestFunctions.ps1')
 $work = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-bios-test-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
 [void](New-Item -ItemType Directory -Path $work)
 
@@ -41,7 +42,7 @@ try {
         Check ('argument arrives unchanged: ' + $t) ($got -ceq $t) $got
     }
 
-    $pc = @{ Name = 'Made-up PC'; Bios = '1.0' }
+    $pc = @{ Name = 'Made-up PC'; Bios = '1.0'; Key = 'aaaaaaaaaaaa' }
     $list = @(Get-BsSample)
     $file = Save-BsCopy $list $pc $work
     $ids = @{}; foreach ($x in $list) { $ids[$x.Name] = $x }
@@ -51,6 +52,18 @@ try {
     Check 'the copy gives the old values back' ($r.Changes.Count -eq 2 -and $r.Changes[$ids['SATA mode'].Id] -eq 'RAID' -and $r.Changes[$ids['Turbo mode'].Id] -eq 'Enabled') ($r.Changes | Out-String)
     Check 'a number that now belongs to another setting is left alone' ($r.Missing -eq 1) ([string]$r.Missing)
     Check 'a copy from another PC is refused' ([bool](Compare-BsCopy $file $list @{ Name = 'Other PC'; Bios = '1.0' }).Error)
+
+    # a copy of another PC of the same model can stop this one from starting (RAID and AHCI)
+    $r = Compare-BsCopy $file $list $pc
+    Check 'a copy of this very PC needs no question' (-not $r.Error -and -not $r.Ask -and -not $r.OtherBios) ($r | Out-String)
+    $r = Compare-BsCopy $file $list @{ Name = 'Made-up PC'; Bios = '1.0'; Key = 'bbbbbbbbbbbb' }
+    Check 'a copy from another PC of the same model is refused' ($r.Error -match 'another PC of the same model' -and -not $r.Changes) ($r | Out-String)
+    Check 'the code of this PC is missing: the user is asked first' ([bool](Compare-BsCopy $file $list @{ Name = 'Made-up PC'; Bios = '1.0'; Key = '' }).Ask)
+    Check 'another BIOS version is named' ((Compare-BsCopy $file $list @{ Name = 'Made-up PC'; Bios = '2.0'; Key = 'aaaaaaaaaaaa' }).OtherBios -eq '1.0')
+    $old = [IO.File]::ReadAllText($file) | ConvertFrom-Json; $old.PSObject.Properties.Remove('Code')
+    $oldFile = Join-Path $work 'bios-old.json'; [IO.File]::WriteAllText($oldFile, ($old | ConvertTo-Json -Depth 4))
+    $r = Compare-BsCopy $oldFile $list $pc
+    Check 'a copy from before the code: the user is asked first' ($r.Ask -match 'does not say which PC' -and $r.Changes.Count -eq 2) ($r | Out-String)
 
     Check 'speed and voltage are warned about' ((Get-BsRisk $ids['Memory frequency']) -match 'damage')
     Check 'the disk mode is warned about' ((Get-BsRisk $ids['SATA mode']) -match 'Windows')
@@ -66,6 +79,18 @@ try {
         $all[$ids['Re-Size BAR Support'].Id] -eq 'Auto' -and $all[$ids['Above 4G Decoding'].Id] -eq 'Enabled' -and $all['G:90'] -eq 'Disabled' -and $all[$ids['Processor fan'].Id] -eq 'Full speed') ($all | Out-String)
     Check 'speed: no voltage, clock speed or power limit' ($all.Count -eq 5) ($all | Out-String)
     Check 'speed: CSM stays on when an old-style disk is in the PC' (@(Get-BsSuggestions ($list + $csm) 'Speed' $true | Where-Object { $_.Changes.ContainsKey('G:90') -and -not $_.Blocked }).Count -eq 0)
+    # "no disk seen" and "the list failed" say nothing about Windows: CSM must stay then too
+    $gpt = [pscustomobject]@{ PartitionStyle = 'GPT'; BusType = 'NVMe' }; $stick = [pscustomobject]@{ PartitionStyle = 'MBR'; BusType = 'USB' }
+    foreach ($c in @(
+        @{ Name = 'the disks could not be listed, or none is seen'; Disks = @(); Free = $false }
+        @{ Name = 'only the stick is seen'; Disks = @($stick); Free = $false }
+        @{ Name = 'a disk whose table cannot be read'; Disks = @($gpt, [pscustomobject]@{ PartitionStyle = 'RAW'; BusType = 'SATA' }); Free = $false }
+        @{ Name = 'an old-style disk'; Disks = @($gpt, [pscustomobject]@{ PartitionStyle = 'MBR'; BusType = 'SATA' }); Free = $false }
+        @{ Name = 'only new-style disks'; Disks = @($gpt, $stick); Free = $true })) {
+        function Get-IanitorWinDisks { return $c.Disks }
+        $g = @(Get-BsSuggestions ($list + $csm) 'Speed' (Test-BsOldDisk) | Where-Object { $_.Changes.ContainsKey('G:90') })
+        Check ('speed: CSM off is ' + $(if ($c.Free) { 'offered: ' } else { 'blocked: ' }) + $c.Name) ($g.Count -eq 1 -and [bool]$g[0].Blocked -ne $c.Free) ($g | Out-String)
+    }
     Check 'speed: a locked setting is not suggested' (@(Get-BsSuggestions @(Get-BsSample | ForEach-Object { $_.Locked = 'locked'; $_ }) 'Speed' $false).Count -eq 0)
     $ids['Memory profile'].Value = 'XMP profile 1'
     Check 'speed: what is on already is not suggested' (@(Get-BsSuggestions $list 'Speed' $false | Where-Object { $_.Changes.ContainsKey($ids['Memory profile'].Id) }).Count -eq 0)
@@ -80,6 +105,8 @@ try {
     $sha = [Security.Cryptography.SHA256]::Create()
     $want = ([BitConverter]::ToString($sha.ComputeHash([byte[]](1..16)), 0, 6) -replace '-', '').ToLowerInvariant()
     Check 'the code of a PC comes from its UUID' ($key -eq $want) $key
+    $none = $bytes.Clone(); foreach ($i in 25..40) { $none[$i] = 255 }
+    Check 'a PC without a UUID of its own gets no code' ($key -and (Get-BsKeyFromSmbios $none) -eq '') (Get-BsKeyFromSmbios $none)
     $mine = @{ Name = 'Made-up PC'; Bios = '1.0'; Key = $key }
     $list = @(Get-BsSample); $m = $list[0]; $f = $list[7]
     $m.Value = 'XMP profile 1'; Save-BsCheck $work $mine @{ $m.Id = 'Disabled' } $list
@@ -92,6 +119,25 @@ try {
     Check 'it shows which value the BIOS did not keep' ($rows.Count -eq 2 -and $rows[0].Kept -and -not $rows[1].Kept -and $rows[1].Now -eq 'Standard') ($rows | Out-String)
     $m.Value = 'Disabled'; Save-BsCheck $work $mine @{ $m.Id = 'XMP profile 1' } $list
     Check 'with every old value back there is nothing left to ask' (-not (Find-BsCheck $mine @($work)))
+
+    # a write that worked, and then a read that fails: the window's own steps, with a made-up program
+    . ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\ianitor-bios.ps1') -Name 'Start-BsRead', 'Start-BsQueue', 'Step-BsWrite', 'Complete-BsWrite')))
+    try { . ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\ianitor-bios.ps1') -Name 'Stop-BsWriteUnread'))) } catch { }
+    function Write-BsLog { }
+    function Set-BsStatus([string]$Text) { $script:Said = $Text }
+    function Start-BsJob([string]$What, [string[]]$Arguments, [scriptblock]$Done) {
+        if ($Arguments[0] -eq 'set') { & $Done @{ Error = ''; Data = ([pscustomobject]@{ responses = @([pscustomobject]@{ question = [pscustomobject]@{ answer = $Arguments[-1] } }) }) } }
+        else { & $Done @{ Error = 'made-up reason'; Data = $null } }
+    }
+    $Sample = $false; $Pc = $mine; $WroteMark = Join-Path $work 'wrote.txt'
+    $script:Settings = @(Get-BsSample); $m = $script:Settings[0]
+    $script:New = @{ $m.Id = 'XMP profile 1' }; $script:Before = @{ $m.Id = 'Disabled' }; $script:Wrote = @{}
+    $script:Copy = 'the-copy.json'; $script:CheckRoot = $work; $script:Todo = New-Object System.Collections.Generic.Queue[object]
+    Start-BsQueue
+    Check 'written but not read back: the window says so and names the copy' ($script:Said -match '1 change was written, but' -and $script:Said -match 'the-copy\.json' -and $script:Said -match 'made-up reason') $script:Said
+    $check = Find-BsCheck $mine @($work)
+    $rows = @(if ($check) { (Read-BsCheck $check).Settings })
+    Check 'written but not read back: the next start still asks' ($rows.Count -eq 1 -and $rows[0].Old -eq 'Disabled' -and $rows[0].New -eq 'XMP profile 1' -and (Test-Path -LiteralPath $WroteMark)) ($rows | Out-String)
 
     $env:IANITOR_TEST_OFFSCREEN = '1'
     foreach ($v in 'Tuning', 'Settings', 'After') {
