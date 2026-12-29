@@ -1236,7 +1236,7 @@ function Show-LgScanTick([string]$Base) {
 }
 
 function Show-LgEvents($It) {
-    if ($script:LgScanning) { return }   # a click or mode change during a scan is ignored until it finishes
+    if ($script:LgScanning) { return }   # what is picked during a read is shown when it has ended, see the end
     Set-LgTools 'evtx' $false
     $script:LgModeBusy = $true
     for ($i = 0; $i -lt $LgModes.Count; $i++) { if ($LgModes[$i][0] -eq $script:LgMode) { $cbMode.SelectedIndex = $i } }
@@ -1262,6 +1262,13 @@ function Show-LgEvents($It) {
         if ($r.Count) { Set-LgLine ((Get-LgCount $r.Count 'event') + '. [Ianitor: ...] after an event says what it means in plain words. Choose more above.') '' }
         Update-LgCard
     } finally { $form.Cursor = [System.Windows.Forms.Cursors]::Default; $script:LgScanning = $false }
+    if (-not $form.Visible) { return }   # closed during the read
+    $mode = $LgModes[$cbMode.SelectedIndex][0]
+    $newMode = $mode -ne $script:LgMode
+    $script:LgMode = $mode
+    $node = $tree.SelectedNode
+    if ($node -and $node.Tag -and $node.Tag -ne $It) { Show-LgItem $node.Tag }
+    elseif ($newMode) { Show-LgEvents $It }
 }
 
 function Move-LgError([int]$Dir) {
