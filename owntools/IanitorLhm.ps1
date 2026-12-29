@@ -199,8 +199,11 @@ function Get-LhmSnapshot {
             $t = [string]$s.SensorType
             $ix = [array]::IndexOf($script:LhmShownTypes, $t)
             if ($ix -lt 0) { continue }
+            $min = $s.Min
+            # the library starts a disk's lowest values at 0 before it has read the disk
+            if ($min -eq 0 -and $s.Value -gt 0 -and $t -in 'Temperature', 'Level' -and [string]$hw.HardwareType -eq 'Storage') { $s.ResetMin(); $min = $s.Value }
             $list += [pscustomobject]@{ Id = [string]$s.Identifier; Name = [string]$s.Name; Type = $t; Order = $ix
-                                        Value = $s.Value; Min = $s.Min; Max = $s.Max }
+                                        Value = $s.Value; Min = $min; Max = $s.Max }
         }
         $nm = [string]$hw.Name; if ($prefix) { $nm = $prefix + ' - ' + $nm }
         if ($list.Count -gt 0) {
