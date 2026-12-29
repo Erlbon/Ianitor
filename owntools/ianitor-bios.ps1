@@ -53,7 +53,7 @@ $script:New = @{}          # Id -> the new value that waits for Write
 $script:Job = $null        # the running uefisettings.exe: @{ Run; Done; What; Clock }
 $script:KeepDir = ''       # the folder picked for the copies when there is no stick
 $script:Tab = 'Tuning'; $script:Goal = 'Speed'
-$script:OldDisk = [bool](-not $Sample -and -not $Block -and (Test-BsOldDisk))
+$script:OldDisk = $(if ($Sample -or $Block) { $false } else { Test-BsOldDisk })
 $script:Filling = $false   # the lists are being filled: their events are not the user's
 # there after a write, gone after a restart (drive X: is in memory): the values are then not in use yet
 $WroteMark = Join-Path $env:TEMP 'ianitor-bios-wrote.txt'
@@ -558,12 +558,17 @@ function Show-BsFirst {
     if ($file) { Show-BsAfter $file (Read-BsCheck $file) }
 }
 
-function Start-BsRead([scriptblock]$Then) {
+function Start-BsRead([scriptblock]$Then, [scriptblock]$Unread) {
+    # Then runs after the read; Unread runs instead, with the reason, when the settings could not be read
     if ($Sample) { if (-not $script:Settings.Count) { Set-BsSettings (Get-BsSample) }; if ($Then) { & $Then }; return }
-    $script:AfterRead = $Then
+    $script:AfterRead = $Then; $script:OnUnread = $Unread
     Start-BsJob 'Reading the BIOS settings' (Get-BsListArguments) {
         param($r)
-        if ($r.Error) { Write-BsLog ('not read: ' + $r.Error); Set-BsStatus ('The settings could not be read: ' + $r.Error) 'Bad'; return }
+        if ($r.Error) {
+            Write-BsLog ('not read: ' + $r.Error); Set-BsStatus ('The settings could not be read: ' + $r.Error) 'Bad'
+            if ($script:OnUnread) { & $script:OnUnread $r.Error }
+            return
+        }
         Set-BsSettings @(ConvertFrom-BsList $r.Data)
         Write-BsLog ('read: {0} settings, {1} can be changed' -f $script:Settings.Count, @($script:Settings | Where-Object { -not $_.Locked }).Count)
         if ($script:AfterRead) { & $script:AfterRead } else { Set-BsReadStatus }
@@ -634,6 +639,7 @@ function Invoke-BsWrite {
     if (-not $copy) { Set-BsStatus 'Nothing was written, because the old values were not saved. Press Write again and choose a folder.' 'Warn'; return }
     $script:Todo = New-Object System.Collections.Generic.Queue[object]
     $script:Wrote = @{}        # Id -> the value as uefisettings gave it back (it writes 0x10 as 16)
+    $script:Copy = $copy
     $script:CheckRoot = [IO.Path]::GetPathRoot($copy)
     $script:Before = @{}; foreach ($s in $script:Settings) { if ($script:New.ContainsKey($s.Id)) { $script:Before[$s.Id] = $s.Value } }
     Start-BsQueue
@@ -648,7 +654,7 @@ function Start-BsQueue {
 
 function Step-BsWrite {
     # the next setting; after the last one, or a failure, everything is read again
-    if (-not $script:Todo.Count -or $script:WriteError) { Start-BsRead { Complete-BsWrite }; return }
+    if (-not $script:Todo.Count -or $script:WriteError) { Start-BsRead { Complete-BsWrite } { param($Why) Stop-BsWriteUnread $Why }; return }
     $script:Now = $script:Todo.Dequeue()
     Start-BsJob ('Writing ' + $script:Now.Name) (Get-BsSetArguments $script:Now $script:New[$script:Now.Id]) {
         param($r)
@@ -679,6 +685,20 @@ function Complete-BsWrite {
     if (-not $script:WriteError -and -not $wrong -and -not (Find-BsCheck $Pc @($script:CheckRoot))) { Set-BsStatus 'The old values are back. Restart the PC to use them.' 'Good' }
 }
 
+function Stop-BsWriteUnread([string]$Why) {
+    # written, but nobody can say what the BIOS has now: the next start must still ask, so the check file gets the values
+    # that uefisettings gave back at each write
+    $n = $script:Wrote.Count
+    if ($n) {
+        $list = @($script:Settings | Select-Object Id, Menu, Name, Value)
+        foreach ($s in $list) { if ($script:Wrote.ContainsKey($s.Id)) { $s.Value = $script:Wrote[$s.Id] } }
+        [IO.File]::WriteAllText($WroteMark, '')
+        Save-BsCheck $script:CheckRoot $Pc $script:Before $list
+    }
+    Set-BsStatus ($(if ($n -eq 1) { '1 change was written' } elseif ($n) { '{0} changes were written' -f $n } else { 'The write failed' }) + $(if ($n) { ', but' } else { ', and' }) + ' the settings could not be read back. Press "Read again". The old values are in ' + $script:Copy + '.' +
+        $(if ($script:WriteError) { ' Not written: ' + $script:WriteError + '.' }) + ' Reason: ' + $Why) 'Bad'
+}
+
 function Invoke-BsPutBack {
     # the values of a copy become changes in the list; Write writes them like any other change
     $open = New-Object System.Windows.Forms.OpenFileDialog
@@ -688,10 +708,15 @@ function Invoke-BsPutBack {
     if ($open.ShowDialog($form) -ne 'OK') { return }
     $r = Compare-BsCopy $open.FileName $script:Settings $Pc
     if ($r.Error) { Set-BsStatus $r.Error 'Warn'; return }
+    if ($r.Ask) {
+        $ask = $r.Ask + "`r`n`r`n" + 'Values from another PC can stop this one from starting. Was this copy made on this very PC?'
+        if ([System.Windows.Forms.MessageBox]::Show($ask, 'Ianitor - BIOS settings', 'YesNo', 'Warning', 'Button2') -ne 'Yes') { Set-BsStatus 'The copy was not used. Nothing was changed.'; return }
+    }
     $script:New = $r.Changes
     $n = $script:New.Count
     Set-BsStatus ($(if ($n) { 'The old values are in the New column ({0}). Press Write to put them back.' -f $n } else { 'This PC already has the values of that copy.' }) +
-        $(if ($r.Missing) { ' {0} settings of the copy are no longer there or are locked.' -f $r.Missing })) $(if ($n) { 'Warn' } else { 'Good' })
+        $(if ($r.Missing) { ' {0} settings of the copy are no longer there or are locked.' -f $r.Missing }) +
+        $(if ($r.OtherBios) { ' The copy is from another BIOS version ({0}): look at each value before you write.' -f $r.OtherBios })) $(if ($n) { 'Warn' } else { 'Good' })
     Update-BsLists
 }
 

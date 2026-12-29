@@ -1342,11 +1342,9 @@ function Start-IbInstallAdk {
     try {
         $p = Save-IbRunSettings
         $jobs = @()
-        $kind = $script:F.Pkg.Kind; $exe = $script:F.Pkg.Exe
-        if ($kind -eq 'none') {
-            $jobs += Get-IbPsJob 'pinget' ('Download pinget ' + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
-            $kind = 'pinget'; $exe = Join-Path (Get-IbPingetDir $script:S.WorkDir) 'pinget.exe'
-        }
+        # always first: it keeps a zip that is here already, checks it, and unpacks it again just before pinget runs
+        $jobs += Get-IbPsJob 'pinget' ($(if ($script:F.Pkg.Kind -eq 'none') { 'Download pinget ' } else { 'Check pinget ' }) + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
+        $kind = 'pinget'; $exe = Join-Path (Get-IbPingetDir $script:S.WorkDir) 'pinget.exe'
         # pinget downloads the installers into its Temp folder and keeps its index in its app folder: point both at the
         # work folder, so nothing lands in the admin's own Temp or AppData unseen (first run on erbo2, 6 Dec 2026). The
         # page and the log name the folders (the log prints every set K=V).

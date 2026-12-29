@@ -387,7 +387,8 @@ function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Ma
     # stick's Python. Returns event-like objects NEWEST first, so Read-LgEvents' [array]::Reverse puts them oldest first
     # as Get-WinEvent does, or @() with $script:LgPyErr set. Message is left $null so Read-LgEvents builds the data line:
     # this reader cannot resolve a provider's message text (that needs the provider's DLLs on the installed Windows).
-    $script:LgPyErr = $null
+    # $script:LgPyBad = how many places in the log it could not read.
+    $script:LgPyErr = $null; $script:LgPyBad = 0
     $hasFind = [bool](Get-Command Find-IanitorPart -ErrorAction SilentlyContinue)
     $py = if ($hasFind) { Find-IanitorPart 'peroxide\engine\python.exe' } else { $null }
     if (-not $py) { $c = Get-Command python.exe -ErrorAction SilentlyContinue; if ($c) { $py = $c.Source } }
@@ -409,10 +410,11 @@ function Get-LgPyEvents([string]$Path, [string]$Levels, [string]$Since, [int]$Ma
             # line on this thread until stdout reaches end of file. Without this the UI thread blocks and looks hung.
             $outTask = $proc.StandardOutput.ReadToEndAsync(); $errTask = $proc.StandardError.ReadToEndAsync()
             while (-not $outTask.IsCompleted) { & $Tick; Start-Sleep -Milliseconds 150 }
-            $proc.WaitForExit(); $out = $outTask.Result; [void]$errTask.Result
+            $proc.WaitForExit(); $out = $outTask.Result; $said = $errTask.Result
         } else {
-            $out = $proc.StandardOutput.ReadToEnd(); [void]$proc.StandardError.ReadToEnd(); $proc.WaitForExit()
+            $errTask = $proc.StandardError.ReadToEndAsync(); $out = $proc.StandardOutput.ReadToEnd(); $proc.WaitForExit(); $said = $errTask.Result
         }
+        if ($said -match '(\d+) unreadable') { $script:LgPyBad = [int]$Matches[1] }
         if ($proc.ExitCode -ne 0) { $script:LgPyErr = 'the .evtx reader failed (exit ' + $proc.ExitCode + ').'; return @() }
     } catch { $script:LgPyErr = 'the .evtx reader could not be started: ' + $_.Exception.Message; return @() }
     $recs = $null; try { $recs = $out | ConvertFrom-Json } catch { $script:LgPyErr = 'the .evtx reader returned no readable events.'; return @() }
@@ -436,7 +438,7 @@ function Read-LgEvents([string]$Path, [string]$Mode, [scriptblock]$Tick = $null)
     # a binary .evtx of the installed Windows, read with Get-WinEvent -Path, as text lines (oldest first). When this PE
     # cannot read it through Get-WinEvent (LiberNT), Get-LgPyEvents reads the .evtx binary itself (no Windows API).
     $r = @{ Lines = New-Object System.Collections.Generic.List[string]; Note = ''; Error = $null; Stats = @{}; Crit = 0; Err = 0; Warn = 0
-            Count = 0; First = $null; Last = $null }
+            Count = 0; First = $null; Last = $null; Bad = '' }
     $fh = @{ Path = $Path }; $max = 2000
     switch ($Mode) {
         'warn30' { $fh.Level = @(1, 2, 3); $fh.StartTime = (Get-Date).AddDays(-30); $max = 3000 }
@@ -472,8 +474,10 @@ function Read-LgEvents([string]$Path, [string]$Mode, [scriptblock]$Tick = $null)
                 $ev = @(Get-LgPyEvents $Path $lv '' 300 $Tick)
                 if ($ev.Count) { $r.Note = 'Nothing in the chosen days, so these are the newest ' + $ev.Count + ' of any age.' }
             }
+            if ($script:LgPyBad) { $r.Bad = (Get-LgCount $script:LgPyBad 'place') + ' in this event log could not be read, so events can be missing here.' }
             if (-not $ev.Count) {
                 $r.Error = if ($script:LgPyErr) { $script:LgPyErr } elseif ($winErr) { $winErr } else { 'the event log could not be read' }
+                if ($r.Bad) { $r.Error = $r.Error.TrimEnd('.') + '. ' + $r.Bad }
                 return $r
             }
         }
@@ -510,7 +514,8 @@ function Get-LgEventVerdict($R) {
     }
     if ($R.Count -eq 0) { return @{ Text = 'No events of the chosen kind.'; Kind = 'good' } }
     $bad = $R.Crit + $R.Err
-    if ($bad -eq 0) { return @{ Text = ('No errors or critical events; ' + (Get-LgCount $R.Warn 'warning') + '.'); Kind = 'warn' } }
+    $gap = $(if ($R.Bad) { ' ' + $R.Bad } else { '' })
+    if ($bad -eq 0) { return @{ Text = ('No errors or critical events; ' + (Get-LgCount $R.Warn 'warning') + '.' + $gap); Kind = 'warn' } }
     $span = ''
     if ($R.First -and $R.Last) { $span = ' between ' + (Format-LgWhen $R.First) + ' and ' + (Format-LgWhen $R.Last) }
     $t = (Get-LgCount $bad 'error and critical event') + $span + '.'
@@ -522,6 +527,7 @@ function Get-LgEventVerdict($R) {
         if ($s.Words) { $p += ': ' + $s.Words } else { $p += ': ' + $s.Msg }
         $parts += $p
     }
+    $t += $gap
     if ($parts.Count) { $t += ' Most frequent: ' + ($parts -join '; ') + '.' }
     $k = 'warn'
     if ($R.Crit) { $k = 'bad' }
@@ -810,7 +816,7 @@ function Save-LgBundle($Items, [string]$Dest, [scriptblock]$Say) {
                 $r = Read-LgEvents $it.Path 'errors7'
                 $v = Get-LgEventVerdict $r
                 if (-not $r.Error) {
-                    $txt = 'Errors and critical events, ' + $(if ($r.Note) { $r.Note } else { 'the last 7 days' }) + "`r`n`r`n" + (($r.Lines) -join "`r`n")
+                    $txt = 'Errors and critical events, ' + $(if ($r.Note) { $r.Note } else { 'the last 7 days' }) + $(if ($r.Bad) { "`r`n" + $r.Bad }) + "`r`n`r`n" + (($r.Lines) -join "`r`n")
                     [IO.File]::WriteAllText((Join-Path $Dest ($evBase + '-errors.txt')), $txt); $n++
                     [void]$sum.AppendLine(('   Files: ' + $evBase + '.evtx, and its errors as text in ' + $evBase + '-errors.txt'))
                 } else { [void]$sum.AppendLine(('   File:  ' + $evBase + '.evtx')) }

@@ -72,6 +72,7 @@ try {
     Check ((Get-IanitorFunctionText -Path $win -Name 'Confirm-EbMemoryOnly') -match "'YesNo', 'Warning', 'Button2'") 'that question has No as its default'
 
     Write-Host '2. The rebuild'
+    function Test-BfMoved { return $false }
     function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = '') { return @{ State = $script:State; Why = 'the disk is full' } }
     foreach ($c in @(@('saved', $false, $true, 'bcdboot'), @('none', $false, $true, 'bcdboot'), @('failed', $false, $false, 'ask the disk is full'), @('failed', $true, $true, 'ask the disk is full|bcdboot'))) {
         $script:State = $c[0]; $script:Answer = $c[1]; $script:Evt.Clear(); $script:LogL.Clear()
@@ -79,6 +80,57 @@ try {
         Check ($ok -eq $c[2] -and ($script:Evt -join '|') -eq $c[3]) ('copy ' + $c[0] + ', answer ' + $c[1] + ': ' + $c[3]) ([string]$ok + ' ' + ($script:Evt -join '|'))
         if ($c[0] -eq 'failed' -and -not $c[1]) { Check (@($script:LogL | Where-Object { $_ -like '*stopped*were not changed*' }).Count -eq 1) 'the log says that it stopped and changed nothing' }
     }
+
+    Write-Host '3. Another disk has the number now'
+    # made-up disks: number -> the disk that has it. Partition 1 = boot (F:), partition 3 = Windows (D:)
+    foreach ($n in 'Get-BfPartId', 'Test-BfLetterMoved', 'Test-BfMoved', 'Write-BfMoved', 'Confirm-BfSession') { try { . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name $n))) } catch { } }
+    $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:On = @{ F = @(1, 1); D = @(1, 3) }
+    function Get-Disk { param($Number, $ErrorAction) if (-not $script:Disks[[int]$Number]) { throw 'no such disk' }; return [pscustomobject]@{ Number = $Number; UniqueId = 'same-enclosure'; SerialNumber = $script:Disks[[int]$Number]; Size = 500GB; PartitionStyle = 'GPT'; Guid = 'g'; Signature = $null } }
+    function Get-Partition { param($DiskNumber, $PartitionNumber, $DriveLetter, $ErrorAction)
+        if ($DriveLetter) { $DiskNumber = $script:On[[string]$DriveLetter][0]; $PartitionNumber = $script:On[[string]$DriveLetter][1] }
+        return [pscustomobject]@{ DiskNumber = $DiskNumber; PartitionNumber = $PartitionNumber; Offset = 1MB * $PartitionNumber; Size = 100MB; Guid = 'p' + $PartitionNumber } }
+    if (Get-Command Get-BfPartId -ErrorAction SilentlyContinue) { $inst | Add-Member WinId (Get-BfPartId 1 3); $inst | Add-Member BootId (Get-BfPartId 1 1) }
+    function Save-OldBcd($i, [string]$EspLetter, [string]$Rel = '') { $script:Evt.Add('copy'); & $script:While; return @{ State = 'none'; Why = '' } }
+    $script:While = { }
+    foreach ($c in @(
+        @('nothing changed', { }, { }, 'copy|bcdboot', $true),
+        @('another disk with number 1', { $script:Disks[1] = 'C' }, { }, '', $false),
+        @('disk 1 is gone', { $script:Disks.Remove(1) }, { }, '', $false),
+        @('the disk changes while a question waits', { }, { $script:Disks[1] = 'C' }, 'copy', $false),
+        @('the boot letter is on another disk now', { $script:On['F'] = @(2, 1) }, { }, '', $false),
+        @('the Windows letter is on another disk now', { $script:On['D'] = @(2, 3) }, { }, '', $false))) {
+        $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:On = @{ F = @(1, 1); D = @(1, 3) }
+        $script:Evt.Clear(); $script:LogL.Clear(); & $c[1]; $script:While = $c[2]
+        $ok = Invoke-Rebuild $inst
+        Check ($ok -eq $c[4] -and ($script:Evt -join '|') -eq $c[3]) $c[0] ([string]$ok + ' ' + ($script:Evt -join '|'))
+        if (-not $c[4]) { Check (@($script:LogL | Where-Object { $_ -like 'rebuild: stopped*open it again*' }).Count -eq 1) '  the log says why and what to do' }
+    }
+
+    Write-Host '3b. The saved session (hiberfil.sys) is only deleted on the disk that the window showed'
+    # the real question with a made-up form: the disk can change while it waits, and the answer is always "Discard"
+    Add-Type -AssemblyName System.Drawing
+    . ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\IanitorCommon.ps1') -Name 'Confirm-IanitorSavedSession')))
+    function New-TestControl { return [pscustomobject]@{ MinimumSize = 0; MaximumSize = 0; FormBorderStyle = 0; MaximizeBox = 0; MinimizeBox = 0; ForeColor = 0; Location = 0; DialogResult = 0; AcceptButton = 0; CancelButton = 0
+        FlatAppearance = [pscustomobject]@{ BorderColor = 0 }; Controls = (New-Object 'System.Collections.Generic.List[object]') } }
+    function New-IanitorLabel { param($Text, [switch]$Heading) return (New-TestControl) }
+    function New-IanitorButton { param($Text, $Width, $Height) return (New-TestControl) }
+    function New-IanitorForm { param($Title, $Width, $Height)
+        $f = New-TestControl
+        $f | Add-Member -MemberType ScriptMethod -Name ShowDialog -Value { & $script:While; return 'OK' }
+        $f | Add-Member -MemberType ScriptMethod -Name Dispose -Value { }
+        return $f }
+    $hib = Join-Path $tmp 'hiberfil.sys'
+    function Get-IanitorSavedSession([string]$Root) { return @{ State = 'session'; Hiberfil = $hib } }
+    function Get-IanitorSavedSessionText($S) { return 'saved session' }
+    $form = $null; $IanitorTheme = @{ Bad = 0 }
+    foreach ($c in @(@('nothing changed', { }, $true), @('the Windows letter goes to another disk while the question waits', { $script:On['D'] = @(2, 3) }, $false))) {
+        $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:On = @{ F = @(1, 1); D = @(1, 3) }; $script:IcSessionOk = @{}
+        [System.IO.File]::WriteAllText($hib, 'HIBR'); $script:LogL.Clear(); $script:While = $c[1]
+        $ok = Confirm-BfSession $inst 'check disk'
+        Check ($ok -eq $c[2] -and (Test-Path -LiteralPath $hib) -ne $c[2]) $c[0] ([string]$ok + ' ' + ($script:LogL -join ' | '))
+        if (-not $c[2]) { Check (@($script:LogL | Where-Object { $_ -like 'check disk: stopped, nothing was changed*open it again*' }).Count -eq 1) '  the log says why and what to do' }
+    }
+    Check (@([regex]::Matches([System.IO.File]::ReadAllText($win), 'Confirm-IanitorSavedSession -Root')).Count -eq 1) 'both buttons ask through that check'
     $ask = Get-IanitorFunctionText -Path $win -Name 'Confirm-BfNoCopy'
     Check ($ask -match "'YesNo', 'Warning', 'Button2'") 'the question has No as its default'
     Check ((Get-BfRebuildMessage $inst 'UEFI') -like '*If the copy fails, it stops and asks you.*') 'the first question says so'

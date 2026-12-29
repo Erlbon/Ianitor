@@ -60,7 +60,12 @@ try {
     Check (-not ($src -match '/k chkdsk') -and -not ($src -match 'start "Check disk')) 'the separate console start is gone'
     Check ($src.Contains("Start-BfChkdsk `$it")) 'the Repair disk button runs Start-BfChkdsk'
     Check ($src.Contains("'Show the full report'")) 'the button "Show the full report" is in the window'
-    . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Set-BfRun', 'Get-BfChkdskWords', 'Start-BfChkdsk', 'Update-BfChkdsk')))
+    . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Set-BfRun', 'Get-BfChkdskWords', 'Start-BfChkdsk', 'Update-BfChkdsk', 'Get-BfPartId', 'Test-BfLetterMoved', 'Write-BfMoved')))
+    # made-up disks: C: is partition 3 of disk 1. BootId is not there: chkdsk also runs on a Windows with no boot partition
+    $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:OnDisk = 1
+    function Get-Disk { param($Number, $ErrorAction) if (-not $script:Disks[[int]$Number]) { throw 'no such disk' }; return [pscustomobject]@{ UniqueId = 'same-enclosure'; SerialNumber = $script:Disks[[int]$Number]; Size = 500GB } }
+    function Get-Partition { param($DiskNumber, $PartitionNumber, $DriveLetter, $ErrorAction) if ($DriveLetter) { $DiskNumber = $script:OnDisk; $PartitionNumber = 3 }; return [pscustomobject]@{ DiskNumber = $DiskNumber; PartitionNumber = $PartitionNumber; Offset = 1MB; Size = 100MB } }
+    $inst = [pscustomobject]@{ Letter = 'C:'; WinId = (Get-BfPartId 1 3) }
     $script:Log = New-Object System.Collections.Generic.List[string]
     function Write-FixLog([string]$T) { $script:Log.Add($T) }
     function Set-BfLayout { }
@@ -86,9 +91,9 @@ try {
         if (-not $script:FakeExe) { throw 'the test must name a fake chkdsk' }
         & $realStart -Letter $Letter -Repair:$Repair -LogDir $LogDir -Exe $script:FakeExe }
     function Run-Case([string]$Name, [string[]]$Lines, [int]$Exit) {
-        $script:FakeExe = New-FakeChkdsk $Name $Lines $Exit
+        $script:FakeExe = New-FakeChkdsk $Name $Lines $Exit; $script:RunFrom = Get-Date
         $script:Log.Clear(); $script:BfRunPanel.Visible = $false; $script:BfRunBtn.Visible = $false
-        $ok = Start-BfChkdsk ([pscustomobject]@{ Letter = 'C:' })
+        $ok = Start-BfChkdsk $inst
         $first = $script:BfRunText.Text
         $t0 = Get-Date
         while ($script:BfChk -and ((Get-Date) - $t0).TotalSeconds -lt 30) { Start-Sleep -Milliseconds 300; Update-BfChkdsk }
@@ -115,18 +120,31 @@ try {
     $a = Run-Case 'use' $useLines 3
     Check ($a.Final -like 'D:*' -or $a.Final -like 'C: is in use*') 'volume in use: said in plain words' $a.Final
 
+    # the disk is not the one that the window showed: chkdsk must not start
+    foreach ($m in @(
+        @('another disk with number 1', { $script:Disks[1] = 'C' }, '*open it again*'),
+        @('C: is on another disk now', { $script:OnDisk = 2 }, '*open it again*'),
+        @('disk 1 is gone', { $script:Disks.Remove(1) }, '*open it again*'),
+        @('the disk was not known from the start', { $inst.WinId = '' }, '*cannot see which disk C: is on*'))) {
+        $was = $inst.WinId; & $m[1]
+        $a = Run-Case 'moved' $cleanLines 0
+        Check (-not $a.Started -and @(Get-ChildItem -LiteralPath $tmp -Recurse -Filter 'ianitor-chkdsk-C-*.txt' | Where-Object { $_.LastWriteTime -ge $script:RunFrom }).Count -eq 0) ($m[0] + ': chkdsk is not started')
+        Check (@($script:Log | Where-Object { $_ -like ('check disk: stopped, nothing was changed*' + $m[2]) }).Count -eq 1) '  the log says why' ($script:Log -join ' | ')
+        $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:OnDisk = 1; $inst.WinId = $was
+    }
+
     # a second click while one runs; the dry run starts nothing
     $script:FakeExe = Join-Path $tmp 'slow.cmd'
     [System.IO.File]::WriteAllText($script:FakeExe, ('@echo off' + "`r`n" + 'ping -n 4 127.0.0.1 >nul' + "`r`n" + 'echo Windows has scanned the file system and found no problems.' + "`r`n" + 'exit /b 0' + "`r`n"), (New-Object System.Text.ASCIIEncoding))
     $script:Log.Clear(); $script:BfChk = $null
-    [void](Start-BfChkdsk ([pscustomobject]@{ Letter = 'C:' }))
+    [void](Start-BfChkdsk $inst)
     $running = $script:BfChk
-    $again = Start-BfChkdsk ([pscustomobject]@{ Letter = 'C:' })
+    $again = Start-BfChkdsk $inst
     Check ((-not $again) -and ($script:BfChk -eq $running)) 'a second click while one runs starts nothing'
     Check ((Wait-Run $running) -and $true) 'the slow fake ended'
     Update-BfChkdsk
     $DryRun = $true; $script:Log.Clear()
-    $d = Start-BfChkdsk ([pscustomobject]@{ Letter = 'C:' })
+    $d = Start-BfChkdsk $inst
     Check ($d -and $script:BfChk -eq $null -and (@($script:Log | Where-Object { $_ -like '*dry run: not started*' }).Count -eq 1)) 'dry run: logged, nothing started'
     $DryRun = $false
 

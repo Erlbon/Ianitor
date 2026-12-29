@@ -110,5 +110,45 @@ $script:Reads = @(); $script:During = { $cbMode.SelectedIndex = 1 }
 Show-LgItem $app
 Check (($script:Reads -join ', ') -eq 'Application errors7, Application all') ('another choice of events: ' + ($script:Reads -join ', '))
 
+Write-Host '9. a full, damaged or half-written log: the newest events, and a word about what is missing'
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\ianitor-logs.ps1') -Name 'Read-LgEvents', 'Get-LgEventVerdict', 'Get-LgShort', 'Get-LgCount')))
+$LgEvents = @{}; $LgSerious = @(); $Inv = [System.Globalization.CultureInfo]::InvariantCulture
+function Get-WinEvent { throw 'no event log service here' }   # as on LiberNT
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ('ianitor-evtx-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+[void](New-Item -ItemType Directory -Path $tmp)
+function New-Log([scriptblock]$Change) {
+    $b = [System.IO.File]::ReadAllBytes($good); & $Change $b
+    $p = Join-Path $tmp ([guid]::NewGuid().ToString('N') + '.evtx'); [System.IO.File]::WriteAllBytes($p, $b); return $p
+}
+function Set-Int([byte[]]$B, [int]$At, [uint32]$Value) { [Array]::Copy([BitConverter]::GetBytes($Value), 0, $B, $At, 4) }
+try {
+    # a full log goes on at its start: 9 chunks of 64 KB, here moved round by 5
+    $wrapped = New-Log { param($b) $old = $b.Clone(); for ($i = 0; $i -lt 9; $i++) { [Array]::Copy($old, 0x1000 + 0x10000 * (($i + 5) % 9), $b, 0x1000 + 0x10000 * $i, 0x10000) } }
+    $want = @((Invoke-Dump $good @('--max', '100')).Records); $got = @((Invoke-Dump $wrapped @('--max', '100')).Records)
+    Check ((($got | ForEach-Object { $_.t }) -join ' ') -eq (($want | ForEach-Object { $_.t }) -join ' ')) ('a full log: the newest 100, in the right order (last one ' + $got[-1].t + ')')
+    # after a power cut the file header does not know the last chunks yet; without the "in use" mark they are leftovers
+    $cut = New-Log { param($b) $b[42] = 6 }
+    Check ((Invoke-Dump $cut @('--max', '5000')).Records.Count -eq 1601) 'after a power cut: also the events that the file header does not know yet'
+    $clean = New-Log { param($b) $b[42] = 6; $b[120] = 0 }
+    Check ((Invoke-Dump $clean @('--max', '5000')).Records.Count -lt 1601) 'a log that was closed well: what is past its end is old, and stays out'
+    # one bad length in the first record of chunk 5 must not hide the other records of that chunk
+    $one = New-Log { param($b) Set-Int $b (0x1000 + 0x10000 * 4 + 0x200 + 4) 0xFFFFFF }
+    $r = Invoke-Dump $one @('--max', '5000')
+    Check ($r.Records.Count -eq 1600 -and $r.Err -match ' 1 unreadable') ('one bad record costs one record (got ' + $r.Records.Count + ')')
+    # a string of chunk 1 that points to itself: python-evtx never comes back from it
+    $loop = New-Log { param($b) for ($k = 0; $k -lt 64; $k++) { $o = [BitConverter]::ToInt32($b, 0x1000 + 0x80 + 4 * $k); if ($o) { Set-Int $b (0x1000 + $o) $o; break } } }
+    $psi = New-Object System.Diagnostics.ProcessStartInfo $Python, ('-I "' + $worker + '" "' + $loop + '" --max 5000')
+    $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+    $p = [System.Diagnostics.Process]::Start($psi); $o = $p.StandardOutput.ReadToEndAsync(); $e = $p.StandardError.ReadToEndAsync()
+    $ended = $p.WaitForExit(120000); if (-not $ended) { $p.Kill(); $p.WaitForExit() }
+    $rec = $null; if ($ended) { $rec = $o.Result | ConvertFrom-Json }
+    Check ($ended -and $rec.Count -gt 1300) ('a chunk that never ends is left, the others are read (got ' + @($rec).Count + ')')
+    # and the window says it
+    $r = Read-LgEvents $one 'all'
+    Check ($r.Count -eq 1600 -and (Get-LgEventVerdict $r).Text -match '1 place in this event log could not be read') ('the window says it: ' + (Get-LgEventVerdict $r).Text)
+    $r = Read-LgEvents $good 'all'
+    Check ($r.Count -eq 1601 -and (Get-LgEventVerdict $r).Text -notmatch 'could not be read') 'a good log: no such line'
+} finally { Remove-Item -LiteralPath $tmp -Recurse -Force }
+
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0

@@ -38,5 +38,43 @@ Check (-not $spaced.Contains('1013-7322')) 'hidden: a serial number listed with 
 Check (-not (ConvertTo-IanitorMasked -Text 'X:\ianitorpe-backups\efiboot-1013-7322-3918-1889-9806-1026-56-2026.json').Contains('1013-7322')) 'hidden: a serial inside a file name'
 $keep = $env:USERNAME; $env:USERNAME = 'SYSTEM'
 try { Check ((ConvertTo-IanitorMasked -Text 'System   Virtual Machine') -eq 'System   Virtual Machine') 'kept: the word "System" when the account is SYSTEM' } finally { $env:USERNAME = $keep }
+# the broken PC: its name and its users come from its own Windows folder (here a made-up one), not from the live system
+. (Join-Path $repo 'owntools\IanitorHive.ps1'); . (Join-Path $repo 'tests\startupdoctor\New-TestHive.ps1')
+. ([scriptblock]::Create((Get-IanitorFunctionText -Path (Join-Path $repo 'owntools\IanitorCommon.ps1') -Name 'Get-IanitorPcNames', 'Copy-IanitorMasked')))
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ('ianitor-mask-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+try {
+    foreach ($d in 'Windows\System32\config', 'Users\Kari Nordmann', 'Users\Public', 'Users\Admin') { [void](New-Item -ItemType Directory -Path (Join-Path $tmp $d) -Force) }
+    Write-TestHive -Path (Join-Path $tmp 'Windows\System32\config\SYSTEM') -Spec @(
+        @{ K = 'Select'; V = [ordered]@{ Current = @('DWORD', 2) } },
+        @{ K = 'ControlSet002\Control\ComputerName\ComputerName'; V = [ordered]@{ ComputerName = @('SZ', 'FRONTDESK-7') } })
+    $names = @(Get-IanitorPcNames -Roots $tmp, (Join-Path $tmp 'nothing-here'))
+    Check (($names -join '|') -eq 'Kari Nordmann|FRONTDESK-7') ('the names of the broken PC are found: ' + ($names -join '|'))
+    $script:Clip = ''; $real = ${function:Get-IanitorPcNames}
+    function Set-IanitorClipboard { param([string]$Text) $script:Clip = $Text; return $true }
+    function Get-IanitorPcNames { return (& $real -Roots $tmp) }
+    [void](Copy-IanitorMasked -Text 'FRONTDESK-7 logged on Kari Nordmann; admin tools; Public')
+    Check ($script:Clip -eq '<name> logged on <name>; admin tools; Public') ('"Copy, details hidden" uses them: ' + $script:Clip)
+} finally { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
+# each line: what goes in, and what must come out (the facts beside a hidden detail stay)
+foreach ($p in @(
+    @(($users + '\Kari Nordmann\AppData\x.log was read'), ($users + '\<user>\AppData\x.log was read')),
+    @(('"' + $users + '\Kari Anne Nordmann" is damaged'), ('"' + $users + '\<user>" is damaged')),
+    @(('Profile ' + $users + '\Kari Nordmann is damaged'), ('Profile ' + $users + '\<user> is damaged')),
+    @(('copied ' + $users + '\ola to D:\Backup\ola2'), ('copied ' + $users + '\<user> to D:\Backup\ola2')),
+    @('Disk serial: WD-WCC4N1234567, SMART: OK', 'Disk serial: <hidden>, SMART: OK'),
+    @('Disk 0: Samsung SSD 980 PRO  S/N S5GXNF0R123456  931.5 GB', 'Disk 0: Samsung SSD 980 PRO  S/N <hidden>  931.5 GB'),
+    @('System serial 5CG1234XYZ found', 'System serial <hidden> found'),
+    @('DriveModel=ST1000, SerialNumber=ZA4B5C6D, Size=1000', 'DriveModel=ST1000, SerialNumber=<hidden>, Size=1000'),
+    @('Serial port COM3 is in use; serial ATA controller', 'Serial port COM3 is in use; serial ATA controller'),
+    @('from fe80::1 to 2001:db8::ff00:42 at 12:34:56, System::Object', 'from <IPv6> to <IPv6> at 12:34:56, System::Object'),
+    @('TargetUserName=kari, TargetDomainName=HOME, LogonType=2', 'TargetUserName=<hidden>, TargetDomainName=<hidden>, LogonType=2'),
+    @('SubjectUserName=SYSTEM, Status=0xc000006d', 'SubjectUserName=SYSTEM, Status=0xc000006d'),
+    @('InterfaceGuid=1, SSID=Kari og Olas nett, BSSType=Infrastructure', 'InterfaceGuid=1, SSID=<hidden>, BSSType=Infrastructure'),
+    @('    All User Profile     : Kari og Olas nett', '    All User Profile     : <hidden>')
+)) {
+    $got = ConvertTo-IanitorMasked -Text $p[0]
+    Check ($got -ceq $p[1]) ('"' + $p[0] + '" becomes "' + $got + '"')
+}
 if ($script:Fail) { Write-Host ("$script:Fail check(s) failed") -ForegroundColor Red; exit 1 }
 Write-Host 'all passed'; exit 0

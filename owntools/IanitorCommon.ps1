@@ -396,17 +396,25 @@ function Set-IanitorClipboard {
 
 # 1851A: a report with the private details hidden, to paste into a forum, a bug report or a chat. It works by pattern,
 # so it can miss a detail it does not know; every button that uses it says so (Copy-IanitorMasked). -Names are extra
-# words to hide; this PC's name and user name are always hidden. Keys the tools read from a PC (BitLocker, Wi-Fi)
-# never go into a report in the first place.
+# words to hide; the names of the PCs whose Windows is on a drive here (Get-IanitorPcNames), and this system's own name
+# and user name, are always hidden. Keys the tools read from a PC (BitLocker, Wi-Fi) never go into a report in the first
+# place.
 function ConvertTo-IanitorMasked {
     param([AllowEmptyString()][string]$Text, [string[]]$Names = @())
     $t = $Text
     foreach ($n in @($Names + @($env:COMPUTERNAME, $env:USERNAME) | Where-Object { $_ -and $_.Length -ge 3 -and $_ -ine 'SYSTEM' } | Select-Object -Unique)) {   # IanitorPE runs as SYSTEM: that name would mangle every "system" in a report
-        $t = [regex]::Replace($t, '(?i)\b' + [regex]::Escape($n) + '\b', '<name>')
+        $t = [regex]::Replace($t, '(?i)(?<!\w)' + [regex]::Escape($n) + '(?!\w)', '<name>')
     }
     $rules = @(
         @('(?im)^(\s*(?:serial(?:\s*number)?|key content|password)(?:\s*[:=]\s*|\s{2,})).+$', '$1<hidden>'),
-        @('(?i)(?<=\\Users\\)[^\\\s"<>|]+', '<user>'),
+        @('(?im)^(\s*(?:SSID(?: \d+)?|(?:All|Current) User Profile)\s*:\s*).+$', '$1<hidden>'),   # netsh's Wi-Fi lists
+        # any other serial number: "Disk serial: X, ...", "SerialNumber=X", "S/N X" (without a separator only a word with a digit in it)
+        @('(?i)((?:serial(?:\s*(?:number|no\.?|nr\.?))?|\bS/N|\bSN)"?(?:\s*[:=]\s*|\s{2,}))(?!<hidden>)\S.*?(?=\s{2,}|\s*[,;|)}<\r\n]|\s+[\w/]+\s*[:=]|\s*$)', '$1<hidden>'),
+        @('(?i)((?:serial(?:\s*(?:number|no\.?|nr\.?))?|\bS/N)\s+)(?=[\w./-]*\d)[\w./-]{4,}', '$1<hidden>'),
+        # names in an event's data ("TargetUserName=X, ...") and in logs ("Computer name: X"); Windows' own accounts stay
+        @('(?i)((?:SSID|ProfileName|User ?Name|Account ?Name|Computer ?Name|Host ?Name|WorkstationName|MachineName|DomainName)"?\s*[:=]\s*)(?!(?:SYSTEM|LOCAL SERVICE|NETWORK SERVICE|NT AUTHORITY|-)\s*(?:[,;}<\r\n]|$))[^\s,].*?(?=\s*,\s*\w+\s*=|\s*[;|}<\r\n]|\s{2,}|\s*$)', '$1<hidden>'),
+        # a user folder: the whole name up to the next backslash or quote; else its first word and the capitalised ones after it
+        @('(?i)(?<=\\Users\\)(?:<name>|[^\\/:*?"<>|\r\n]*[^\\/:*?"<>|\s](?=[\\"])|[^\\\s"<>|]+(?-i: \p{Lu}[^\\\s"<>|:,;.)]*(?=[\s,;.)]|$))*)', '<user>'),
         @('\b[0-9A-Z]{5}(?:-[0-9A-Z]{5}){4}\b', '<product key>'),
         @('\b\d{6}(?:-\d{6}){7}\b', '<BitLocker key>'),
         @('\b\d{4}(?:-\d{4}){4,}(?:-\d{1,4})?\b', '<serial>'),   # a firmware serial inside a file name (efiboot-1013-7322-...)
@@ -414,16 +422,34 @@ function ConvertTo-IanitorMasked {
         @('\b[0-9A-Fa-f]{2}(?:[:-][0-9A-Fa-f]{2}){5}\b', '<MAC>'),
         @('[\w.+-]+@[\w-]+(?:\.[\w-]+)+', '<e-mail>'),
         @('\b(?:25[0-5]|2[0-4]\d|1?\d?\d)(?:\.(?:25[0-5]|2[0-4]\d|1?\d?\d)){3}\b', '<IP>'),
-        @('(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b', '<IPv6>')
+        @('(?i)\b[0-9a-f]{1,4}(?::[0-9a-f]{0,4}){3,7}\b', '<IPv6>'),
+        @('(?i)(?<![\w:.])(?=[0-9a-f:]*[0-9a-f])(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?::(?:[0-9a-f]{1,4}(?::[0-9a-f]{1,4}){0,6})?(?![\w:])', '<IPv6>')   # a short one: fe80::1
     )
     foreach ($r in $rules) { $t = [regex]::Replace($t, $r[0], $r[1]) }
     return $t
 }
 
+function Get-IanitorPcNames {
+    # the computer name and the user folder names of every Windows on a drive (in the PE the running names are the PE's own)
+    param([string[]]$Roots = @([System.IO.DriveInfo]::GetDrives() | ForEach-Object { $_.Name }))
+    $common = @('Public', 'Default', 'Default User', 'All Users', 'Administrator', 'Admin', 'User', 'Owner', 'Guest', 'Windows')   # they name nobody, and are words in every report
+    $names = @()
+    foreach ($r in $Roots) {
+        if (-not (Test-Path -LiteralPath (Join-Path $r 'Windows\System32\config') -ErrorAction SilentlyContinue)) { continue }
+        $names += @(Get-ChildItem -LiteralPath (Join-Path $r 'Users') -Directory -Force -ErrorAction SilentlyContinue | ForEach-Object { $_.Name } | Where-Object { $common -notcontains $_ })
+        try {
+            $h = Open-IhHive (Join-Path $r 'Windows\System32\config\SYSTEM')
+            $cur = [int](Get-IhValue $h (Get-IhKey $h 'Select') 'Current')
+            $names += [string](Get-IhValue $h (Get-IhKey $h ('ControlSet{0:D3}\Control\ComputerName\ComputerName' -f $cur)) 'ComputerName')
+        } catch { }   # the running Windows' own hive is locked: $env:COMPUTERNAME is that name
+    }
+    return $names
+}
+
 # The one place the "details hidden" buttons go through: copies the masked text and returns the line the window shows.
 function Copy-IanitorMasked {
     param([AllowEmptyString()][string]$Text, [string[]]$Names = @())
-    if (Set-IanitorClipboard -Text (ConvertTo-IanitorMasked -Text $Text -Names $Names)) {
+    if (Set-IanitorClipboard -Text (ConvertTo-IanitorMasked -Text $Text -Names ($Names + (Get-IanitorPcNames)))) {
         return @{ Ok = $true; Text = 'Copied with private details hidden. It works by pattern and can miss something: read it before you send it.' }
     }
     return @{ Ok = $false; Text = 'Copying failed (no clipboard here). Use Save instead.' }
@@ -594,7 +620,8 @@ function Confirm-IanitorSavedSession {
     # 310: call before the first write to a Windows. No saved session: $true at once. Otherwise asks "Discard the
     # saved session (delete hiberfil.sys) and go on / Cancel"; $true only when the session is gone. Asked once per
     # Windows per tool run. -Quiet (tests, no window): never asks, returns $true only when there is no session.
-    param([string]$Root, $Owner, [switch]$Quiet)
+    # -Before: runs after the answer, right before the file is deleted; when it gives $false, nothing is deleted.
+    param([string]$Root, $Owner, [switch]$Quiet, [scriptblock]$Before)
     $key = $Root.TrimEnd('\').ToUpper()
     if (-not $script:IcSessionOk) { $script:IcSessionOk = @{} }
     if ($script:IcSessionOk[$key]) { return $true }
@@ -618,6 +645,7 @@ function Confirm-IanitorSavedSession {
     $ans = $(if ($Owner) { $f.ShowDialog($Owner) } else { $f.ShowDialog() })
     $f.Dispose()
     if ([string]$ans -ne 'OK') { return $false }
+    if ($Before -and -not (& $Before)) { return $false }
     try {
         $fi = New-Object System.IO.FileInfo $s.Hiberfil
         if ($fi.Exists) { $fi.Attributes = 'Normal'; $fi.Delete() }
