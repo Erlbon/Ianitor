@@ -121,6 +121,7 @@ function Get-BfPartId([int]$Disk, [int]$Part) {
 function Test-BfLetterMoved([string]$Letter, [string]$Id) {
     # right before a write: is this drive letter still on the partition that the window found? $true = no, or not known
     if (-not $Id) { return $true }
+    try { Update-HostStorageCache -ErrorAction SilentlyContinue } catch { }   # on LiberNT the last answer is kept for 3 s
     try { $p = Get-Partition -DriveLetter $Letter.TrimEnd(':') -ErrorAction Stop } catch { return $true }
     return ((Get-BfPartId $p.DiskNumber $p.PartitionNumber) -ne $Id)
 }

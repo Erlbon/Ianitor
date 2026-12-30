@@ -62,9 +62,12 @@ try {
     Check ($src.Contains("'Show the full report'")) 'the button "Show the full report" is in the window'
     . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name 'Set-BfRun', 'Get-BfChkdskWords', 'Start-BfChkdsk', 'Update-BfChkdsk', 'Get-BfPartId', 'Test-BfLetterMoved', 'Write-BfMoved')))
     # made-up disks: C: is partition 3 of disk 1. BootId is not there: chkdsk also runs on a Windows with no boot partition
+    # Like Ianitor's own Get-Disk on LiberNT, these answer from what they last read until Update-HostStorageCache drops it
     $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:OnDisk = 1
-    function Get-Disk { param($Number, $ErrorAction) if (-not $script:Disks[[int]$Number]) { throw 'no such disk' }; return [pscustomobject]@{ UniqueId = 'same-enclosure'; SerialNumber = $script:Disks[[int]$Number]; Size = 500GB } }
-    function Get-Partition { param($DiskNumber, $PartitionNumber, $DriveLetter, $ErrorAction) if ($DriveLetter) { $DiskNumber = $script:OnDisk; $PartitionNumber = 3 }; return [pscustomobject]@{ DiskNumber = $DiskNumber; PartitionNumber = $PartitionNumber; Offset = 1MB; Size = 100MB } }
+    function Update-HostStorageCache { param($ErrorAction) $script:Kept = @{ Disks = $script:Disks.Clone(); OnDisk = $script:OnDisk } }
+    Update-HostStorageCache
+    function Get-Disk { param($Number, $ErrorAction) if (-not $script:Kept.Disks[[int]$Number]) { throw 'no such disk' }; return [pscustomobject]@{ UniqueId = 'same-enclosure'; SerialNumber = $script:Kept.Disks[[int]$Number]; Size = 500GB } }
+    function Get-Partition { param($DiskNumber, $PartitionNumber, $DriveLetter, $ErrorAction) if ($DriveLetter) { $DiskNumber = $script:Kept.OnDisk; $PartitionNumber = 3 }; return [pscustomobject]@{ DiskNumber = $DiskNumber; PartitionNumber = $PartitionNumber; Offset = 1MB; Size = 100MB } }
     $inst = [pscustomobject]@{ Letter = 'C:'; WinId = (Get-BfPartId 1 3) }
     $script:Log = New-Object System.Collections.Generic.List[string]
     function Write-FixLog([string]$T) { $script:Log.Add($T) }

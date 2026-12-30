@@ -85,6 +85,7 @@ try {
     # made-up disks: number -> the disk that has it. Partition 1 = boot (F:), partition 3 = Windows (D:)
     foreach ($n in 'Get-BfPartId', 'Test-BfLetterMoved', 'Test-BfMoved', 'Write-BfMoved', 'Confirm-BfSession') { try { . ([scriptblock]::Create((Get-IanitorFunctionText -Path $win -Name $n))) } catch { } }
     $script:Disks = @{ 1 = 'A'; 2 = 'B' }; $script:On = @{ F = @(1, 1); D = @(1, 3) }
+    function Update-HostStorageCache { }   # never this PC's own
     function Get-Disk { param($Number, $ErrorAction) if (-not $script:Disks[[int]$Number]) { throw 'no such disk' }; return [pscustomobject]@{ Number = $Number; UniqueId = 'same-enclosure'; SerialNumber = $script:Disks[[int]$Number]; Size = 500GB; PartitionStyle = 'GPT'; Guid = 'g'; Signature = $null } }
     function Get-Partition { param($DiskNumber, $PartitionNumber, $DriveLetter, $ErrorAction)
         if ($DriveLetter) { $DiskNumber = $script:On[[string]$DriveLetter][0]; $PartitionNumber = $script:On[[string]$DriveLetter][1] }
