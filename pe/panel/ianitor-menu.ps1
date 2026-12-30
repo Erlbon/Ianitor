@@ -333,8 +333,7 @@ $Tools = @{
     # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
     'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a DISM and SFC repair'; $h })
     # Logs (Erlend, 30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
-    # Beta until the VM shows that the PE reads an installed Windows' event logs (63A).
-    'logs'       = (& { $h = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"; $h.Status = 'beta'; $h.Missing = 'event logs on LiberNT'; $h })
+    'logs'       = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
     'peroxide'   = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'
     'virusscan'  = (New-OwnTool 'Virus scan' 'ianitor-virusscan.ps1' 'Find viruses with ClamAV; quarantine can be undone')
