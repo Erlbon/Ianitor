@@ -188,7 +188,7 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $G.FillEllipse($light, 42, 42, 16, 16)
         }
         'person' {
-            # Account unlock (Erlend, 4 Dec 2026): a person, so it is not a second key beside Licence transfer
+            # Account unlock (4 Dec 2026): a person, so it is not a second key beside Licence transfer
             $G.FillEllipse($amber, 32, 10, 36, 36)
             $p = New-Object System.Drawing.Drawing2D.GraphicsPath
             $p.AddArc(14, 52, 72, 64, 180, 180)
@@ -216,7 +216,7 @@ function Draw-Sign([System.Drawing.Graphics]$G, [string]$Sign) {
             $G.FillPolygon($amber, [System.Drawing.PointF[]]@((Pt 11 39), (Pt 21 24), (Pt 28 33), (Pt 32 29), (Pt 41 39)))
         }
         'install' {
-            # Install Windows (Erlend, 19 Dec 2026): the Ianitor doorway (art\make_icon.py) with a window of four small
+            # Install Windows (19 Dec 2026): the Ianitor doorway (art\make_icon.py) with a window of four small
             # panes in it; framed and on a sill, so it is a window and not Microsoft's mark
             $G.FillPath($amber, (New-Arch 18 4 82 96))
             $G.FillPath($slate, (New-Arch 26 12 74 96))

@@ -1,5 +1,5 @@
 <#
-  ianitor-apptransfer.ps1 - App Transfer (Erlend 1185A, 4 Dec 2026): list this PC's programs for the new Windows.
+  ianitor-apptransfer.ps1 - App Transfer (1185A, 4 Dec 2026): list this PC's programs for the new Windows.
 
   Reads the installed programs of a Windows (the running one, or in IanitorPE a dead install's registry files),
   matches each to a package (IanitorAppTransfer.ps1 + ianitor-apps.json, offline), lets the technician change the

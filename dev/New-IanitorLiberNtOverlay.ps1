@@ -26,7 +26,7 @@ foreach ($f in 'samreset\samreset.ps1', 'footgun\IanitorWipe.ps1', 'footgun\Iani
     'art\background.png') { Copy-Item -LiteralPath (Join-Path $repo $f) -Destination $web }
 Copy-Item -LiteralPath (Join-Path $repo 'art\background.png') -Destination (Join-Path $web 'desktop.png')
 Copy-Item -Path (Join-Path $repo 'pe\panel\*') -Destination $sys
-# the start console's banner without the stick's "PE" (Erlend's logo, 26 Dec 2026)
+# the start console's banner without the stick's "PE" (26 Dec 2026)
 $notae = Join-Path $sys 'ianitor-notae.ps1'
 $logo = ([IO.File]::ReadAllLines((Join-Path $repo 'art\ianitor-logo.txt')) | ForEach-Object { "        '$_'" }) -join "`r`n"
 $text = [IO.File]::ReadAllText($notae)

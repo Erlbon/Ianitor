@@ -10,7 +10,7 @@
 # ewfverify reads one back, ewfinfo tells what is in one. They are msys programs and take /cygdrive/c/... paths only
 # (libewf reads C:\... as a relative name: tested 9 Dec). An E01 is recognised by its first bytes, never by its
 # ending alone. Tested: the file itself stores MD5 only; SHA-256 is worked out and goes in the report.
-# A disk becomes an E01 by way of a raw working copy (ddrescue as always), which is then packed (Erlend, 9 Dec).
+# A disk becomes an E01 by way of a raw working copy (ddrescue as always), which is then packed (9 Dec).
 # An E01 as the From image is unpacked to a raw working file first (2542A's way).
 # ---------------------------------------------------------------------------
 

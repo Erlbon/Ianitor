@@ -159,7 +159,7 @@ function Get-DumpSearchUrl {
 
 function Get-DumpFolders {
     # -DumpPath wins. Otherwise EVERY drive's \Windows\Minidump, except the PE's own X: - in the PE there are never dumps
-    # under X: (Erlend, 30 Nov: "There will never be dumps under X. That is a bad default value"). On a normal PC (tests)
+    # under X: (30 Nov: there are never dumps under X:). On a normal PC (tests)
     # this includes the running Windows' C:.
     if ($DumpPath) { return @($DumpPath) }
     # 298: the drives Windows knows (DriveInfo), local and ready ones only; never a network drive, never X:

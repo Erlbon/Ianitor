@@ -1,5 +1,5 @@
 <#
-  ianitor-hardware.ps1 - the Ianitor "Hardware" tool (decision 201A, Erlend 1 Dec 2026; built from his mockups,
+  ianitor-hardware.ps1 - the Ianitor "Hardware" tool (decision 201A, 1 Dec 2026; built from the mockups,
   kept with the LibreHW feature records).
 
   One window, the pages on the left: Summary (opens on this), Processor, Memory, Motherboard, Graphics, Storage,
@@ -606,7 +606,7 @@ function Update-HwSummaryRows {
 function Get-HwBarColor($B) {
     # 248A: the bar itself takes the warning colour. Temperatures by their part's limits; a drive amber from 85 % full,
     # red from 95 %; memory amber from 85 % used; loads and the battery stay amber (a busy CPU is not a fault).
-    # Bars that can warn are green while fine (Erlend 2 Dec, A): Warn is the same amber, so it could not show before.
+    # Bars that can warn are green while fine (2 Dec, A): Warn is the same amber, so it could not show before.
     switch ($B.Kind) {
         'temp'  { return (Get-HwTempColor $B.Part $B.P) }
         'space' { if ($B.P -ge 95) { return $IanitorTheme.Bad }; if ($B.P -ge 85) { return $IanitorTheme.Warn }; return $IanitorTheme.Good }
@@ -631,7 +631,7 @@ function Update-HwSummaryBars {
         $script:HwDrives = @(Get-HwDriveUse); $script:HwBattery = Get-HwBatteryPct; $script:HwSlowAt = Get-Date
     }
     $hot = Get-HwHottest $script:HwSnap $script:HwModel.Storage
-    $net = Get-HwNetRates $script:HwModel.Network   # live down/up, every pass (Erlend 3 Dec, option 1)
+    $net = Get-HwNetRates $script:HwModel.Network   # live down/up, every pass (3 Dec, option 1)
     $script:HwBars = Get-HwSummaryBars $script:HwSnap $script:HwPerf $hot (Get-HwMemUse) $script:HwDrives $script:HwBattery -Net $net
     return $script:HwBars
 }
@@ -1199,7 +1199,7 @@ $script:HwContent.Dock = 'Fill'; $script:HwContent.BackColor = $IanitorTheme.Sla
 $script:HwForm.Controls.Add($script:HwContent)
 
 $nav = New-Object System.Windows.Forms.Panel
-# nav 180 px (was 206; Erlend 2 Dec 2026: room to spare there; "Stress test running" still fits)
+# nav 180 px (was 206; 2 Dec 2026: room to spare there; "Stress test running" still fits)
 $nav.Dock = 'Left'; $nav.Width = 180; $nav.BackColor = $IanitorTheme.SlateDark
 $nav.Add_Paint({ param($s, $e) $pen = New-Object System.Drawing.Pen($IanitorTheme.Line, 1); $e.Graphics.DrawLine($pen, ($s.Width - 1), 0, ($s.Width - 1), $s.Height); $pen.Dispose() })
 $script:HwForm.Controls.Add($nav)

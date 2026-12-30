@@ -1,6 +1,6 @@
 <#
   Push-PeroxideTest.ps1 - copy the PEroxide prototype test onto the ianitor-test VM's stick (feature thread, 1 Dec 2026).
-  Erlend runs this in his admin shell (it mounts stick.vhdx). It touches NO build file: it only writes
+  Run this in an admin shell (it mounts stick.vhdx). It touches NO build file: it only writes
   <stick data partition>\ianitorpe\peroxide-test\ (engine + run.cmd + fake_target_test.py), then starts the VM again.
   In the PE: open Command Prompt and run  D:\ianitorpe\peroxide-test\run.cmd  (the letter may differ: the drive that
   has \ianitor). Afterwards: Run-IanitorVm.ps1 -Logs copies \ianitorpe\logs (with peroxide-test.txt) to the host.

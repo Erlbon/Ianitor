@@ -33,7 +33,7 @@ function Read-IanitorChkdskText([string]$Path) {
 }
 
 function Get-IanitorChkdskArgs([string]$Ex, [string]$Letter, [switch]$Repair, [string]$Log) {
-    # cmd's argument line. Read-only: chkdsk L: as before. Repair (2601A, Erlend 10 Dec 2026): chkdsk L: /f /x as before;
+    # cmd's argument line. Read-only: chkdsk L: as before. Repair (2601A, 10 Dec 2026): chkdsk L: /f /x as before;
     # when chkdsk answers "Unknown argument: /x" (LiberNT's chkdsk, measured 10 Dec 2026: it knows -F but not /x), cmd
     # runs it again with /f only, writes one line saying so at the top of the log, and the exit code is the second run's.
     # Windows' chkdsk never prints that line, so there nothing changes (the first run's exit code is kept).
@@ -122,7 +122,7 @@ function Get-IanitorChkdskVerdict($C, [string]$Text, [int]$Code) {
         if ($C.Repair) { return @{ Text = ('Some errors on ' + $L + ' are still there. Copy your important files to another disk now.'); Kind = 'bad'; Result = 'left'; Fixed = (Get-IanitorChkdskFixedCount $Text) } }
         return @{ Text = ('Errors found on ' + $L + '. Repair disk... can fix them. If the disk is failing, first copy your files to another disk.'); Kind = 'bad'; Result = 'found'; Fixed = 0 }
     }
-    # 2602B (Erlend 10 Dec 2026): LiberNT's chkdsk (ReactOS "Chkdskx") says other words and exits 0 even when it found
+    # 2602B (10 Dec 2026): LiberNT's chkdsk (ReactOS "Chkdskx") says other words and exits 0 even when it found
     # problems. In this order: a repair that printed correction lines ("Deleted ...", "Corrected ...") fixed them (unless
     # it still ends "Problems were found"); "Problems were found on the volume." = errors found; only then "No problems
     # were found" = clean (a repair run ends with that sentence too, after it deleted a file, so the order matters).

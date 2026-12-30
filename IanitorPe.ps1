@@ -1,6 +1,6 @@
 <#
   IanitorPe.ps1 - PE-image helpers for the Ianitor build, in PowerShell so a build needs nothing but Windows and the ADK
-  (Erlend, 1 Dec 2026: "a" = port the Python helpers). Part of Ianitor. Licence: MIT.
+  (1 Dec 2026: the Python helpers, ported). Part of Ianitor. Licence: MIT.
 
   Ports, same results as the originals (compared on real files, see test\compare-python.ps1):
     pe_imports.py          Get-IbPeImports, Get-IbMissingImports
@@ -206,7 +206,7 @@ function Copy-IbDllClosure([string]$SevenZip, [string]$Image, [string]$Index, [s
 # ---------------------------------------------------------------- can a DLL load in the PE? (1846A) ------------------
 # Job 4 (6 Dec 2026): a DLL from a newer Windows can ask a PE DLL for a function the PE's older copy does not have
 # (dcomp.dll and dxcore.dll from 26100.9818 ask win32u.dll for functions the PE's 26100.1 lacks). Windows then refuses
-# to load it. The build checks every DLL it adds, for every source, leaves such a DLL out and names it (Erlend, 1846A).
+# to load it. The build checks every DLL it adds, for every source, leaves such a DLL out and names it (1846A).
 
 function Read-IbPeLayout([byte[]]$Data) {
     # -> @{ Pe64; Dd = offset of the data directories; Sections } or $null for a file that is not a PE image
@@ -451,7 +451,7 @@ function Select-IbNewestCatalogs($Result) {
 
 $IbCatRootGuid = '{F750E6C3-38EE-11D1-85E5-00C04FC295EE}'
 # the services the Wi-Fi stack needs, and the blocks of their keys that are one PC's own state, never the PE's: the
-# adapters it has seen (NativeWifiP and vwififlt), and every \State key (job 4 check, 6 Dec 2026: erbo2's export had 31
+# adapters it has seen (NativeWifiP and vwififlt), and every \State key (job 4 check, 6 Dec 2026: the test PC's export had 31
 # such blocks that the two old drops let through)
 $IbWlanServices = @('WlanSvc', 'Wcmsvc', 'EapHost', 'NativeWifiP', 'Ndisuio', 'vwififlt', 'vwifibus')
 $IbWlanDrop = @('\Parameters\Adapters', '\NdisAdapters', '\State]', '\State\')
@@ -464,7 +464,7 @@ function Get-IbInfDriverVer([string]$Inf) {
 
 function Find-IbRepoPackage([string]$RepoDir, [string]$InfName) {
     # the newest DriverStore folder of one package (netvwifibus.inf_amd64_<hash>); the hash differs between builds
-    # (netvwifimp: ...f582fa38c522282e on the laptop's ESD, ...5b4e660dcf69b651 on erbo2), so it is found by pattern.
+    # (netvwifimp: ...f582fa38c522282e on the laptop's ESD, ...5b4e660dcf69b651 on the test PC), so it is found by pattern.
     # -> the folder's full path, or $null
     $best = $null; $bestV = $null
     foreach ($d in @(Get-ChildItem -LiteralPath $RepoDir -Directory -Filter ($InfName + '_*') -ErrorAction SilentlyContinue)) {

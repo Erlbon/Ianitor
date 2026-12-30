@@ -3,7 +3,7 @@
 # theming\palette\ianitor-palette.json). Ships in the PE at X:\Windows\Web\Ianitor\IanitorTheme.ps1;
 # every own-tool dot-sources it so the whole toolkit reads as one system.
 #
-# Two palettes (858B/859A, Erlend 3 Dec 2026): every Ianitor window follows the theme picked in Roda Settings.
+# Two palettes (858B/859A, 3 Dec 2026): every Ianitor window follows the theme picked in Roda Settings.
 # "Ianitor Light" gives the light palette (Ianitor Light.xaml's colours, gold accent #8A6410, 852A); anything else
 # gives the dark one. The pick is read once, when the tool loads this file: there is no live repaint.
 # Where the pick is read (the same files Roda uses, CairoDesktop.Common\Settings.cs + RodaStick.cs):
@@ -116,7 +116,7 @@ if ($IanitorThemeName -eq 'light') {
         Text      = New-IanitorColor 0xE6 0xE9 0xEF
         TextDim   = New-IanitorColor 0x8A 0x93 0xA3
         TextFaint = New-IanitorColor 0x5A 0x66 0x78
-        TextOff   = New-IanitorColor 0xA5 0xAC 0xBA   # a greyed button's text = the PE's GrayText 165,172,186 (Erlend 2 Dec, A)
+        TextOff   = New-IanitorColor 0xA5 0xAC 0xBA   # a greyed button's text = the PE's GrayText 165,172,186 (2 Dec, A)
         Good      = New-IanitorColor 0x7F 0xB9 0x8A
         Info      = New-IanitorColor 0x6A 0xB0 0xC4
         Warn      = New-IanitorColor 0xE8 0xA3 0x3D

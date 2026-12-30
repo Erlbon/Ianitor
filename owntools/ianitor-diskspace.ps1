@@ -1,5 +1,5 @@
 <#
-  ianitor-diskspace.ps1 - the Ianitor "Disk space" GUI: what fills a disk, as a map of named blocks (Erlend 9 Dec 2026:
+  ianitor-diskspace.ps1 - the Ianitor "Disk space" GUI: what fills a disk, as a map of named blocks (9 Dec 2026:
   2480 "mockup b/d is supreme", 2483A the tile after Disk Generalmajor, 2484B Disk Generalmajor's "Disk content" button,
   2486A gdu as the engine). No sunburst anywhere ("downright nasty").
 

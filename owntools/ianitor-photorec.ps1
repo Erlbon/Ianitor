@@ -1,6 +1,6 @@
 <#
   ianitor-photorec.ps1 - PhotoRec-I: PhotoRec in an Ianitor window. Dig deleted or lost files out of a disk by their
-  content. Decisions (Erlend, 4 Dec 2026): 1430B no QPhotoRec, our window instead; 1435C a partition or the whole
+  content. Decisions (4 Dec 2026): 1430B no QPhotoRec, our window instead; 1435C a partition or the whole
   disk, and on a partition whose file system still works "only the free space" (the start there) or "everywhere";
   1436B tick boxes by kind, Pictures, Documents and Video ticked at the start, Music, Archives, "Everything PhotoRec
   knows"; 1437B the finds sorted afterwards into Pictures, Documents, Video, Music, Archives, Other, names kept;
@@ -10,7 +10,7 @@
   is only read and never a target; waited for until PhotoRec's last file is written (817A); "Open the full PhotoRec"
   in the foot; "PhotoRec" with a raised amber "i" where we draw the name, "PhotoRec-I" in plain text; Disk Generalmajor
   opens it with the disk chosen (-Disk n, 1420D).
-  Skip small pictures (Erlend, 4 Dec 2026): 1462A under 100,000 pixels (width times height); 1463A no byte minimum;
+  Skip small pictures (4 Dec 2026): 1462A under 100,000 pixels (width times height); 1463A no byte minimum;
   1464A ticked at the start; 1465A the words below; 1466A usable with Everything too; 1467A Recover formatted disk
   keeps no filter. JPG and PNG only (photorec-image-min.patch, upstream PR 214); a picture whose size cannot be read
   is kept.

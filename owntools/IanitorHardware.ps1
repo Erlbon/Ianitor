@@ -1,6 +1,6 @@
 # PURE LIBRARY - dot-source this (defines functions, runs no UI). The window is ianitor-hardware.ps1.
 #
-# IanitorHardware.ps1 - the data side of Ianitor's Hardware tool (decision 201A, 1 Dec 2026; Erlend's mockups
+# IanitorHardware.ps1 - the data side of Ianitor's Hardware tool (decision 201A, 1 Dec 2026; the mockups
 # of 1 Dec, kept with the LibreHW feature records). Summary and component pages need NO driver: everything here
 # comes from WMI/CIM (incl. SMBIOS through Win32_*), the Storage API and the registry. Live sensors come from
 # IanitorLhm.ps1 / IanitorSensors.ps1 (LibreHardwareMonitorLib + PawnIO, ACPI thermal zones); this file only reads
@@ -519,7 +519,7 @@ function Get-HwSampleSnapshot {
 
 function Open-HwCpuCounters {
     # the same "Processor Information" counters kept open: a read then takes a few ms, where the WMI class takes
-    # 0.3-4 s per pass (Erlend 2 Dec: the 2 s Summary bars moved only every 3-4 s in the VM). $null = not available.
+    # 0.3-4 s per pass (2 Dec: the 2 s Summary bars moved only every 3-4 s in the VM). $null = not available.
     try {
         $cat = New-Object System.Diagnostics.PerformanceCounterCategory('Processor Information')
         $names = @($cat.GetInstanceNames())
@@ -640,7 +640,7 @@ function Get-HwHottest {
 }
 
 # ---------------------------------------------------------------------------
-# The Summary's bars (Erlend 2 Dec 2026: 244A on the rows, 245B which, 246A drives, 247A live, 248A colours)
+# The Summary's bars (2 Dec 2026: 244A on the rows, 245B which, 246A drives, 247A live, 248A colours)
 # ---------------------------------------------------------------------------
 
 function Get-HwMemUse {
@@ -692,7 +692,7 @@ function Get-HwBatteryPct {
 
 $script:HwNetLast = $null
 function Get-HwNetRates {
-    # live traffic (Erlend 3 Dec, option 1): @{ Down; Up } in bytes per second, summed over the connected adapters in
+    # live traffic (3 Dec, option 1): @{ Down; Up } in bytes per second, summed over the connected adapters in
     # $Network (matched by MAC), or $null. Uses the interface byte counters (iphlpapi through .NET), not the performance
     # counters, which WinPE often lacks. The first call only takes the starting sample and returns $null.
     param($Network)
@@ -752,7 +752,7 @@ function Get-HwSummaryBars {
     }
     # battery (on the Motherboard row: it is part of the machine, not of a component page)
     if ($null -ne $Battery) { & $add 'board' @{ L = 'Battery'; P = $Battery; T = ([string]$Battery + ' %'); Kind = 'charge' } }
-    # fans as words on the Motherboard row (Erlend 2 Dec, A): only fans seen turning this session (an empty fan header
+    # fans as words on the Motherboard row (2 Dec, A): only fans seen turning this session (an empty fan header
     # reads 0 and is left out); a fan that has stopped while the CPU is hot is flagged
     $fans = @()
     foreach ($g in @($Snap)) { foreach ($s in $g.Sensors) { if ($s.Type -eq 'Fan' -and $null -ne $s.Value -and (([double]$s.Value -gt 0) -or ($null -ne $s.Max -and [double]$s.Max -gt 0))) { $fans += $s } } }

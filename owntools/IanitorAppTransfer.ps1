@@ -1,5 +1,5 @@
 <#
-  IanitorAppTransfer.ps1 - the engine of App Transfer (Erlend 1185A, 4 Dec 2026). ASCII only (runs in IanitorPE).
+  IanitorAppTransfer.ps1 - the engine of App Transfer (1185A, 4 Dec 2026). ASCII only (runs in IanitorPE).
 
   App Transfer lists the programs of a Windows (live, or a dead install's registry in IanitorPE), matches each one to
   a package, lets the technician change the ticks, and writes a hand-off for W11PPI, which installs the programs on
@@ -246,12 +246,12 @@ function Resolve-IatPrograms {
         if (@($Catalog).Count) {
             if ($row.pinget -and $byWinget.ContainsKey($row.pinget.ToLowerInvariant())) { $cat = $byWinget[$row.pinget.ToLowerInvariant()] }
             elseif ($row.w11ppi -and $byId.ContainsKey($row.w11ppi.ToLowerInvariant())) { $cat = $byId[$row.w11ppi.ToLowerInvariant()] }
-            # 1855A (Erlend 6 Dec 2026): a catalogue entry with ANOTHER winget id (Python.Python.3.12 when the PC has
+            # 1855A (6 Dec 2026): a catalogue entry with ANOTHER winget id (Python.Python.3.12 when the PC has
             # 3.15) is not this program: the line the PC has is written as a program of its own, the box stays as it is
             if ($cat -and $row.pinget -and $cat.Winget -and $cat.Winget -ne $row.pinget) { $cat = $null }
             $row.w11ppi = $(if ($cat) { $cat.Id } else { $null })
         }
-        # Erlend 6 Dec 2026: W11PPI installs with pinget. The spec's manager "winget" means pinget first (1387A), and
+        # 6 Dec 2026: W11PPI installs with pinget. The spec's manager "winget" means pinget first (1387A), and
         # W11PPI ticks a catalogue box when the id is one of the entry's sources, so a program with a pinget id is
         # written as winget + that id (it matches a Chocolatey catalogue through sources.winget and a pinget catalogue,
         # where winget is read as pinget). Without a pinget id the catalogue's own Chocolatey id is written.
@@ -346,7 +346,7 @@ function Get-IatManagedBy {
             try { $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction Stop } catch { continue }
             $prov = [string]$v.ProviderID; $upn = [string]$v.UPN; $disc = [string]$v.DiscoveryServiceFullURL
             if (-not $prov -or ($v.EnrollmentState -and [int]$v.EnrollmentState -ne 1)) { continue }
-            # Windows' own enrolments ("Deploy Authority", "Cloud Authority", "Local Authority" on every PC, erbo2 6 Dec
+            # Windows' own enrolments ("Deploy Authority", "Cloud Authority", "Local Authority" on every PC, the test PC 6 Dec
             # 2026) carry no user and no server: a real one has a UPN or a discovery URL
             if (-not $upn -and -not $disc) { continue }
             $org = $(if ($upn -match '@(.+)$') { $Matches[1] } elseif ($disc -match '^https?://([^/]+)') { $Matches[1] } else { $prov })
@@ -366,13 +366,13 @@ function ConvertTo-IatCode([string]$Code) {
 }
 
 function Get-IatOrgRecords {
-    # 1857A (Erlend 6 Dec 2026): what the organisation put on the PC, from records Windows keeps (readable offline too):
+    # 1857A (6 Dec 2026): what the organisation put on the PC, from records Windows keeps (readable offline too):
     #   Group Policy's managed installs: SOFTWARE\Microsoft\Windows\CurrentVersion\Group Policy\AppMgmt\<id>
     #     ("Deployment Name", "Product ID" = the MSI product code);
     #   Intune's MSI installs: SOFTWARE\Microsoft\EnterpriseDesktopAppManagement\<user SID>\MSI\<product code>.
     # Intune's own Win32 installs (IntuneManagementExtension\Win32Apps) keep no names: they are counted only.
     # Returns @{ Codes = @{ <code> = <how> }; Names = @{ <deployment name, lower> = <how> }; Win32 = <count> }.
-    # NOT YET TRIED ON A REAL MANAGED PC (Erlend offers two, 6 Dec 2026).
+    # NOT YET TRIED ON A REAL MANAGED PC (6 Dec 2026).
     param([string]$Root = 'HKLM:\SOFTWARE')
     $res = [pscustomobject]@{ Codes = @{}; Names = @{}; Win32 = 0 }
     $gp = $Root + '\Microsoft\Windows\CurrentVersion\Group Policy\AppMgmt'

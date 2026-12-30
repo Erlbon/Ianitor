@@ -1,7 +1,6 @@
 <#
-  ianitor-logs.ps1 - "Logs": every log from Ianitor and this PC's Windows, in one place (Erlend, 30 Nov 2026: "We need
-  to display all the logs the tools produce in a cohesive manner. That is one of the worst part of Windows. finding,
-  browsing and understanding the logs"; decision page questions 62-69, answers 62C 63A 64C 65C 66A 67A 68A 69A).
+  ianitor-logs.ps1 - "Logs": every log from Ianitor and this PC's Windows, in one place (30 Nov 2026: Windows
+  makes logs hard to find, browse and understand); decision page questions 62-69, answers 62C 63A 64C 65C 66A 67A 68A 69A.
 
   - 62C: Ianitor's own logs (the stick's ianitor\logs, and X: for this session), this PE's own system logs, and the
     installed Windows' logs (event logs, CBS, DISM, Setup/Panther, Startup Repair, driver installs, crash reports).
@@ -592,7 +591,7 @@ function Format-LgSize([double]$B) {
 }
 
 function Get-LgLetters {
-    # local drives only: never a network drive (Erlend's rule)
+    # local drives only: never a network drive
     $out = @()
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         try { if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue } } catch { continue }
@@ -743,7 +742,7 @@ function Find-LgAll {
             if (-not $Probe) { [System.Windows.Forms.Application]::DoEvents() }   # 289: the window paints while logs are counted
         }
     }
-    # 68A + Erlend 1 Dec ("a"): an X: log the menu has already copied to the stick (same name, same size) is left
+    # 68A + 1 Dec: an X: log the menu has already copied to the stick (same name, same size) is left
     # unticked for the bundle, so it is not bundled twice. It stays in the list; a live X: log that has grown since
     # the copy differs in size and stays ticked.
     if ($xg -and $sg.Items.Count) {
@@ -843,7 +842,7 @@ function Get-LgBundleDir {
 
 # ---------------------------------------------------------------- customer files on the stick (313) ------------------
 
-$LgCustomerDirs = @('logs', 'reports', 'bundles', 'copies')   # under <stick>\ianitorpe\ (bundles and copies too: Erlend, 2 Dec, 360B)
+$LgCustomerDirs = @('logs', 'reports', 'bundles', 'copies')   # under <stick>\ianitorpe\ (bundles and copies too: 2 Dec, 360B)
 
 function Get-LgCustomerFiles {
     # 313: every file under <stick>\ianitorpe\logs and \reports (a junction inside is never followed)

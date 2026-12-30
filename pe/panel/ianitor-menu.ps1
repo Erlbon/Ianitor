@@ -1,5 +1,5 @@
 <#
-  ianitor-menu.ps1 - Ianitor's start menu, design B (Erlend, 28 Nov 2026): Cairo starts by itself, and this menu is a
+  ianitor-menu.ps1 - Ianitor's start menu, design B (28 Nov 2026): Cairo starts by itself, and this menu is a
   panel on Cairo's desktop in the look of the 28 Nov menu mockup (menu-mockup.png). PowerShell + WinForms +
   GDI+ only (WinPE-NetFX has WinForms; WPF is not assumed).
 
@@ -16,7 +16,7 @@
                        Install, Unlock BitLocker and Account unlock each run in their own console, started by the
                        panel from owntools\ianitor-install.ps1 / ianitor-bitlocker.ps1 / ianitor-accountunlock.ps1.
     -RenderPng <png>   test: draw the desktop + panel into a PNG (with -Width -Height -Background -Stick -TestKeys).
-    -Place bottom|left|right   where the panel sits. bottom (default, Erlend 28 Nov): the main screen is a horizontal
+    -Place bottom|left|right   where the panel sits. bottom (default, 28 Nov): the main screen is a horizontal
                        strip above Cairo's dock, short titles, the selected item's subtitle on the line below; the
                        installer list stays vertical. left: over the facts list (first design). right: over the door.
   Test switches: -DryRun (print actions instead of running them), -Stick <folder> (a fake stick), -ForceLinux, -ForceStorage,
@@ -56,7 +56,7 @@ if (-not $Dir) { $Dir = Join-Path $env:SystemRoot 'Web\Ianitor' }
 if (-not $Background) { $Background = Join-Path $Dir 'desktop.png' }
 $LogFile = Join-Path $env:SystemDrive 'ianitor-menu.log'
 if (-not $InPE) { $LogFile = Join-Path $env:TEMP 'ianitor-menu.log' }
-# one naming for Ianitor's own logs on the stick (67A, Erlend 30 Nov): <stick>\ianitorpe\logs\ianitor-<tool>-<time>.txt.
+# one naming for Ianitor's own logs on the stick (67A, 30 Nov): <stick>\ianitorpe\logs\ianitor-<tool>-<time>.txt.
 # The boot logs start on X: before the stick is known; the copies on the stick carry this session's start time.
 $LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $Me = $PSCommandPath
@@ -228,7 +228,7 @@ function Update-LockCheck {
 Add-Type -AssemblyName System.Drawing
 if (-not $RenderPng) {
     Add-Type -AssemblyName System.Windows.Forms
-    # an error inside the panel must never raise .NET's own error box (Erlend 4 Dec 2026): it goes to Invoke-MenuError
+    # an error inside the panel must never raise .NET's own error box (4 Dec 2026): it goes to Invoke-MenuError
     # (the handler is added in Show-Menu). The mode can only be set before the first control exists.
     try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
 }
@@ -258,7 +258,7 @@ $Ui = @{
     Compact = $false; TileScroll = 0; ScrollTab = -1; TileFollow = $false; TileClip = $null   # 857C
 }
 
-# ---- the tabbed launcher (Erlend, 29-30 Nov): three tabs by use case, each a grid of tiles with an icon, a name and a
+# ---- the tabbed launcher (29-30 Nov): three tabs by use case, each a grid of tiles with an icon, a name and a
 # plain one-line explanation (46: "not all users are savvy"). Each tool sits on one tab only (1205A). Reached from the
 # strip's "Tools" item for now (45A); the goal is that the panel opens on it (45B). Tiles whose program is not in the PE
 # are left out, so a tool that is dropped from the build just disappears here.
@@ -297,25 +297,25 @@ $Tools = @{
                            Desc = 'Dig photos and documents out of a damaged disk or card' }
                     })
     # 2480 (mockup B/D) 2483A 2486A (9 Dec 2026): the "Disk space" tile, after Disk Generalmajor: our map over gdu, with
-    # WinDirStat one button away inside it. A separate tool for now (Erlend: "we can probably fold this in to another app
-    # afterwards"). Ran on a real PC from the LiberNT CD, 26 Dec 2026.
+    # WinDirStat one button away inside it. A separate tool for now (it can become a part of another
+    # tool later). Ran on a real PC from the LiberNT CD, 26 Dec 2026.
     'diskspace'  = (New-OwnTool 'Disk space' 'ianitor-diskspace.ps1' 'What fills a disk: a map of every folder and file')
     'cdi'        = @{ Name = 'CrystalDiskInfo'; Path = (Join-Path $Pf 'CrystalDiskInfo\DiskInfo64.exe')
                       Desc = 'Is the disk healthy? Shows good, caution or bad' }
     # 225A (1 Dec 2026): Disks and Sensors are two tools (Sensors is about the machine, not the drives).
-    # 1207J (Erlend 4 Dec, "J for now"): the Disks tool is "Disk Generalmajor" - "Disks" said nothing on a tab called Disks
+    # 1207J (4 Dec): the Disks tool is "Disk Generalmajor" - "Disks" said nothing on a tab called Disks
     'diskshw'    = (New-OwnTool 'Disk Generalmajor' 'ianitor-disks-hardware.ps1' 'Start here: disks, partitions, health and the disk tools')
     # 201A (2 Dec 2026): the Hardware tool (summary, a page per part, sensors and stress) takes over from Sensors; the
     # Sensors tile shows only when a build has no Hardware tool (Unless)
     'hardware'   = (New-OwnTool 'Hardware' 'ianitor-hardware.ps1' 'What is in this PC, its sensors and a CPU stress test')
-    # Erlend, 27 Dec 2026: the BIOS settings, read and changed live. On the LiberNT stick only (its engine file says why),
+    # 27 Dec 2026: the BIOS settings, read and changed live. On the LiberNT stick only (its engine file says why),
     # so there is no tile in Windows PE. Beta until a real PC's settings have been changed.
     'bios'       = (& { $h = New-OwnTool 'BIOS settings' 'ianitor-bios.ps1' 'Read and change them, for stability or speed'; $h.Status = 'beta'; $h.Missing = 'a change on a real PC'; $h })
     'sensors'    = (& { $h = New-OwnTool 'Sensors' 'ianitor-sensors.ps1' 'Temperatures, fans, voltages and a CPU stress test'; $h.Unless = (Join-Path $WebI 'ianitor-hardware.ps1'); $h })
-    # 1184J (Erlend 4 Dec): Rescue record is "Licence mover"; it is for reinstalling THIS PC (OEM keys belong to the PC).
-    # Erlend 6 Dec 2026 23:39: Licence mover becomes "Licence transfer", to match App Transfer
+    # 1184J (4 Dec): Rescue record is "Licence mover"; it is for reinstalling THIS PC (OEM keys belong to the PC).
+    # 6 Dec 2026 23:39: Licence mover becomes "Licence transfer", to match App Transfer
     'record'     = (New-OwnTool 'Licence transfer' 'ianitor-keyfinder.ps1' 'Save this PC''s keys and program list for its reinstall')
-    # 1185A (Erlend 4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); built
+    # 1185A (4 Dec): App Transfer, a NEW tool coordinated with W11PPI's software stage (handover 4t); built
     # 6 Dec 2026: it writes W11PPI's hand-off, format 1 (answers 1370-1387)
     'apptransfer' = (New-OwnTool 'App Transfer' 'ianitor-apptransfer.ps1' 'List this PC''s programs, for the new Windows to install')
     # 318: a tile's name is its window's title without "Ianitor - " (Minidump reader, Licence transfer, Wi-Fi). Exception
@@ -325,14 +325,14 @@ $Tools = @{
                       Desc = 'Install Windows from one of the installers on the stick' }
     'bitlocker'  = @{ Name = 'Unlock BitLocker'; Act = 'bitlocker'; Own = $true; When = 'locked'; Icon = 'ianitor-bitlocker'
                       Desc = 'Unlock an encrypted drive with its recovery key or password' }
-    # PLANNED tools (Erlend, 30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
-    # 1706A (Erlend, 5 Dec 2026): shown only in a developer build (the builder's ShowPlanned switch leaves
+    # PLANNED tools (30 Nov: show them while we develop): a dimmed tile marked "planned" that starts nothing.
+    # 1706A (5 Dec 2026): shown only in a developer build (the builder's ShowPlanned switch leaves
     # System32\ianitor-showplanned.flag); a user build hides them (Test-ToolHere). Drop Planned when the tool lands.
     'bootfix'    = (& { $h = New-OwnTool 'Boot repair' 'ianitor-bootfix.ps1' 'Rebuild the boot files of a Windows that will not start'; $h.Status = 'beta'; $h.Missing = 'a real boot repair'; $h })
     'samreset'   = (& { $h = New-OwnTool 'Account unlock' 'ianitor-accountunlock.ps1' 'Remove the password of a Windows account, or unlock it'; $h.Status = 'beta'; $h.Missing = 'a sign-in afterwards'; $h })
-    # Windows repair (Erlend, 30 Nov: "let us start to gui dism/sfc"; 61A): DISM + the target's own SFC, offline
+    # Windows repair (30 Nov; 61A): DISM + the target's own SFC, offline
     'winrepair'  = (& { $h = New-OwnTool 'Windows repair' 'ianitor-winrepair.ps1' 'Check and repair system files (DISM and SFC)'; $h.Status = 'beta'; $h.Missing = 'a DISM and SFC repair'; $h })
-    # Logs (Erlend, 30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
+    # Logs (30 Nov, 62-69; 69A): every log in one place; the tools' "Open the log" buttons open it at that log.
     'logs'       = New-OwnTool 'Logs' 'ianitor-logs.ps1' "Every log from Ianitor and this PC's Windows, in one place"
     # The three new repair tools (212A, 1 Dec 2026). A tile shows only when the build put its script in (Test-ToolHere).
     'peroxide'   = New-OwnTool 'PEroxide dejunker' 'ianitor-peroxide.ps1' 'Clear caches, crash files and old Windows'
@@ -346,8 +346,8 @@ $Tools = @{
     # Viper (1 Dec, Q130-141): DBAN-style wipe, own folder ianitor-footgun. Disks tab, last in "Check or change the
     # disk" (1182B). 1206A: the tile says "Viper" (the badge cut the long name).
     'footgun'    = (New-OwnTool 'Viper' 'ianitor-footgun.ps1' 'Disk wiper')
-    # Fake drive check (800A-807B): no tile since 1210A/1211A (Erlend 4 Dec 2026, "more a practical afterthought than a
-    # main function"). Disk Generalmajor opens it from a USB stick or SD card's card ("Fake drive check..." button).
+    # Fake drive check (800A-807B): no tile since 1210A/1211A (4 Dec 2026: it is not a main
+    # function). Disk Generalmajor opens it from a USB stick or SD card's card ("Fake drive check..." button).
     # Recover formatted disk (3 Dec, 808A-819A): own window over RecuperaBit (NTFS rebuild after a format), PhotoRec as
     # the second try. Beta until files are restored from a disk that was formatted.
     'unformat'   = (& { $h = New-OwnTool 'Salvage' 'ianitor-unformat.ps1' 'Files and folders back from a disk formatted by mistake'; $h.Status = 'beta'; $h.Missing = 'a restore after a format'; $h })
@@ -355,13 +355,13 @@ $Tools = @{
     # ddrescue, then the copy made ready to start. Beta until test 2b (real read errors) and the 526A timeout are done.
     'effigi'     = (& { $h = New-OwnTool 'Effigi' 'ianitor-effigi.ps1' 'Copy one disk onto another'; $h.Status = 'beta'; $h.Missing = 'a real failing disk'; $h })
     'w11di'     = @{ Name = 'Driver installer'; Planned = $true; Desc = 'Find and install missing drivers' }
-    # Memory test (Erlend, 30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
+    # Memory test (30 Nov, C with A first): Windows Memory Diagnostic, memtest.efi - already on the stick (W11PPI
     # copies the ISO's efi folder to the boot partition), Microsoft-signed so it runs with Secure Boot ON. MemTest86+
     # (GPL, thorough, Secure Boot off) follows in the stick's GRUB menu; the LiberNT stick has it in LiberNT's boot menu.
     'memtest'    = @{ Name = 'Memory test'; Act = 'memtest'; Own = $true; Always = $true; Icon = 'ianitor-memtest'
                       Desc = 'Restart and test the RAM for faults' }
 }
-# 1850B (Erlend, 22 Dec 2026): every tile says what its tool can do, by the riskiest thing in it: read = only looks (it may
+# 1850B (22 Dec 2026): every tile says what its tool can do, by the riskiest thing in it: read = only looks (it may
 # write its own logs and reports), change = it can change a disk or a Windows (it asks first), opens = it starts another
 # program or restarts the PC. Planned tiles carry none.
 $ToolKinds = @{
@@ -373,14 +373,14 @@ $ToolKinds = @{
 }
 foreach ($id in $ToolKinds.Keys) { if ($Tools.ContainsKey($id)) { $Tools[$id].Kind = $ToolKinds[$id] } }
 
-# Tabs in Erlend's order (30 Nov). Rescue's groups are by PROBLEM (Erlend, 42): "something is wrong and I don't know
+# Tabs in the chosen order (30 Nov). Rescue's groups are by PROBLEM (42): "something is wrong and I don't know
 # what" vs "get my data off this thing". A group with an empty title draws no header;
 # a group with only a Sub draws that line alone (855A/856A, 3 Dec 2026: Rescue's three groups became tabs of their own,
 # named with the group titles in full; the subtitle stays as the line under the tabs).
 $KbdSubText = 'Pick a layout to use now. Use "Save as the stick''s default" to keep it for next time.'
 $InstallHintText = 'Arrow keys or numbers, Enter: start. Setup will ask which disk to use before it changes anything.'
 $Tabs = @(
-    # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): three tabs, every tool on ONE tab (1205A). Group titles stand alone,
+    # Tile regroup (3-4 Dec 2026, 1167-1209): three tabs, every tool on ONE tab (1205A). Group titles stand alone,
     # no grey line after them (1203A). Command Prompt + PowerShell are on no tab (42A): desktop and Programs menu.
     # Off the panel for Roda's Programs menu (1176B, 1188): Web browser, Tailscale, Remote desktop, PuTTY, VNC viewer,
     # Wi-Fi (Roda's top bar has the Wi-Fi item now), Notepad, Command Prompt, PowerShell. They have no $Tools entry here
@@ -398,16 +398,16 @@ $Tabs = @(
            Tools = @('bootfix', 'winrepair', 'startupdoc', 'vigil', 'virusscan', 'peroxide', 'samreset', 'regedit', 'minidump', 'logs') },
         @{ Title = 'Put it on again'; Sub = ''
            Tools = @('record', 'apptransfer', 'install', 'w11di') }) },
-    # 1186A: Hardware (Sensors when a build has no Hardware tool) and Memory test; 1204: Erlend's own line
+    # 1186A: Hardware (Sensors when a build has no Hardware tool) and Memory test; 1204: the owner's own line
     @{ Name = 'Hardware'; Groups = @(
         @{ Title = ''; Sub = 'It is not supposed to do that.'
            Tools = @('hardware', 'sensors', 'bios', 'memtest') }) }
 )
 
-# ---- keyboard layout (Erlend, 30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt
+# ---- keyboard layout (30 Nov, C): the PE ships with US only. The default comes from <stick>\ianitorpe\keyboard.txt
 # (a short name from this list, or a raw layout code such as 0414:00000414), Norwegian when the file is missing; set at
 # boot before Cairo starts, and switchable from the panel's Keyboard item. The PE itself stays English.
-# Time zone (Erlend, 30 Nov: "connected to the keyboard fix"): the build sets W. Europe; at boot, and when a layout is
+# Time zone (30 Nov, goes with the keyboard): the build sets W. Europe; at boot, and when a layout is
 # saved as the stick's default, the zone follows that layout. US spans several zones, so 'us' and raw codes leave it.
 $Keyboards = @(
     @{ Id = 'no'; Name = 'Norwegian'; Code = '0414:00000414'; Tz = 'W. Europe Standard Time' },
@@ -455,7 +455,7 @@ function Start-Thing([string]$What, [string]$File, [string[]]$ArgList = @(), [st
 }
 
 function Get-PowerCommand([string]$How, [string]$SysDir = $Sys) {
-    # 2607A2 rule (Erlend 10 Dec 2026: no PE assumption): WinPE's own wpeutil where it exists, else Windows' shutdown.exe
+    # 2607A2 rule (10 Dec 2026: no PE assumption): WinPE's own wpeutil where it exists, else Windows' shutdown.exe
     # (LiberNT has shutdown.exe and no wpeutil, measured on its live CD). -> @(exe, args...) or $null when neither is there.
     $wpe = Join-Path $SysDir 'wpeutil.exe'
     if (Test-Path -LiteralPath $wpe) { return , @($wpe, $(if ($How -eq 'shutdown') { 'shutdown' } else { 'reboot' })) }
@@ -523,7 +523,7 @@ function Invoke-Power([string]$What) {
 function Update-Rows {
     $rows = @(); $links = @()
     if ($Ui.Screen -eq 'main') {
-        # Short = the title in the horizontal strip (-Place bottom), so five items fit at 1024 x 768 (Erlend, 28 Nov)
+        # Short = the title in the horizontal strip (-Place bottom), so five items fit at 1024 x 768 (28 Nov)
         # the tabbed launcher, first on the strip (45A, 30 Nov)
         $rows += @{ Title = 'Tools'; Short = 'Tools'; Sub = 'All tools, sorted by task: disks, Windows, hardware'; Act = 'tools' }
         $rows += @{ Title = 'Install Windows'; Short = 'Install Windows'; Sub = 'Choose a Windows installer on the stick'; Act = 'install' }
@@ -532,12 +532,12 @@ function Update-Rows {
         if ($Ui.Linux) { $rows += @{ Title = 'Linux images'; Short = 'Linux'; Sub = 'Restart into Linux (needs Secure Boot turned off)'; Act = 'linux' } }
         # shown only when a BitLocker volume is locked (13A): the panicked admin's encrypted disk
         if ($Ui.Locked) { $rows += @{ Title = 'Unlock BitLocker'; Short = 'BitLocker'; Sub = ('Locked drives: ' +(($Ui.Locked | ForEach-Object { $_ + ':' }) -join ' ')); Act = 'bitlocker' } }
-        # Restart Cairo (Erlend, 29 Nov): the panel SURVIVES a Cairo crash (wallpaper + strip stay - seen when mc's SxS
+        # Restart Cairo (29 Nov): the panel SURVIVES a Cairo crash (wallpaper + strip stay - seen when mc's SxS
         # failure took Cairo down), so it can bring the desktop back WITHOUT a reboot - and a reboot wipes the in-memory X:.
         # Shown only when Roda is not running, so it appears exactly when the desktop has died.
         $rodaUp = [bool](Get-Process -Name Roda -ErrorAction SilentlyContinue)
-        if (-not $rodaUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Bring the desktop back without restarting the PC'; Act = 'restart-roda' } }     # 975A (3 Dec): "desktop"; Erlend 2 Dec had "Shell", never Cairo
-        # Dossier and Command prompt moved off the strip to desktop/dock icons (Erlend, 28 Nov): the strip is system
+        if (-not $rodaUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Bring the desktop back without restarting the PC'; Act = 'restart-roda' } }     # 975A (3 Dec): "desktop"; 2 Dec had "Shell", never Cairo
+        # Dossier and Command prompt moved off the strip to desktop/dock icons (28 Nov): the strip is system
         # actions now (Install, BitLocker/Linux when they apply), the tools are icons. The 'dossier'/'cmd' Act handlers
         # stay for the F8 test items and in case a row is added back.
         if ($Ui.TestItems) {
@@ -552,7 +552,7 @@ function Update-Rows {
             # row above covers the Cairo-is-down case, so only add this when Cairo IS up to avoid a duplicate row.
             if ($rodaUp) { $rows += @{ Title = 'Restart desktop'; Short = 'Restart desktop'; Sub = 'Test: restart the desktop while it is running'; Act = 'restart-roda' } }
         }
-        # "always have a button" (Erlend, 30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
+        # "always have a button" (30 Nov): the F-keys are unreliable on laptops (F8 shares Fn with airplane mode),
         # so every key action also has a clickable control. This link toggles the test items that F8 toggles.
         $testLink = if ($Ui.TestItems) { @{ Text = 'Hide test tools'; Act = 'toggle-test' } } else { @{ Text = 'Test tools (F8)'; Act = 'toggle-test' } }
         $links = @(@{ Text = 'Restart'; Act = 'ask-restart' }, @{ Text = 'Shut down'; Act = 'ask-shutdown' }, $testLink, @{ Text = 'Hide menu (Esc)'; Act = 'hide' })
@@ -627,8 +627,8 @@ function Invoke-Act([hashtable]$Entry) {
             } else {
                 $ok = Start-Thing $t.Name $t.Path $argv $home_
             }
-            # the launcher stays open after starting a tool (Erlend, 30 Nov: "hold the menu open when we start from
-            # that"); the tool's window opens in front of it
+            # the launcher stays open after starting a tool (30 Nov: the menu stays open when a tool
+            # starts from it); the tool's window opens in front of it
             if ($ok) { $Ui.Message = 'Started ' + $t.Name }
         }
         'linux' { $Ui.Confirm = @{ Text = 'Restart into the Linux menu? Secure Boot must be turned off in the PC''s firmware first, or Linux will not start. Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, restart'; Act = 'linux' }; $Ui.Sel = $Ui.Rows.Count }
@@ -636,7 +636,7 @@ function Invoke-Act([hashtable]$Entry) {
             $d = Join-Path $env:SystemDrive 'Program Files\Dossier\dossier.exe'
             # the folder as an argument: Dossier ignores its working folder and opened the SYSTEM profile (VM, 28 Nov).
             # A root such as D:\ is passed as D:\. (a trailing \" would escape the closing quote; no quotes are needed anyway)
-            # A program started from the menu gets the screen: the menu hides, the doorway brings it back (Erlend, 28 Nov, A)
+            # A program started from the menu gets the screen: the menu hides, the doorway brings it back (28 Nov, A)
             if (Start-Thing 'Dossier' $d @(($home_.TrimEnd('\') + '\.')) $home_) { if ($Ui.Screen -eq 'tools') { $Ui.Message = 'Started Dossier' } else { Hide-Panel } }
         }
         'cmd' { if (Start-Thing 'Command Prompt' (Join-Path $Sys 'cmd.exe') @('/k', 'title Ianitor prompt') $home_) { Hide-Panel } }
@@ -678,7 +678,7 @@ function Invoke-Act([hashtable]$Entry) {
         'ask-shutdown' { $Ui.Confirm = @{ Text = 'Shut down now? Ianitor runs from memory, so files saved on drive X: are erased. Save your files to the stick or another disk first.'; Yes = 'Yes, shut down'; Act = 'shutdown' }; $Ui.Sel = $Ui.Rows.Count }
         'yes' { $c = $Ui.Confirm; $Ui.Confirm = $null; Invoke-Power $c.Act }
         'no' { $Ui.Confirm = $null }
-        'toggle-test' { $Ui.TestItems = -not $Ui.TestItems }   # clickable equivalent of F8 (Erlend's "always have a button")
+        'toggle-test' { $Ui.TestItems = -not $Ui.TestItems }   # clickable equivalent of F8 ("always have a button")
         'hide' { Hide-Panel }
         'aboutpe' {
             # "What is this?" - the WinPE explainer (own-tool in Web\Ianitor). Started hidden like the other own-tools;
@@ -836,7 +836,7 @@ $Family = if ($pfc.Families.Count) { $pfc.Families[0] } else { New-Object System
 $BoldOk = $Family.IsStyleAvailable([System.Drawing.FontStyle]::Bold)
 
 function C([int]$r, [int]$g, [int]$b, [int]$a = 255) { [System.Drawing.Color]::FromArgb($a, $r, $g, $b) }
-# 858B/859A (Erlend, 3 Dec 2026; replaces 850A): the panel follows the theme picked in Roda Settings, like every Ianitor
+# 858B/859A (3 Dec 2026; replaces 850A): the panel follows the theme picked in Roda Settings, like every Ianitor
 # window. The pick is IanitorTheme.ps1's Get-IanitorThemeName (the stick's ianitorpe\roda\settings.json first, then
 # %LOCALAPPDATA%\Roda\settings.json; IANITOR_THEME=light|dark overrides), read once at start: no live repaint.
 # The panel only takes the theme's name from that file; its own table below stays the panel's (it draws on the wallpaper).
@@ -912,7 +912,7 @@ function Get-MsgExtra([double]$s, [double]$PanelW) {
 
 function Get-RowTitle($row, [bool]$strip) { if ($strip -and $row.Short) { $row.Short } else { $row.Title } }
 
-# tile completeness (Erlend, 30 Nov: "know what is feature-complete, and what is missing"): 'ready' (done), 'beta' (built
+# tile completeness (30 Nov: what is complete, and what is missing): 'ready' (done), 'beta' (built
 # but still in test, $t.Missing names the gap) or 'planned' (not built - the dashed, dimmed tile). Planned implies 'planned'.
 function Get-ToolStatus($t) {
     if (-not $t) { return 'ready' }
@@ -923,14 +923,14 @@ function Get-ToolStatus($t) {
 
 function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     # -Place bottom, main screen: the items side by side in a strip just above Cairo's dock, from the text's left edge,
-    # so neither the facts nor the door is covered (Erlend, 28 Nov). Other screens keep the vertical list.
+    # so neither the facts nor the door is covered (28 Nov). Other screens keep the vertical list.
     $sw = $Ui.ScreenW; $sh = $Ui.ScreenH
     $nr = $Ui.Rows.Count; $Ui.Top = 0
     $pad = 16 * $s; $gap = 12 * $s; $bh = 56 * $s      # slimmer than the list, to stay below the facts and build line
     $left = $tx - $pad
     $avail = $sw - 30 * $s - $left - 2 * $pad
     # titles only, each item as wide as its title; the selected item's subtitle shows on the line below. With many items
-    # (the test tools add four) a single row overflowed and the titles were cut to "Inst.../Che..." (Erlend, 30 Nov:
+    # (the test tools add four) a single row overflowed and the titles were cut to "Inst.../Che..." (30 Nov:
     # "rather hard to read"), so the strip now WRAPS to further rows at natural width - nothing is squeezed or cut.
     # (measured with DrawString's own default format, not Measure-W's tight one, or the titles get cut)
     $nat = @(foreach ($row in $Ui.Rows) { 16 * $s + 38 * $s + 20 * $s + $MeasureG.MeasureString((Get-RowTitle $row $true), $Ui.Fonts.ITitle).Width + 20 * $s })
@@ -958,7 +958,7 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
     }
     $stripBottom = $yy + $bh
     $Ui.Strip = $true
-    # wide enough for the items, the links row AND the widest subtitle, so nothing is cut (Erlend, 29 Nov: the strip
+    # wide enough for the items, the links row AND the widest subtitle, so nothing is cut (29 Nov: the strip
     # looked "mini" and the right-hand hint was cut to "Cho..."). The subtitle now gets its own readable line below the
     # items instead of being squeezed to the right of the links.
     $linksW = $pad
@@ -1003,7 +1003,7 @@ function Update-LayoutStrip([double]$s, [double]$tx, [double]$pad) {
 }
 
 function Test-TallTile($t) {
-    # 1208A (Erlend 4 Dec): a beta tile with a "Missing:" line keeps TWO description lines, so its grid row is taller
+    # 1208A (4 Dec): a beta tile with a "Missing:" line keeps TWO description lines, so its grid row is taller
     return ((Get-ToolStatus $t) -eq 'beta' -and [bool]$t.Missing)
 }
 
@@ -1058,7 +1058,7 @@ function Update-LayoutTools([double]$s, [double]$tx) {
     }
     $y += 40 * $s + 14 * $s
     # every tab gets the height of the tallest, so the panel and the links below do not jump when the tab changes
-    # (Erlend, 30 Nov, A); the shorter tabs get the room at the bottom
+    # (30 Nov, A); the shorter tabs get the room at the bottom
     $tilesTop = $y
     $tab = $Tabs[$Ui.Tab]
     $rowN = 0
@@ -1228,7 +1228,7 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
         $nh = $F.TName.GetHeight($g)
         $nameB = if ($sel) { $brush.Amber } elseif ($plan) { $brush.Grey } else { $brush.Text }
         $nw = $tw
-        # status badge top-right for the exceptions only (Erlend, 30 Nov: ready = no badge): amber 'beta', dim dashed 'planned'.
+        # status badge top-right for the exceptions only (30 Nov: ready = no badge): amber 'beta', dim dashed 'planned'.
         if ($status -ne 'ready') {
             $badgeCol = if ($status -eq 'beta') { $Col.Amber } else { $Col.Dim }
             if ($Ui.Compact) {
@@ -1238,7 +1238,7 @@ function Draw-Tools([System.Drawing.Graphics]$g, $brush) {
                 $tr = [System.Drawing.RectangleF]::new($r.Right - $tagW - 10 * $s, $r.Y + 12 * $s, $tagW, 22 * $s)
                 $nw = $tr.X - $tx - 6 * $s
             } else {
-                # Erlend 4 Dec ("fix the cut beta tile names too"): the badge sits under the icon in a smaller font, so
+                # 4 Dec: the badge sits under the icon in a smaller font, so
                 # the name keeps the tile's full width (it cut "PEroxide dejun...", "Recover format...", "Copy to a new...")
                 $bf = $F.TBadge
                 $tagW = [Math]::Max($ib, (Measure-W $status $bf) + 8 * $s)
@@ -1481,7 +1481,7 @@ function Draw-Panel([System.Drawing.Graphics]$g) {
         $g.DrawString($Ui.Message, $F.Sub, $brush.Amber, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 30 * $s + (Get-MsgExtra $s $Ui.Pw)))
     }
     elseif ($Ui.Strip -and $Ui.Sel -lt $nr -and $Ui.Rows[$Ui.Sel].Sub) {
-        # the selected item's subtitle on its own line, left-aligned and full width (readable), Erlend 29 Nov
+        # the selected item's subtitle on its own line, left-aligned and full width (readable), 29 Nov
         $g.DrawString($Ui.Rows[$Ui.Sel].Sub, $F.ISub, $brush.Grey, [System.Drawing.RectangleF]::new($pad, $Ui.MsgY, $Ui.Pw - 2 * $pad, 26 * $s), $sfClip)
     }
     if ($Ui.Strip -and $Ui.BannerGeo) {
@@ -1773,7 +1773,7 @@ function Show-Menu {
             # right). Sync-WorkArea GETs first and only SETs on a mismatch, so steady state is a cheap no-op (no re-broadcast,
             # no flicker); it writes only in the brief window right after Cairo wipes it, closing the clip gap to one tick.
             if ($InPE -and $null -ne $Ui.WaTop) { [void](Sync-WorkArea $false) }
-            # a "Started ..." note fades after 6 s: it stayed up after the program was closed again (Erlend, 30 Nov)
+            # a "Started ..." note fades after 6 s: it stayed up after the program was closed again (30 Nov)
             if ($Ui.Message -ne $Ui.MsgSeen) { $Ui.MsgSeen = $Ui.Message; $Ui.MsgAt = $now }
             elseif ($Ui.Message -like 'Started *' -and -not $Ui.Confirm -and ($now - $Ui.MsgAt).TotalSeconds -ge 6) {
                 $Ui.Message = ''; $Ui.MsgSeen = ''; Update-Layout

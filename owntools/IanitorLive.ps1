@@ -1,5 +1,5 @@
 <#
-  IanitorLive.ps1 - THE live-system test (2607A2, Erlend 10 Dec 2026). PURE LIBRARY: dot-source it; it runs nothing on
+  IanitorLive.ps1 - THE live-system test (2607A2, 10 Dec 2026). PURE LIBRARY: dot-source it; it runs nothing on
   load and changes no setting. PowerShell 5.1 and 7, ASCII only. Its own small file so every user can load it without the
   disk suite: IanitorDiskShared.ps1 loads it from beside itself (and so the wipe worker, through IanitorWipe.ps1), the
   panel and the tools that have no disk suite load it directly. A user that cannot find it counts the system as NOT live.
@@ -7,7 +7,7 @@
 #>
 
 function Test-IanitorWinLiveSystem {
-    # 2607A2 (Erlend, 10 Dec 2026): THE one test for "the running system is a live one" (WinPE, or a LiberNT live CD):
+    # 2607A2 (10 Dec 2026): THE one test for "the running system is a live one" (WinPE, or a LiberNT live CD):
     # it is thrown away at restart, so its own disk is not at risk. It replaces the nine copies of the old WinPE test
     # (the MiniNT key). It is a SAFETY GATE: outside a live system the wipe refuses real disks (Get-DmHubWhy), Salvage /
     # TestDisk-I / PhotoRec-I take image files only, and Effigi and Litmus keep to their outside rules.

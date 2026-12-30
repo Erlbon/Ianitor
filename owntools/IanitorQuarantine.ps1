@@ -1,5 +1,5 @@
 # IanitorQuarantine.ps1 - the shared, reversible quarantine for Ianitor own tools (Virus scan now; Startup doctor's
-# "Remove the hard way" later). Decision 78A (Erlend, 1 Dec 2026): the quarantine lives on the TARGET's own disk,
+# "Remove the hard way" later). Decision 78A (1 Dec 2026): the quarantine lives on the TARGET's own disk,
 # <root>\IanitorQuarantine\<yyyyMMdd-HHmmss>\, so a move is a rename on the same volume (instant, works on a full disk)
 # and the malware never travels on the stick. Nothing is ever deleted here except by Remove-IqItem.
 #

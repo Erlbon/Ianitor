@@ -85,7 +85,7 @@ def render(w, h, scale=2, light=False):
     light = GOLD + (WHITE - GOLD) * k[..., None]
     img = img * (1 - m[..., None]) + light * m[..., None]
 
-    # 5. frame and door (Erlend, 28 Nov: "the double portal outline ... Door and Frame analogue"): the lit opening is the
+    # 5. frame and door (28 Nov: a double outline, as a door in its frame): the lit opening is the
     #    door; around it a dark gap, then the amber frame. Both stay open at the threshold.
     gap = lw * 1.5
     inner = np.asarray(arch((W, H), left, top, right, bottom, grow=gap), float) / 255

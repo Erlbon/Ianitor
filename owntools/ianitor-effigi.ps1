@@ -368,12 +368,12 @@ function Update-EfWinLines {
 }
 
 function Get-EfNewChoices {
-    # every disk, with why it cannot be the To disk ('' = it can); the From disk stays in the list, marked (Erlend 4 Dec)
+    # every disk, with why it cannot be the To disk ('' = it can); the From disk stays in the list, marked (4 Dec)
     $out = @()
     foreach ($d in $script:Ef.Disks) {
         if ($script:Ef.Old -and $d.Number -eq $script:Ef.Old.Number) { $out += @{ Disk = $d; Why = 'This is the From disk.' }; continue }
         $why = ''
-        # only the first reason (Erlend 4 Dec: the stick says it is the stick, not also that it is too small)
+        # only the first reason (4 Dec: the stick says it is the stick, not also that it is too small)
         if ($script:Ef.Old) { $why = [string](@(Test-EffigiNewDisk -Old $script:Ef.Old -New $d) + @(''))[0] } else { $why = [string](@($d.Refuse) + @(''))[0] }
         # 1426A: the To disk is written, so a disk another tool is working on is refused, and the text says by what
         if (-not $why) { $why = Get-EfInUseText $d $true }
@@ -807,7 +807,7 @@ function Invoke-EfCopyStrip($Ctl, $G, $T) {
 }
 
 function Get-EfAccent([bool]$IsOld) {
-    # Erlend 4 Dec 2026: the logo's colours. From disk = amber, To disk = teal.
+    # 4 Dec 2026: the logo's colours. From disk = amber, To disk = teal.
     if ($IsOld) { return $IanitorTheme.Amber }
     return $script:EfTeal
 }
@@ -860,7 +860,7 @@ function Update-EfHead($Head, [bool]$IsOld) {
 }
 
 function New-EfPickCard($Disk, [bool]$IsOld, [string]$Why, [bool]$Chosen, [int]$W, [bool]$Live) {
-    # one disk as a card (511B side by side, Erlend 4 Dec): its kind, number, model, size; its partitions as a bar;
+    # one disk as a card (511B side by side, 4 Dec): its kind, number, model, size; its partitions as a bar;
     # its size, sectors, ID and serial; why it cannot be used, in red. A click anywhere on a usable card picks it.
     # 1421A: the shared card (IanitorDiskCard.ps1); Effigi adds its lines, the in-use warning (1426A), its accent and
     # the copy drawn over the From disk's bar
@@ -1050,7 +1050,7 @@ function Invoke-EfArrowPaint($Ctl, $G) {
         (New-Object System.Drawing.PointF(($x1 - $hl), ($cy - $hh))), (New-Object System.Drawing.PointF($x1, $cy)),
         (New-Object System.Drawing.PointF(($x1 - $hl), ($cy + $hh))), (New-Object System.Drawing.PointF(($x1 - $hl), ($cy + $sh))),
         (New-Object System.Drawing.PointF($x0, ($cy + $sh))))
-    # amber: it is the From disk's data that moves (Erlend 4 Dec)
+    # amber: it is the From disk's data that moves (4 Dec)
     $b = New-Object System.Drawing.SolidBrush($IanitorTheme.Amber)
     $G.FillPolygon($b, $pts); $b.Dispose()
     $f = New-Object System.Drawing.Font('Segoe UI', 8.5); $tb = New-Object System.Drawing.SolidBrush($IanitorTheme.TextDim)
@@ -1081,7 +1081,7 @@ function Update-EfLists {
     # every disk shows; from the confirm step on, only the two chosen ones, so the copy's bar is easy to follow.
     $script:OldBar = $null; $script:CardTags = New-Object System.Collections.ArrayList
     $live = ($script:Ef.Step -eq 'pick')
-    # the arrow and its gap only from the confirm step on, when just the two chosen disks show (Erlend 4 Dec)
+    # the arrow and its gap only from the confirm step on, when just the two chosen disks show (4 Dec)
     $gap = $(if ($live) { 14 } else { 76 })
     $w = $script:Page.Root.ClientSize.Width - 36; $cw = [int](($w - $gap) / 2)
     $x0 = 18; $x1 = 18 + $cw + $gap; $top = 80
@@ -1106,7 +1106,7 @@ function Update-EfLists {
             elseif ($script:Ef.New) { $items += @{ Disk = $script:Ef.New; Why = '' } }
         }
         # 1421A: the shared list (IanitorDiskCard.ps1): usable disks as cards, the others in one dim list under the
-        # column, one reason each (Erlend 4 Dec, A). 1425A: opened with -OldDisk, the From column shows only that disk
+        # column, one reason each (4 Dec, A). 1425A: opened with -OldDisk, the From column shows only that disk
         # and "Change disk..." until it is pressed.
         $hasOff = [bool]@($items | Where-Object { $_.Why }).Count
         # 1509: every To disk busy: say that waiting will do, and which disks
@@ -1783,14 +1783,14 @@ function Update-EfStatus {
 # ---------------------------------------------------------------------------
 
 $fw = 1000; $fh = 720; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Effigi (copy to a new disk)' -Width $fw -Height $fh   # Erlend 4 Dec, A: the name first, as Viper
+$form = New-IanitorForm -Title 'Ianitor - Effigi (copy to a new disk)' -Width $fw -Height $fh   # 4 Dec, A: the name first, as Viper
 $script:Page = New-IanitorScrollPage $form
 $root = $script:Page.Root
 $h = New-IanitorHeader 'Effigi'; $h.Location = New-Object System.Drawing.Point(18, 12); $root.Controls.Add($h)
-$sub = New-IanitorLabel -Text 'Effigi copies all the partitions from one disk onto another, creating a copy. The From disk is not changed.' -Dim   # Erlend 4 Dec
+$sub = New-IanitorLabel -Text 'Effigi copies all the partitions from one disk onto another, creating a copy. The From disk is not changed.' -Dim   # 4 Dec
 $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub)
 $script:Form = $form
-# the logo's teal for the To disk (Erlend 4 Dec); a darker one on the light theme, so it reads on white
+# the logo's teal for the To disk (4 Dec); a darker one on the light theme, so it reads on white
 $script:EfTeal = $(if ($IanitorThemeName -eq 'light') { New-IanitorColor 0x12 0x7A 0x75 } else { New-IanitorColor 0x31 0xD0 0xC6 })
 $script:CardTags = New-Object System.Collections.ArrayList
 $script:Again = New-EfButton 'Look again' 'refresh'; $root.Controls.Add($script:Again)
@@ -1798,12 +1798,12 @@ $script:FromHead = New-EfColumnHead $true; $root.Controls.Add($script:FromHead)
 $script:ToHead = New-EfColumnHead $false; $root.Controls.Add($script:ToHead)
 $script:FromList = New-Object System.Windows.Forms.Panel; $script:FromList.BackColor = $IanitorTheme.Slate; $root.Controls.Add($script:FromList)
 $script:ToList = New-Object System.Windows.Forms.Panel; $script:ToList.BackColor = $IanitorTheme.Slate; $root.Controls.Add($script:ToList)
-# a gap between the columns with one big arrow, From colour to To colour, so the direction of the copy cannot be missed (Erlend 4 Dec)
+# a gap between the columns with one big arrow, From colour to To colour, so the direction of the copy cannot be missed (4 Dec)
 $script:Arrow = New-Object System.Windows.Forms.Panel; $script:Arrow.BackColor = $IanitorTheme.Slate; New-EfDoubleBuffered $script:Arrow
 $script:Arrow.Add_Paint({ param($s, $e) Invoke-EfArrowPaint $s $e.Graphics })
 $root.Controls.Add($script:Arrow)
 $script:Band = New-IanitorCardList -Y 246; $script:Band.Location = New-Object System.Drawing.Point(18, 246); $root.Controls.Add($script:Band)
-$credit = 'Effigi is an open-source disk cloning tool, made by porting GPL Linux utilities (GNU ddrescue, GPT fdisk and ntfs-3g) to Windows. Effigi''s own interface code is offered under the MIT licence. Each copy keeps its progress file, log and partition table backups in \ianitorpe\copies on the stick.'   # Erlend's wording, 4 Dec; "GPL" opens the licences folder
+$credit = 'Effigi is an open-source disk cloning tool, made by porting GPL Linux utilities (GNU ddrescue, GPT fdisk and ntfs-3g) to Windows. Effigi''s own interface code is offered under the MIT licence. Each copy keeps its progress file, log and partition table backups in \ianitorpe\copies on the stick.'   # the owner's wording, 4 Dec; "GPL" opens the licences folder
 if ($FakeJson) { $credit = 'TEST DISKS: image files, no real disk is touched. ' + $credit }
 $openLicences = {
     $dir = Join-Path $PSScriptRoot 'effigi\licenses'

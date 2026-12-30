@@ -1,6 +1,6 @@
 <#
   p10.ps1 - VM round, part 10: Vigil (the spyware and open-door check, cards 2506-2515) WITHOUT hands, in the IanitorPE.
-  Written 9 Dec 2026 for the round on the VM (erbo2); NOT run yet. Start it with p10.cmd from the stick.
+  Written 9 Dec 2026 for the round on the VM (the test PC); NOT run yet. Start it with p10.cmd from the stick.
   What it does, in order, and what a failure means:
     1. the files are in the PE: X:\Program Files\Vigil\vigil.exe (the self-contained .NET program unpacks itself into
        the PE's temp folder: the main risk), its licence and notices, the window, the engine, the icon.

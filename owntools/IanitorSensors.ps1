@@ -405,7 +405,7 @@ function New-SensorsPanel {
             $t = New-Object System.Windows.Forms.TableLayoutPanel
             $t.ColumnCount = 5; $t.RowCount = $rows + 1
             # narrow page (under 660 px): the Kind and Min columns go (Now and Max stay) and the numbers get less room,
-            # so the names stay readable (Erlend 249A, 2 Dec 2026)
+            # so the names stay readable (249A, 2 Dec 2026)
             $kindW = 110; $valW = 118; $minW = 118
             if ($script:SnPageW -lt 660) { $kindW = 0; $valW = 92; $minW = 0 }
             [void]$t.ColumnStyles.Add((New-Object System.Windows.Forms.ColumnStyle('Percent', 100)))

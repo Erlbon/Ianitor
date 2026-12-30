@@ -1,5 +1,5 @@
 <#
-  tests\diskspace\test-diskspace.ps1 - the disk space map (Erlend's answers 2480-2486, 9 Dec 2026): WinDirStat in the
+  tests\diskspace\test-diskspace.ps1 - the disk space map (answers 2480-2486, 9 Dec 2026): WinDirStat in the
   tools file with its pinned download, licence and GPL source (1806A), the build's pe.from (only the x64 folder goes in)
   and its settings file beside it (portable, dark, every delete question on); gdu, the engine (2486A), pinned with its
   MIT licence; the "Disk space" tile right after Disk Generalmajor (2483A), now our GUI (2480 mockup B/D), and its
@@ -164,7 +164,7 @@ try {
     $r4 = Read-DspJson $cut
     Check '7p a cut-off file (gdu stopped): what was read stays, no error box' ($r4 -and $r4.N -eq 'C:\' -and $r4.K.Count -ge 1)
 
-    # 11. Erlend's answers 2516-2521 (9 Dec 2026), the engine side (IanitorDiskSpace.ps1, no window code: 2522A)
+    # 11. Answers 2516-2521 (9 Dec 2026), the engine side (IanitorDiskSpace.ps1, no window code: 2522A)
     $chainT = New-TDir 'E:\' @(
         (New-TDir 'Games' @((New-TDir 'Steam' @((New-TDir 'steamapps' @((New-TFile 'world.pak' (3 * $GB)), (New-TFile 'model.safetensors' (2 * $GB)), (New-TFile 'README' (5 * $MB)))))))),
         (New-TDir 'Data' @((New-TFile 'old.iso' (1 * $GB)), (New-TFile 'lib.pdb' (40 * $MB)), (New-TFile 'page.html' (2 * $MB)), (New-TFile 'odd.qqq' (3 * $MB)))))

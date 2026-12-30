@@ -1,4 +1,4 @@
-# test-apptransfer.ps1 - App Transfer (Erlend 1185A, 4 Dec 2026; hand-off format 1, answers 1370-1387).
+# test-apptransfer.ps1 - App Transfer (1185A, 4 Dec 2026; hand-off format 1, answers 1370-1387).
 # No window on the screen, no network, no pinget: the engine (owntools\IanitorAppTransfer.ps1) and the shipped table
 # (owntools\ianitor-apps.json) are run on made-up program lists; registry reading uses a scratch key under
 # HKCU:\Software that the test makes and removes; files go to a temp folder that is removed.
@@ -101,7 +101,7 @@ Check ($r.Unlisted -eq 2) 'they are counted (2)' ([string]$r.Unlisted)
 $names = @($r.Rows | ForEach-Object { $_.name })
 Check ((($names | Sort-Object) -join '|') -eq ($names -join '|')) 'rows sorted by name'
 
-# overrides come first (ERBO2: Greenshot left out, the Learning Machines apps by hand)
+# overrides come first (PC01: Greenshot left out, the Learning Machines apps by hand)
 $ov = '{ "leave_out": [ { "name": "^Greenshot", "why": "Roda has one" } ], "by_hand": [ { "name": "^WordCraft$", "publisher": "Learning Machines", "note": "later" }, { "name": "^Google Chrome$", "publisher": "Nobody", "note": "never" } ] }' | ConvertFrom-Json
 $r2 = Resolve-IatPrograms -Programs $progs -Table $table -Overrides $ov
 $g = @($r2.LeftOut | Where-Object { $_.Name -eq 'Greenshot 1.3.328' })[0]
@@ -184,7 +184,7 @@ $newRes = [pscustomobject]@{ Rows = @(
 $cc = Copy-AtChoices -Old $oldRes -New $newRes
 $rr = @($cc.Rows)
 Check (-not $rr[0].ticked -and $rr[1].manager -eq 'local' -and $rr[1].id -eq 'installers\setup.exe' -and $rr[1].file -eq 'C:\x\setup.exe' -and $rr[1].ticked -and -not $rr[2].ticked) 'ask pinget again: the hand ticks and the picked installer survive (2443)' ($rr | Out-String)
-$h = ConvertTo-IatHandoff -FromPc 'ERBO2' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -WrittenBy 'IanitorPE App Transfer test'
+$h = ConvertTo-IatHandoff -FromPc 'PC01' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -WrittenBy 'IanitorPE App Transfer test'
 Check ((@($h.PSObject.Properties.Name) -join ',') -eq 'format,from_pc,read_on,windows,managed_by,written_by,packages,organisation,not_matched,not_moved,used_on') 'the list''s fields in the spec''s order' ((@($h.PSObject.Properties.Name) -join ','))
 Check ($h.format -eq 1 -and $h.read_on -eq '2026-12-06T23:50:00' -and $null -eq $h.managed_by) 'format 1, read_on, managed_by null'
 $pk = @($h.packages)
@@ -195,15 +195,15 @@ Check ($lp.id -eq 'installers\Setup Tool.exe' -and $lp.args -eq '' -and $lp.inte
 Check (@($h.not_matched | Where-Object { $_.name -eq 'Another Unknown' }).Count -eq 1 -and -not @($h.not_matched | Where-Object { $_.name -eq 'Some Unknown Tool' }).Count) 'not_matched: the unmatched, without the picked one'
 Check (-not @($h.not_moved | Where-Object { $IatWhyWords -notcontains $_.why }).Count -and @($h.not_moved | Where-Object { $_.detail }).Count -eq @($h.not_moved).Count) 'not_moved: a why word and the detail'
 $root = Join-Path $tmp 'stick'
-$f1 = Get-IatHandoffFolder -Root $root -Pc 'ERBO 2/old' -When $when
-Check ($f1.Base -eq 'ERBO_2_old-2026-12-06' -and $f1.Folder -eq (Join-Path $root 'w11ppi\app-transfer\ERBO_2_old-2026-12-06')) 'folder name: <PC>-<date>, odd characters made _'
-$h1 = ConvertTo-IatHandoff -FromPc 'ERBO2' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -Organisation @([pscustomobject]@{ name = 'Company VPN client'; publisher = 'Example AS'; was = '4.0'; by = 'Intune' })
-$f1 = Get-IatHandoffFolder -Root $root -Pc 'ERBO2' -When $when
+$f1 = Get-IatHandoffFolder -Root $root -Pc 'PC 01/old' -When $when
+Check ($f1.Base -eq 'PC_01_old-2026-12-06' -and $f1.Folder -eq (Join-Path $root 'w11ppi\app-transfer\PC_01_old-2026-12-06')) 'folder name: <PC>-<date>, odd characters made _'
+$h1 = ConvertTo-IatHandoff -FromPc 'PC01' -Windows 'Windows 11 Pro' -Rows $rows -LeftOut $r4.LeftOut -When $when -Organisation @([pscustomobject]@{ name = 'Company VPN client'; publisher = 'Example AS'; was = '4.0'; by = 'Intune' })
+$f1 = Get-IatHandoffFolder -Root $root -Pc 'PC01' -When $when
 $sv = Save-IatHandoff -Folder $f1.Folder -Base $f1.Base -Handoff $h1 -Rows $rows -When $when
 Check ($sv.Ok -and (Test-Path -LiteralPath $sv.List) -and (Test-Path -LiteralPath $sv.Winget) -and (Test-Path -LiteralPath $sv.Cmd)) 'the list, the winget file and the .cmd are written' $sv.Problem
 Check (Test-Path -LiteralPath (Join-Path $f1.Folder 'installers\Setup Tool.exe')) 'the picked installer is copied into installers\'
-$f2 = Get-IatHandoffFolder -Root $root -Pc 'ERBO2' -When $when
-Check ($f2.Folder -like '*\ERBO2-2026-12-06-2' -and $f2.Base -eq 'ERBO2-2026-12-06') 'a second read the same day: -2, same file names'
+$f2 = Get-IatHandoffFolder -Root $root -Pc 'PC01' -When $when
+Check ($f2.Folder -like '*\PC01-2026-12-06-2' -and $f2.Base -eq 'PC01-2026-12-06') 'a second read the same day: -2, same file names'
 $raw = [IO.File]::ReadAllBytes($sv.List)
 Check (-not ($raw[0] -eq 0xEF -and $raw[1] -eq 0xBB) -and -not @($raw | Where-Object { $_ -gt 127 }).Count) 'the list: no byte-order mark (and ASCII here)'
 $cmdBytes = [IO.File]::ReadAllBytes($sv.Cmd)

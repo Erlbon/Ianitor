@@ -30,7 +30,7 @@ Command line: `ianitor-apptransfer.ps1 -Out <drive or folder> [-Catalog <W11PPI 
   Intune's MSI installs (`EnterpriseDesktopAppManagement\<SID>\MSI\<product code>`). A program whose Uninstall key is
   one of those codes, or whose name is a deployment name, goes to `organisation` (name, publisher, was), never a row.
   Intune's Win32 installs keep no names: they are only counted, and the window and `-Probe` say how many.
-  NOT YET TRIED ON A REAL MANAGED PC (the owner offers two).
+  NOT YET TRIED ON A REAL MANAGED PC.
 
 ## How each program is written
 

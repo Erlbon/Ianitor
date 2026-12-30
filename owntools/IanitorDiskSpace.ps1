@@ -1,4 +1,4 @@
-# IanitorDiskSpace.ps1 - the engine side of the Disk space GUI (ianitor-diskspace.ps1; Erlend 9 Dec 2026, 2480 mockup
+# IanitorDiskSpace.ps1 - the engine side of the Disk space GUI (ianitor-diskspace.ps1; 9 Dec 2026, 2480 mockup
 # B/D, 2486A). No window here: finding gdu, starting it, reading its JSON into a lean tree, the treemap layout
 # (squarified), the lists beside the map and the saved list. ASCII only (it ships in the PE).
 #

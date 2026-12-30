@@ -1,5 +1,5 @@
 <#
-  IanitorPartBackup.ps1 - save and restore a disk's partition table (2 Dec 2026; Erlend "a": built by the
+  IanitorPartBackup.ps1 - save and restore a disk's partition table (2 Dec 2026: built by the
   "Copy to a new disk" thread, used by the copy tool and by Disks before create / delete / resize / initialise).
   3 Dec 2026: critical review fixed (answers 557A-561A, see the end of this block).
 

@@ -9,7 +9,7 @@
     3  8 MiB  Linux LUKS type          LUKS2 "vault"
     4  8 MiB  Linux swap type          Linux swap "swap1"
   The rest is free. A fixed VHD is the raw disk plus a 512-byte footer, so this needs no admin and no Hyper-V
-  cmdlets; attaching it to the VM is Erlend's step (admin). It writes only the -Out file. ASCII only.
+  cmdlets; attaching it to the VM is a step by hand (admin). It writes only the -Out file. ASCII only.
 #>
 param([Parameter(Mandatory)][string]$Out)
 $ErrorActionPreference = 'Stop'

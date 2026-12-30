@@ -52,7 +52,7 @@ try {
     $man = @(Read-IbManifest (Join-Path $repo 'tools-manifest.json'))
     $v = @($man | Where-Object { $_.id -eq 'vigil' })[0]
     Check '1a Vigil is in the tools file, on by default, not closed, Apache-2.0' ($v -and $v.default -and -not $v.closed -and [string]$v.licence -eq 'Apache-2.0')
-    $vUrl = [string]$(if ($v.url) { $v.url } else { $v.plannedUrl })   # plannedUrl until the file is uploaded (Erlend's step), then url
+    $vUrl = [string]$(if ($v.url) { $v.url } else { $v.plannedUrl })   # plannedUrl until the file is uploaded (a step by hand), then url
     Check '1b its download is a release asset on Erlbon/Ianitor (url, or plannedUrl until it is uploaded)' ($vUrl.StartsWith('https://github.com/Erlbon/Ianitor/releases/download/tools-') -and $vUrl.EndsWith('/vigil.exe')) $vUrl
     Check '1c it is the program itself (unpack copy), into X:\Program Files\Vigil\vigil.exe' ([string]$v.unpack -eq 'copy' -and [string]$v.pe.folder -eq 'Vigil' -and [string]$v.pe.exe -eq 'vigil.exe')
     $hasHash = [bool]([string]$v.sha256 -match '^[0-9a-f]{64}$')

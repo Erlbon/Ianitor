@@ -1,5 +1,5 @@
 <#
-  Make-FamilyIcons.ps1 - writes the own icons of three of Disk Generalmajor's tools (Erlend 5 Dec 2026, question 1661A and
+  Make-FamilyIcons.ps1 - writes the own icons of three of Disk Generalmajor's tools (5 Dec 2026, question 1661A and
   "the fake drive check icon from B"): Fake drive check = a USB stick with a cross (it checks USB drives only),
   TestDisk-I = Effigi's amber disc with a slice being put back (19 Dec 2026: the magnifier it had was too like Find
   files), Recover formatted disk = the disc with a recover arrow.

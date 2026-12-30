@@ -25,7 +25,7 @@ function Get-SpiMethod {
 }
 
 function Set-LightFrameColors {
-    # 1532B (Erlend, 4 Dec 2026): in the light theme the WHOLE classic colour set goes light. The build writes the dark set
+    # 1532B (4 Dec 2026): in the light theme the WHOLE classic colour set goes light. The build writes the dark set
     # into the DEFAULT hive (Build-Ianitor.ps1, "Setting the Ianitor colours"); here, at boot on the light theme, the same
     # elements are set to Ianitor Light's colours (owntools\IanitorTheme.ps1) with user32!SetSysColors, bound with
     # Reflection.Emit like the work-area call (no compiler in WinPE). Untried in classic mode (30 Nov, with the Aero
@@ -143,7 +143,7 @@ function Get-WinMethods {
 
 function Sync-FullScreenWindows {
     # Some programs draw their own window and maximise to the whole monitor, ignoring the reserved work area, so they sit
-    # under Cairo's top bar and dock (VM 30 Nov: Partition Expert; Dossier's first launch). Decided A (Erlend, 30 Nov):
+    # under Cairo's top bar and dock (VM 30 Nov: Partition Expert; Dossier's first launch). Decided A (30 Nov):
     # any program's main window that is full width and reaches under a bar is moved into the work area. Cairo's own
     # windows, the wallpaper and this panel are left alone; a normal maximised window already stops at the work area, so
     # it never matches. Logged once per window.
@@ -233,7 +233,7 @@ function Start-Roda {
     }
     # never turn the screen off: WinPE runs the Balanced plan, and in the Hyper-V VM the picture did not come back after
     # the screen went off (second VM run, 28 Nov: black and frozen after some idle minutes, VM still running)
-    # 1 Dec 2026 (Erlend: "the biggest wait now is ... when the desktop background appears and until cairo is loaded"):
+    # 1 Dec 2026 (the longest wait was between the desktop background and Cairo):
     # the five calls took 1 s each, one after the other, BEFORE Cairo (boot log 20:14:01-05). Cairo does not need them,
     # so they now run in ONE hidden cmd that is not waited for; its output goes to X:\ianitor-powercfg.log.
     try {

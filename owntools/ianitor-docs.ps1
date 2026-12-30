@@ -1,7 +1,7 @@
 <#
   ianitor-docs.ps1 - "Documentation" - a themed page: what Ianitor is and how to use it.
 
-  One of the About pages (Erlend, 30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
+  One of the About pages (30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
   Plain in-PE help for the person at the machine; not the developer build guide.
 
   Usage:
@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 $form = New-IanitorForm -Title 'Ianitor - Documentation' -Width 720 -Height 600
 $form.MinimumSize = New-Object System.Drawing.Size(560, 460)
 
-$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (Erlend, 30 Nov)
+$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (30 Nov)
 
 $head = New-IanitorHeader -Text 'Documentation'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
@@ -53,7 +53,7 @@ Add-DocCard 'READ, CHANGE, OPENS' ('The small tag on each tile says what the too
     'or restarts the PC. A tool that does two of these shows the one with the higher risk.')   # 1850B
 
 Add-DocCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
-    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
+    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (30 Nov: A)
 
 Add-DocCard 'Testing a PC' ('Is the disk healthy? Open Disk Generalmajor or CrystalDiskInfo. Is the PC too hot or unstable? ' +
     'Open Hardware. Is the RAM bad? Open Memory test (it restarts the PC). Why did Windows crash? Open Minidump reader. ' +

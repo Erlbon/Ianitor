@@ -1,5 +1,5 @@
 <#
-  ianitor-accountunlock.ps1 - "Account unlock" front end over samreset (Erlend, 30 Nov 2026).
+  ianitor-accountunlock.ps1 - "Account unlock" front end over samreset (30 Nov 2026).
 
   Finds installed Windows on the attached disks, lists the local accounts in each SAM hive, and lets you blank a
   password, unlock a locked account or enable a disabled one. Type-the-account-name confirms every change. It drives

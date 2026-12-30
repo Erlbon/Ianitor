@@ -1,6 +1,6 @@
 <#
-  IanitorTestDisk.ps1 - the engine for TestDisk-I, TestDisk in an Ianitor window (Erlend 4 Dec 2026: "A with a
-  roadmap to do B or C"; answers 1390B 1391A 1392A 1393A 1394A 1395B 1396B 1397A 1398A).
+  IanitorTestDisk.ps1 - the engine for TestDisk-I, TestDisk in an Ianitor window (4 Dec 2026: A, with
+  a plan for B or C; answers 1390B 1391A 1392A 1393A 1394A 1395B 1396B 1397A 1398A).
 
   PURE LIBRARY - dot-source it after IanitorPartBackup.ps1; no window code, runs nothing on load. PowerShell 5.1,
   ASCII only.

@@ -7,7 +7,7 @@
   their own ADK, and the builder fetches the other tools from their makers at build time.
 
   One scrolling page (decisions 160-169, 1 Dec 2026):
-    Folders        FIRST (Erlend, 6 Dec 2026, first run on erbo2): the work folder (every download, the build, the
+    Folders        FIRST (6 Dec 2026, first run on the test PC): the work folder (every download, the build, the
                    logs) and the output folder, and the free space. On a first run nothing is downloaded or written
                    until the user has chosen or accepted the work folder ("never do invisible things").
     This PC        administrator, Windows ADK + Windows PE add-on (installed with pinget, which the builder
@@ -247,7 +247,7 @@ function Set-IbLineWidth($Line) {
     }
 }
 
-# ---- the tool lists (Erlend, 1 Dec 2026, 220A-223A): both lists grouped by where the tool goes, the tools file's order
+# ---- the tool lists (1 Dec 2026, 220A-223A): both lists grouped by where the tool goes, the tools file's order
 # inside a group, and a tool's GPL source right under it, indented (manifest "sourceOf")
 $script:IbGroups = @(
     @{ Key = 'pe'; Icon = 'disc'; Title = 'In the PE'; Where = 'X:\Program Files and System32' },
@@ -278,8 +278,8 @@ function Get-IbToolRows {
 
 function Get-IbToolLabel($T, [bool]$Sub) {
     if ($Sub -and $T.subName) { return [string]$T.subName }
-    # a tool we build ourselves says so on its row (Erlend, 6 Dec 2026: "Testdisk and PhotoRec needs to be flagged
-    # that they are ianitor builds, not the standard program"); the manifest's ianitorBuild says how
+    # a tool we build ourselves says so on its row (6 Dec 2026: TestDisk and PhotoRec
+    # are Ianitor builds, not the standard programs); the manifest's ianitorBuild says how
     if ($T.ianitorBuild) { return ([string]$T.Name + ' (Ianitor build)') }
     return [string]$T.Name
 }
@@ -364,7 +364,7 @@ $intro = New-IbLabel ('Makes your own IanitorPE rescue stick on this PC. Microso
     'Each line shows a mark when it is ready. Then press Build Ianitor.') 'dim'
 [void](Add-IbLine (New-IbLine 'info' $intro @() 0))
 
-# --- Folders: first on the page (Erlend, 6 Dec 2026). Every download, the build and the logs go into the work folder;
+# --- Folders: first on the page (6 Dec 2026). Every download, the build and the logs go into the work folder;
 # on a first run nothing is written anywhere until the user has chosen it or pressed "Use this folder".
 Add-IbSection 'folder' 'Folders'
 $btnWorkOk = New-IbButton 'Use this folder' 'ok' { Set-IbWorkChosen } -Primary
@@ -379,8 +379,8 @@ $lnOut = Add-IbLine (New-IbLine 'disc' (New-IbLabel '' '') @($btnOut))
 # --- This PC
 Add-IbSection 'pc' 'This PC'
 $lnAdmin = Add-IbLine (New-IbLine 'shield' (New-IbLabel '' '') @())
-# the two kit lines first, then the button that installs both with its explanation right under it (erbo2, 6 Dec
-# 2026, Erlend: the explanation under "Windows PE add-on: not found" looked as if it belonged to that line)
+# the two kit lines first, then the button that installs both with its explanation right under it (the test PC, 6 Dec
+# 2026: the explanation under "Windows PE add-on: not found" looked as if it belonged to that line)
 $lnAdk = Add-IbLine (New-IbLine 'kit' (New-IbLabel '' '') @())
 $lnPe = Add-IbLine (New-IbLine 'pe' (New-IbLabel '' '') @())
 $btnAdk = New-IbButton 'Install the ADK and PE add-on' 'download' { Start-IbInstallAdk }
@@ -443,7 +443,7 @@ foreach ($row in @(Get-IbToolRows)) {
     $pinned = [bool]($t.url -and $t.sha256)
     # every download names its size (6 Dec 2026); the GPL source's total is on the give-away switch, which fetches it
     if ($pinned -and [int64]$t.size -gt 0) { $note += ' - ' + (Format-IbSize ([int64]$t.size)) + ' download' }
-    # Tools is a plain tick list (Erlend, 1 Dec 2026, "C"): every own-folder choice lives once, under Developer, Local builds
+    # Tools is a plain tick list (1 Dec 2026, "C"): every own-folder choice lives once, under Developer, Local builds
     if (-not $pinned -and $t.required) {
         $note += ' - no download yet: choose your own build folder under Developer, Local builds'
     } elseif (-not $pinned) { $note += ' - no download yet, left out of the build' }
@@ -463,7 +463,7 @@ $btnUsb = New-IbButton 'Look again' 'refresh' { Update-IbFacts }
 $lnStick = Add-IbLine (New-IbLine 'usb' $cbStick @($cbUsb, $btnUsb))
 $lnStickNote = Add-IbLine (New-IbLine $null (New-IbLabel 'Copy the files on the stick to another disk first. Writing the stick ERASES everything on it, and you cannot get it back. Before the builder writes anything, you must type the letter of the stick.' 'warn') @() 26)
 $cbStick.Add_CheckedChanged({ Update-IbState })
-# 1358B (Erlend, 4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
+# 1358B (4 Dec 2026): the GPL source goes onto the stick only for a stick that is given away; off by default
 $cbGive = New-Object System.Windows.Forms.CheckBox; $cbGive.Text = 'Include the GPL source (for a stick you give away)'; $cbGive.AutoSize = $true
 $cbGive.UseMnemonic = $false; $cbGive.ForeColor = $IanitorTheme.Text; $cbGive.Margin = New-Object System.Windows.Forms.Padding(2, 4, 6, 2); $cbGive.Tag = 'GiveAway'
 $cbGive.Add_CheckedChanged({ param($s, $e) if (-not $script:Filling) { $script:S.Options[$s.Tag] = $s.Checked; Update-IbState } })
@@ -601,8 +601,8 @@ function Update-IbLayout {
 
 # ---------------------------------------------------------------- state ----------------------------------------------
 
-# ---- one repaint per refresh (Erlend, 2 Dec 2026: "the builder still shows huge white fields when you refresh
-# something"). A refresh rewrote ~40 lines one by one, and every change re-laid and repainted the page while slow checks
+# ---- one repaint per refresh (2 Dec 2026: the builder showed large white fields at
+# each refresh). A refresh rewrote ~40 lines one by one, and every change re-laid and repainted the page while slow checks
 # (ADK, USB disks, the Windows image) held the window, so half-drawn areas showed white. Now the page stops drawing
 # (WM_SETREDRAW) and laying out for the whole refresh and is repainted once at the end. Nested calls count.
 if (-not ('IbRedraw' -as [type])) {
@@ -711,8 +711,8 @@ function Update-IbStateNow {
     $lnAdkDo.Visible = $btnAdk.Visible; $lnPkg.Visible = $btnAdk.Visible   # both installed: nothing to explain
     # 913B: the builder always uses pinget, never winget. Every download is named with where it goes (6 Dec 2026).
     $pe = Get-IbPingetEnv $s.WorkDir
-    # the sizes first, before the button is pressed (erbo2, 6 Dec 2026: "It is literally INSANE that we do not tell the
-    # users the size of the downloads"); measured for ADK 10.1.26100.9457 ($IbAdkPayload, $IbAdkInstalled)
+    # the sizes first, before the button is pressed (6 Dec 2026: a user must see the size of
+    # the downloads); measured for ADK 10.1.26100.9457 ($IbAdkPayload, $IbAdkInstalled)
     $adkInst = [int64]0; $adkPay = [int64]0
     foreach ($id in $IbAdkIds) { $adkInst += [int64]$IbAdkInstallers[$id].Size; $adkPay += [int64]$IbAdkPayload[$id] }
     $dlAll = $adkInst + $adkPay + $(if ($f.Pkg.Kind -eq 'pinget') { 0 } else { [int64]$IbPinget.Size })
@@ -1005,7 +1005,7 @@ function Confirm-IbStick($U) {
 # ---------------------------------------------------------------- the runner -----------------------------------------
 
 function New-IbBar {
-    # our own progress bar (1 Dec 2026, Erlend: "an ugly white flash"): the Windows ProgressBar re-created itself (white)
+    # our own progress bar (1 Dec 2026, against white flashes): the Windows ProgressBar re-created itself (white)
     # at every switch between marquee and percent, i.e. at every DISM step, and ignored the palette. This one is a panel
     # painted in the Ianitor colours; Tag.Pct = $null runs the moving block, a number fills to that percent.
     $p = New-Object System.Windows.Forms.Panel
@@ -1106,7 +1106,7 @@ function Start-IbJobsNow([object[]]$Jobs, [string]$What) {
     Update-IbState
     Start-IbNext
     # the run's rows are at the bottom of the page: go there, so a button pressed near the top visibly starts something
-    # (erbo2, 6 Dec 2026: "it is greyed out, but can't see anything happening")
+    # (the test PC, 6 Dec 2026: the button was greyed out, but nothing seemed to happen)
     try { $root.PerformLayout(); $root.ScrollControlIntoView($script:RunCol); if ($lnRunBtns.Visible) { $root.ScrollControlIntoView($lnRunBtns) } } catch { }
 }
 
@@ -1187,13 +1187,13 @@ function Format-IbSince($Start) {
 function Update-IbProgress {
     $j = $script:Jobs[$script:JobIdx]; $bar = $j.Row.Controls['bar']
     # a program that does not speak our protocol (pinget): its newest line, so the row says what it is doing now
-    # (erbo2, 6 Dec 2026: "Running - 40 s" alone looked as if nothing was happening)
+    # (the test PC, 6 Dec 2026: "Running - 40 s" alone looked as if nothing was happening)
     $last = $(if (-not $script:Stage -and $script:Tail -and $script:Tail.Count) { [string]$script:Tail[$script:Tail.Count - 1] } else { '' })
     if ($last.Length -gt 110) { $last = $last.Substring(0, 107) + '...' }
     # an ADK installer: once pinget hands over to Microsoft's burn installer it only says "Waiting for burn installer
     # to finish" for minutes, while burn fetches gigabytes into Windows' package cache. Say how much, where to, and
-    # which package it installs now, read every 2 s (erbo2, 6 Dec 2026: "it did that with no indicators. Big NO NO
-    # in my book" - "keep the user informed")
+    # which package it installs now, read every 2 s (the test PC, 6 Dec 2026: it gave no sign of what
+    # it did)
     if ($j.Watch -and $last -match 'burn installer') {
         if (-not $script:WatchAt -or ((Get-Date) - $script:WatchAt).TotalSeconds -ge 2) {
             $script:WatchAt = Get-Date
@@ -1346,7 +1346,7 @@ function Start-IbInstallAdk {
         $jobs += Get-IbPsJob 'pinget' ($(if ($script:F.Pkg.Kind -eq 'none') { 'Download pinget ' } else { 'Check pinget ' }) + $IbPinget.Version) $script:IbLib @('-Do', 'FetchPinget', '-Settings', ('"' + $p + '"')) $true
         $kind = 'pinget'; $exe = Join-Path (Get-IbPingetDir $script:S.WorkDir) 'pinget.exe'
         # pinget downloads the installers into its Temp folder and keeps its index in its app folder: point both at the
-        # work folder, so nothing lands in the admin's own Temp or AppData unseen (first run on erbo2, 6 Dec 2026). The
+        # work folder, so nothing lands in the admin's own Temp or AppData unseen (first run on the test PC, 6 Dec 2026). The
         # page and the log name the folders (the log prints every set K=V).
         $env2 = Get-IbPingetEnv $script:S.WorkDir
         $adkDir = $env2.TEMP
@@ -1422,7 +1422,7 @@ Register-IanitorErrorCatch -Tool 'builder' -Form $form -RenderPng $RenderPng -Lo
 $form.Add_Shown({
     $script:IbShown = $true
     if (-not $RenderPng) {
-        # started hidden and elevated, the window often opened behind others without focus (Erlend 2 Dec):
+        # started hidden and elevated, the window often opened behind others without focus (2 Dec):
         # lift it to the top once, then let it behave like any window again
         $form.TopMost = $true; $form.Activate(); $form.BringToFront(); $form.TopMost = $false
         [System.Windows.Forms.Application]::DoEvents()

@@ -1,5 +1,5 @@
 <#
-  IanitorRegLoad.ps1 - mounting an offline registry hive where reg.exe has no "load" (2603A, Erlend 10 Dec 2026).
+  IanitorRegLoad.ps1 - mounting an offline registry hive where reg.exe has no "load" (2603A, 10 Dec 2026).
 
   LiberNT's reg.exe answers "reg load ..." and "reg unload ..." with "reg: Invalid option [load]. Type "REG /?" for
   help." and exit 1 (measured 10 Dec 2026 on its amd64 live CD), while Windows' own RegLoadKeyW and RegUnLoadKeyW work

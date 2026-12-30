@@ -1,5 +1,5 @@
 <#
-  ianitor-lookpc.ps1 - "Look at this PC" (1856B, Erlend 22 Dec 2026): a quick read-only look that points at the tools that
+  ianitor-lookpc.ps1 - "Look at this PC" (1856B, 22 Dec 2026): a quick read-only look that points at the tools that
   fit what it finds, for a tech who does not know what is wrong. It changes nothing. It looks for a few common problems
   only (a disk that reports trouble, a disk that is offline, a BitLocker drive that is locked, Windows with crash reports,
   a Windows drive marked "not shut down cleanly"), so "nothing found" never means the PC is fine.

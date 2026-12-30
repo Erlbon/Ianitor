@@ -1,4 +1,4 @@
-# test-libernt.ps1 - Ianitor on LiberNT amd64 (answers 2600B, 2601A, 2602B, 2603A, 2604A, 2607A2; Erlend 10 Dec 2026).
+# test-libernt.ps1 - Ianitor on LiberNT amd64 (answers 2600B, 2601A, 2602B, 2603A, 2604A, 2607A2; 10 Dec 2026).
 # No window, no real disk, no real chkdsk, nothing loaded into the registry:
 #   1. 2607A2 the one live-system test (Test-IanitorWinLiveSystem): the MiniNT key OR "MININT" in SystemStartOptions,
 #      fails closed; no second copy of the PE test is left in the repo
@@ -352,7 +352,7 @@ try {
         Sync-ShellFallback
         Check ($script:fbStarted -eq 0) 'on the WinPE stick, where Roda is not the shell, nothing is started'
     } finally { $env:SystemDrive = $oldDrive; $env:SystemRoot = $oldRoot; Remove-Item function:Start-Process, function:Test-ShellWindow }
-    # Erlend 26 Dec 2026: the LiberNT version calls itself Ianitor; IanitorPE is the Windows PE stick
+    # 26 Dec 2026: the LiberNT version calls itself Ianitor; IanitorPE is the Windows PE stick
     $pe = @(Get-ChildItem -LiteralPath (Join-Path $ov 'root') -Recurse -File | Where-Object { [IO.File]::ReadAllText($_.FullName).Contains('IanitorPE') } | ForEach-Object { $_.Name })
     Check ($pe.Count -eq 0 -and [IO.File]::ReadAllText((Join-Path $ov 'root\reactos\system32\ianitor-menu.ps1')).Contains("`$form.Text = 'Ianitor'")) 'nothing on the CD says IanitorPE; the panel is called Ianitor' ($pe -join ', ')
     Check ([IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1')).Contains("`$form.Text = 'IanitorPE'")) 'the stick keeps the name IanitorPE'
