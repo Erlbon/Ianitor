@@ -75,7 +75,7 @@ try {
     $own = @((Write-IbRodaMenus -Web (Join-Path $work 'web') -RodaDir (Join-Path $work 'roda') -Prof (Join-Path $work 'prof') -PsExe 'powershell.exe' -Manifest $man -Placed @{} -NewTool @{ startupdoctor = $true; vigil = $true }).Own)
     Check '1k the Programs menu has Vigil right after the Startup doctor' (($own -join '|').Contains('Startup doctor|Vigil|')) ($own -join '|')
     $m = [IO.File]::ReadAllText((Join-Path $repo 'pe\panel\ianitor-menu.ps1'))
-    Check '1l the tile "Vigil" opens our window, text "Check a Windows for spying and open doors"' ($m -match "'vigil'\s+= \(& \{ \`$h = New-OwnTool 'Vigil' 'ianitor-vigil\.ps1' 'Check a Windows for spying and open doors'")
+    Check '1l the tile "Vigil" opens our window, text "Check a Windows for spying and open doors"' ($m -match "'vigil'\s+= \(New-OwnTool 'Vigil' 'ianitor-vigil\.ps1' 'Check a Windows for spying and open doors'\)")
     Check '1m ... beside the Startup doctor on the Windows tab; the Startup doctor tile is still there' ($m.Contains("'startupdoc', 'vigil', 'virusscan'") -and $m.Contains("New-OwnTool 'Startup doctor' 'ianitor-startupdoctor.ps1'"))
     Check '1n its own icon is there (the tile and the title bar use it)' (Test-Path -LiteralPath (Join-Path $repo 'owntools\ianitor-vigil.ico'))
     $win = [IO.File]::ReadAllText((Join-Path $repo 'owntools\ianitor-vigil.ps1'))
