@@ -22,8 +22,9 @@ from the branch `main`.
 
 IanitorPE has a desktop and a menu. The menu has three tabs, sorted by problem:
 
-- **Disks**, to check or change a disk: Disk Generalmajor (shows all disks), Disk space, CrystalDiskInfo (disk health),
-  TestDisk-I (finds lost partitions) and Viper (disk wiper).
+- **Disks**, to check or change a disk: Disk Generalmajor (shows all disks), Disk space (what fills a disk),
+  CrystalDiskInfo (disk health), TestDisk-I (finds lost partitions) and Viper (disk wiper). Disk Generalmajor also opens
+  Litmus, which finds fake USB sticks.
 - **Disks**, to get your files back: Unlock BitLocker, Dossier (file manager), Find files, Effigi (copies a failing disk),
   Salvage (recover formatted disk) and PhotoRec-I (finds lost photos and documents).
 - **Windows**, to make it start and clean it: Boot repair, Windows repair, Startup doctor, Vigil (looks for spying
@@ -33,6 +34,8 @@ IanitorPE has a desktop and a menu. The menu has three tabs, sorted by problem:
 
 Every tool is open source, or at least free. The [website](https://erlbon.github.io/ianitor/) says what each tool does and
 what it can destroy.
+
+App Transfer makes a list for [W11PPI](https://github.com/Erlbon/w11ppi), our Windows installer (pre-release).
 
 ## What you need
 
@@ -83,7 +86,8 @@ normal: it says that the source of the GPL tools is not on the stick. To give th
 
 > [!WARNING]
 > Copy your important files to another disk before you change a disk or repair Windows. Many tools are in beta. Make sure
-> that you chose the correct disk: nobody can get back the data that Viper, Effigi or a format destroys.
+> that you chose the correct disk. Viper, Effigi, Install Windows, a format and the repair in Litmus destroy data that
+> nobody can get back. [See what each tool can erase](https://erlbon.github.io/ianitor/#erase).
 
 ## Secure Boot
 
@@ -136,6 +140,22 @@ The red line in the window says what went wrong. Then:
 If you do not find the answer, [write to us](#contact). Send the log. It is in the folder `logs` in your work folder.
 Say that you use the newest code from `main`, and on which day you downloaded it.
 
+## In development: Ianitor on LiberNT
+
+We also work on a version of Ianitor without Windows PE: a live CD with [LiberNT](https://github.com/LiberNT/LiberNT), a
+free operating system that is compatible with Windows. The goal is a disc that everyone can download, copy and share.
+
+**It is an alpha, and there is no download yet.** To repair a PC today, build the stick with Windows PE.
+
+- The CD starts the desktop and the menu of Ianitor.
+- Some tools do less there. For example, Boot repair cannot make new boot files, Windows repair cannot run DISM and
+  SFC, and Disk Generalmajor cannot resize or delete partitions.
+- The scripts are in this repository, in the folder `dev`. Our changes to LiberNT are in
+  [our fork](https://github.com/Erlbon/LiberNT).
+
+LiberNT is a separate project. Its makers do not make or support Ianitor. If Ianitor has a fault, [write to us](#contact),
+not to them.
+
 ## More pages
 
 - [The builder window](docs/BUILDER.md): each section and choice.
@@ -160,8 +180,13 @@ Our own code has the MIT licence (`LICENSE`). These parts have the licence of th
   [Cairo Desktop Environment](https://github.com/cairoshell/cairoshell) (Apache-2.0).
 - TestDisk-I and PhotoRec-I: TestDisk and PhotoRec by Christophe Grenier (GPL-2.0), with our patches.
 - Salvage: RecuperaBit by Andrea Lazzarotto (GPL-3.0-or-later).
-- Effigi: GNU ddrescue (GPL-2.0-or-later), sgdisk from GPT fdisk by Rod Smith (GPL-2.0), ntfsclone and ntfsresize from
-  ntfs-3g (GPL-2.0), and qemu-img (GPL-2.0).
+- Effigi: GNU ddrescue (GPL-2.0-or-later), sgdisk from GPT fdisk by Rod Smith (GPL-2.0), ntfscat and ntfscluster from
+  ntfs-3g (GPL-2.0).
+- Disk images in Effigi: qemu-img (GPL-2.0) and the libewf tools (LGPL-3.0-or-later).
+- Disk space: gdu (MIT) and WinDirStat (GPL-3.0-or-later).
+- Disk health: CrystalDiskInfo (MIT).
+- BitLocker rescue: libbde (LGPL-3.0-or-later).
+- Archives: 7-Zip (LGPL-2.1, with the unRAR restriction).
 - PEroxide dejunker: BleachBit (GPL-3.0-or-later). Its community rules are
   [Winapp2](https://github.com/MoscaDotTo/Winapp2) (CC BY-SA 4.0). The filter that chooses the rules comes from
   [Kestrel](https://github.com/mustafamelihcetin/kestrel-app) (MIT).
