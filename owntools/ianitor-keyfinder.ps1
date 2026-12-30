@@ -250,7 +250,7 @@ function Write-KfLog([string]$Text) {
 function Read-OfflineHive {
     # loads a dead install's SOFTWARE hive ONCE, reads key + product + programs, unloads.
     # NOTE: reg load can hit Windows error 87 for elevated processes Claude starts on this
-    # laptop (findings.md). Test the offline path in the VM or Erlend's own admin shell.
+    # laptop (findings.md). Test the offline path in the VM or an admin shell.
     # 268: Mount-IanitorHive clears a stale mount from a killed run first; Dismount-IanitorHive retries. A failed
     # unload keeps what was read and adds UnloadFailed (the caller tells the user); it never throws the keys away.
     param([string]$HivePath)
@@ -461,7 +461,7 @@ $pc = $data.Pc
 $stick = Find-IanitorStick
 
 # 318: the window title is the tile's name (1184J, 4 Dec 2026: Rescue record became Licence mover;
-# Erlend 6 Dec 2026 23:39: Licence mover became Licence transfer, to match App Transfer)
+# 6 Dec 2026 23:39: Licence mover became Licence transfer, to match App Transfer)
 $form = New-IanitorForm -Title 'Ianitor - Licence transfer' -Width 660 -Height (300 + 92 * $keys.Count)
 
 $header = New-IanitorHeader -Text 'Licence transfer'

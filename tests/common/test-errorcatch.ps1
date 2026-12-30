@@ -1,4 +1,4 @@
-# test-errorcatch.ps1 - host test for the error catch (Erlend 4 Dec 2026, after a raw .NET "SolidBrush" box on the
+# test-errorcatch.ps1 - host test for the error catch (4 Dec 2026, after a raw .NET "SolidBrush" box on the
 # host): no own tool window may ever show .NET's own unhandled-exception box. An error inside a window is logged and
 # shown in the window's own note line (or a red bar at its foot) with "You can keep working", and the window goes on.
 #   Part 1: every window script registers the catch (Register-IanitorErrorCatch, or its own add_ThreadException).

@@ -15,7 +15,7 @@
   wpeinit as the fallback). Log: X:\ianitor-boot.log. ASCII only.
 #>
 param([int]$TimeoutSec = 180, [string]$Unattend = 'X:\Unattend.xml')
-# -Unattend (1 Dec, 174B: "switch the firewall off - so we can do the other tests"): the answer file with
+# -Unattend (1 Dec, 174B: the firewall off, for the other tests): the answer file with
 # EnableFirewall=false that Build-TestPe writes; passed to wpeinit when it exists. The firewall hang is its own open point.
 $ErrorActionPreference = 'Continue'
 $log = 'X:\ianitor-boot.log'
@@ -87,7 +87,7 @@ function Get-BwProcs {
     try { return ((Get-Process -ErrorAction Stop | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') } catch { return '(no process list)' }
 }
 
-try { $host.UI.RawUI.WindowTitle = 'Windows PE - Launching IanitorPE' } catch { }     # Erlend 2 Dec 2026
+try { $host.UI.RawUI.WindowTitle = 'Windows PE - Launching IanitorPE' } catch { }     # 2 Dec 2026
 Write-Bw 'IanitorPE boot watch: starting wpeinit (Windows PE start-up: devices, drives, network)'
 Write-BwShow 'Starting IanitorPE ...'
 $wpe = Join-Path $env:SystemRoot 'System32\wpeinit.exe'

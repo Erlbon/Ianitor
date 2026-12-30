@@ -419,9 +419,9 @@ Add-VsStack $script:VsSession 12 -Full
 
 # 2. what to scan
 Add-VsStack (New-VsTitle 'search' 'What to scan') 2 -Full
-# Erlend 2 Dec 2026 (A): the three buttons START the scan; there is no separate Start button. The unwanted-programs
+# 2 Dec 2026 (A): the three buttons START the scan; there is no separate Start button. The unwanted-programs
 # tick sits above them, so it is set before the click. Untouched, it follows 77B (on for Quick, off for Full and a
-# folder); once he ticks or unticks it, his choice wins.
+# folder); once the user ticks or unticks it, that choice wins.
 $script:VsPua = New-Object System.Windows.Forms.CheckBox
 $script:VsPua.Text = 'Include unwanted programs (adware, toolbars). More false alarms are possible. Default: on for Quick scan, off for Full scan and Scan a folder.'
 $script:VsPua.AutoSize = $true; $script:VsPua.ForeColor = $IanitorTheme.Text; $script:VsPua.BackColor = $IanitorTheme.Slate

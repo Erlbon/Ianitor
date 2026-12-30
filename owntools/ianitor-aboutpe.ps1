@@ -1,7 +1,7 @@
 <#
   ianitor-aboutpe.ps1 - "What is this?" - a themed page that explains Windows PE in plain words.
 
-  Why it exists (Erlend, 30 Nov 2026): plain WinPE keeps Windows' own desktop menus that call shell
+  Why it exists (30 Nov 2026): plain WinPE keeps Windows' own desktop menus that call shell
   features a rescue PE does not have (Cairo's "Windows Control Panel", "Uninstall a Program"), so they
   do nothing. Rather than leave dead links, point them at THIS panel, which we control and which says
   what the environment is and is not. Also reachable on its own (launcher / Programs menu / desktop).
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $form = New-IanitorForm -Title 'Ianitor - What is this?' -Width 720 -Height 600
 $form.MinimumSize = New-Object System.Drawing.Size(560, 460)
 
-# Layout (Erlend, 30 Nov: "Why do we have the scrollbar inside the window ... when we have so much unused space"): the
+# Layout (30 Nov: no scrollbar inside the window while there is unused space): the
 # WHOLE page scrolls as one - banner, heading, intro and cards in a Fill panel with its scrollbar at the window edge -
 # and only the footnote + Close sit in a bottom bar. Before, the cards scrolled in a small fixed box mid-window.
 $foot = New-Object System.Windows.Forms.Panel
@@ -33,8 +33,8 @@ $root = New-Object System.Windows.Forms.Panel
 $root.Dock = 'Fill'; $root.BackColor = $IanitorTheme.Slate; $root.AutoScroll = $true
 $form.Controls.Add($root); $root.BringToFront()
 
-# optional banner (Erlend's DEV train-pusher). Beside this script in dev, or Web\Ianitor in the PE. When present it sits
-# across the top and the text starts below it; when absent the panel is text-only. (Erlend, 30 Nov: "a nod and a wink".)
+# optional banner (the DEV train-pusher). Beside this script in dev, or Web\Ianitor in the PE. When present it sits
+# across the top and the text starts below it; when absent the panel is text-only. (30 Nov.)
 $bannerY = 0
 foreach ($bp in @((Join-Path $PSScriptRoot 'ianitor_train_pusher.png'), 'X:\Windows\Web\Ianitor\ianitor_train_pusher.png')) {
     if (Test-Path -LiteralPath $bp) {
@@ -81,7 +81,7 @@ function Add-AboutCard([string]$Title, [string]$Body, $TitleColour) {
     $list.Controls.Add($card)
 }
 
-# Erlend's own text (30 Nov), wording settled on the decision page, questions 47-53 (47A first card, 48A "Ianitor",
+# The owner's text (30 Nov), wording settled on the decision page, questions 47-53 (47A first card, 48A "Ianitor",
 # 49A, 50B, 51A, 52A, 53B but keeping "a new OS" because Ianitor will also install Linux).
 Add-AboutCard 'What is Ianitor?' ('Ianitor is a modern version of the classic Hiren''s BootCD, whose ' +
     'last original release came out in 2012. Ianitor has one firm rule: every tool on it is either open-source or at ' +
@@ -96,7 +96,7 @@ Add-AboutCard 'What is Ianitor?' ('Ianitor is a modern version of the classic Hi
     'and help you install a new operating system on an old PC.')
 
 Add-AboutCard 'Do not save to X:' ('X: only lives in memory. When the PC restarts, everything on X: is gone and cannot be ' +
-    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (Erlend, 30 Nov: A)
+    'brought back. Save your files on the stick or on a network drive.')   # plain, not amber (30 Nov: A)
 
 Add-AboutCard 'What works here' ('The Ianitor tools (disks and hardware, data recovery, crash reports, keys, boot ' +
     'repair), Dossier for files, and any program carried on the stick. With these you can test a PC, copy the files from ' +
@@ -111,7 +111,7 @@ $wos = $null
 try { $st = Find-IanitorStick; if ($st) { $p = Join-Path $st 'ianitorpe\whats-on-this-stick.txt'; if (Test-Path -LiteralPath $p) { $wos = (Get-Content -LiteralPath $p -ErrorAction Stop | Where-Object { $_ -notmatch '^\s*#' }) -join "`r`n" } } } catch { }
 if ($wos) { Add-AboutCard 'What is on this stick' $wos.Trim() }
 
-# Places is gone from the top bar in RodaPE (Erlend, 30 Nov), so only the two Programs-menu entries are named now.
+# Places is gone from the top bar in RodaPE (30 Nov), so only the two Programs-menu entries are named now.
 Add-AboutCard 'Why do "Windows Control Panel" and "Uninstall a Program" do nothing?' ('Because Ianitor is not an ' +
     'installed Windows. For what you can do here, open the IanitorPE menu.')
 

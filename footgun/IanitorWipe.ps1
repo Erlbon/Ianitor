@@ -3,7 +3,7 @@
   it can do and tell it to erase itself. PURE LIBRARY: dot-source it; it runs nothing on load.
 
   Used by ianitor-footgun.ps1 (the window) and IanitorWipeWorker.ps1 (one wipe, in its own hidden process).
-  Decisions: Q130-141 (Erlend, 1 Dec 2026). Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
+  Decisions: Q130-141 (1 Dec 2026). Ships at X:\Windows\Web\Ianitor\ beside IanitorTheme.ps1 + IanitorCommon.ps1.
 
   Native calls go through a dynamic P/Invoke type (no C# compiler in the PE; the Wi-Fi catalog pattern) with
   SetLastError, so a refusal can say why. Routes (Microsoft's StorNVMe command table, read 1 Dec 2026):

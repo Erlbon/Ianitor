@@ -1,4 +1,4 @@
-# Test-NetRates.ps1 - host test for the Summary's live network down/up numbers (Erlend 3 Dec 2026, option 1).
+# Test-NetRates.ps1 - host test for the Summary's live network down/up numbers (3 Dec 2026, option 1).
 # Reads this PC's own adapters (read only: interface byte counters); no files, no network traffic of its own.
 # Exit code = number of failures. ASCII only.
 $ErrorActionPreference = 'Stop'

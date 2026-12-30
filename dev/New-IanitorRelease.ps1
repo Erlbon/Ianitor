@@ -2,7 +2,7 @@
   New-IanitorRelease.ps1 - make an Ianitor release: the next version number, a commit that writes it to VERSION, and
   the git tag. Part of Ianitor. Licence: MIT (see LICENSE in the repo).
 
-  The scheme is Redactor's (Erlend, 5 Dec 2026): the date + that day's release number, "2026-12-05#01" in the app,
+  The scheme is Redactor's (5 Dec 2026): the date + that day's release number, "2026-12-05#01" in the app,
   "v2026-12-05-01" as the tag. Only releases get a number; every other build says "development build".
 
     powershell -File dev\New-IanitorRelease.ps1 [-Push] [-GitHubRelease [-Prerelease]] [-Notes <text>] [-WhatIf]

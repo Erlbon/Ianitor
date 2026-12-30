@@ -298,7 +298,7 @@ $script:DmIsPe = $true      # set in New-DiskPanel (Test-IanitorWinLiveSystem, 2
 $script:DmHubList = @(
     # the order of the hub row; Text = the button, Icon = New-DmHubIcon's kind, Doing = Get-IanitorRefusalLine's verb.
     # Wipe is last, in red (1517: the tool that destroys, as the tile group puts Viper last).
-    # 2484B (9 Dec 2026): "Disk content" (Erlend's name) opens the Disk space GUI (ianitor-diskspace.ps1, 2480 mockup
+    # 2484B (9 Dec 2026): "Disk content" opens the Disk space GUI (ianitor-diskspace.ps1, 2480 mockup
     # B/D) on the partition clicked on the map, or on every partition of the disk that has a letter; first, because it
     # only looks. Not one of the disk suite's -Disk tools: Get-DmDiskSpaceScript finds it, Start-DmDiskContent starts it.
     @{ Tool = 'diskspace'; Text = 'Disk content...'; Icon = 'space'; Doing = 'use' },
@@ -1120,7 +1120,7 @@ function New-DmDiskMap {
             }
         }
         $font.Dispose()
-        # (whole-disk selection is shown on the card's left edge, not on the map: Erlend 3 Dec, the frame round the map
+        # (whole-disk selection is shown on the card's left edge, not on the map: 3 Dec, the frame round the map
         # looked like a partition selection; see the card's Paint handler in the disk list)
         $s | Add-Member -NotePropertyName PartRects -NotePropertyValue $rects -Force
     })
@@ -1131,7 +1131,7 @@ function New-DmDiskMap {
         if ($s.PSObject.Properties['PartRects']) {
             foreach ($k in $s.PartRects.Keys) { if ($s.PartRects[$k].Contains($e.Location)) { $hit = [int]$k; break } }
         }
-        # RIGHT-click (Erlend, 30 Nov: "right-click and chkdsk"): select the target and pop up a menu with the same
+        # RIGHT-click (30 Nov): select the target and pop up a menu with the same
         # actions as the button row (Check disk first) - a shortcut only; the buttons stay ("always have a button").
         if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Right) {
             $script:DmSelDisk = $dn; $script:DmSelPart = $hit
@@ -1146,7 +1146,7 @@ function New-DmDiskMap {
             if ($menu.Items.Count) { $menu.Show($s, $e.Location) }
             return
         }
-        # click the same target again to DESELECT (Erlend, 30 Nov: "I cannot unselect disk 0"); otherwise select it.
+        # click the same target again to DESELECT (30 Nov); otherwise select it.
         if ($script:DmSelDisk -eq $dn -and $script:DmSelPart -eq $hit) {
             $script:DmSelDisk = $null; $script:DmSelPart = $null
         } else {
@@ -1207,7 +1207,7 @@ function Get-DmWindowsLine($D) {
 function New-DmCard($D, [string]$Why = '') {
     # 1421A: the shared card in Effigi's look (badge, title, kind, ID/serial line), Disk Generalmajor's own map as its strip
     # (click a partition or the free space, right-click for the menu), the in-use line (1426A), offline / read-only in
-    # amber. A click on the card (not the map) selects the whole disk: gold edge and frame (Erlend 3 Dec).
+    # amber. A click on the card (not the map) selects the whole disk: gold edge and frame (3 Dec).
     # 1518: the table style, health and flags ride on the kind line (a card loses a row). 1502: the Windows line.
     # -Why (1500): the greyed card of a disk that cannot be chosen (no card in the reader, or the hand-off's refusal).
     $flags = @()
@@ -1242,7 +1242,7 @@ function New-DmCard($D, [string]$Why = '') {
 }
 
 function Step-DmClickEgg([int]$Dn) {
-    # Erlend 5 Dec, a small easter egg: the SAME card clicked a third time in a row gets one grey line under it. Gone on
+    # 5 Dec, a small easter egg: the SAME card clicked a third time in a row gets one grey line under it. Gone on
     # a click on another card or a re-read (Build-DmList). Never for the IanitorPE stick's card.
     if ($script:DmEggLabel) { try { $script:DmList.Controls.Remove($script:DmEggLabel); $script:DmEggLabel.Dispose() } catch { }; $script:DmEggLabel = $null }
     if ($script:DmEggDisk -eq $Dn) { $script:DmEggCount++ } else { $script:DmEggDisk = $Dn; $script:DmEggCount = 1 }
@@ -1471,7 +1471,7 @@ function Update-DmRunLayout([int]$W) {
 
 function New-DmActionButton {
     param([string]$Text, [scriptblock]$OnClick, [switch]$Disabled, [string]$Icon = '', [string]$Tip = '', [string]$Why = '', [string]$Line = '', [switch]$Danger)
-    # 150 px, wider when the text needs it (Erlend 4 Dec 2026: "Restore partition table..." was cut). -Icon: the icon
+    # 150 px, wider when the text needs it (4 Dec 2026: "Restore partition table..." was cut). -Icon: the icon
     # (New-DmHubIcon) before the text, on EVERY button (1517); -Tip: why it is greyed, as a tooltip. -Why (1513 1514 1515):
     # the button is greyed and the reason goes to the selection line (Get-DmWhyText; -Line = its own one-line refusal, the
     # hub's). -Danger (1517): the button that destroys, a red icon and a red edge.
@@ -1579,7 +1579,7 @@ function Get-DmLogDir {
 }
 
 function Start-DmChkdsk {
-    # CHKDSK, run HIDDEN (Erlend, 1 Dec: "why do we display it at all? It is confusing to most users" -> "a"). It can run
+    # CHKDSK, run HIDDEN (1 Dec: its own window is confusing to most users). It can run
     # for a long time (an hour or more on a big old hard disk), so this tool shows its progress and stage in plain words,
     # then the verdict and "Open the log"; "Show chkdsk's own output" shows the raw text for those who want it.
     # cmd's redirection writes chkdsk's lines straight into the log as they come, so the progress can be read live;
@@ -1768,7 +1768,7 @@ function Add-DmPartitionActions {
     $script:DmActions.Controls.Add((New-DmActionButton -Text 'Resize...' -Icon 'resize' -Why $iw -OnClick ({
         if (-not (Confirm-DmAdmin $Disk)) { return }
         $cur = Format-IanitorDiskSize $Part.Size
-        # Ask Windows for the limits first (Erlend, 30 Nov: how does a user DISCOVER that files block a shrink?): show
+        # Ask Windows for the limits first (30 Nov: how does a user DISCOVER that files block a shrink?): show
         # the smallest and largest possible size up front, and explain a too-small request instead of a raw error.
         $min = $null; $max = $null
         try { $ss = Get-PartitionSupportedSize -DiskNumber $Disk.Number -PartitionNumber $Part.Number -ErrorAction Stop; $min = [uint64]$ss.SizeMin; $max = [uint64]$ss.SizeMax } catch { }
@@ -1780,7 +1780,7 @@ function Add-DmPartitionActions {
         if (-not [double]::TryParse(($v.Trim()), [ref]$gb) -or $gb -le 0) { Set-DmStatus 'Give the new size as a number of GB.' -Bad; return }
         $bytes = [uint64]($gb * 1GB)
         if ($min -and $bytes -lt $min) {
-            # 6 Dec 2026 (Erlend "a"): Partition Expert is off the stick, so no button to it; the way round is in Windows
+            # 6 Dec 2026: Partition Expert is off the stick, so no button to it; the way round is in Windows
             $lines = @(('Smallest possible size here: ' + (Format-IanitorDiskSize $min) + '. Windows system files (pagefile.sys, hiberfil.sys, restore points) block anything smaller. To go smaller, start the installed Windows. Turn off its page file, hibernation and System Restore for this drive. Then restart it and shrink the partition there.'))
             [void](Show-DmConfirm -Title 'Shrink blocked by files' -Lines $lines -OkText 'OK')
             Set-DmStatus ('Not resized: the smallest possible size is ' + (Format-IanitorDiskSize $min) + '.') -Bad
@@ -1941,7 +1941,7 @@ function New-DiskPanel {
     $script:DmBottom = $bottom
     $bottom.Add_Resize({ Update-DmActionsLayout })   # widths follow the bar; Update-DmActionsLayout sets every place
 
-    # the chkdsk run box (hidden until a check starts; Erlend 1 Dec "a": chkdsk runs hidden, this shows its progress)
+    # the chkdsk run box (hidden until a check starts; 1 Dec: chkdsk runs hidden, this shows its progress)
     $script:DmRun = New-Object System.Windows.Forms.Panel
     $script:DmRun.BackColor = $IanitorTheme.SlateRise; $script:DmRun.Visible = $false
     $script:DmRunText = New-IanitorLabel -Text ''; $script:DmRunText.BackColor = $IanitorTheme.SlateRise
@@ -1997,7 +1997,7 @@ function New-DiskPanel {
     $top = New-Object System.Windows.Forms.Panel
     $top.Dock = 'Top'; $top.Height = 76; $top.BackColor = $IanitorTheme.Slate
 
-    $header = New-IanitorHeader -Text 'Disk Generalmajor'   # 1207J (Erlend 4 Dec 2026: the heading too)
+    $header = New-IanitorHeader -Text 'Disk Generalmajor'   # 1207J (4 Dec 2026: the heading too)
     $header.Location = New-Object System.Drawing.Point(20, 14); $top.Controls.Add($header)
 
     $sub = New-IanitorLabel -Text 'Click a partition, or a disk''s card (or its free space) for whole-disk actions and the other disk tools. Click it again to deselect.' -Dim
@@ -2019,7 +2019,7 @@ function New-DiskPanel {
     $saveBtn.Image = New-DmHubIcon 'save'; $saveBtn.ImageAlign = 'MiddleLeft'; $saveBtn.TextImageRelation = 'ImageBeforeText'; $saveBtn.Padding = New-Object System.Windows.Forms.Padding(4, 0, 4, 0)
     $saveBtn.Add_Click({
         # A bare WinPE has no Documents/shell folders, so a SaveFileDialog that defaults there failed with "could not save
-        # here" (Erlend, 30 Nov). Default to a place that exists and is writable: the IanitorPE stick (w11ppi\stick.id), else
+        # here" (30 Nov). Default to a place that exists and is writable: the IanitorPE stick (w11ppi\stick.id), else
         # X:. If the PE common dialog cannot open at all, save straight to that default path and say where. Save always works.
         $dir = Get-DmLogDir   # 300: the stick by Find-IanitorStick, else X:
         try { if (-not (Test-Path $dir)) { New-Item -ItemType Directory -Force -Path $dir | Out-Null } } catch { $dir = $env:SystemDrive + '\' }

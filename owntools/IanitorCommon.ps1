@@ -22,7 +22,7 @@ function Test-IanitorLive {
 Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
 Add-Type -AssemblyName System.Drawing -ErrorAction SilentlyContinue
 [System.Windows.Forms.Application]::EnableVisualStyles()
-# an error inside a window must never raise .NET's own error box (Erlend 4 Dec 2026): errors go to the handler that
+# an error inside a window must never raise .NET's own error box (4 Dec 2026): errors go to the handler that
 # Register-IanitorErrorCatch adds (end of this file). The mode can only be set before the first control exists, so it
 # is set here, as every tool loads this file first. It fails harmlessly when a window already exists.
 try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }
@@ -47,7 +47,7 @@ function New-IanitorForm {
     $f.Font = $IanitorTheme.UiFont
     $f.MinimumSize = New-Object System.Drawing.Size(420, 320)
     Set-IanitorIcon $f
-    # TEST WINDOWS NEVER SHOW ON SCREEN (Erlend 4 Dec 2026: Effigi -AutoJob test windows refreshed on his desktop
+    # TEST WINDOWS NEVER SHOW ON SCREEN (4 Dec 2026: Effigi -AutoJob test windows refreshed on the desktop
     # every few seconds for an hour). In test mode (the tool's -RenderPng, or IANITOR_TEST_OFFSCREEN=1 for a test
     # that drives a window another way) every window made here opens far off screen, fully transparent and out of
     # the taskbar. The tests take their pictures with DrawToBitmap, which draws the window itself, not the screen,
@@ -115,7 +115,7 @@ function Test-IanitorOffscreen {
 }
 
 function Set-IanitorIcon($Form, [string]$Own = '') {
-    # the doorway icon in the title bar and the dock, instead of the WinForms default (Erlend, 30 Nov). In the PE it is
+    # the doorway icon in the title bar and the dock, instead of the WinForms default (30 Nov). In the PE it is
     # X:\Windows\Web\Ianitor\ianitor.ico (copied by the build); on the laptop, beside these scripts if present.
     # -Own: a tool's own icon file name (ianitor-disks-hardware.ico, 5 Dec 2026), tried first, the doorway if it is missing.
     # Without it the icon is <the running tool's script name>.ico when there is one (the rule the panel tile uses, 1 Dec 2026):
@@ -202,7 +202,7 @@ function New-IanitorCutPath([float]$X, [float]$Y, [float]$W, [float]$H, [float]$
 function Get-IanitorGreyedRect($Button, [switch]$Text) {
     # where Show-IanitorGreyedButton paints: the whole face, or (-Text) the text beside a left icon. The text may run to
     # the button's right edge (less the 2 px border): an AutoSize button is exactly as wide as its text, and keeping the
-    # right padding here cut it to "Install the A..." (erbo2 first run, 6 Dec 2026; tests\builder\check.ps1 measures it)
+    # right padding here cut it to "Install the A..." (test PC first run, 6 Dec 2026; tests\builder\check.ps1 measures it)
     $pad = $Button.Padding
     $r = New-Object System.Drawing.Rectangle(($pad.Left + 3), ($pad.Top + 2), ($Button.Width - $pad.Left - 5), ($Button.Height - $pad.Vertical - 4))
     if ($Text -and $Button.Image) {
@@ -213,7 +213,7 @@ function Get-IanitorGreyedRect($Button, [switch]$Text) {
 }
 
 function Show-IanitorGreyedButton($Button, $G) {
-    # WinForms paints a greyed flat button's text in a dark shade of its own (nearly invisible on slate, Erlend 2 Dec,
+    # WinForms paints a greyed flat button's text in a dark shade of its own (nearly invisible on slate, 2 Dec,
     # A). Paint it again on top: the face in its back colour, the icon grey and faint, the text in TextFaint, no edge.
     $face = $Button.BackColor
     if ($face.A -eq 0 -and $Button.Parent) { $face = $Button.Parent.BackColor }
@@ -225,7 +225,7 @@ function Show-IanitorGreyedButton($Button, $G) {
         $ix = $r.Left + [int](($r.Width - $img.Width) / 2)
         $left = ([string]$Button.TextImageRelation -eq 'ImageBeforeText' -or [string]$Button.ImageAlign -like '*Left')
         if ($left) { $ix = $r.Left }
-        # the icon grey and faint (3 Dec, Erlend A: a greyed button must look clearly off; DrawImageDisabled stayed bright)
+        # the icon grey and faint (3 Dec: a greyed button must look clearly off; DrawImageDisabled stayed bright)
         $cm = New-Object System.Drawing.Imaging.ColorMatrix
         foreach ($i in 0..2) { foreach ($j in 0..2) { $cm[$i, $j] = 0.33 } }
         $cm[3, 3] = 0.35
@@ -242,7 +242,7 @@ function Show-IanitorGreyedButton($Button, $G) {
     elseif ($a -like '*Right') { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::Right }
     else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::HorizontalCenter }
     if ($Button.Text.Contains("`n")) { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::WordBreak } else { $flags = $flags -bor [System.Windows.Forms.TextFormatFlags]::SingleLine }
-    # 3 Dec, Erlend A: TextOff (165,172,186) was too close to live text on slate; a greyed button's text is TextFaint now.
+    # 3 Dec: TextOff (165,172,186) was too close to live text on slate; a greyed button's text is TextFaint now.
     # TextOff itself stays (lists use it for rows that cannot be picked).
     $off = $IanitorTheme.TextFaint
     if (-not $off) { $off = [System.Drawing.Color]::FromArgb(90, 102, 120) }   # a tool with an older theme file
@@ -266,7 +266,7 @@ function Set-IanitorCut($Button) {
         if (-not $snd.Enabled) { Show-IanitorGreyedButton $snd $ev.Graphics }
         $c = $snd.FlatAppearance.BorderColor
         if ($c.IsEmpty -or $c.A -eq 0) { return }
-        if (-not $snd.Enabled) { return }   # a greyed button has no edge at all (3 Dec, Erlend A; before: Line, never amber)
+        if (-not $snd.Enabled) { return }   # a greyed button has no edge at all (3 Dec; before: Line, never amber)
         $ev.Graphics.SmoothingMode = 'AntiAlias'
         $pen = New-Object System.Drawing.Pen($c, 1)
         $path = New-IanitorCutPath 0.5 0.5 ($snd.Width - 1) ($snd.Height - 1) $IanitorButtonCut
@@ -331,7 +331,7 @@ function Invoke-IanitorRoleIcon {
 }
 
 function Get-IanitorDiskKind {
-    # 4 Dec 2026 (Erlend): what kind of disk it is, as a short text badge and a word. From the bus first (NVMe, USB, SD,
+    # 4 Dec 2026: what kind of disk it is, as a short text badge and a word. From the bus first (NVMe, USB, SD,
     # a virtual disk), then the media type Windows reports (HDD / SSD). A disk in a USB case says USB: that is what is
     # known for sure. Returns @{ Kind; Badge; Label }.
     param([string]$Bus, [string]$Media)
@@ -374,7 +374,7 @@ function Get-IanitorDiskHealth {
 }
 
 function Invoke-IanitorDiskBadge {
-    # the badge for Get-IanitorDiskKind (Erlend 4 Dec: text, not pictures): the short name in a cut-corner box, the same in
+    # the badge for Get-IanitorDiskKind (4 Dec: text, not pictures): the short name in a cut-corner box, the same in
     # every language. Drawn in the rectangle ($X, $Y, $W, $H).
     param($G, [string]$Text, [float]$X, [float]$Y, [float]$W, [float]$H, $Color = $null)
     if ($null -eq $Color) { $Color = $IanitorTheme.Amber }
@@ -457,7 +457,7 @@ function Copy-IanitorMasked {
 
 function New-IanitorScrollPage {
     # A page that scrolls as ONE, with its scrollbar at the window edge, plus a docked bottom bar for the footnote and
-    # Close (Erlend, 30 Nov: no small inner scroll box when the window has room). Returns @{ Root; Foot }: put the
+    # Close (30 Nov: no small inner scroll box when the window has room). Returns @{ Root; Foot }: put the
     # heading, intro and an AutoSize card list in Root; call Add-IanitorPageFoot for the bar.
     param($Form)
     $foot = New-Object System.Windows.Forms.Panel
@@ -497,7 +497,7 @@ function Add-IanitorPageFoot {
         $c.LinkBehavior = 'HoverUnderline'
         $c.Add_LinkClicked($LinkAction)
     } else { $c = New-IanitorCredit -Text $Credit }
-    # the credit runs up to Close, following the window's width (Erlend 4 Dec: a fixed 560 px cap wrapped it short)
+    # the credit runs up to Close, following the window's width (4 Dec: a fixed 560 px cap wrapped it short)
     $c.MaximumSize = New-Object System.Drawing.Size(560, 0); $c.Location = New-Object System.Drawing.Point(22, 10)
     $foot.Controls.Add($c)
     $btn = New-IanitorButton -Text 'Close' -Width 110 -Height 30
@@ -936,7 +936,7 @@ function Select-IanitorFolder {
 }
 
 # ---------------------------------------------------------------------------------------------------------------------
-# Errors inside a window (Erlend 4 Dec 2026, after a raw .NET "SolidBrush" box on the host). No own tool may ever show
+# Errors inside a window (4 Dec 2026, after a raw .NET "SolidBrush" box on the host). No own tool may ever show
 # .NET's own unhandled-exception box. An error in a click, a timer tick or a paint is written to a log and shown in the
 # window's own note line with "You can keep working", and the window goes on. The catch mode is set when this file
 # loads (top); each tool calls Register-IanitorErrorCatch once, after its window is built and before its own Add_Shown

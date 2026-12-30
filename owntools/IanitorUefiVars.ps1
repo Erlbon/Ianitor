@@ -42,7 +42,7 @@ function Initialize-UvNative {
 function Enable-UvPrivilege {
     # $true when SeSystemEnvironmentPrivilege is on for this process. Asked again on every call: other code in the
     # same process can switch it off again (Get-SecureBootUEFI enables it and restores the old state after each read;
-    # Erlend's elevated capture of 3 Dec 2026 got 1314 on every read here while this was cached).
+    # An elevated capture of 3 Dec 2026 got 1314 on every read here while this was cached).
     $t = Initialize-UvNative
     $was = $false
     $st = 1

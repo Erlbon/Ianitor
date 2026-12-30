@@ -58,7 +58,7 @@ try {
 } catch { $script:EbLoaded = $_.Exception.Message }
 $EspGuid = '{c12a7328-f81f-11d2-ba4b-00a0c93ec93b}'
 $Sys = Join-Path $env:SystemRoot 'System32'
-# one naming for Ianitor's own logs (67A, Erlend 30 Nov): <stick>\ianitorpe\logs\ianitor-bootfix-<time>.txt, straight on
+# one naming for Ianitor's own logs (67A, 30 Nov): <stick>\ianitorpe\logs\ianitor-bootfix-<time>.txt, straight on
 # the stick when it is there; X: otherwise, copied to the stick when it turns up (Save-LogToStick)
 $LogStamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $LogName = 'ianitor-bootfix-' + $LogStamp + '.txt'
@@ -1099,8 +1099,8 @@ if ($fwMsg) {
 if ($fwMsg) { $fwCard.Height = 38 + 22 * [Math]::Max(1, [Math]::Ceiling($fwMsg.Length / 95)) + 10 }
 $panel.Controls.Add($fwCard)
 
-# a bar between the cards and the log: drag it to give the log more room (Erlend, VM round 3 Dec: "these log windows
-# are not resizable. They need to be, at least vertically"); a taller window gives the room to the log
+# a bar between the cards and the log: drag it to give the log more room (VM round 3 Dec: the log
+# windows could not be resized); a taller window gives the room to the log
 $split = New-Object System.Windows.Forms.Panel
 $split.Cursor = [System.Windows.Forms.Cursors]::HSplit
 $split.BackColor = $IanitorTheme.Slate

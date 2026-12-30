@@ -215,7 +215,7 @@ function Invoke-IanitorCardClick($Sender) {
 }
 
 function Get-IanitorChosenBack($Accent = $null) {
-    # VM 4 Dec 2026 (Erlend: "the colours are not different enough to separate selected/unselected"): a chosen card's
+    # VM 4 Dec 2026 (selected and unselected looked too much alike): a chosen card's
     # background is the accent mixed into the card colour, so it reads as chosen at a glance (dark: a warm brown, not the
     # slate SlateSel that was hardly lighter than SlateRise). Light keeps its gold-tinted SlateSel for the amber accent.
     if ($null -eq $Accent) { $Accent = $IanitorTheme.Amber }

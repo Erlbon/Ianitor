@@ -1,6 +1,6 @@
 <#
   ianitor-unformat.ps1 - Salvage (recover formatted disk): get the files back from a disk that was formatted by mistake.
-  Decisions 808A-819A (Erlend, 3 Dec 2026). One window, steps top to bottom (810A): 1 Patient, 2 Scan, 3 What was
+  Decisions 808A-819A (3 Dec 2026). One window, steps top to bottom (810A): 1 Patient, 2 Scan, 3 What was
   found, 4 Restore to, 5 Second try: PhotoRec.
 
   - The engine is RecuperaBit (GPL-3, pure Python, unchanged), driven by our worker <stick>\ianitorpe\recuperabit\

@@ -5,7 +5,7 @@
   Usage: .\Stage-WifiInbox.ps1 -Esd <install.esd, install.wim, or a folder that holds Windows\> -Seven <7z.exe>
                                -Work <scratch folder> [-Backend <this wifi folder>] [-Index <n>]
 
-  The build engine does all of this itself now, for every Windows source (Erlend 1849A, 1850A, 6 Dec 2026): it calls
+  The build engine does all of this itself now, for every Windows source (1849A, 1850A, 6 Dec 2026): it calls
   Save-IbWifiParts (IanitorPe.ps1) into its work folder and puts the drivers on the stick. This script is for a hand
   run of Inject-WlanStack.ps1 outside the engine: it fills -Backend the way that script expects. No Python any more
   (find_catalogs.py is ported: Find-IbCatalogs), and the catalogs are the newest that hold each file (it was one

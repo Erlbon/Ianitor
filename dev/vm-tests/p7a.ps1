@@ -1,5 +1,5 @@
 <#
-  p7a.ps1 - VM round, part 7a: Boot repair round 2 WITHOUT hands (Erlend 4 Dec: "everything should be scripted").
+  p7a.ps1 - VM round, part 7a: Boot repair round 2 WITHOUT hands (4 Dec: everything is scripted).
   Runs a copy of the PE's own X:\Windows\Web\Ianitor\ianitor-bootfix.ps1 (written next to it as p7-bootfix.ps1) with
   three small changes, so the real window code runs and drives itself:
     - every MessageBox is answered Yes / OK by itself, and its text is written to the p7a log

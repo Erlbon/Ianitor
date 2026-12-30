@@ -1166,7 +1166,7 @@ function Get-EfFreshNew($New) {
 
 function Move-EfOldBcd {
     # the boot list (BCD and its BCD.LOG* files) on the copy's system partition moved to <copy folder>\bcd-old, so
-    # bcdboot makes a new one (Erlend A, 4 Dec). Copied first, removed only after the copy. Returns a note for the log.
+    # bcdboot makes a new one (4 Dec). Copied first, removed only after the copy. Returns a note for the log.
     param([string]$SystemRoot, [string]$Firmware, [string]$Folder)
     $rel = $(if ($Firmware -eq 'UEFI') { 'EFI\Microsoft\Boot' } else { 'Boot' })
     $dir = Join-Path $SystemRoot $rel

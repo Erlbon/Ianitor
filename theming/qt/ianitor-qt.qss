@@ -3,7 +3,7 @@
  * TARGET: qphotorec_win.exe (TestDisk/PhotoRec 7.2, the Qt GUI). TestDisk's own
  *         testdisk_win.exe is a CONSOLE TUI (ncurses-style) - NOT Qt, no qss; its
  *         colours come from the console palette, left as-is.
- * HOW IT IS APPLIED - DECIDED Q41A (Erlend, 29 Nov): launch with the argument
+ * HOW IT IS APPLIED - DECIDED Q41A (29 Nov): launch with the argument
  *         qphotorec_win.exe -stylesheet X:\Program Files\testdisk\ianitor-qt.qss
  *         A Cairo menu entry / shortcut passes that argument. ONE VM check: if the exe
  *         ignores the arg, fall back to QT_STYLE_OVERRIDE=Fusion + this file via a tiny

@@ -1,6 +1,6 @@
 <#
   ianitor-winrepair.ps1 - "Windows repair": DISM and SFC on an INSTALLED Windows, run from the IanitorPE
-  (Erlend, 30 Nov 2026: "let us start to gui dism/sfc"; decision page questions 54-61, answers 54B 55B 56B 57B 58B 59A
+  (30 Nov 2026: a window for DISM and SFC; decision page questions 54-61, answers 54B 55B 56B 57B 58B 59A
   60A 61A).
 
   - Finds the installed Windows on the attached disks (never X: or the stick); more than one = pick one.
@@ -41,7 +41,7 @@ $WrMinScratch = 4GB
 # ---------------------------------------------------------------- facts about the PC ----------------------------------
 
 function Get-WrLocalLetters {
-    # drive letters of local drives only: never look at a network drive (Erlend's rule), never X: (this PE)
+    # drive letters of local drives only: never look at a network drive, never X: (this PE)
     $out = @()
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         try { if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue } } catch { continue }
@@ -645,7 +645,7 @@ function Get-WrSfcExe { return (Join-Path $script:WrTarget.Root 'Windows\System3
 $WrDismKinds = @('quick', 'scan', 'restore', 'revert')
 $WrNoDismText = "this system's DISM cannot do this (it has no /Image servicing)"
 function Test-WrDismCanService {
-    # 2604A (Erlend 10 Dec 2026): LiberNT's dism.exe has WIM commands only, no /Image and no /Cleanup-Image (measured
+    # 2604A (10 Dec 2026): LiberNT's dism.exe has WIM commands only, no /Image and no /Cleanup-Image (measured
     # 10 Dec 2026 on its amd64 live CD). Asked once with "dism /?" (hidden, at most 10 s), cached. $true when the help
     # names /Image, or when the question itself fails (then the steps run and say what DISM answered, as before).
     # IANITOR_DISM_NO_IMAGE=1 = act as if it has none (tests). -TestTool runs never start the real dism.
@@ -1086,7 +1086,7 @@ function Open-WrDisks {
 
 function Open-WrLog {
     if ($script:WrRunLog -and (Test-Path $script:WrRunLog)) {
-        # the Logs viewer at this log (69A, Erlend 30 Nov); Dossier's notepad only when the viewer is not beside this tool
+        # the Logs viewer at this log (69A, 30 Nov); Dossier's notepad only when the viewer is not beside this tool
         $viewer = Join-Path $PSScriptRoot 'ianitor-logs.ps1'
         $dossier = 'X:\Program Files\Dossier\dossier.exe'
         try {

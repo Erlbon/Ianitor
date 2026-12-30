@@ -119,7 +119,7 @@ Test-OwnTool 'ianitor-apptransfer.ps1' @('-Probe')
 # Logs (30 Nov, 62-69): every log found + its verdict; the event-log lines show whether this PE can read .evtx (63A)
 Test-OwnTool 'ianitor-logs.ps1' @('-Probe')
 
-# one naming for Ianitor's own logs (67A, Erlend 30 Nov): ianitor-check-<time>.txt
+# one naming for Ianitor's own logs (67A, 30 Nov): ianitor-check-<time>.txt
 $cname = 'ianitor-check-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.txt'
 $dest = if ($stick) { Join-Path $stick ('ianitorpe\logs\' + $cname) } else { Join-Path $env:SystemDrive $cname }
 try {

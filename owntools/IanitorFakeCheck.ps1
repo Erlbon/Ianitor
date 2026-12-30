@@ -11,7 +11,7 @@
                  everything back once more. Classes per sector: good / overwritten (holds another place's data: the
                  drive wraps round) / changed (holds anything else).
     Make usable  (f3fix's idea, 806B) one MBR partition of the real size, formatted (diskpart).
-  Decisions 800A-807B (Erlend, 3 Dec 2026).
+  Decisions 800A-807B (3 Dec 2026).
 
   Two kinds of drive, the same calls: 'raw' (\\.\PhysicalDriveN, unbuffered, write-through) and 'fake' (a test FILE
   that acts like a fake stick: it claims more than it holds, wraps round or drops what is written past its real size,
@@ -815,7 +815,7 @@ function Format-FcReport {
     }
     $L.Add('')
     $L.Add('Method after f3 (Fight Flash Fraud) by Digirati. Ianitor''s own code.')
-    # Erlend 5 Dec: a small easter egg, the report's last line on a fake verdict only
+    # 5 Dec: a small easter egg, the report's last line on a fake verdict only
     if ($Probe -and [string]$Probe.Verdict -eq 'fake') { $L.Add('Thought internalised: The stick lied about its size. You will never trust a 2 TB stick for 9 euros again.') }
     return ($L -join "`r`n")
 }

@@ -360,7 +360,7 @@ try {
     $script:DmTick = 1; Set-DmStatus ''; Update-DmWatch
     Check '7i read once: the next look finds nothing new' ($script:DmStatus.Text -eq '') $script:DmStatus.Text
     Check '7i2 ... and the list stays until the next re-read' (@($script:DmChange.Lines).Count -eq 2)
-    # Erlend 5 Dec, the easter egg: the same card a third time in a row gets one grey line under it; another card or a
+    # 5 Dec, the easter egg: the same card a third time in a row gets one grey line under it; another card or a
     # re-read takes it away
     $eggText = '[Logic - Easy: Success] Yes, this is the disk you clicked twice already.'
     # (disk 0 = the system disk of the fake set; disk 1 = the IanitorPE stick, which never gets the line)

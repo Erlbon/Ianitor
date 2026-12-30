@@ -1,6 +1,6 @@
 <#
-  Push-FeatureTests.ps1 - the three feature prototypes onto the ianitor-test VM's stick in one go (1 Dec 2026, Erlend:
-  "We want the peroxide and LHW also in on this"). Run ELEVATED. No PE rebuild.
+  Push-FeatureTests.ps1 - the three feature prototypes onto the ianitor-test VM's stick in one go (1 Dec 2026):
+  PEroxide, ClamAV and LibreHardwareMonitor. Run ELEVATED. No PE rebuild.
   1. Run-IanitorVm.ps1 -Logs: the current round's logs are saved (vmlogs\) and checked; the VM is turned off
   2. Push-PeroxideTest, Push-ClamavTest, Push-LhmTest, each with -NoStart (they only write <data>\ianitorpe\*-test\)
   3. <data>\ianitorpe\run-tests.cmd: runs the three tests one after the other (PEroxide, ClamAV, then LibreHW last,

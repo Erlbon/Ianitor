@@ -1,6 +1,6 @@
 <#
-  ianitor-netlog.ps1 - the network log at start-up (main thread, 2 Dec 2026, Erlend A: "I can see this becoming a
-  network diagnostic tool").
+  ianitor-netlog.ps1 - the network log at start-up (main thread, 2 Dec 2026: it can become a
+  network diagnostic tool).
 
   Started hidden from winpeshl's second line, after the Wi-Fi start (ianitor-wifi-up.ps1). It waits up to 90 s for an
   adapter to get an IPv4 address (DHCP takes a few seconds), then writes one text file:

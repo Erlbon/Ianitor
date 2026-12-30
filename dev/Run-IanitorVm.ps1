@@ -15,7 +15,7 @@
      freshclam.conf) go onto the data partition, then the stick's OWN freshclam fetches the signatures (76C), starting
      from the host's copy of the last round's (<WorkDir>\cache\clamav-db, so only the diffs are downloaded). NON-FATAL.
   -Remove deletes the VM and <Dev.VmRoot> but KEEPS os.vhdx (the throwaway Windows installed on it survives
-  rebuilds; Erlend's rule: minimise VM reinstalls, 1 Dec). -RemoveWindows with -Remove deletes os.vhdx too.
+  rebuilds; a fixed rule: minimise VM reinstalls, 1 Dec). -RemoveWindows with -Remove deletes os.vhdx too.
   Places: dev\ianitor-dev-settings.json (216A), through IanitorDev.ps1.
   -BuilderStick (301): boots what a USER gets instead of the W11PPI stick: a 8 GB VHDX written like a USB stick by the
   ADK's own MakeWinPEMedia /UFD from the engine's media folder (<WorkDir>\adkpe\media, which holds the stick files
@@ -27,7 +27,7 @@ $ErrorActionPreference = 'Stop'
 $name = $IdVmName
 $root = $IdVmRoot
 
-# 1 Dec (Erlend: "Those closed VM windows turns invisible. We need a better way to round them off"): a closed vmconnect
+# 1 Dec: a closed vmconnect
 # window leaves its process running, hidden (four of them held ~0.4 GB). This script is elevated like the consoles it
 # started, so it closes every old console for this VM before it does anything else and before it opens a new one.
 function Close-OldConsoles {
@@ -39,8 +39,8 @@ function Close-OldConsoles {
 Close-OldConsoles
 
 function Add-TestScripts([string]$Data) {
-    # Erlend 4 Dec 17:10: "as automated as possible". The VM round's per-part scripts (dev\vm-tests\p1.cmd ...) go to
-    # <stick>\t, so in the PE he types only E:\t\p1. Dev rounds only: the engine never ships them. NON-FATAL.
+    # 4 Dec: as automated as possible. The VM round's per-part scripts (dev\vm-tests\p1.cmd ...) go to
+    # <stick>\t, so in the PE you type only E:\t\p1. Dev rounds only: the engine never ships them. NON-FATAL.
     $from = Join-Path $PSScriptRoot 'vm-tests'
     if (-not (Test-Path -LiteralPath $from)) { Write-Host ('No VM test scripts (' + $from + ')') -ForegroundColor Yellow; return }
     $to = Join-Path $Data 't'
@@ -85,7 +85,7 @@ if ($Logs) {
     $to = Join-Path $logRoot ('logs-' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
     New-Item -ItemType Directory -Force -Path $to | Out-Null
     # before turning it off: the VM's own screen (Cairo's clock in the corner says whether the PE still ran) and Hyper-V's
-    # numbers. 28 Nov: the panel's logs stopped reaching the stick 10 min after boot while Erlend was away; was it frozen?
+    # numbers. 28 Nov: the panel's logs stopped reaching the stick 10 min after boot with nobody at the PC; was it frozen?
     $vm = Get-VM -Name $name -ErrorAction SilentlyContinue
     if ($vm) {
         ("host time {0}`r`nstate {1}  uptime {2}  CPU {3} %  memory demand {4:N0} MB  assigned {5:N0} MB  heartbeat {6}" -f

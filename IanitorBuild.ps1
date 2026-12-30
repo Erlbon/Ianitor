@@ -55,11 +55,11 @@ $IbAdkInstallers = @{
     'Microsoft.WindowsADK'            = @{ Sha256 = 'ac6a930fdb5c2980ba5fefe606d47edaafcf5f647b4337411500d158ea77300f'; Size = 2233776 }
     'Microsoft.WindowsADK.WinPEAddon' = @{ Sha256 = 'd4de67acc83de253ccc941dd0590808d83726bdd8ea768a374a7beaff7949d6a'; Size = 1951784 }
 }
-# the one feature of each that the build uses (Erlend 2A, 6 Dec 2026): Deployment Tools (DISM, oscdimg, DandISetEnv)
+# the one feature of each that the build uses (2A, 6 Dec 2026): Deployment Tools (DISM, oscdimg, DandISetEnv)
 # and Windows PE (copype, MakeWinPEMedia, WinPE_OCs); each installer's own log file in <work>\logs
 # what the two installers fetch for the features above (burn downloads only the chosen features' packages): the sums
 # of the payloads' FileSize in each bundle's burn manifest for the packages it installed, ADK 10.1.26100.9457, checked
-# against what landed in %ProgramData%\Package Cache on erbo2, 6 Dec 2026 (41.0 and 1,894.1 MB). Installed, the kit
+# against what landed in %ProgramData%\Package Cache on the test PC, 6 Dec 2026 (41.0 and 1,894.1 MB). Installed, the kit
 # takes 2,158,894,054 bytes under Windows Kits\10\Assessment and Deployment Kit; the package cache keeps its copy.
 $IbAdkPayload = @{ 'Microsoft.WindowsADK' = [int64]40741888; 'Microsoft.WindowsADK.WinPEAddon' = [int64]1984631646 }
 $IbAdkInstalled = [int64]2158894054
@@ -69,7 +69,7 @@ $IbAdkFeatures = @{
 }
 
 # Pinget (Devolutions, MIT): the portable winget-compatible client; the builder always uses it, never winget (913B).
-# 0.15.0 (erbo2 job 2, 6 Dec 2026): 0.14.1 took the installer's file name from the URL, and Microsoft's fwlink for the
+# 0.15.0 (test PC job 2, 6 Dec 2026): 0.14.1 took the installer's file name from the URL, and Microsoft's fwlink for the
 # ADK has none ("failed to replace ...\pinget-install\ with ...\.part"); 0.15.0 names it <id>.<version>.exe instead.
 # Each version has its own folder (cache\pinget\<version>), so a work folder that holds an older pinget never uses it.
 $IbPinget = @{
@@ -79,7 +79,7 @@ $IbPinget = @{
     Size    = 7689071
 }
 
-# Job 4 (Erlend 1844A-1850A, 6 Dec 2026): this PC's own Windows can be the Windows source when its system files are the
+# Job 4 (1844A-1850A, 6 Dec 2026): this PC's own Windows can be the Windows source when its system files are the
 # same build as the ADK's Windows PE (10.0.26100.1, whatever the ADK's own version says): Windows 11 24H2 and 25H2.
 $IbPeBuild = 26100
 # the files an N edition lacks (Media Foundation) and the Wi-Fi message files a Windows without English (US) lacks: the
@@ -115,7 +115,7 @@ function ConvertFrom-IbLine([string]$Line) {
 
 # ---------------------------------------------------------------- settings -------------------------------------------
 
-# Erlend, 6 Dec 2026: "Do not fill up the os drive". The work folder (downloads, Windows, the tools, the build, the ISO)
+# 6 Dec 2026: the Windows drive must not fill up. The work folder (downloads, Windows, the tools, the build, the ISO)
 # goes on this PC's internal drive with the most free space that is not the Windows drive; the Windows drive only when
 # the PC has no other. USB, SD and FireWire drives, mounted disk images and drives that are not NTFS (DISM mounts the PE
 # image in the work folder) never count.
@@ -328,8 +328,8 @@ function Read-IbSettings([string]$Path, [string]$RepoRoot, [switch]$MustExist) {
     }
     # 1844A (6 Dec 2026): this PC's own Windows is the default whenever the PC fits. A file saved before job 4
     # (SchemaVersion 1) says "download" only because that was the default then; it moves to this PC's Windows once, on
-    # a PC that fits. "file" (the user's own ISO or image) was always a choice and stays. Erlend on erbo2: "Why is this
-    # default?"
+    # a PC that fits. "file" (the user's own ISO or image) was always a choice and stays. (The
+    # old default, a download, was not clear to a user.)
     $jv = 1; if ($j -is [System.Collections.Specialized.OrderedDictionary] -and $j['SchemaVersion']) { $jv = [int]$j['SchemaVersion'] }
     if ($jv -lt 2 -and [string]$d.Source.Kind -eq 'download' -and (Test-IbThisPc (Get-IbThisPcFacts)).Fits) { $d.Source.Kind = 'thispc' }
     $d.SchemaVersion = 2
@@ -396,7 +396,7 @@ function Get-IbKitsRoot {
 
 function Select-IbAdkInstallPath([string]$WorkDir, [string]$KitsRoot, [string]$SystemDrive) {
     # "Do not fill up the os drive" (6 Dec 2026). Both of Microsoft's ADK installers take /installpath <path> (their own
-    # help text, adksetup.exe and adkwinpesetup.exe 10.1.26100.9457, read on erbo2). The kit goes onto the work folder's
+    # help text, adksetup.exe and adkwinpesetup.exe 10.1.26100.9457, read on the test PC). The kit goes onto the work folder's
     # drive, beside the work folder and not in it, so removing the work folder never breaks the kit. '' = no switch,
     # the installer's own choice: the work folder is on the Windows drive (or a share), or this PC has a Windows Kits
     # folder already (the Windows SDK or an older ADK), which the installers detect and install into.
@@ -449,8 +449,8 @@ function Find-IbPackageManager([string]$WorkDir) {
 }
 
 function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir, [string]$InstallPath = '') {
-    # what Microsoft's installer itself is told (6 Dec 2026, Erlend 2A: only what the build uses). Its own help lists
-    # these switches; the feature ids come from the installers' built-in option lists (unpacked on erbo2). Without
+    # what Microsoft's installer itself is told (6 Dec 2026, 2A: only what the build uses). Its own help lists
+    # these switches; the feature ids come from the installers' built-in option lists (unpacked on the test PC). Without
     # /features, /quiet adds six extras the build never uses (ICD, Configuration Designer, Performance Toolkit, UE-V,
     # two App-V sequencers). /ceip off: no telemetry. /norestart: never restarts the PC. /log: the installer's own log
     # goes into the work folder's logs, not the admin's Temp.
@@ -481,7 +481,7 @@ function Get-IbAdkActivity([datetime]$Since, [string]$LogDir, [string]$LogPrefix
     # installers are burn bundles, and burn downloads every package into Windows' own package cache
     # (%ProgramData%\Package Cache, new files land in .unverified first, then move into a {GUID}v<version> folder),
     # not into the work folder, and writes one log per package it installs into our log folder (<prefix>_NNN_package_
-    # <name>.log). Counted: files in the cache written since $Since, and the newest package log. First run on erbo2,
+    # <name>.log). Counted: files in the cache written since $Since, and the newest package log. First run on the test PC,
     # 6 Dec 2026: the PE add-on fetched gigabytes there with nothing on the page ("Big NO NO in my book").
     if (-not $CacheRoot) { $CacheRoot = Join-Path $env:ProgramData 'Package Cache' }
     $r = @{ Cache = $CacheRoot; Bytes = [long]0; Files = 0; Newest = $null; Package = '' }
@@ -551,7 +551,7 @@ function Get-IbKeyboards([string]$MenuPath) {
 
 function Get-IbPcKeyboard($Keyboards) {
     # 303: this PC's own keyboard as an id from the list; when it is not one of them, this PC's raw layout code
-    # (the panel accepts a code like 0413:00020409; Erlend, 2 Dec, 372B); 'us' only when nothing can be read
+    # (the panel accepts a code like 0413:00020409; 2 Dec, 372B); 'us' only when nothing can be read
     $codes = @()
     try { foreach ($l in @(Get-WinUserLanguageList)) { foreach ($tip in @($l.InputMethodTips)) { if ($tip) { $codes += ([string]$tip).ToLowerInvariant() } } } } catch { }
     try {
@@ -579,7 +579,7 @@ function Format-IbSize([double]$Bytes) {
 }
 
 # ---------------------------------------------------------------- the version ----------------------------------------
-# Ianitor uses the Redactor scheme (Erlend, 5 Dec 2026): the date + that day's release number, "2026-12-05#01" in the
+# Ianitor uses the Redactor scheme (5 Dec 2026): the date + that day's release number, "2026-12-05#01" in the
 # app and "v2026-12-05-01" as the git tag. Only a release has a number: the file VERSION in the repo holds the newest
 # release, and a build shows it only when it is built from exactly that release (HEAD is its tag and no tracked file is
 # changed). Every other build says "development build". Releases are made with dev\New-IanitorRelease.ps1.
@@ -713,7 +713,7 @@ function Expand-IbCab([string]$Cab, [string]$OutDir) {
 }
 
 function Get-IbThisPcFacts([string]$WinDir = $env:SystemRoot) {
-    # what this PC's own Windows is, read from its files (the registry's ProductName is wrong on erbo2: "Windows 10 IoT
+    # what this PC's own Windows is, read from its files (the registry's ProductName is wrong on the test PC: "Windows 10 IoT
     # Enterprise LTSC 2024" on Windows 11 25H2). Plain facts only; Test-IbThisPc judges them. Reads, never writes.
     $f = [ordered]@{ WinDir = $WinDir; Is64Process = [Environment]::Is64BitProcess; Machine = ''; InstallationType = ''; CurrentBuild = ''
         Ubr = ''; DisplayVersion = ''; EditionId = ''; FileBuild = 0; FileVersion = ''; NoMedia = @(); NoMui = @(); WifiPackages = 0; WifiBytes = [int64]0 }
@@ -924,7 +924,7 @@ function Write-IbRodaMenus {
     }
     $menuLnk = 'X:\Windows\Web\Ianitor\IanitorPE menu.lnk'
     $apps = [ordered]@{
-        # Tile regroup (Erlend 3-4 Dec 2026, 1167-1209): the panel's three tabs and their groups, each tool once (1205A).
+        # Tile regroup (3-4 Dec 2026, 1167-1209): the panel's three tabs and their groups, each tool once (1205A).
         # 225A: Disk Generalmajor and Sensors are two tools (the file names stay); 201A: the Hardware tool takes over from
         # Sensors; without it in the build, the Sensors window keeps its entry. 1207J: Disks -> Disk Generalmajor.
         'Disks: Check or change the disk' = @((Own 'Disk Generalmajor' 'ianitor-disks-hardware.ps1'),
@@ -933,7 +933,7 @@ function Write-IbRodaMenus {
                                (Prog 'windirstat' 'WinDirStat' ''),
                                (Prog 'crystaldiskinfo' 'CrystalDiskInfo' ''),
                                # 1210A/1211A: no Fake drive check entry; Disk Generalmajor opens it from a USB/SD disk
-                               # 6 Dec 2026, Erlend "a": Partition Expert is gone; Disk Generalmajor does its jobs
+                               # 6 Dec 2026: Partition Expert is gone; Disk Generalmajor does its jobs
                                # 1398A: "TestDisk-I" in plain text (the menu cannot draw the raised "i")
                                $(if ($NewTool.testdisk) { (Own 'TestDisk-I' 'ianitor-testdisk.ps1') } else { (Prog 'testdisk' 'TestDisk' '') }),
                                (Own 'Viper (disk wiper)' 'ianitor-footgun.ps1'))   # 1209: "(disk wiper)" where the name stands alone
@@ -941,7 +941,7 @@ function Write-IbRodaMenus {
                                # 821A: Find files (RodaFind) after Dossier, as on the panel, when the RodaPE publish has it
                                # (with our icon: the RodaFind.exe in the pinned RodaPE has none)
                                $(if ($FindFiles) { , @('Find files', 'X:\Program Files\Roda\RodaFind.exe', '', 'ianitor-findfiles.ico') }),
-                               $(if ($NewTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (Erlend 4 Dec, A)
+                               $(if ($NewTool.effigi) { (Own 'Effigi (copy to a new disk)' 'ianitor-effigi.ps1') }),   # 860; Effigi's name on its tile and menu (4 Dec, A)
                                $(if ($NewTool.unformat) { (Own 'Salvage (recover formatted disk)' 'ianitor-unformat.ps1') }),
                                # 1430B: our build has no QPhotoRec; "PhotoRec-I" (our window) or the bare console PhotoRec
                                $(if ($NewTool.photorec) { (Own 'PhotoRec-I' 'ianitor-photorec.ps1') } elseif ($Placed['testdisk']) { , @('PhotoRec', 'X:\Program Files\TestDisk\photorec_win.exe', '') }))
@@ -952,7 +952,7 @@ function Write-IbRodaMenus {
                                $(if ($NewTool.peroxide) { (Own 'PEroxide dejunker' 'ianitor-peroxide.ps1') }),
                                (Own 'Account unlock' 'ianitor-accountunlock.ps1'), @('Registry Editor', 'X:\Windows\regedit.exe'),
                                (Own 'Minidump reader' 'ianitor-minidump.ps1'), (Own 'Logs' 'ianitor-logs.ps1'))
-        # 1184J: Rescue record -> Licence mover -> Licence transfer (Erlend 6 Dec 2026 23:39, to match App Transfer);
+        # 1184J: Rescue record -> Licence mover -> Licence transfer (6 Dec 2026 23:39, to match App Transfer);
         # the IanitorPE menu entry opens the panel (Install Windows is there)
         'Windows: Put it on again' = @((Own 'Licence transfer' 'ianitor-keyfinder.ps1'),
                                $(if ($NewTool.apptransfer) { (Own 'App Transfer' 'ianitor-apptransfer.ps1') }),
@@ -1012,7 +1012,7 @@ function Write-IbRodaMenus {
     foreach ($a in $apps['About']) { $aboutTxt += ($a[0] + '|' + $a[1]) }
     Save-IbText (Join-Path $RodaDir 'about-menu.txt') (($aboutTxt -join "`r`n") + "`r`n")
     $apps.Remove('About')
-    # the left-most top-bar button (Erlend, 1 Dec 2026, 173B: the doorway + "Ianitor") opens the system menu; RodaPE
+    # the left-most top-bar button (1 Dec 2026, 173B: the doorway + "Ianitor") opens the system menu; RodaPE
     # puts the lines of system-menu.txt (same format) at its top
     Save-IbText (Join-Path $RodaDir 'system-menu.txt') ((@('# RodaPE system menu, top entries (written by Write-IbRodaMenus): Label|Target|Arguments', ('IanitorPE menu|' + $menuLnk)) -join "`r`n") + "`r`n")
     $esc = { param($s) [Security.SecurityElement]::Escape($s) }
@@ -1107,8 +1107,8 @@ function Get-IbToolPlan($Manifest, $Settings) {
 }
 
 function Get-IbBuildDownload($Manifest, $Settings, $Esd) {
-    # what pressing Build will download, before it is pressed (erbo2, 6 Dec 2026, Erlend: "It is literally INSANE that
-    # we do not tell the users the size of the downloads"): every tool FetchTools takes (the same rules: a GPL source
+    # what pressing Build will download, before it is pressed (6 Dec 2026: a user
+    # must see the size of the downloads): every tool FetchTools takes (the same rules: a GPL source
     # only with the give-away switch, 1358B), the 7zr helper when a 7-Zip installer is opened, and Windows when it is
     # downloaded. A file already in the work folder at its pinned size is not counted.
     # -> @{ Bytes; Have; Tools; Windows; Unknown = names without a known size }
@@ -1218,7 +1218,7 @@ function Invoke-IbFetchTools($S) {
         try { Save-IbDownload $t.Url (Join-Path $S.WorkDir ('cache\tools\' + $t.Id + '\' + $file)) $t.Sha256 ([int64]$t.Size) }
         catch { Write-IbOut ($t.Name + ': ' + $_.Exception.Message); $failed += $t.Name }
     }
-    # erbo2 first run (6 Dec 2026): a required tool with no download is not an internet problem; say what it is
+    # test PC first run (6 Dec 2026): a required tool with no download is not an internet problem; say what it is
     if ($noDl.Count) { Write-IbResult fail ('No download yet for: ' + ($noDl -join ', ') + '. The build needs it: choose your own build of it under Developer, Local builds.' + $(if ($failed.Count) { ' Could not download: ' + ($failed -join ', ') + '.' } else { '' })); exit 1 }
     if ($failed.Count) { Write-IbResult fail ('Could not download: ' + ($failed -join ', ') + '. Check the internet connection and press Build again. Open the log for the reason.'); exit 1 }
     if ($skipped.Count) { Write-IbResult warn ('Tools downloaded. These were left out because they have no download yet: ' + ($skipped -join ', ') + '.'); return }

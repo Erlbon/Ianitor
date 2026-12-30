@@ -2,7 +2,7 @@
   ianitor-notae.ps1 - draw Ianitor's desktop at start: the background (frame and door) + the name, the "runs in memory"
   note, this PC's facts (decision 12B) and the build line, at the screen's own size. Cairo shows the result
   (settings.json: DesktopBackgroundType cairoImageWallpaper, CairoBackgroundImagePath = the -Out file, style Fill).
-  Name: Latin "notae", the marks that describe a thing (Erlend, 28 Nov; it was ianitor-bginfo.ps1, which read like
+  Name: Latin "notae", the marks that describe a thing (28 Nov; it was ianitor-bginfo.ps1, which read like
   Sysinternals BGInfo, a tool Ianitor does not use).
   Decisions 28 Nov 2026: 5B 6A 7C 8A 9C 11B 12B, name in spaced capitals, frame and door.
 
@@ -26,7 +26,7 @@ param(
     [switch]$SetWallpaper
 )
 $ErrorActionPreference = 'Continue'
-# 858B/859A (Erlend, 3 Dec 2026): the desktop follows the theme picked in Roda Settings, read once here at boot by
+# 858B/859A (3 Dec 2026): the desktop follows the theme picked in Roda Settings, read once here at boot by
 # IanitorTheme.ps1's Get-IanitorThemeName (the stick's ianitorpe\roda\settings.json, then %LOCALAPPDATA%\Roda; the
 # IANITOR_THEME variable overrides). "Ianitor Light" gives the pale wall (background-light*.png, make_background.py) and
 # dark text; anything else, or a build without the light pictures, gives the dark desktop.
@@ -56,7 +56,7 @@ function Format-Size([double]$Bytes) {
     if ($Bytes -ge 1TB) { '{0:0.0} TB' -f ($Bytes / 1TB) } elseif ($Bytes -ge 1GB) { '{0:0} GB' -f ($Bytes / 1GB) } else { '{0:0} MB' -f ($Bytes / 1MB) }
 }
 
-# ---- loading splash (shown in the boot console while the facts are gathered, Erlend 29 Nov) ---------------------
+# ---- loading splash (shown in the boot console while the facts are gathered, 29 Nov) ---------------------
 # winpeshl runs this script in a visible console (ianitor-notae.cmd line); the banner + a staged bar replace the old
 # one-line "Preparing the desktop ..." echo. Every console call is guarded: in a redirected host (tests, the build)
 # Clear-Host and SetCursorPosition throw, and then the lines just scroll instead. A true percentage would be a lie
@@ -71,7 +71,7 @@ function Write-HostSafe([string]$t, [string]$fg = '') {
 }
 $script:BarRow = -1
 function Write-SplashHeader {
-    # figlet "Colossal" IanitorPE banner (Erlend's own, 2 Dec 2026; was IANITOR in capitals). Pure ASCII, so no
+    # figlet "Colossal" IanitorPE banner (2 Dec 2026; was IANITOR in capitals). Pure ASCII, so no
     # codepage/UTF-8 concern - renders in any console incl. WinPE. Amber as before.
     try { Clear-Host } catch { }
     # make room for the 75-wide banner (best effort; harmless if it throws)
@@ -363,7 +363,7 @@ if ($NotaeTheme -eq 'light') {
 
 # the text block starts inside the 4:3 middle; on a narrow screen that middle is the whole width
 $x = [single]([Math]::Max($Width * 0.155, ($Width - $Height * 4 / 3) / 2 + $Height * 0.06))
-# 0.105 (was 0.17; Erlend 2 Dec 2026): the build line ends level with the foot of the doorway frame (VM 1024x768:
+# 0.105 (was 0.17; 2 Dec 2026): the build line ends level with the foot of the doorway frame (VM 1024x768:
 # one IP, two disks)
 $y = [single]($Height * 0.105)
 # The menu is open at the start and is as wide as the screen is high. On a wide screen everything stands in a column to
@@ -373,7 +373,7 @@ $beside = $column -ge 0.3 * $Height
 if ($beside) { $x += $Height; $y = [single]($Height * 0.07) }
 $left = $x
 $fName = New-Font $family $(if ($beside) { 44 } else { 78 })
-foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as written (Erlend, 2 Dec 2026: IanitorPE, not IANITOR)
+foreach ($ch in 'IanitorPE'.ToCharArray()) {   # the boot image's name as written (2 Dec 2026: IanitorPE, not IANITOR)
     $g.DrawString([string]$ch, $fName, $TEXT, $x, $y)
     $x += $g.MeasureString([string]$ch, $fName, [System.Drawing.PointF]::new(0, 0), [System.Drawing.StringFormat]::GenericTypographic).Width + $(if ($beside) { 6 } else { 16 }) * $s
 }

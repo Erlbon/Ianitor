@@ -590,13 +590,13 @@ try {
             Window = '23 28 39'; WindowText = '220 220 220'; AppWorkspace = '23 28 39'; Background = '18 23 31'
             Menu = '23 28 39'; MenuText = '220 220 220'; MenuBar = '23 28 39'; MenuHilight = '232 163 61'
             Hilight = '232 163 61'; HilightText = '18 23 31'; HotTrackingColor = '232 163 61'
-            # GrayText: Erlend 2 Dec 2026 (A), 130 grey was unreadable on ButtonFace. (269: this comment once sat in the middle
+            # GrayText: 2 Dec 2026 (A), 130 grey was unreadable on ButtonFace. (269: this comment once sat in the middle
             # of the line below and turned InfoWindow and InfoText into a comment.)
-            # Scrollbar: the track is slate-dark, so the thumb (ButtonFace) stands out from it (Erlend 4 Dec, A; it was the
+            # Scrollbar: the track is slate-dark, so the thumb (ButtonFace) stands out from it (4 Dec, A; it was the
             # same 30 37 53 as the thumb)
             GrayText = '165 172 186'; Scrollbar = '18 23 31'; InfoWindow = '30 37 53'; InfoText = '220 220 220'
         }
-        # Window sizes and fonts for the classic frames every program gets in WinPE (Erlend 4 Dec, A): wider scrollbars,
+        # Window sizes and fonts for the classic frames every program gets in WinPE (4 Dec, A): wider scrollbars,
         # taller title bars and menus, Calibri in title bars, menus, message boxes and status bars. Sizes are in twips,
         # negative (-15 = 1 px at 96 dpi). Fonts are LOGFONTW, 92 bytes. Calibri is added to the PE later in this build;
         # if it is missing, Windows falls back to its own font. NEW, so NON-FATAL.
@@ -928,7 +928,7 @@ try {
     if (-not $newTool.virusscan -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-virusscan.ps1') -Force -ErrorAction SilentlyContinue }
     if (-not $newTool.startupdoctor -and -not $Plan) { Remove-Item -LiteralPath (Join-Path $web 'ianitor-startupdoctor.ps1') -Force -ErrorAction SilentlyContinue }
     Write-Log ('   new tools: PEroxide dejunker ' + $newTool.peroxide + ', Virus scan ' + $newTool.virusscan + ', Startup doctor ' + $newTool.startupdoctor + ', Vigil ' + $newTool.vigil + ', Hardware ' + $newTool.hardware + ', sensor engine ' + [bool]$newIn['IanitorLhm.ps1'])
-    # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; Erlend 7 Dec 2026, 2390B 2392A 2393A): pwsh 7 itself
+    # PowerShell 7 beside 5.1 (the PowerShell 7 side track, step 3; 7 Dec 2026, 2390B 2392A 2393A): pwsh 7 itself
     # is a stick part (manifest pwsh7, unticked by default). Its launcher ianitor-pwsh7.ps1 finds it on the stick and
     # opens its console; Programs, More: Consoles and the desktop get "PowerShell 7" only when the tool is in this build.
     # 5.1 stays the shell of the panel and every tool. NEW, so NON-FATAL.
@@ -976,7 +976,7 @@ try {
         } else { Write-Log '   detailed sensors (LibreHardwareMonitorLib): not in this build; the Sensors tab keeps its ACPI view' }
     } catch { Add-IbNote ('Left out: hardware sensors (' + $_.Exception.Message + ').') }
     Save-IbText (Join-Path $sys32 'ianitor-build.txt') ((Format-IbBuildLine (Get-IbVersionLabel $S.RepoRoot) (Get-Date) $adk.PeVersion) + "`r`n")
-    # 1706A (Erlend, 5 Dec 2026): a user build hides the planned tiles; the Developer switch ShowPlanned leaves this flag,
+    # 1706A (5 Dec 2026): a user build hides the planned tiles; the Developer switch ShowPlanned leaves this flag,
     # and the IanitorPE menu shows them (dimmed, marked "planned") only when it is there
     if ($showPlanned) { Save-IbText (Join-Path $sys32 'ianitor-showplanned.flag') "1`r`n"; Write-Log '   planned tiles: shown (developer build)' }
     else { Write-Log '   planned tiles: hidden' }
@@ -987,7 +987,7 @@ try {
     $rodaSettings['DesktopDirectory'] = 'X:\Windows\Web\Ianitor\Desktop'
     if ($haveTheme) { $rodaSettings['Theme'] = 'Ianitor' }   # a string: the theme file name without .xaml
     Save-IbText (Join-Path $local 'settings.json') ($rodaSettings | ConvertTo-Json -Compress)
-    # the Programs menu, layout B (Erlend, 1 Dec 2026: "B"): the PANEL's groups. RodaPE splits a category name at
+    # the Programs menu, layout B (1 Dec 2026): the PANEL's groups. RodaPE splits a category name at
     # ": " into the section heading (one column each: Disks, Windows, Hardware, More) and the group heading. Each tool once,
     # in its first panel group; entries only for tools that are in this build; empty groups are left out.
     $psExe = 'X:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe'
@@ -1029,7 +1029,7 @@ try {
         }
     }
     Write-Log ('   menus: ' + (@($menus.Menus) -join ', ') + '; desktop: Dossier, Command prompt, PowerShell, ' + $(if ($newTool.pwsh7) { 'PowerShell 7, ' } else { '' }) + 'IanitorPE menu')
-    # Files open in Dossier (Erlend, 3 Dec 2026, B): WinPE's own handlers are Microsoft Notepad and nothing for pictures.
+    # Files open in Dossier (3 Dec 2026, B): WinPE's own handlers are Microsoft Notepad and nothing for pictures.
     # Dossier writes its own keys (Dossier decisions 98A-105A, build 2026-12-03#01 on): the build runs the dossier.exe it
     # copies in, on this PC, as `dossier register <groups> --machine --default --exe <its X: path> --reg-file ... --root
     # HKEY_LOCAL_MACHINE\IANITOR_ASSOC` and imports that file into the image's SOFTWARE hive. Its groups: pictures
@@ -1126,7 +1126,7 @@ try {
             Write-Log '   test agent (COM1): ON (developer build)'
         } catch { Add-IbNote ('Left out: the test agent on COM1 (' + $_.Exception.Message + ').') }
     } else { Write-Log '   test agent (COM1): off' }
-    # network log (2 Dec, Erlend A): after the Wi-Fi start; it hands its 90 s wait to a hidden copy and returns at once.
+    # network log (2 Dec): after the Wi-Fi start; it hands its 90 s wait to a hidden copy and returns at once.
     # NEW, so NON-FATAL: without the script the line stays as before.
     $netStep = ''
     try {
@@ -1136,7 +1136,7 @@ try {
     } catch { Write-Log ('   network log NOT in this build: ' + $_.Exception.Message) }
     $bgLine = '%SYSTEMROOT%\System32\cmd.exe, /c title IanitorPE & ' + $ovStep + $agStep + $wifiStep + $netStep + $ps + ' -NoProfile -ExecutionPolicy Bypass -File %SYSTEMROOT%\System32\ianitor-notae.ps1 2>> X:\ianitor-notae-err.log'
     $menuLine = $ps + ', -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command "try { & X:\Windows\System32\ianitor-menu.ps1 -Boot } catch { } ; while ($true) { Start-Process -Wait X:\Windows\System32\cmd.exe ''/c X:\Windows\System32\ianitor-menu.cmd nobg'' }"'
-    # Firewall OFF (Erlend, 1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
+    # Firewall OFF (1 Dec 2026, 174B): wpeinit sat 300 s on the mpssvc start. Two parts, both NEW, so NON-FATAL:
     # mpssvc Start = 4 in the SYSTEM hive (wpeinit starts it BEFORE it reads the answer file, so the answer file alone did
     # not help), and X:\Unattend.xml with EnableFirewall=false on the wpeinit line. Network stays on.
     try {

@@ -1,5 +1,5 @@
 <#
-  ianitor-footgun.ps1 - Viper, "Disk wiper" (1209): the Ianitor disk wipe tool (decisions Q130-141, Erlend 1 Dec 2026).
+  ianitor-footgun.ps1 - Viper, "Disk wiper" (1209): the Ianitor disk wipe tool (decisions Q130-141, 1 Dec 2026).
 
   The name says what it is: a tool that makes it easy to shoot yourself in the foot. So it is the most careful thing
   on the stick:
@@ -120,7 +120,7 @@ if ($Probe) {
 $script:FgIconCache = @{}
 
 function New-FgLogoBitmap {
-    # the logo (Erlend 5 Dec 2026, 1662A, the wiper is named Viper): Effigi's amber disc with a snake's head on top of it, big and
+    # the logo (5 Dec 2026, 1662A, the wiper is named Viper): Effigi's amber disc with a snake's head on top of it, big and
     # low, covering a good part of the disc. Slate square, amber disc, teal head, as the other tools of Disk Generalmajor.
     # Drawn 8 times larger and scaled down, as the other own icons (art\Make-FamilyIcons.ps1 draws the rest of the family).
     param([int]$Size)
@@ -288,7 +288,7 @@ $script:FgTrash = New-Object System.Collections.ArrayList
 function Get-FgWorkDir {
     if ($script:FgWorkDir) { return $script:FgWorkDir }
     # the job and status files: X:\Windows\Temp in the PE; on the build laptop the test folder beside the tool
-    # (test\out\work, kept out of git; scratch stays in the developer's own scratch folder, Erlend's rule)
+    # (test\out\work, kept out of git; scratch stays in the developer's own scratch folder)
     $d = Join-Path $script:FgHere 'test\out\work'
     if (Test-FgIsPe) { $d = Join-Path $env:SystemRoot 'Temp\ianitor-footgun' }   # 2611A: the live system's own temp folder
     New-Item -ItemType Directory -Force -Path $d | Out-Null
@@ -1010,7 +1010,7 @@ function Update-FgLayout {
 }
 
 $fw = 900; $fh = 760; if ($TestWidth -gt 0) { $fw = $TestWidth }; if ($TestHeight -gt 0) { $fh = $TestHeight }
-$form = New-IanitorForm -Title 'Ianitor - Viper (disk wiper)' -Width $fw -Height $fh   # 1209 (Erlend 4 Dec)
+$form = New-IanitorForm -Title 'Ianitor - Viper (disk wiper)' -Width $fw -Height $fh   # 1209 (4 Dec)
 $form.MinimumSize = New-Object System.Drawing.Size(560, 420)
 try {
     $icoBmp = New-FgLogoBitmap 32

@@ -1,5 +1,5 @@
 <#
-  IanitorStorageStandIn.ps1 - a READING stand-in for Windows' Storage module (2600B, Erlend 10 Dec 2026).
+  IanitorStorageStandIn.ps1 - a READING stand-in for Windows' Storage module (2600B, 10 Dec 2026).
 
   On a system without the Storage module (LiberNT: no Get-Disk, Get-Partition, Get-Volume, Get-PhysicalDisk, measured
   10 Dec 2026 on its amd64 live CD), this file defines those four commands itself, read by Ianitor:

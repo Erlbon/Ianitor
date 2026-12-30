@@ -1,5 +1,5 @@
 <#
-  ianitor-bios.ps1 - "BIOS settings" (Erlend, 27 Dec 2026): reads the settings of this PC's BIOS while the stick runs, and
+  ianitor-bios.ps1 - "BIOS settings" (27 Dec 2026): reads the settings of this PC's BIOS while the stick runs, and
   changes them, for stability or for speed. On the LiberNT stick only; IanitorBios.ps1 says why and does the reading.
 
   Two views: Tuning (suggestions for a goal) and All settings. Changes wait in the "New" column until Write. Write shows old and new, keeps a copy of the old values first, writes one

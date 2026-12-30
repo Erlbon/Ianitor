@@ -1,5 +1,5 @@
 <#
-  ianitor-peroxide.ps1 - "PEroxide dejunker": the front-end (decision 74A, Erlend 1 Dec 2026).
+  ianitor-peroxide.ps1 - "PEroxide dejunker": the front-end (decision 74A, 1 Dec 2026).
   Cleans an INSTALLED, offline Windows from the IanitorPE. Nothing is deleted before a preview with sizes and a
   typed confirm.
 
@@ -45,7 +45,7 @@ $AdminsSid = '*S-1-5-32-544'
 # ---------------------------------------------------------------- facts about the PC ----------------------------------
 
 function Get-PxLocalLetters {
-    # local drives only: never a network drive (Erlend's rule), never X: (this PE)
+    # local drives only: never a network drive, never X: (this PE)
     $out = @()
     foreach ($d in [System.IO.DriveInfo]::GetDrives()) {
         try { if ($d.DriveType -eq 'Network' -or -not $d.IsReady) { continue } } catch { continue }

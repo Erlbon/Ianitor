@@ -1,6 +1,6 @@
 <#
   ianitor-testdisk.ps1 - TestDisk-I: TestDisk in an Ianitor window. Find lost partitions and write them back, and
-  mend a broken boot sector. Decisions (Erlend, 4 Dec 2026): skin first, B or C later (ROADMAP.md in the study
+  mend a broken boot sector. Decisions (4 Dec 2026): skin first, B or C later (ROADMAP.md in the study
   folder); 1390B the two guided jobs, the rest behind "Open the full TestDisk"; 1391A one window, steps top to bottom,
   the boot sector mend as a button on its find; 1392A a confirm box with the table now and after, where the backup
   goes, Write / Cancel; 1393A SMART first ("Copy it first" / "Search anyway"); 1394A on GPT our own mend from NTFS's
@@ -86,7 +86,7 @@ $script:Inv = [System.Globalization.CultureInfo]::InvariantCulture
 $script:Exe = Get-TdExe $TestDisk
 $script:Title = 'TestDisk-I'
 
-# an error inside the window must never raise .NET's own error box (Erlend 4 Dec: a SolidBrush box on the host; the
+# an error inside the window must never raise .NET's own error box (4 Dec: a SolidBrush box on the host; the
 # Virus scan pattern of 1 Dec): it is written to the log and shown in the window's note line, and the window goes on.
 # The mode must be set before the first control exists. The handler is added just before the window opens.
 try { [System.Windows.Forms.Application]::SetUnhandledExceptionMode([System.Windows.Forms.UnhandledExceptionMode]::CatchException) } catch { }

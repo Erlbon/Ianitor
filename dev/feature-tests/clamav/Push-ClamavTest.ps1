@@ -1,6 +1,6 @@
 <#
   Push-ClamavTest.ps1 - copy the ClamAV prototype test onto the ianitor-test VM's stick (feature thread, 1 Dec 2026).
-  Erlend runs this in his admin shell (it mounts stick.vhdx). It touches NO build file: it only writes
+  Run this in an admin shell (it mounts stick.vhdx). It touches NO build file: it only writes
   <stick data partition>\ianitorpe\clamav-test\ (engine, signatures, test signature, fake target, Measure-Scan.ps1,
   run.cmd, freshclam.conf; about 175 MB), then starts the VM again.
   In the PE: open Command Prompt and run  D:\ianitorpe\clamav-test\run.cmd  (the letter may differ: the drive that

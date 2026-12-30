@@ -1,7 +1,7 @@
 # IanitorStartupScan.ps1 - the engine of the Ianitor Startup doctor: what starts automatically on an OFFLINE Windows,
 # with plain-words reasons and one of three marks, plus a reversible "Turn off" with Undo. No window here.
 #
-# Decisions (Erlend, 1 Dec 2026): 181A places = Run/RunOnce (machine + every user), startup folders, services,
+# Decisions (1 Dec 2026): 181A places = Run/RunOnce (machine + every user), startup folders, services,
 # scheduled tasks, Winlogon, IFEO, AppInit, browsers (Chrome, Edge, Firefox: extensions, search engine, home page,
 # policies, proxy); 182A three marks (Looks fine / Look at this / Suspicious), reasons in plain words, no score shown,
 # "unknown" never reads as bad; 183A our own list of places from Microsoft's and MITRE's pages (Autoruns' list read

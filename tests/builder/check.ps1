@@ -8,7 +8,7 @@
   - every GPL/LGPL tool has its source beside it (1317A); Effigi's source entry, SOURCE.txt and BUILD.txt
   - engine protocol parsing, settings round trip, ADK install lines, pinget's folders
   - ONLINE once per pinget + ADK version (kept in -Work after that): the builder's FetchPinget, then both ADK
-    installers through pinget, name and hash checked (erbo2 job 2)
+    installers through pinget, name and hash checked (test PC job 2)
   - a greyed builder button's text fits in it
   - the real Media Creation Tool cab: unpack, read, pick the en-us and nb-no ESDs
   - Save-IbDownload against a local http server: right hash = saved; wrong hash = refused, no file left
@@ -129,7 +129,7 @@ $old = Join-Path $Work 'old.json'
 [IO.File]::WriteAllText($old, '{"SchemaVersion":1,"WorkDir":"W","Source":{"Kind":"file","Path":"P"}}', (New-Object System.Text.UTF8Encoding($false)))
 $r = Read-IbSettings $old 'R'
 Check 'old settings get new defaults' ($r.Source.Kind -eq 'file' -and $r.Source.Language -eq 'en-us' -and $r.Options.Contains('NoWifi') -and $r.ToolPaths -ne $null) ($r | ConvertTo-Json -Depth 4)
-# 1844A (Erlend on erbo2, 6 Dec 2026: "Why is this default?"): a file saved before job 4 says "download" only because
+# 1844A (6 Dec 2026): a file saved before job 4 says "download" only because
 # that was the default then; on a PC that fits it moves to this PC's Windows once. A newer file keeps "download".
 $fitsHere = (Test-IbThisPc (Get-IbThisPcFacts)).Fits; $wantOld = $(if ($fitsHere) { 'thispc' } else { 'download' })
 $oldDl = Join-Path $Work 'old-download.json'
@@ -139,7 +139,7 @@ Check ('a pre-job-4 "download" becomes ' + $wantOld + ' on this PC (fits: ' + $f
 $newDl = New-IbSettings 'R' 'W'; $newDl.Source.Kind = 'download'; $newDlFile = Join-Path $Work 'new-download.json'; Save-IbSettings $newDl $newDlFile
 Check 'a "download" chosen after job 4 stays download' ((Read-IbSettings $newDlFile 'R').Source.Kind -eq 'download') (Read-IbSettings $newDlFile 'R').Source.Kind
 
-# ---- job 4 (Erlend 1844A-1850A, 6 Dec 2026): this PC's own Windows as the source, the load check, the Wi-Fi parts
+# ---- job 4 (1844A-1850A, 6 Dec 2026): this PC's own Windows as the source, the load check, the Wi-Fi parts
 . (Join-Path $here 'IanitorPe.ps1')
 $fit = ConvertTo-IbOrdered (Get-Content -LiteralPath (Join-Path $PSScriptRoot 'facts-ready.json') -Raw | ConvertFrom-Json).ThisPc
 $t4 = Test-IbThisPc $fit
@@ -213,7 +213,7 @@ Check 'engine: no 7-Zip read of the Windows source outside the helpers that know
 $panelTxt = [IO.File]::ReadAllText((Join-Path $here 'pe\panel\ianitor-menu.ps1'))
 $notCopied = @([regex]::Matches($panelTxt, '(?i)ianitor[-a-z0-9]*\.ps1') | ForEach-Object { $_.Value } | Sort-Object -Unique |
     Where-Object { (Test-Path -LiteralPath (Join-Path $here ('owntools\' + $_))) -and $engTxt -notmatch [regex]::Escape($_) })
-# BIOS settings works on LiberNT only: the overlay puts it there, and Windows PE must not get it (Erlend, 27 Dec 2026)
+# BIOS settings works on LiberNT only: the overlay puts it there, and Windows PE must not get it (27 Dec 2026)
 Check 'engine: every own script the panel names goes into the build, but not the two of BIOS settings' ((@($notCopied | Sort-Object Length) -join ',') -eq 'IanitorBios.ps1,ianitor-bios.ps1') ($notCopied -join ', ')
 Check 'Wi-Fi packages: vwifibus found by pattern, the newest'((Split-Path -Leaf (Find-IbRepoPackage $rp 'netvwifibus.inf')) -eq 'netvwifibus.inf_amd64_7777777777777777' -and -not (Find-IbRepoPackage $rp 'netvwifimpx.inf')) ([string](Find-IbRepoPackage $rp 'netvwifibus.inf'))
 # the services' keys without one PC's own state (rule fix, job 4 check: 31 blocks slipped through the old two drops)
@@ -226,7 +226,7 @@ $sr = New-IbServiceReg @((Join-Path $rg 'NativeWifiP.reg')) (Join-Path $rg 'out.
 $ot = [IO.File]::ReadAllText((Join-Path $rg 'out.reg'), [Text.Encoding]::Unicode)
 Check 'service keys: every \State and adapter block dropped, the rest kept' (([regex]::Matches($ot, '(?m)^\[').Count -eq 2) -and $ot -match 'IANITOR_SYS\\ControlSet001\\Services\\vwififlt\\Parameters\]' -and $ot -notmatch 'State|Adapters') $ot
 
-# "Do not fill up the os drive" (Erlend, 6 Dec 2026): the work folder goes on the internal drive with the most free
+# the Windows drive must not fill up (6 Dec 2026): the work folder goes on the internal drive with the most free
 # space that is not the Windows drive; the Windows drive only when the PC has no other
 function New-TestDrive($L, $FreeGB, $Fs = 'NTFS', $Bus = 'NVMe') { [pscustomobject]@{ Letter = $L; Free = [int64]($FreeGB * 1GB); Size = [int64](($FreeGB + 100) * 1GB); FileSystem = $Fs; Bus = $Bus } }
 $wd1 = Select-IbWorkDrive @((New-TestDrive 'C' 300)) 'C:'
@@ -251,7 +251,7 @@ $a = Get-IbAdkInstallArgs 'pinget' 'Microsoft.WindowsADK' $sw ''
 Check 'pinget args (never waits on a question, no source-agreements flag)' (($a[0..8] -join ' ') -eq 'install --id Microsoft.WindowsADK --exact --version 10.1.26100.9457 --silent --accept-package-agreements --disable-interactivity' -and $a[9] -eq '--override' -and $a.Count -eq 11) ($a -join ' ')
 $a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon' $sw ''
 Check 'winget args' (($a -join ' ') -match '--accept-source-agreements' -and ($a -join ' ') -match 'WinPEAddon') ($a -join ' ')
-# Erlend 2A (6 Dec 2026): Microsoft's installers get only the one feature each that the build uses, telemetry off, no
+# 2A (6 Dec 2026): Microsoft's installers get only the one feature each that the build uses, telemetry off, no
 # restart, their log in <work>\logs. The joined line is read the way Windows reads a command line
 # (CommandLineToArgvW), the --override value split the way pinget 0.15.0 splits it (split_installer_switches: spaces
 # outside quotes, quotes dropped); the installer must get exactly these arguments, the log path with its space whole.
@@ -284,7 +284,7 @@ foreach ($id in $IbAdkIds) {
     $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/installpath', 'D:\Windows Kits\10', '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
     Check ('the ' + $id + ' installer gets /installpath D:\Windows Kits\10 whole') ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
 }
-# erbo2 job 2 (6 Dec 2026): pinget, its index and the installers it downloads all stay in the work folder; an older
+# test PC job 2 (6 Dec 2026): pinget, its index and the installers it downloads all stay in the work folder; an older
 # pinget left in cache\pinget (0.14.1 could not name the ADK's fwlink download) is never used
 $pe = Get-IbPingetEnv $Work
 Check 'pinget folders: cache\pinget\<version>, its index in cache\pinget\state, installers in cache\adk' ((Get-IbPingetDir $Work) -eq ($Work + '\cache\pinget\' + $IbPinget.Version) -and $pe.PINGET_APPROOT -eq ($Work + '\cache\pinget\state') -and $pe.TEMP -eq ($Work + '\cache\adk') -and $pe.TMP -eq $pe.TEMP) ($pe | ConvertTo-Json -Compress)
@@ -292,7 +292,7 @@ $ow = Join-Path $Work 'old-pinget'; New-Item -ItemType Directory -Force -Path (J
 [IO.File]::WriteAllText((Join-Path $ow 'cache\pinget\pinget.exe'), 'an older pinget')
 Check 'an older pinget in cache\pinget is not used' ((Find-IbPackageManager $ow).Kind -eq 'none') ((Find-IbPackageManager $ow) | ConvertTo-Json -Compress)
 
-# ---- erbo2 job 2: the ADK installers through the pinned pinget, the way "Install the ADK" fetches them. ONLINE, once
+# ---- test PC job 2: the ADK installers through the pinned pinget, the way "Install the ADK" fetches them. ONLINE, once
 # per pinget + ADK version: the builder's own FetchPinget step, then "pinget download" of both packages with the
 # builder's folders (file name, hash, nothing left in the admin's AppData). A stamp keeps the result; later runs
 # re-hash the kept installers and need no network. Every download is named with where it goes.
@@ -341,7 +341,7 @@ if ($kept) {
     }
 }
 
-# ---- the greyed button's text fits (erbo2 first run, 6 Dec 2026: "Install the A..."): a builder-style AutoSize
+# ---- the greyed button's text fits (test PC first run, 6 Dec 2026: "Install the A..."): a builder-style AutoSize
 # button with an icon, measured where Show-IanitorGreyedButton paints its text
 . (Join-Path $here 'owntools\IanitorCommon.ps1')
 Add-Type -AssemblyName System.Windows.Forms
@@ -367,7 +367,7 @@ Check 'the four 212A parts are in the manifest' (@('peroxide-engine', 'peroxide-
 $p7 = @($man | Where-Object { $_.id -eq 'pwsh7' })[0]
 Check 'PowerShell 7 (2390B 2392A): on the stick in ianitorpe\pwsh7, unticked, not required, a pinned https download' ($p7 -and [string]$p7.stick -eq 'ianitorpe\pwsh7' -and -not $p7.pe -and -not $p7.default -and -not $p7.required -and ([string]$p7.url).StartsWith('https://github.com/PowerShell/PowerShell/releases/download/') -and [int64]$p7.size -gt 0) 'wrong or missing'
 Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -not ($_.sha256 -match '^[0-9a-f]{64}$') }).Count -eq 0) 'bad hash'
-# 1708A / erbo2 job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
+# 1708A / test PC job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
 # required one) has a pinned https download. A tool left out here must be named in this list, with why, and is printed
 # on every run, so the gap is never silent.
 $noUrlKnown = @{ 'effigi-pack' = 'zstd.exe and xz.exe are not uploaded yet (2549B, 9 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths effigi-pack) works'; 'effigi-macrium' = 'img_to_vhdx.exe (Macrium) is not uploaded yet (10 Dec 2026, same rule as 2549B): plannedUrl in the tools file; a local build (ToolPaths effigi-macrium) works' }   # 6 Dec 2026: empty; testdisk-source got its zip on tools-2026-12-05
@@ -408,8 +408,8 @@ Check 'give-away off: the plan keeps the source here, even from a local folder' 
 $gt = Format-IbToolPlan @($gp)
 Check 'give-away off: the plan says so in one sentence, not as a left-out tool' ($gt -match 'GPL source is not downloaded and not on the stick' -and $gt -notmatch 'Left out') $gt
 
-# sizes and origins before anything is pressed (erbo2, 6 Dec 2026: "It is literally INSANE that we do not tell the users
-# the size of the downloads"; "keep the user informed")
+# sizes and origins before anything is pressed (6 Dec 2026: a user must see the size of
+# the downloads)
 $man = @(Read-IbManifest (Join-Path $here 'tools-manifest.json'))
 $bs = New-IbSettings $here; $bs.WorkDir = Join-Path $Work 'size-check'; $bs.Source.Kind = 'download'
 $bdl = Get-IbBuildDownload $man $bs $null
@@ -607,7 +607,7 @@ if ($ServeFile) {
     } finally { try { Stop-Process -Id $srv.Id -Force } catch { } }
 }
 
-# ---- the version (Redactor scheme, Erlend 5 Dec 2026: date + that day's release number; numbers only on releases)
+# ---- the version (Redactor scheme, 5 Dec 2026: date + that day's release number; numbers only on releases)
 $d5 = [datetime]'2026-12-05'
 Check 'version: first one' ((Get-IbNextVersion '' $d5) -eq '2026-12-05#01') (Get-IbNextVersion '' $d5)
 Check 'version: same day counts up' ((Get-IbNextVersion '2026-12-05#01' $d5) -eq '2026-12-05#02') (Get-IbNextVersion '2026-12-05#01' $d5)

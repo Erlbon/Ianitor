@@ -1,8 +1,8 @@
 <#
   ianitor-contact.ps1 - "Contact" - a themed page: who made Ianitor and how to get in touch.
 
-  One of the About pages (Erlend, 30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
-  The contact text is Erlend's (Erlbon contact decisions 23B, 25B, 27B, 30A; 3 Dec 2026): email only, because the
+  One of the About pages (30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
+  The contact text is the owner's (Erlbon contact decisions 23B, 25B, 27B, 30A; 3 Dec 2026): email only, because the
   repo is private, plus a QR code (erlbon-contact-qr-128.png, a copy from erlbon-brand\contact; the brand repo is the
   master). Without the PNG the card shows the text only.
 
@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $form = New-IanitorForm -Title 'Ianitor - Contact' -Width 720 -Height 540
 $form.MinimumSize = New-Object System.Drawing.Size(560, 420)
 
-$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (Erlend, 30 Nov)
+$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (30 Nov)
 
 $head = New-IanitorHeader -Text 'Contact'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)

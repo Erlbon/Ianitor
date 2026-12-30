@@ -1,8 +1,8 @@
 <#
   ianitor-changelog.ps1 - "Changelog" - a themed page: what has changed in Ianitor, newest first.
 
-  One of the About pages (Erlend, 30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
-  First draft of the change notes, drawn from the project record; Erlend curates the wording.
+  One of the About pages (30 Nov 2026): About = What is this / Documentation / Changelog / Contact.
+  First draft of the change notes, drawn from the project record; the owner decides the wording.
 
   Usage:
     ianitor-changelog.ps1                # the window
@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 $form = New-IanitorForm -Title 'Ianitor - Changelog' -Width 720 -Height 600
 $form.MinimumSize = New-Object System.Drawing.Size(560, 460)
 
-$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (Erlend, 30 Nov)
+$page = New-IanitorScrollPage -Form $form; $root = $page.Root   # the whole page scrolls as one (30 Nov)
 
 $head = New-IanitorHeader -Text 'Changelog'
 $head.Location = New-Object System.Drawing.Point(22, 16); $root.Controls.Add($head)
@@ -43,7 +43,7 @@ function Add-LogCard([string]$Date, [string]$Body) {
     $list.Controls.Add($card)
 }
 
-# 1710A (Erlend, 5 Dec 2026): one card per release, headed by its version, newest first; everything before the first
+# 1710A (5 Dec 2026): one card per release, headed by its version, newest first; everything before the first
 # release is folded into one card. The same text goes into the GitHub release notes.
 Add-LogCard '2026-12-05#01 (5 December 2026, first tagged version)' ('New: Disk Generalmajor, the hub for every disk ' +
     'tool; TestDisk-I and PhotoRec-I, Ianitor''s own builds of TestDisk and PhotoRec with their own windows. Changed: Effigi ' +

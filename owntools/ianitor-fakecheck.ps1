@@ -1,7 +1,7 @@
 <#
   ianitor-fakecheck.ps1 - Litmus (fake drive check): is this USB stick or SD card really as big as it says, and how much of it
   is good? So a technician does not copy a rescue onto a "2 TB" stick that really holds 32 GB.
-  Decisions 800A-807B (Erlend, 3 Dec 2026): quick probe first (seconds, keeps the files), then an optional fill test
+  Decisions 800A-807B (3 Dec 2026): quick probe first (seconds, keeps the files), then an optional fill test
   (hours: checks every free byte and measures the real speeds), a "Make it usable at the real size" button for a fake,
   USB and SD only, the report saved to the stick by itself.
 
