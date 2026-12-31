@@ -4,8 +4,8 @@ This folder is the complete corresponding source of the TestDisk build in
 X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
 TestDisk is upstream's development code at git commit 83b464b of 26 Dec 2026
 (version 7.3-WIP), newer than the last release (7.2, Feb 2024).
-Ianitor built them from the upstream source below with NINE patches, applied in name
-order: two change PhotoRec, seven change TestDisk; fidentify is not changed. Each patch
+Ianitor built them from the upstream source below with TEN patches, applied in name
+order: two change PhotoRec, eight change TestDisk; fidentify is not changed. Each patch
 file says what each change does, and why.
 
   ianitor\patches\photorec-image-min.patch (4 Dec 2026)
@@ -50,6 +50,9 @@ file says what each change does, and why.
       In /cmd, "copychosen" copies the files and folders named in the file
       TESTDISK_COPY_LIST to the folder TESTDISK_COPY_DEST; "undeletechosen" does the
       same for deleted files on NTFS. Nothing is written to the disk being read.
+  ianitor\patches\testdisk-08-copy-stays-in-folder.patch (31 Dec 2026), Ianitor's own
+      A copied or undeleted file cannot land outside the chosen folder: "\" in a name on
+      the disk being read becomes "_", and ".." becomes "__".
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.

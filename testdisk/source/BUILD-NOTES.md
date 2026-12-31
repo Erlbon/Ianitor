@@ -1,8 +1,8 @@
 # TestDisk build notes
 
 Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-31 on Windows 11 with MSYS2, from
-upstream's source with nine patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
-file) and seven to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B). The script `scripts/build-testdisk.sh` does every step
+upstream's source with ten patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
+file) and eight to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B, and 08 without a number). The script `scripts/build-testdisk.sh` does every step
 below; these notes say why.
 
 ## Which TestDisk (1460A)
@@ -15,8 +15,8 @@ The owner: "We have downloaded, we have built the code. We know it is safe, and 
 further ourselves." The comparison (dates, sizes, features, test results) was a report on the build machine, outside this repo.
 
 31 Dec 2026: moved from 02941e1 to 83b464b, six commits later. They fix our issues 221 (libuuid), 222 and 223, and
-issue 134; correct a byte order test (216); and handle file names that contain `/` or `\` (83b464b, see "Names with
-a backslash" below). In the same build ntfs-3g went from 2026.11.30 to 2026.12.17, because the older one reads
+issue 134; correct a byte order test (216); and handle file names that contain `/` or `\` (83b464b, see "Names that
+lead out of the chosen folder" below). In the same build ntfs-3g went from 2026.11.30 to 2026.12.17, because the older one reads
 NTFS-compressed files wrongly past 4 GiB (see "Tested").
 
 A newer upstream commit: put its GitHub archive in ARCHIVES and set `TD_ARCHIVE=<its name> TD_SHA256=<its sum>`
@@ -57,9 +57,10 @@ The full sums are in the script.
 ## Our patches
 
 The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
-and configure: the two PhotoRec patches, then testdisk-01 to testdisk-07. The two PhotoRec patches touch different
-parts of `src/phrecn.c` and apply in either order; the seven TestDisk patches touch none of PhotoRec's files. All
-nine were made against 02941e1 and apply to 83b464b with no offset or fuzz.
+and configure: the two PhotoRec patches, then testdisk-01 to testdisk-08. The two PhotoRec patches touch different
+parts of `src/phrecn.c` and apply in either order; the eight TestDisk patches touch none of PhotoRec's files.
+testdisk-08 was made against 83b464b; the other nine were made against 02941e1 and apply to 83b464b with no offset or
+fuzz.
 
 ### photorec-image-min.patch: skip small pictures (upstream PR 214)
 
@@ -109,7 +110,7 @@ The patch is made against commit 02941e1.
 Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
 leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
 
-### The seven TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, Ianitor's own)
+### The eight TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, 08 on 31 Dec 2026, Ianitor's own)
 
 Written by the TestDisk study thread on the owner's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
 them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
@@ -150,9 +151,12 @@ outside this repo). Each patch's header says what it changes and why. GPL 2 or l
   `undeletechosen` in the NTFS undelete menu does the same for deleted files (inode or name). The log says what became
   of each path. Nothing is written to the disk read. `src/askloc.c`, `src/dir.c`, `src/dir.h`, `src/dirpart.c`,
   `src/ntfs_udl.c`.
+- `testdisk-08-copy-stays-in-folder.patch` (31 Dec 2026): a file name on the disk read cannot lead a copy or an undelete
+  out of the chosen folder. `src/dir.c`.
 
 TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sector) and 07 (copy the ticked files);
-03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT.
+03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT,
+and 08 changes every copy of a file with such a name.
 
 ## Libraries, and why each
 
@@ -193,37 +197,40 @@ The older workaround for libuuid (`LIBS=-luuid`) is gone: upstream fixed the che
 The script stops when `config.h` has no `HAVE_UUID_GENERATE`, because without it new GPT entries get a zero GUID and
 nothing says so.
 
-## Names with a backslash
+## Names that lead out of the chosen folder
 
-An NTFS volume can hold a file name with a `\`, although Windows does not make one. Upstream's 83b464b replaces a `/` in
-the names that it lists from ext2/3/4 and ReiserFS, and more characters in some FAT names. Its own copy (`src/dirn.c`)
-skips names with a `/`, and names with a `\` only in a build for WIN32 or DJGPP, which this MSYS build is not. It does not
-change the NTFS listing or the copy that `copychosen` uses. **So this protection does not cover "Copy the ticked to..." on
-NTFS.** Checked on 31 Dec 2026 with an image: a file with such a name can land outside the chosen folder. It is the same
-in a build of the same patches on 02941e1. Other file systems were not tested.
+A disk can hold a file name such as `..\..\x.txt` or `../../x.txt`, although Windows does not make one. TestDisk put
+such a name into the path it writes to, and the file landed outside the chosen folder. Upstream's 83b464b replaces a `/`
+in the names that it lists from ext2/3/4 and ReiserFS, and more characters in FAT names. It does not change NTFS names,
+and a `\` in an ext name stays.
+
+`testdisk-08-copy-stays-in-folder.patch` cleans the path in the functions that open the local file, so it does not matter
+which file system the name comes from. A `\` becomes `_`, and `..` becomes `__`. The NTFS undelete also gets `_` for a `/`.
+Two names that differ only in these characters become one name in the copy, and the later file replaces the earlier one.
 
 ## The runtime that ships
 
 Built against msys2-runtime 3.6.12-1 and libiconv 1.19.1-1, and shipped with the same msys-2.0.dll and
 msys-iconv-2.dll, which are the ones that Effigi ships (`assemble-testdisk.sh`, checked by SHA-256). No msys-intl-8.dll is
 needed. The assembled folder is about 8.0 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
-1.47 MB, testdisk_win.exe 0.94 MB, fidentify_win.exe 0.65 MB.
+1.48 MB, testdisk_win.exe 0.94 MB, fidentify_win.exe 0.65 MB.
 
 ## Tested (31 Dec 2026, on image files only)
 
-The build of commit 83b464b with all nine patches, made by the script as it stands, then assembled.
+The build of commit 83b464b with all ten patches, made by the script as it stands, then assembled.
 
 - `tests\testdisk\test-ntfs-compressed.ps1`: a compressed NTFS file of 4 GiB + 2 MiB with blocks stored uncompressed,
   read by `ntfscat.exe` and copied by TestDisk (`copychosen`). This build: 0 failures. The same patches on 02941e1 with
   ntfs-3g ff38bd6, and Effigi's older `ntfscat.exe`: 6 failures. Both copy the file with other bytes past 4 GiB and
   report no error.
-- `tests\testdisk\test-testdisk.ps1`: 161 passed, 0 failed. It now also checks that a partition that TestDisk writes has its own
-  GUID.
+- `tests\testdisk\test-testdisk.ps1`: 164 passed, 0 failed. It now also checks that a partition that TestDisk writes has
+  its own GUID, and that files named `..\..\u.b` and `../../s.b` stay in the chosen folder when they are copied or
+  undeleted. The build without testdisk-08 fails these three name checks: the files land two folders up.
 - `tests\photorec\test-photorec.ps1`: 57 passed, 0 failed. The files found are byte for byte those of the build that
   the stick had before (tools-2026-12-05).
 - The original format test disks were not on the build machine. These two tests ran on stand-ins made for this run: the
   same partition layout and the same counts of files, but other files.
-- Not tested: real disks, the stick, LiberNT, a compressed file through NTFS undelete (`undeletechosen`), and
+- Not tested: names of this kind on FAT, exFAT and ext, real disks, the stick, LiberNT, a compressed file through NTFS undelete (`undeletechosen`), and
   `tests\unformat\test-unformat.ps1`, which needs the original disks.
 
 ## Tested before (4 Dec 2026, on image files only)

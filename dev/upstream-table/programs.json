@@ -11,7 +11,7 @@
    "manifest_token": "83b464b",
    "ours_label": "git 83b464b (7.3-WIP; not the 7.2 release of 22 Feb 2024)",
    "patches": [
-    "Nine patches in testdisk/source/patches:",
+    "Ten patches in testdisk/source/patches:",
     "photorec-image-min = upstream PR 214 unchanged (by AIVensk, not ours; our test report is a comment on it)",
     "photorec-status-file = status file + stop file for PhotoRec-I (ours only)",
     "testdisk-01-gpt-phantoms = no phantom NTFS partitions on GPT, 4K backup offsets (upstream report drafted, not sent yet)",
@@ -20,7 +20,8 @@
     "04-status-file = TestDisk status file",
     "05-repairmft-cmd = MFT mirror repair in /cmd",
     "06-gpt-boot-menu = Rebuild BS reachable on GPT in /cmd",
-    "07-copy-chosen = /cmd copychosen, undeletechosen"
+    "07-copy-chosen = /cmd copychosen, undeletechosen",
+    "08-copy-stays-in-folder = a name such as ..\\x or ../x cannot lead a copy or undelete out of the chosen folder (not reported upstream yet)"
    ],
    "sent": [
     "Posted upstream (5 Dec): [issue 221](https://github.com/cgsecurity/testdisk/issues/221) configure.ac uuid checks swapped; [issue 222](https://github.com/cgsecurity/testdisk/issues/222) /logjson sector underflow; [issue 223](https://github.com/cgsecurity/testdisk/issues/223) /cmd resume and /logname refused as last arguments; [comment on 134](https://github.com/cgsecurity/testdisk/issues/134#issuecomment-7439125863) resume with a space in the path (221, 222, 223 and 134: fixed upstream 5-6 Dec, in our 83b464b; 134 still open there); [comment on PR 214](https://github.com/cgsecurity/testdisk/pull/214#issuecomment-7439275846) our test results. Patches 02-07 and the status files: not sent (our own features)."
