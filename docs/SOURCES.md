@@ -54,7 +54,7 @@ Our changes to these programs, and how we build them: [effigi/source](https://gi
 The makers of these parts work in other places. The source of these parts is on the stick, in the folder `boot\source`
 (51 MB). Our release on GitHub has it too, in one of two packages:
 
-- **Copy tools:** [effigi-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip) (36 MB)
+- **Copy tools:** [effigi-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/effigi-source.zip) (36 MB)
 - **qemu-img:** [effigi-qemu-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu-source.zip) (170 MB)
 
 | Part | Licence | Package | The maker's page |
