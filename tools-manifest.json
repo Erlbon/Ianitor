@@ -102,10 +102,10 @@
     },
     {
       "id": "peroxide-engine", "name": "PEroxide dejunker (BleachBit and Python)", "licence": "GPL-3.0-or-later (BleachBit), PSF (Python), MIT/BSD (pywin32, psutil)", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-26/peroxide-engine.zip",
-      "sha256": "4a8960721df29e4f0001b3240f829fc03f831b54354ffc2043d9e8e410f0956d", "size": 16057768, "unpack": "zip",
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/peroxide-engine.zip",
+      "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\peroxide\\engine", "page": "https://www.bleachbit.org/",
-      "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found."
+      "note": "212A: built by peroxide\\tools\\assemble_proto.py (about 32 MB); goes to the stick's data partition, not boot.wim. Without it the window opens and says the engine was not found. 31 Dec 2026: Python 3.13.17 (was 3.13.9), the newest 3.13 that python.org has as an embeddable build: 3.13.18 is source only. The rest of the engine is unchanged. NO url, sha256 OR size YET (31 Dec 2026): the new zip is not uploaded, so the builder leaves this out and says 'no download yet'; ToolPaths peroxide-engine set to a folder with the new files works. The zip made on the build machine: 16572031 bytes, SHA-256 faad8dc1f0567c731e030365588f3b01f0903d5cdbe133ccdc3c98b8e76091f8. After the upload, rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take peroxide-engine out of noUrlKnown in tests\\builder\\check.ps1."
     },
     {
       "id": "peroxide-source", "name": "BleachBit 6.0.6 source (GPL Corresponding Source for PEroxide)", "licence": "GPL-3.0-or-later", "closed": false, "default": true,

@@ -379,15 +379,15 @@
    "program": "Python (embeddable, inside the PEroxide engine)",
    "repo": "python/cpython",
    "repo_note": "(builds come from python.org)",
-   "ours_ref": "v3.13.9",
+   "ours_ref": "v3.13.17",
    "compare_ref": "3.13",
    "manifest_token": null,
-   "ours_label": "3.13.9",
+   "ours_label": "3.13.17",
    "patches": [
     "None."
    ],
    "sent": [],
-   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (embeddable, Windows, WinPE, the modules PEroxide imports); none hit our use. Not all 9414 read. Nine security releases (3.13.10 to 3.13.18) are behind us. Notes kept on the build machine.",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (embeddable, Windows, WinPE, the modules PEroxide imports); none hit our use. Not all 9414 read. 31 Dec 2026: 3.13.18 is out as source only; python.org has no Windows build of it, so 3.13.17 is the newest that we can use. Notes kept on the build machine.",
    "ahead_note": "counted on branch 3.13; main is far ahead and diverged",
    "rel_override": "none on GitHub (not checked on python.org)"
   },
@@ -514,7 +514,7 @@
    "notes": "Unpatched; 31 DLLs from MSYS2 with their licences (glib2, gnutls, nettle, gmp and others). No upstream checks done."
   },
   {
-   "program": "Python embeddable build 3.13.9",
+   "program": "Python embeddable build 3.13.17",
    "where": "python.org (same version as the cpython row)",
    "notes": "Download source; see the Python row."
   },
