@@ -361,7 +361,7 @@ Check 'pinned tools have 64-hex sha256' (@($man | Where-Object { $_.url -and -no
 # 1708A / test PC job 3 (6 Dec 2026): a user builds from downloads only, so every tool that is on by default (and every
 # required one) has a pinned https download. A tool left out here must be named in this list, with why, and is printed
 # on every run, so the gap is never silent.
-$noUrlKnown = @{ 'effigi-pack' = 'zstd.exe and xz.exe are not uploaded yet (2549B, 9 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths effigi-pack) works'; 'effigi-macrium' = 'img_to_vhdx.exe (Macrium) is not uploaded yet (10 Dec 2026, same rule as 2549B): plannedUrl in the tools file; a local build (ToolPaths effigi-macrium) works' }   # 6 Dec 2026: empty; testdisk-source got its zip on tools-2026-12-05
+$noUrlKnown = @{ 'effigi-pack' = 'zstd.exe and xz.exe are not uploaded yet (2549B, 9 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths effigi-pack) works'; 'effigi-macrium' = 'img_to_vhdx.exe (Macrium) is not uploaded yet (10 Dec 2026, same rule as 2549B): plannedUrl in the tools file; a local build (ToolPaths effigi-macrium) works'; 'testdisk' = 'the rebuilt zip is not uploaded yet (31 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths testdisk) works'; 'testdisk-source' = 'the rebuilt zip is not uploaded yet (31 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths testdisk-source) works'; 'effigi-tools' = 'the rebuilt zip is not uploaded yet (31 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths effigi-tools) works'; 'effigi-source' = 'the rebuilt zip is not uploaded yet (31 Dec 2026): plannedUrl in the tools file; a local build (ToolPaths effigi-source) works' }   # 6 Dec 2026: empty; testdisk-source got its zip on tools-2026-12-05
 $noUrl = @($man | Where-Object { -not $_.helper -and ($_.required -or $_.default) -and -not ($_.url -and ([string]$_.url).StartsWith('https://') -and $_.sha256 -and [int64]$_.size -gt 0) } | ForEach-Object { $_.id })
 $noUrlOpen = @($noUrl | Where-Object { -not $noUrlKnown.ContainsKey($_) })
 Check 'every default or required tool has a pinned https download (url, sha256, size)' ($noUrlOpen.Count -eq 0) ($noUrlOpen -join ', ')
@@ -411,8 +411,9 @@ $bs.Options['GiveAway'] = $true
 $bdg = Get-IbBuildDownload $man $bs @{ Name = 'x.esd'; Size = [int64]123 }
 $srcB = [int64](@($man | Where-Object { $_.sourceOf -and $_.url -and (Test-IbToolWanted $_ $bs $man) } | ForEach-Object { [int64]$_.size }) | Measure-Object -Sum).Sum
 Check 'build download: give-away adds the GPL source; a listed ESD counts its exact size' ($bdg.Tools -eq ($wantTools + $srcB) -and $bdg.Windows -eq 123 -and -not $bdg.WindowsGuess) ($bdg | ConvertTo-Json -Compress)
-$td = @($man | Where-Object { $_.id -eq 'testdisk' })[0]; $cdi = @($man | Where-Object { $_.id -eq 'crystaldiskinfo' })[0]; $dsr = @($man | Where-Object { $_.id -eq 'dossier' })[0]
-Check 'TestDisk and PhotoRec is flagged as an Ianitor build' ([string]$td.ianitorBuild -match 'not the standard program' -and (Get-IbToolOrigin $td) -eq 'Ianitor''s tools release (our own build)') ([string]$td.ianitorBuild)
+$td = @($man | Where-Object { $_.id -eq 'testdisk' })[0]; $cdi = @($man | Where-Object { $_.id -eq 'crystaldiskinfo' })[0]; $dsr = @($man | Where-Object { $_.id -eq 'dossier' })[0]; $bde = @($man | Where-Object { $_.id -eq 'bdeexport' })[0]
+Check 'TestDisk and PhotoRec is flagged as an Ianitor build' ([string]$td.ianitorBuild -match 'not the standard program') ([string]$td.ianitorBuild)
+Check 'our own build on the tools release says so' ((Get-IbToolOrigin $bde) -eq 'Ianitor''s tools release (our own build)') (Get-IbToolOrigin $bde)
 Check 'a tools-release copy never says "its maker"; a maker URL does' ((Get-IbToolOrigin $cdi) -eq 'Ianitor''s tools release' -and (Get-IbToolOrigin $dsr) -eq 'its maker') ((Get-IbToolOrigin $cdi) + ' / ' + (Get-IbToolOrigin $dsr))
 Check 'SumatraPDF is gone from the tools file (1402B)' (-not @($man | Where-Object { $_.id -eq 'sumatra' }).Count) ''
 # Get-IbAdkActivity: a fake package cache and installer logs under $Work, old files not counted

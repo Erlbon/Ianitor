@@ -1,4 +1,5 @@
 ntfs-3g (upstream ff38bd6) raw-device fixes for Cygwin/msys, v2 (2026-12-03).
+Made against ff38bd6; applies unchanged to 54f904c (release 2026.12.17), which the tools are built from.
 1. device.c: use the msys block-device ioctls (size, sector size, partition start).
 2. unix_io.c: pread/pwrite fall back to lseek+read/write on ESPIPE and restore the offset.
 3. unix_io.c + ntfsclone.c: before writing to a /dev/sdXN partition, lock and dismount the

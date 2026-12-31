@@ -5,7 +5,7 @@
   PURE LIBRARY - dot-source it; no window code, runs nothing on load. PowerShell 5.1, ASCII only.
 
   How PhotoRec is driven:
-  - PhotoRec from our own build (upstream git 02941e1, testdisk\source\patches\photorec-status-file.patch) runs in its scripted mode,
+  - PhotoRec from our own build (upstream git 83b464b, testdisk\source\patches\photorec-status-file.patch) runs in its scripted mode,
     "photorec_win.exe /log /d <out>\rec /cmd <device> <commands>", in its output folder, so photorec.log lands beside
     the files. The files go to <out>\rec.1, rec.2 ... (500 to a folder).
   - The patch: with PHOTOREC_STATUS_FILE set (Start-PrJob sets it for the child only) PhotoRec writes one status line
@@ -14,7 +14,7 @@
     writing and quits, with no question on the console. A full target ends the run (nospace) instead of asking.
   - Without the patch (CGSecurity's own build) it still works the old way (817A): files are counted in the folder,
     done = no photorec_win left AND the folder unchanged for 3 checks; Stop kills it.
-  - Only the type names in $script:PrKindTypes are used: each is one of PhotoRec's own, in git 02941e1 (a name it does not know
+  - Only the type names in $script:PrKindTypes are used: each is one of PhotoRec's own, in git 83b464b (a name it does not know
     stops it with "Syntax error in command line").
 
   Get-PrExe [-Exe p]                         photorec_win.exe on the stick, or ''

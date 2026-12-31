@@ -77,14 +77,15 @@ Sensors views. The build gives each tool a tile or menu entry only when all of i
 
 - It searches the free space only, or everywhere, by kind of file. It saves into a new folder, and then sorts the files into
   Pictures, Documents, Video, Music, Archives and Other (1435C-1439A).
-- Our window drives our PhotoRec build: upstream git 02941e1 with our status patch, and the minimum picture size of upstream
+- Our window drives our PhotoRec build: upstream git 83b464b with our status patch, and the minimum picture size of upstream
   PR 214 for "Skip small pictures" (1462A-1467A).
 - A button at the foot opens the full PhotoRec console.
 
 ### TestDisk-I
 
-- Our window drives our TestDisk build with scripted runs (`/log /cmd`). The build is upstream git 02941e1 (1460A) with five
-  patches: the GPT phantom fix (1451), 1 MiB Quick Search on GPT (1456), and aids for `/cmd` (1452, 1454, 1457).
+- Our window drives our TestDisk build with scripted runs (`/log /cmd`). The build is upstream git 83b464b with seven
+  patches: the GPT phantom fix (1451), 1 MiB Quick Search on GPT (1456), and aids for `/cmd` (1452, 1454, 1457, 1564A,
+  1557B).
 - A button at the foot opens the full TestDisk console in the Ianitor colours. The partition table of every disk is saved
   first. If that fails, the window asks before it opens TestDisk.
 

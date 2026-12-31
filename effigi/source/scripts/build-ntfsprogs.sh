@@ -7,7 +7,7 @@
 # or from Git Bash / the Claude Bash tool:
 #   MSYSTEM=MSYS /c/msys64/usr/bin/bash.exe -l <ianitor-tools>/scripts/build-ntfsprogs.sh SRC BUILD OUT
 #
-#   SRC   ntfs-3g source tree that already has ./configure (e.g. <ianitor-tools>/src/ntfs-3g-ff38bd6-rawdev)
+#   SRC   ntfs-3g source tree that already has ./configure (e.g. <ianitor-tools>/src/ntfs-3g-54f904c-rawdev)
 #   BUILD empty or new directory for the out-of-tree build (scratch space)
 #   OUT   new directory that receives the 12 exes and their 3 msys DLLs
 #

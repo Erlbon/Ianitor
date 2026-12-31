@@ -1,6 +1,6 @@
 # Build notes
 
-All builds done 2026-12-02 on Windows 11, using MSYS2 (installed with
+All builds done 2026-12-02 (the ntfsprogs again 2026-12-31) on Windows 11, using MSYS2 (installed with
 `winget install --id MSYS2.MSYS2`) at `C:\msys64`. Packages added with pacman:
 `base-devel gcc make autoconf automake libtool pkg-config gettext-devel libgcrypt-devel libuuid-devel`
 (MSYS env) and `mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-make mingw-w64-ucrt-x86_64-popt
@@ -44,9 +44,17 @@ In a Git Bash / Claude Bash tool, `MSYSTEM=MSYS ./usr/bin/bash.exe -lc "..."` fr
 - Build: `mingw32-make -f Makefile.mingw64 CXX=g++ -j12 gdisk sgdisk fixparts`
   with `PATH=/ucrt64/bin:$PATH`. Output: `gdisk64.exe sgdisk64.exe fixparts64.exe`, statically linked.
 
-## ntfs-3g ntfsprogs 2026.11.30 (MSYS env, several workarounds)
+## ntfs-3g ntfsprogs 2026.12.17 (MSYS env, several workarounds)
 
-- Source: https://github.com/tuxera/ntfs-3g, commit `ff38bd642136e0ed96bf9e6627245dd054c16703`.
+- Source: https://github.com/tuxera/ntfs-3g, commit `54f904ce9ac2abcbc357bc67cebc9eb521f34279` (release 2026.12.17).
+- 2026-12-31: moved here from ff38bd6 (2026.11.30). That version reads and writes NTFS-compressed files wrongly:
+  past 4 GiB, a block that is stored uncompressed comes back as other bytes with no error (upstream issue 244), and
+  a write can damage the file (issue 242; Ianitor only reads). `tests\testdisk\test-ntfs-compressed.ps1` shows the
+  first fault with the old `ntfscat.exe` and passes with this one.
+- The GitHub archive of the commit has the same source files as Tuxera's `ntfs-3g_ntfsprogs-2026.12.17.tgz`, which
+  matches the SHA-256 that Tuxera publishes. The raw-device patch below applies to it unchanged.
+- Built with gcc 16.2.0-1 and msys2-runtime 3.6.12-1. The sections below name the older tree (ff38bd6): they say how
+  the patch was made and tested then. No raw disk was read or written with this build.
 - `./autogen.sh` first (needs autoconf/automake/libtool). Build in a separate directory from a copy of
   the source tree.
 - Native MinGW (UCRT64) fails (`pwd.h`, `uid_t`, `gid_t`, `fork`, `setsid`).

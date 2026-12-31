@@ -257,6 +257,7 @@ $chk = Test-IanitorPartBackup -Folder $b.Folder
 Check (@($chk.Info.Restore).Count -eq 0) 'a disk that had no table: the backup has nothing to put back'
 $r = Run $w 'write' 'gpt'
 Check $r.Wrote 'TestDisk wrote the table'
+Check (@((Read-At $w (2 * 512 + 16) 16) | Where-Object { $_ -ne 0 }).Count -gt 0) 'the written partition has its own GUID, not zeros (upstream issue 221)'
 $r = Run $w 'quick'
 Check ($r.Table -eq 'EFI GPT' -and (Has $r.Current $ntfsStart $ntfsLen)) 'read again: the NTFS partition is in a GPT table'
 # 1434A: TestDisk leaves the wiped GPT's disk GUID at zero; Set-TdGptDiskGuid gives both headers the same fresh one

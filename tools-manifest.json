@@ -42,27 +42,27 @@
     },
     {
       "id": "testdisk", "name": "TestDisk and PhotoRec", "licence": "GPL-2.0", "closed": false, "default": true,
-      "ianitorBuild": "Ianitor's own build, not the standard program: newer source (git 02941e1) with our patches, run in Ianitor's own windows",
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/testdisk.zip",
-      "sha256": "0d5b2b2bb0714cb7fda5c68f1d6713298fbc08c49b69b726977f8236cac74db1", "size": 3759459, "unpack": "zip",
+      "ianitorBuild": "Ianitor's own build, not the standard program: newer source (git 83b464b) with our patches, run in Ianitor's own windows",
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/testdisk.zip",
+      "unpack": "zip",
       "pe": { "folder": "TestDisk", "exe": "testdisk_win.exe" }, "page": "https://www.cgsecurity.org/",
-      "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 02941e1 (15 Nov 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch, upstream PR 214's minimum picture size (photorec-image-min.patch) and five TestDisk patches (testdisk-01..05: GPT phantom fix 1451, 1 MiB Quick Search on GPT 1456, /cmd status 1452, status file 1454, /cmd MFT repair 1457) (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source."
+      "note": "1430B-1434A, 1460A (4 Dec 2026): OUR build of TestDisk / PhotoRec from upstream's git commit 83b464b (26 Dec 2026, 7.3-WIP; not the 7.2 release), with our PhotoRec status patch, upstream PR 214's minimum picture size (photorec-image-min.patch) and seven TestDisk patches (testdisk-01..07: GPT phantom fix 1451, 1 MiB Quick Search on GPT 1456, /cmd status 1452, status file 1454, /cmd MFT repair 1457, boot menu on GPT 1564A, copy chosen files 1557B) (no Qt, so no QPhotoRec): testdisk\\source\\scripts\\build-testdisk.sh, then assemble-testdisk.sh makes this folder (about 8 MB). Its source is testdisk-source. Rebuilt 31 Dec 2026 with ntfs-3g 2026.12.17 (the older one read NTFS-compressed files wrongly past 4 GiB), libjpeg-turbo 3.2.2 and zlib 1.4. The zip on tools-2026-12-05 (SHA-256 0d5b2b2b...) was built without testdisk-07, so TestDisk-I cannot copy files with it. NO url, sha256 OR size YET (31 Dec 2026): the new zip is not uploaded, so the builder leaves this out and says 'no download yet'; ToolPaths testdisk set to a folder with the new files works. The zip made on the build machine: 3643619 bytes, SHA-256 af6505bf545a153ba1523fcd35a026e541ca4f40bdaf2c7a09e3c9c60ac2dee0. After the upload, rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take testdisk out of noUrlKnown in tests\\builder\\check.ps1."
     },
     {
       "id": "testdisk-source", "name": "TestDisk and PhotoRec: source (GPL Corresponding Source)", "licence": "GPL-2.0-or-later (TestDisk), LGPL-2.0 (libext2fs, libntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/testdisk-source.zip",
-      "sha256": "0492827e339c4b126f2075f038120959d80bdad96622dc7235df67ee6fc379ee", "size": 24384128, "unpack": "zip",
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/testdisk-source.zip",
+      "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\testdisk\\source", "page": "https://github.com/cgsecurity/testdisk, https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/, https://github.com/libjpeg-turbo/libjpeg-turbo, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
-      "sourceOf": "testdisk", "subName": "its source (GPL): TestDisk git 02941e1, e2fsprogs, libjpeg-turbo, ntfs-3g, MSYS2 runtime",
+      "sourceOf": "testdisk", "subName": "its source (GPL): TestDisk git 83b464b, e2fsprogs, libjpeg-turbo, ntfs-3g, MSYS2 runtime",
       "pin": {
-        "testdisk-02941e1.tar.gz": "ee2da7666a7a61f2f032595789b9e7dc29617a44f0c5b90c84e1dca6d7ecfbb4",
+        "testdisk-83b464b.tar.gz": "41f706c206f907afca5374942de474b0ecf8483c714ca8349486248b4eb8da87",
         "e2fsprogs-1.47.4.tar.xz": "fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b",
-        "libjpeg-turbo-3.2.1.tar.gz": "c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f",
-        "ntfs-3g-ff38bd6-rawdev.tar.gz": "c7a634ede5363d3430ca28e91a9e5c7f58c76125277cb4741d982786a10976c7",
+        "libjpeg-turbo-3.2.2.tar.gz": "6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a",
+        "ntfs-3g-54f904c-rawdev.tar.gz": "07c747a5b0b38582af77f9ab13ffd3c9c8b448a24c884ff87d12531407a00d2e",
         "msys2-runtime-3.6.12-1.src-trimmed.tar.xz": "86af9cadc8caa41afa70b1f0cc8fbbf7ec597d223c33b6a872842f27dd7685c2",
         "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0"
       },
-      "note": "1433A: about 24 MB on the stick's data partition, never boot.wim; its own folder, the two MSYS2 archives copied from Effigi's set so it is complete without Effigi. 6 Dec 2026: a flat zip of the six pinned archives on the tools release tools-2026-12-05 (made on the test PC; the TestDisk, e2fsprogs and libjpeg-turbo archives downloaded again and matched their pins); a local folder (ToolPaths: testdisk-source) still wins. Each file pinned by SHA-256; the repo's testdisk\\source (build scripts, notes, BUILD.txt) goes beside them in ianitorpe\\testdisk\\source\\ianitor. The TestDisk archive is unchanged (GitHub's archive of commit 02941e1, our own SHA-256: a commit has no published one); our patch is in ianitor\\patches and applied by the build script."
+      "note": "1433A: about 24 MB on the stick's data partition, never boot.wim; its own folder, the two MSYS2 archives copied from Effigi's set so it is complete without Effigi. A flat zip of the six pinned archives; a local folder (ToolPaths: testdisk-source) still wins. Each file pinned by SHA-256; the repo's testdisk\\source (build scripts, notes, BUILD.txt) goes beside them in ianitorpe\\testdisk\\source\\ianitor. The TestDisk archive is unchanged (GitHub's archive of commit 83b464b, our own SHA-256: a commit has no published one); our patches are in ianitor\\patches and applied by the build script. NO url, sha256 OR size YET (31 Dec 2026): the new zip is not uploaded, so the builder leaves this out and says 'no download yet'; ToolPaths testdisk-source set to a folder with the new files works. The zip made on the build machine: 24379512 bytes, SHA-256 14e5781b5e714e1bbf97468237b133a4962cc945c164f4616a6eb30d913633d8. After the upload, rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take testdisk-source out of noUrlKnown in tests\\builder\\check.ps1."
     },
     {
       "id": "crystaldiskinfo", "name": "CrystalDiskInfo", "licence": "MIT", "closed": false, "default": true,
@@ -159,37 +159,37 @@
     },
     {
       "id": "effigi-tools", "name": "Effigi disk copier (ddrescue, sgdisk, ntfs-3g)", "licence": "GPL-2.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv)", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-tools.zip",
-      "sha256": "cd87fdef5e74e48815b047f775a8db0870965cb46dd1611862153859ff72fc64", "size": 16474447, "unpack": "zip",
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/effigi-tools.zip",
+      "unpack": "zip",
       "pe": null, "web": "effigi", "page": "the ianitor-tools build (ianitor-tools\\bin); its GPL source is the entry effigi-source",
       "pin": {
         "ddrescue.exe": "c633b606fd0f5d58013525a6d6a8fde23ec99c01e743bdce35efbf339e754a98",
         "sgdisk64.exe": "7c7dbbe9f30e95420772c36b83535f17f31d7674085fc5091cc47b3cd53f3ca9",
-        "ntfscat.exe": "d4f148bf1fa3ab778c9c307441471216cf21db9b366c38d5158291314755d9f3",
-        "ntfscluster.exe": "61031ae10652c80f9f4373a1e86c9441784c3ea99763d346953a79d86c4a5788",
+        "ntfscat.exe": "9d9fb51fa468d9518d436feb217531b9fd48d7fba34378f3423acd19541a6b65",
+        "ntfscluster.exe": "d8013bd957feb8e19fd23ba824cf554f8cd8a1f2d9a62a3f0a46c016229c7bcf",
         "msys-2.0.dll": "d5983eccf5ac3340bc35774f68e576ea1735eb01e7a7578d9bfb30e8b065a5e2",
         "msys-gcc_s-seh-1.dll": "38118e2bb6231318025efdfd8fc836baa6697e0e9ec9f9ac25deddcdda4bd136",
         "msys-stdc++-6.dll": "632f62c0cf262089595ccfda2b2f6ab7654d5022cc1f1548b695283dd52afbe8",
         "msys-iconv-2.dll": "26245bdadc04ef282ec7f64a434cb0390a1965da9c2e329cad546926c0510e36",
         "msys-intl-8.dll": "50f7de0c712d867ddca2c9eb8562ca6ee2d69e120e798ec6126ad29dd1ed5402"
       },
-      "note": "Card 504 (Effigi, Copy to a new disk). Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins (the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026 (ntfs tools = the rawdev v2 build)."
+      "note": "Card 504 (Effigi, Copy to a new disk). A local folder (ToolPaths) still wins (the ianitor-tools bin folder). The build copies exactly the pinned files into X:\\Windows\\Web\\Ianitor\\effigi and checks each SHA-256; a missing or changed file leaves Effigi out of the build (tile and menu entry too). The licences come from the licenses folder beside bin, plus the repo's effigi\\licenses (SOURCE.txt and the notices of what sgdisk64 has built in). Pins of 3 Dec 2026, but ntfscat.exe and ntfscluster.exe of 31 Dec 2026 (ntfs-3g 2026.12.17 with the rawdev v2 patch). NO url, sha256 OR size YET (31 Dec 2026): the new zip is not uploaded, so the builder leaves this out and says 'no download yet'; ToolPaths effigi-tools set to a folder with the new files works. The zip made on the build machine: 16031730 bytes, SHA-256 c81639c065707a12fb966bc701e6955de91e774cb72f3e3a94f5c42ebd3d905a. After the upload, rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take effigi-tools out of noUrlKnown in tests\\builder\\check.ps1."
     },
     {
       "id": "effigi-source", "name": "Effigi disk copier: source (GPL Corresponding Source)", "licence": "GPL-2.0-or-later (ddrescue), GPL-2.0 (GPT fdisk, ntfs-3g), LGPL (msys2 runtime, libiconv, gettext)", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip",
-      "sha256": "7403fb235c1d06334bd8347a59a972efaba520f2508afa1751cf9a35d2c63c51", "size": 35731210, "unpack": "zip",
+      "plannedUrl": "https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/effigi-source.zip",
+      "unpack": "zip",
       "pe": null, "stick": "ianitorpe\\effigi\\source", "page": "https://ftp.gnu.org/gnu/ddrescue/, https://git.code.sf.net/p/gptfdisk/code, https://github.com/tuxera/ntfs-3g, https://repo.msys2.org/msys/sources/",
       "sourceOf": "effigi-tools", "subName": "its source (GPL): ddrescue, GPT fdisk, ntfs-3g, MSYS2 runtime",
       "pin": {
         "ddrescue-1.30.tar.lz": "2264622d309d6c87a1cfc19148292b8859a688e9bc02d4702f5cd4f288745542",
         "gptfdisk-1.0.10.2-e32052d.tar.gz": "4ec8407019b6d69686a9705a93b88ffea90b2b03092ccc94504d34ad21ba9207",
-        "ntfs-3g-ff38bd6-rawdev.tar.gz": "c7a634ede5363d3430ca28e91a9e5c7f58c76125277cb4741d982786a10976c7",
+        "ntfs-3g-54f904c-rawdev.tar.gz": "07c747a5b0b38582af77f9ab13ffd3c9c8b448a24c884ff87d12531407a00d2e",
         "msys2-runtime-3.6.12-1.src-trimmed.tar.xz": "86af9cadc8caa41afa70b1f0cc8fbbf7ec597d223c33b6a872842f27dd7685c2",
         "libiconv-1.19.1-1.src.tar.zst": "215b4b911198803ca9488e46c286501d3f5f5bb84099a35d4a51f7a2847be0e0",
         "gettext-0.22.5-1.src.tar.zst": "e07a0b3e6716aae86dc0edd2dcdc8864731d56051345592b53659a3840ccfbd8"
       },
-      "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. Downloaded from the tools release tools-2026-12-05 (a zip of the laptop's local folder, 1830B); a local folder (ToolPaths) still wins, each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away."
+      "note": "1310A 1313A 1315C 1400A: about 36 MB on the stick's data partition, never boot.wim. A local folder (ToolPaths) still wins, each file pinned by SHA-256; the repo's effigi\\source (our patches, build script, BUILD.txt) goes beside them in ianitorpe\\effigi\\source\\ianitor. The MSYS2 runtime source is MSYS2's package with its bundled git history replaced by the tree at tag cygwin-3.6.12 (1400A; README-ianitor.txt inside). The three MSYS2 source packages match the shipped DLLs (checked 4 Dec 2026 against MSYS2's binary packages). 1314B: without it Effigi still builds, with a note at the end not to give the stick away. NO url, sha256 OR size YET (31 Dec 2026): the new zip is not uploaded, so the builder leaves this out and says 'no download yet'; ToolPaths effigi-source set to a folder with the new files works. The zip made on the build machine: 35717597 bytes, SHA-256 5afd1ac8a3d45895dc301c4330520f8c503ce16fd42cec04cda350a408d7444c. After the upload, rename plannedUrl to url, fill in sha256 and size from GitHub's digest, and take effigi-source out of noUrlKnown in tests\\builder\\check.ps1."
     },
     {
       "id": "effigi-ewf", "name": "Effigi E01 and Ex01 tools (libewf: ewfacquire, ewfexport, ewfverify, ewfinfo)", "licence": "LGPL-3.0-or-later (libewf and its ewftools), zlib (zlib, linked in), LGPL (msys2 runtime, already carried by effigi-tools)", "closed": false, "default": true,

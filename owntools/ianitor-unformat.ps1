@@ -1285,7 +1285,7 @@ function Open-UfFolder([string]$Dir) {
 # ---------------------------------------------------------------------------
 
 # 1439A: the run itself is the shared PhotoRec engine (IanitorPhotoRec.ps1, as PhotoRec-I); this step keeps its own
-# choice of types and partition. PhotoRec's own names for the file families (checked against photorec git 02941e1: a name it
+# choice of types and partition. PhotoRec's own names for the file families (checked against photorec git 83b464b: a name it
 # does not know stops it with "Syntax error in command line"; 'heic' is one). doc = old Office, zip = new Office/odt/zip,
 # mov = mp4/mov/3gp, riff = avi, asf = wmv, tif = most camera raw files.
 $script:PrTypes = @('jpg', 'png', 'gif', 'bmp', 'tif', 'psd', 'pdf', 'doc', 'zip', 'txt', 'mov', 'mkv', 'riff', 'asf', 'mpg')
