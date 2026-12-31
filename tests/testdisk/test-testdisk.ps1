@@ -519,7 +519,7 @@ if ($FilesSource) {
     $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
     $cl = Read-TdCopyLog -Path $jc.Log
     $made = @(Get-ChildItem -LiteralPath $top -Recurse -File | ForEach-Object { $_.FullName.Substring($top.Length) })
-    Check ($cl.Done -and $cl.Ok -eq 1 -and $made.Count -eq 1 -and $made[0] -like '\in\*') 'a deleted file named ../../g.b is undeleted, and stays in the chosen folder' ('ok ' + $cl.Ok + ': ' + ($made -join ', '))
+    Check ($cl.Done -and $cl.Ok -eq 1 -and $made.Count -eq 1 -and $made[0] -like '\in\New stuff\*') 'a deleted file named ../../g.b is undeleted to its own folder in the chosen folder' ('ok ' + $cl.Ok + ': ' + ($made -join ', '))
     # deleted files: this image has none; the listing must still run to the end
     $rd = Run $cpImg 'deleted' 'gpt' 2
     Check ($rd.Exited -and -not $rd.SyntaxError) 'the NTFS deleted-file listing runs to the end (this image has no deleted files)' (($rd.Errors) -join '; ')

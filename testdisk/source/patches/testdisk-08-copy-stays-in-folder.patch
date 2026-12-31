@@ -10,7 +10,8 @@ system. TestDisk put such a name into the path it writes to, and the file landed
 What this patch changes, in src/dir.c, where every copy makes its local path:
 - fopen_local() and mkdir_local(): below the chosen folder, a "\" becomes "_" (Windows builds only; elsewhere it is a
   normal character), and a name made only of dots and spaces becomes "_" signs. This covers every file system.
-- gen_local_filename(), used by the NTFS undelete for one name at a time: a "/" becomes "_". The "\" was already changed.
+- gen_local_filename(), used by the NTFS undelete for the file's name and for the path of its folder: the same, so a
+  deleted /docs/2026/letter.txt still goes to docs/2026/letter.txt. The "\" was already changed.
 The names in the listing do not change, so "copychosen" finds a file by the name that the listing shows.
 Two names that differ only in these characters become the same name in the copy; the later file replaces the earlier one.
 
@@ -19,7 +20,7 @@ GPL 2 or later, as TestDisk.
 
 --- a/src/dir.c
 +++ b/src/dir.c
-@@ -874,11 +874,37 @@
+@@ -874,11 +874,35 @@
  }
  #endif
  
@@ -49,15 +50,14 @@ GPL 2 or later, as TestDisk.
  {
    const int l=strlen(filename);
    char *dst=(char *)MALLOC(l+1);
-+  char *sep;
-   filename_convert(dst, filename, l);
-+  /* Ianitor (patch 08): one name, not a path */
-+  while((sep=strchr(dst, '/'))!=NULL)
-+    *sep='_';
+-  filename_convert(dst, filename, l);
++  char *below=path_below(filename);	/* Ianitor (patch 08): a name, or the path of its folder */
++  filename_convert(dst, below, l);
++  free(below);
  #if defined(DJGPP) || defined(__CYGWIN__) || defined(__MINGW32__)
    if(filename[0]!='\0' && filename[1]==':')
      dst[1]=':';
-@@ -891,6 +917,7 @@
+@@ -891,6 +915,7 @@
  #ifdef DISABLED_FOR_FRAMAC
    return NULL;
  #else
@@ -65,7 +65,7 @@ GPL 2 or later, as TestDisk.
    const int l1=(localroot==NULL?0:strlen(localroot));
    const int l2=strlen(pathname);
    char *localdir=(char *)MALLOC(l1+l2+1);
-@@ -898,14 +925,22 @@
+@@ -898,14 +923,22 @@
    char *dst;
    if(localroot!=NULL)
      memcpy(localdir, localroot, l1);
@@ -88,7 +88,7 @@ GPL 2 or later, as TestDisk.
  #endif
    /* Need to create the parent and maybe convert the pathname */
    if(localroot!=NULL)
-@@ -953,6 +988,7 @@
+@@ -953,6 +986,7 @@
  #else
  #warning "You need a mkdir function!"
  #endif
@@ -96,7 +96,7 @@ GPL 2 or later, as TestDisk.
    return localdir;
  #endif
  }
-@@ -980,22 +1016,26 @@
+@@ -980,22 +1014,26 @@
  #ifdef DISABLED_FOR_FRAMAC
    return NULL;
  #else
@@ -126,7 +126,7 @@ GPL 2 or later, as TestDisk.
    memcpy(dst, localroot, l1+1);
    dst+=l1;
    while(*src!='\0')
-@@ -1041,8 +1081,12 @@
+@@ -1041,8 +1079,12 @@
    }
    f_out=fopen(*localfilename,"wb");
    if(f_out)
