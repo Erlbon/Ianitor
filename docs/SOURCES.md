@@ -16,7 +16,7 @@ When you change a version in `tools-manifest.json`, change it here too.
 
 | Part | Licence | Source on GitHub |
 |---|---|---|
-| 7-Zip 26.06 | LGPL-2.1, with the unRAR restriction | [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.06) |
+| 7-Zip 26.07 | LGPL-2.1, with the unRAR restriction | [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07) |
 | BitLocker: libbde 20260916 | LGPL-3.0-or-later | [libyal/libbde](https://github.com/libyal/libbde/tree/20260916) |
 | Dossier | GPL-3.0-or-later | [Erlbon/dossier](https://github.com/Erlbon/dossier/tree/v2026-11-23-04) |
 | Hardware: LibreHardwareMonitor 0.9.6 | MPL-2.0 | [LibreHardwareMonitor/LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6) |

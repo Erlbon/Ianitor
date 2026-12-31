@@ -71,12 +71,13 @@ $IbAdkFeatures = @{
 # Pinget (Devolutions, MIT): the portable winget-compatible client; the builder always uses it, never winget (913B).
 # 0.15.0 (test PC job 2, 6 Dec 2026): 0.14.1 took the installer's file name from the URL, and Microsoft's fwlink for the
 # ADK has none ("failed to replace ...\pinget-install\ with ...\.part"); 0.15.0 names it <id>.<version>.exe instead.
+# 0.16.0 (31 Dec 2026): passes the --override value on unchanged, where 0.15.0 split it and joined it again.
 # Each version has its own folder (cache\pinget\<version>), so a work folder that holds an older pinget never uses it.
 $IbPinget = @{
-    Version = '0.15.0'
-    Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.15.0/pinget-windows-x64.zip'
-    Sha256  = 'da186b642024a1213dd83fc749a90cb8f0e195919f728c919d28f99c1c1f278f'
-    Size    = 7689071
+    Version = '0.16.0'
+    Url     = 'https://github.com/Devolutions/pinget/releases/download/v0.16.0/pinget-windows-x64.zip'
+    Sha256  = '619f8969d562498e01a6e9e82acc26805acbab322dcd5f2ec2c2a12634ec9603'
+    Size    = 7391385
 }
 
 # Job 4 (1844A-1850A, 6 Dec 2026): this PC's own Windows can be the Windows source when its system files are the
@@ -464,10 +465,10 @@ function Get-IbAdkSetupSwitches([string]$Id, [string]$WorkDir, [string]$InstallP
 function Get-IbAdkInstallArgs([string]$Kind, [string]$Id, [string]$WorkDir, $InstallPath = $null) {
     # $InstallPath: $null = Get-IbAdkInstallPath (this PC); '' = no /installpath (the tests give it either way)
     # the install line for one ADK package, pinned to the tested version. --disable-interactivity: the job runs
-    # hidden, so nothing may wait on a question. winget also needs --accept-source-agreements (pinget 0.15.0 accepts
-    # it and ignores it; 0.14.1 refused it, checked 1 Dec 2026). --override replaces the manifest's "/quiet" with
+    # hidden, so nothing may wait on a question. winget also needs --accept-source-agreements (pinget accepts
+    # it and ignores it since 0.15.0; 0.14.1 refused it, checked 1 Dec 2026). --override replaces the manifest's "/quiet" with
     # Get-IbAdkSetupSwitches, as ONE argument: the line is joined with spaces, so it is quoted and its own quotes
-    # escaped (\"); pinget splits it at spaces outside quotes and drops the quotes (split_installer_switches).
+    # escaped (\"); pinget passes it on as it is, and the installer splits it as Windows does.
     $a = @('install', '--id', $Id, '--exact', '--version', $IbAdkTested, '--silent', '--accept-package-agreements', '--disable-interactivity')
     $a += '--override'
     if ($null -eq $InstallPath) { $InstallPath = Get-IbAdkInstallPath $WorkDir }
