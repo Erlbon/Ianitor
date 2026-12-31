@@ -15,7 +15,7 @@
   keeps no filter. JPG and PNG only (photorec-image-min.patch, upstream PR 214); a picture whose size cannot be read
   is kept.
 
-  - The engine is PhotoRec from our build (upstream git 02941e1, 1460A) with the status patch and photorec-image-min.patch (upstream PR 214; testdisk\source\patches): a real percent, time
+  - The engine is PhotoRec from our build (upstream git 83b464b) with the status patch and photorec-image-min.patch (upstream PR 214; testdisk\source\patches): a real percent, time
     left and a clean stop. CGSecurity's own build works too, without percent (the engine says how).
   - Outside the PE only image files.
 
@@ -747,7 +747,7 @@ $script:Combo.Add_DrawItem({
 $again = New-PrButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(454, 74); $root.Controls.Add($again)
 $imgBtn = New-PrButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: PhotoRec by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with a status patch and AIVensk''s small-pictures patch (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
+$credit = 'Engine: PhotoRec by Christophe Grenier (GPL 2), upstream code of 26 Dec 2026 (git 83b464b), built by Ianitor with a status patch and AIVensk''s small-pictures patch (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # "Open the full PhotoRec" in the foot, before the credit (as TestDisk-I)
 $script:FootCredit = $script:Page.Foot.Controls[0]

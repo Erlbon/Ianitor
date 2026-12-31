@@ -16,7 +16,7 @@ When you change a version in `tools-manifest.json`, change it here too.
 
 | Part | Licence | Source on GitHub |
 |---|---|---|
-| 7-Zip 26.06 | LGPL-2.1, with the unRAR restriction | [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.06) |
+| 7-Zip 26.07 | LGPL-2.1, with the unRAR restriction | [ip7z/7zip](https://github.com/ip7z/7zip/tree/26.07) |
 | BitLocker: libbde 20260916 | LGPL-3.0-or-later | [libyal/libbde](https://github.com/libyal/libbde/tree/20260916) |
 | Dossier | GPL-3.0-or-later | [Erlbon/dossier](https://github.com/Erlbon/dossier/tree/v2026-11-23-04) |
 | Hardware: LibreHardwareMonitor 0.9.6 | MPL-2.0 | [LibreHardwareMonitor/LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/v0.9.6) |
@@ -27,7 +27,7 @@ When you change a version in `tools-manifest.json`, change it here too.
 | Hardware: PawnIO modules 0.2.2 | LGPL-2.1 | [namazso/PawnIO.Modules](https://github.com/namazso/PawnIO.Modules/tree/0.2.2) |
 | PEroxide: BleachBit 6.0.6 | GPL-3.0-or-later | [bleachbit/bleachbit](https://github.com/bleachbit/bleachbit/tree/v6.0.6), our part: [peroxide](https://github.com/Erlbon/Ianitor/tree/main/peroxide) |
 | Salvage: RecuperaBit 1.1.6 | GPL-3.0-or-later | [Lazza/RecuperaBit](https://github.com/Lazza/RecuperaBit/tree/90930dc8e104bb2198c1596004d355066d314d4b) |
-| TestDisk and PhotoRec, git 02941e1 | GPL-2.0 | [cgsecurity/testdisk](https://github.com/cgsecurity/testdisk/tree/02941e1b0fce14a33932724de85cbe8385bb70d0), our changes: [testdisk/source](https://github.com/Erlbon/Ianitor/tree/main/testdisk/source) |
+| TestDisk and PhotoRec, git 83b464b | GPL-2.0 | [cgsecurity/testdisk](https://github.com/cgsecurity/testdisk/tree/83b464bba51cbe6b8737494e53361926cbde3abf), our changes: [testdisk/source](https://github.com/Erlbon/Ianitor/tree/main/testdisk/source) |
 | In TestDisk: libext2fs, from e2fsprogs 1.47.4 | LGPL-2.0 | [tytso/e2fsprogs](https://github.com/tytso/e2fsprogs/tree/v1.47.4) |
 | Virus scan: ClamAV 1.4.7 | GPL-2.0 | [Cisco-Talos/clamav](https://github.com/Cisco-Talos/clamav/tree/clamav-1.4.7) |
 | WinDirStat 2.9.3 | GPL-3.0-or-later | [windirstat/windirstat](https://github.com/windirstat/windirstat/tree/release/v2.9.3) |
@@ -38,7 +38,7 @@ Our changes to these programs, and how we build them: [effigi/source](https://gi
 
 | Part | Licence | Source on GitHub |
 |---|---|---|
-| ntfs-3g, git ff38bd6 (also in TestDisk) | GPL-2.0, LGPL-2.0 | [tuxera/ntfs-3g](https://github.com/tuxera/ntfs-3g/tree/ff38bd642136e0ed96bf9e6627245dd054c16703) |
+| ntfs-3g, git 54f904c (also in TestDisk) | GPL-2.0, LGPL-2.0 | [tuxera/ntfs-3g](https://github.com/tuxera/ntfs-3g/tree/54f904ce9ac2abcbc357bc67cebc9eb521f34279) |
 | MSYS2 runtime 3.6.12 (also in TestDisk) | LGPL-3.0 | [msys2/msys2-runtime](https://github.com/msys2/msys2-runtime/tree/msys2-3.6.12) |
 | libewf 20260924 | LGPL-3.0-or-later | [libyal/libewf](https://github.com/libyal/libewf/tree/20260924) |
 | qemu-img, from QEMU 11.0.1 | GPL-2.0-or-later | [qemu/qemu](https://github.com/qemu/qemu/tree/v11.0.1) |
@@ -54,7 +54,7 @@ Our changes to these programs, and how we build them: [effigi/source](https://gi
 The makers of these parts work in other places. The source of these parts is on the stick, in the folder `boot\source`
 (51 MB). Our release on GitHub has it too, in one of two packages:
 
-- **Copy tools:** [effigi-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-source.zip) (36 MB)
+- **Copy tools:** [effigi-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-31/effigi-source.zip) (36 MB)
 - **qemu-img:** [effigi-qemu-source.zip](https://github.com/Erlbon/Ianitor/releases/download/tools-2026-12-05/effigi-qemu-source.zip) (170 MB)
 
 | Part | Licence | Package | The maker's page |

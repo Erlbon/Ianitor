@@ -1,18 +1,23 @@
 # TestDisk build notes
 
-Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-04 on Windows 11 with MSYS2 at `C:\msys64`, from
-upstream's source with nine patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
-file) and seven to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B). The script `scripts/build-testdisk.sh` does every step
+Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-31 on Windows 11 with MSYS2, from
+upstream's source with ten patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
+file) and eight to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B, and 08 without a number). The script `scripts/build-testdisk.sh` does every step
 below; these notes say why.
 
-## Which TestDisk (1460A, 4 Dec 2026)
+## Which TestDisk (1460A)
 
-Upstream's git code at commit 02941e1 (15 Nov 2026, version string 7.3-WIP), not the 7.2 release of 22 Feb 2024.
+Upstream's git code at commit 83b464b (26 Dec 2026, version string 7.3-WIP), not the 7.2 release of 22 Feb 2024.
 Upstream has one line of development (master) and no maintenance branch: no fix made since Feb 2024 reaches 7.2,
-and no date for 7.3 is known. Since 7.2 there are 80 commits: among them bounds checks when reading NTFS attributes
+and no date for 7.3 is known. Since 7.2 there are 86 commits: among them bounds checks when reading NTFS attributes
 (Aug 2026), a fix for PhotoRec's free-space search on NTFS (Apr 2025), new file types and better size detection.
 The owner: "We have downloaded, we have built the code. We know it is safe, and if something happens, we can develop it
 further ourselves." The comparison (dates, sizes, features, test results) was a report on the build machine, outside this repo.
+
+31 Dec 2026: moved from 02941e1 to 83b464b, six commits later. They fix our issues 221 (libuuid), 222 and 223, and
+issue 134; correct a byte order test (216); and handle file names that contain `/` or `\` (83b464b, see "Names that
+lead out of the chosen folder" below). In the same build ntfs-3g went from 2026.11.30 to 2026.12.17, because the older one reads
+NTFS-compressed files wrongly past 4 GiB (see "Tested").
 
 A newer upstream commit: put its GitHub archive in ARCHIVES and set `TD_ARCHIVE=<its name> TD_SHA256=<its sum>`
 before the script (or change the two defaults in it). A git snapshot has no `configure`; the script runs
@@ -27,8 +32,8 @@ MSYS environment (`gcc -dumpmachine` = `x86_64-pc-msys`, a Cygwin fork), not Min
 - The MSYS runtime (`msys-2.0.dll`) is the one Effigi's tools already ship, with its source.
 
 Packages (pacman, MSYS environment): `gcc make autoconf automake libtool pkgconf ncurses-devel zlib-devel
-libiconv-devel gettext-devel patch tar bzip2 xz cmake`. Versions used on 4 Dec 2026: gcc 15.2.0-1,
-msys2-runtime 3.6.9-2 (build time), ncurses 6.6-2, zlib 1.3.2-1, libiconv 1.19-1, cmake (MSYS).
+libiconv-devel gettext-devel patch tar bzip2 xz cmake`. Versions used on 31 Dec 2026: gcc 16.2.0-1,
+msys2-runtime 3.6.12-1, ncurses 6.6-2, zlib 1.4-1, libiconv 1.19.1-1, cmake 4.5.1-2.
 
 Run it with `MSYSTEM=MSYS` set explicitly (see Effigi's notes: a login shell may default to UCRT64):
 
@@ -42,19 +47,20 @@ Never edit the script while it runs: bash reads it as it goes, and a run on 4 De
 
 | Archive | SHA-256 | Checked against |
 |---|---|---|
-| testdisk-02941e1.tar.gz | ee2da766...c84e1dca6d7ecfbb4 | our own sum of GitHub's archive of the commit (codeload.github.com); a commit has no published sum, and the folder name in it says 02941e1 |
+| testdisk-83b464b.tar.gz | 41f706c2...486248b4eb8da87 | our own sum of GitHub's archive of the commit (codeload.github.com); a commit has no published sum, and the folder name in it says 83b464b |
 | e2fsprogs-1.47.4.tar.xz | fd5bf388...0108653e8db0b | kernel.org sha256sums.asc (v1.47.4) |
-| libjpeg-turbo-3.2.1.tar.gz | c27ad72a...c4fdac8cece7f | MSYS2's mingw-w64-libjpeg-turbo PKGBUILD |
-| ntfs-3g-ff38bd6-rawdev.tar.gz | c7a634ed...0b4741d982786a10976c7 | Effigi's pin (our patched tree) |
+| libjpeg-turbo-3.2.2.tar.gz | 6d47c2b5...5321f576d95ed385a | GitHub's digest and MSYS2's mingw-w64-libjpeg-turbo PKGBUILD |
+| ntfs-3g-54f904c-rawdev.tar.gz | 07c747a5...d12531407a00d2e | Effigi's pin (our patched tree) |
 
 The full sums are in the script.
 
 ## Our patches
 
 The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
-and configure: the two PhotoRec patches, then testdisk-01 to testdisk-07. The two PhotoRec patches touch different
-parts of `src/phrecn.c` and apply in either order; the seven TestDisk patches touch none of PhotoRec's files. All
-nine apply to 02941e1 with no offset or fuzz.
+and configure: the two PhotoRec patches, then testdisk-01 to testdisk-08. The two PhotoRec patches touch different
+parts of `src/phrecn.c` and apply in either order; the eight TestDisk patches touch none of PhotoRec's files.
+testdisk-08 was made against 83b464b; the other nine were made against 02941e1 and apply to 83b464b with no offset or
+fuzz.
 
 ### photorec-image-min.patch: skip small pictures (upstream PR 214)
 
@@ -104,7 +110,7 @@ The patch is made against commit 02941e1.
 Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
 leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
 
-### The seven TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, Ianitor's own)
+### The eight TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, 08 on 31 Dec 2026, Ianitor's own)
 
 Written by the TestDisk study thread on the owner's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
 them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
@@ -145,9 +151,12 @@ outside this repo). Each patch's header says what it changes and why. GPL 2 or l
   `undeletechosen` in the NTFS undelete menu does the same for deleted files (inode or name). The log says what became
   of each path. Nothing is written to the disk read. `src/askloc.c`, `src/dir.c`, `src/dir.h`, `src/dirpart.c`,
   `src/ntfs_udl.c`.
+- `testdisk-08-copy-stays-in-folder.patch` (31 Dec 2026): a file name on the disk read cannot lead a copy or an undelete
+  out of the chosen folder. `src/dir.c`.
 
 TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sector) and 07 (copy the ticked files);
-03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT.
+03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT,
+and 08 changes every copy of a file with such a name.
 
 ## Libraries, and why each
 
@@ -157,9 +166,9 @@ TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sec
   NTFS undelete. CGSecurity's Windows build uses the old ntfsprogs 2.0.0 libntfs instead; libntfs-3g is the
   maintained one and is already on the stick with its source. LGPL 2.
 - **e2fsprogs 1.47.4** (static `libext2fs.a`, `libcom_err.a`, `libuuid.a`): listing ext2/3/4 partitions, and
-  `libuuid` gives TestDisk real GUIDs when it writes a GPT entry or header (see the uuid fix below).
+  `libuuid` gives TestDisk real GUIDs when it writes a GPT entry or header.
   CGSecurity's build has ext2fs 1.45.3 and no uuid. libext2fs LGPL 2, libuuid BSD, com_err MIT.
-- **libjpeg-turbo 3.2.1** (static, no SIMD so no nasm, no TurboJPEG API): PhotoRec checks recovered JPEGs with
+- **libjpeg-turbo 3.2.2** (static, no SIMD so no nasm, no TurboJPEG API): PhotoRec checks recovered JPEGs with
   it. CGSecurity's build has libjpeg-turbo 1.5.3. BSD-style / IJG.
 - **zlib, libiconv** (MSYS2 packages, DLLs): as in CGSecurity's build.
 - **libewf: left out.** It reads E01/EWF forensic images. A rescue stick works on real disks and raw images.
@@ -176,27 +185,55 @@ TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sec
 3. **ntfs-3g**: as for Effigi, `--target=x86_64-unknown-linux-gnu` keeps configure away from the stale
    `win32_io.c` backend, and `HAVE_WINDOWS_H` is taken out of `config.h`. Installed with
    `rootlibdir=<libdir>`, or the install hook tries to move a shared library to `/lib` and fails.
-4. **uuid**: TestDisk's `configure.ac` calls `AC_CHECK_LIB(uuid_generate, uuid)` with the library and function
-   swapped, so it never finds libuuid; `src/partgptw.c` then compiles `efi_generate_uuid()` as a no-op and
-   new GPT entries and headers get no fresh GUID. Passing `LIBS=-luuid` makes the later
-   `AC_CHECK_FUNCS([uuid_generate])` succeed, so `HAVE_UUID_GENERATE` is set. No source change.
-5. `-static-libgcc`: no `msys-gcc_s-seh-1.dll` needed for these C programs.
-6. **libiconv as a DLL**: since Aug 2026 upstream's configure finds iconv with gettext's AM_ICONV macros. Their
+4. `-static-libgcc`: no `msys-gcc_s-seh-1.dll` needed for these C programs.
+5. **libiconv as a DLL**: since Aug 2026 upstream's configure finds iconv with gettext's AM_ICONV macros. Their
    host table does not know MSYS (`acl_cv_shlibext=so`), so they miss the import library `libiconv.dll.a` and
    write MSYS2's static `/usr/lib/libiconv.a` into the link lines: libiconv (LGPL) inside each exe, about 1 MB more
    each. The script changes that path to `-liconv` in `src/Makefile` after configure, so the exes load
    msys-iconv-2.dll (the DLL Effigi ships, with its source), and checks the import with
    objdump. Setting `acl_cv_shlibext=dll.a` for configure did not help.
 
+The older workaround for libuuid (`LIBS=-luuid`) is gone: upstream fixed the check in `configure.ac` (our issue 221).
+The script stops when `config.h` has no `HAVE_UUID_GENERATE`, because without it new GPT entries get a zero GUID and
+nothing says so.
+
+## Names that lead out of the chosen folder
+
+A disk can hold a file name such as `..\..\x.txt` or `../../x.txt`, although Windows does not make one. TestDisk put
+such a name into the path it writes to, and the file landed outside the chosen folder. Upstream's 83b464b replaces a `/`
+in the names that it lists from ext2/3/4 and ReiserFS, and more characters in FAT names. It does not change NTFS names,
+and a `\` in an ext name stays.
+
+`testdisk-08-copy-stays-in-folder.patch` cleans the path in the functions that open the local file, so it does not matter
+which file system the name comes from. A `\` becomes `_`, and `..` becomes `__`. The NTFS undelete also gets `_` for a `/`.
+Two names that differ only in these characters become one name in the copy, and the later file replaces the earlier one.
+
 ## The runtime that ships
 
-Built against msys2-runtime 3.6.9-2 (what `C:\msys64` had on 4 Dec), shipped with the msys-2.0.dll 3.6.12-1 and
-msys-iconv-2.dll 1.19.1-1 that Effigi ships (`assemble-testdisk.sh`, checked by SHA-256). The Cygwin ABI is
-backward compatible, and every test below ran on the assembled folder, with those DLLs. No msys-intl-8.dll is
-needed. The assembled folder is about 7.8 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
-1.48 MB (1.40 MB before the image-min patch), testdisk_win.exe 0.89 MB, fidentify_win.exe 0.62 MB.
+Built against msys2-runtime 3.6.12-1 and libiconv 1.19.1-1, and shipped with the same msys-2.0.dll and
+msys-iconv-2.dll, which are the ones that Effigi ships (`assemble-testdisk.sh`, checked by SHA-256). No msys-intl-8.dll is
+needed. The assembled folder is about 8.0 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
+1.48 MB, testdisk_win.exe 0.94 MB, fidentify_win.exe 0.65 MB.
 
-## Tested (4 Dec 2026, on image files only)
+## Tested (31 Dec 2026, on image files only)
+
+The build of commit 83b464b with all ten patches, made by the script as it stands, then assembled.
+
+- `tests\testdisk\test-ntfs-compressed.ps1`: a compressed NTFS file of 4 GiB + 2 MiB with blocks stored uncompressed,
+  read by `ntfscat.exe` and copied by TestDisk (`copychosen`). This build: 0 failures. The same patches on 02941e1 with
+  ntfs-3g ff38bd6, and Effigi's older `ntfscat.exe`: 6 failures. Both copy the file with other bytes past 4 GiB and
+  report no error.
+- `tests\testdisk\test-testdisk.ps1`: 164 passed, 0 failed. It now also checks that a partition that TestDisk writes has
+  its own GUID, and that files named `..\..\u.b` and `../../s.b` stay in the chosen folder when they are copied or
+  undeleted. The build without testdisk-08 fails these three name checks: the files land two folders up.
+- `tests\photorec\test-photorec.ps1`: 57 passed, 0 failed. The files found are byte for byte those of the build that
+  the stick had before (tools-2026-12-05).
+- The original format test disks were not on the build machine. These two tests ran on stand-ins made for this run: the
+  same partition layout and the same counts of files, but other files.
+- Not tested: names of this kind on FAT, exFAT and ext, real disks, the stick, LiberNT, a compressed file through NTFS undelete (`undeletechosen`), and
+  `tests\unformat\test-unformat.ps1`, which needs the original disks.
+
+## Tested before (4 Dec 2026, on image files only)
 
 The build of commit 02941e1 with both patches (image-min and status file), made from clean folders by the script
 as it stands (no overrides), then assembled. The numbers below are from that build; the earlier build with the

@@ -8,7 +8,7 @@
   1396B tests on image files here plus one VM round; 1397A the GPL source follows Effigi's 1310/1317; 1398A the tile
   is still called TestDisk, with a small raised amber "i" where we draw the name, "TestDisk-I" in plain text.
 
-  - The engine is TestDisk from our build (upstream git 02941e1, 1460A), unchanged, driven by IanitorTestDisk.ps1 (scripted /cmd mode, its log read back).
+  - The engine is TestDisk from our build (upstream git 83b464b), unchanged, driven by IanitorTestDisk.ps1 (scripted /cmd mode, its log read back).
   - Before anything is written the disk's partition table is saved with IanitorPartBackup.ps1 (to the stick's
     \ianitorpe\partbackups); "Put the old table back" restores it. A disk that had no table has nothing to put back.
   - The stick itself, the running Ianitor and its source disk are never offered. Outside the PE only image files.
@@ -1560,7 +1560,7 @@ $sub.Location = New-Object System.Drawing.Point(20, 46); $root.Controls.Add($sub
 $again = New-TdButton 'Look again' 'refresh'; $again.Location = New-Object System.Drawing.Point(20, 74); $root.Controls.Add($again)
 $imgBtn = New-TdButton 'Open an image file...' 'image'; $imgBtn.Location = New-Object System.Drawing.Point(($again.Right + 4), 74); $root.Controls.Add($imgBtn)
 $script:List = New-IanitorCardList -Y 120; $root.Controls.Add($script:List)
-$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 15 Nov 2026 (git 02941e1), built by Ianitor with some additional code patches: a GPT search fix and aids for this window (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
+$credit = 'Engine: TestDisk by Christophe Grenier (GPL 2), upstream code of 26 Dec 2026 (git 83b464b), built by Ianitor with some additional code patches: a GPT search fix and aids for this window (their source is on the stick in ianitorpe\testdisk). The window is Ianitor''s own.'
 [void](Add-IanitorPageFoot -Page $script:Page -Form $form -Credit $credit)
 # 1391A: "Open the full TestDisk" in the foot, before the credit
 $script:FootCredit = $script:Page.Foot.Controls[0]

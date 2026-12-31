@@ -1,6 +1,6 @@
 #!/bin/bash
 # Build TestDisk and PhotoRec for Windows with the MSYS (Cygwin-style) toolchain, from pinned source.
-# The TestDisk source is upstream's git code at commit 02941e1 (15 Nov 2026, version 7.3-WIP) (1460A, 4 Dec 2026).
+# The TestDisk source is upstream's git code at commit 83b464b (26 Dec 2026, version 7.3-WIP).
 #
 # Run from Git Bash / the Claude Bash tool:
 #   MSYSTEM=MSYS /c/msys64/usr/bin/bash.exe -l <repo>/testdisk/source/scripts/build-testdisk.sh ARCHIVES BUILD OUT
@@ -20,7 +20,7 @@
 #   ntfs-3g    our pinned tree (the one Effigi ships), static: NTFS file listing and undelete
 #   e2fsprogs  1.47.4, static libext2fs + libcom_err + libuuid: ext2/3/4 listing, and real GUIDs when TestDisk
 #              writes a GPT entry (CGSecurity's Cygwin build has no uuid library)
-#   libjpeg-turbo 3.2.1, static, no SIMD: PhotoRec checks recovered JPEGs
+#   libjpeg-turbo 3.2.2, static, no SIMD: PhotoRec checks recovered JPEGs
 #   ncurses, zlib, libiconv: MSYS2's own packages, linked as DLLs
 #   libewf: left out (E01 forensic images; not needed on a rescue stick)
 #   Qt (QPhotoRec): not built here; it needs the MinGW toolchain
@@ -39,6 +39,7 @@
 #   testdisk-06-gpt-boot-menu.patch   (1564A) /cmd reaches the NTFS boot sector menu on GPT: boot,rebuildbs,list / ...,write
 #   testdisk-07-copy-chosen.patch     (1557B) /cmd copychosen, undeletechosen: copy the paths in TESTDISK_COPY_LIST to
 #                                     TESTDISK_COPY_DEST
+#   testdisk-08-copy-stays-in-folder.patch    a name such as "..\x" cannot lead a copy out of the chosen folder
 #
 # A newer upstream commit: put its GitHub archive in ARCHIVES and set TD_ARCHIVE to its name and TD_SHA256 to its
 # SHA-256 (or change the two defaults below). A git snapshot (no ./configure in it) gets autoreconf -fi first.
@@ -66,16 +67,16 @@ for d in "$BUILD" "$OUT"; do
 	fi
 done
 
-# The pinned source (SHA-256). testdisk: GitHub's archive of commit 02941e1b0fce14a33932724de85cbe8385bb70d0
-# (https://codeload.github.com/cgsecurity/testdisk/tar.gz/<commit>, saved as testdisk-02941e1.tar.gz; our own sum, as
+# The pinned source (SHA-256). testdisk: GitHub's archive of commit 83b464bba51cbe6b8737494e53361926cbde3abf
+# (https://codeload.github.com/cgsecurity/testdisk/tar.gz/<commit>, saved as testdisk-83b464b.tar.gz; our own sum, as
 # there is no published one for a commit). e2fsprogs: kernel.org's sha256sums.asc. libjpeg-turbo: the sum in MSYS2's
 # mingw-w64-libjpeg-turbo PKGBUILD. ntfs-3g: Effigi's pin.
-TD_ARCHIVE=${TD_ARCHIVE:-testdisk-02941e1.tar.gz}
-TD_SHA256=${TD_SHA256:-ee2da7666a7a61f2f032595789b9e7dc29617a44f0c5b90c84e1dca6d7ecfbb4}
+TD_ARCHIVE=${TD_ARCHIVE:-testdisk-83b464b.tar.gz}
+TD_SHA256=${TD_SHA256:-41f706c206f907afca5374942de474b0ecf8483c714ca8349486248b4eb8da87}
 PINS="$TD_SHA256  $TD_ARCHIVE
 fd5bf388cbdbe006a3d3b318d983b2948382440acc85a87f1e7d108653e8db0b  e2fsprogs-1.47.4.tar.xz
-c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f  libjpeg-turbo-3.2.1.tar.gz
-c7a634ede5363d3430ca28e91a9e5c7f58c76125277cb4741d982786a10976c7  ntfs-3g-ff38bd6-rawdev.tar.gz"
+6d47c2b56790451c118a7a5d6a905c7a0f0ca51ba7adeaf5321f576d95ed385a  libjpeg-turbo-3.2.2.tar.gz
+07c747a5b0b38582af77f9ab13ffd3c9c8b448a24c884ff87d12531407a00d2e  ntfs-3g-54f904c-rawdev.tar.gz"
 (cd "$ARCH" && echo "$PINS" | sha256sum -c --quiet -) || { echo "a source archive is missing or does not match its pin" >&2; exit 1; }
 
 mkdir -p "$BUILD" "$OUT"
@@ -95,8 +96,8 @@ if [ ! -x testdisk/configure ]; then
 fi
 # RELEASE-NOTES is a symlink to a file later in the archive, which MSYS tar cannot make; not needed for the build
 tar -xJf "$ARCH/e2fsprogs-1.47.4.tar.xz" --exclude=e2fsprogs-1.47.4/RELEASE-NOTES
-tar -xzf "$ARCH/libjpeg-turbo-3.2.1.tar.gz"
-mkdir ntfs-3g && tar -xzf "$ARCH/ntfs-3g-ff38bd6-rawdev.tar.gz" -C ntfs-3g --strip-components=1
+tar -xzf "$ARCH/libjpeg-turbo-3.2.2.tar.gz"
+mkdir ntfs-3g && tar -xzf "$ARCH/ntfs-3g-54f904c-rawdev.tar.gz" -C ntfs-3g --strip-components=1
 NJ=$(nproc)
 LOG="$BUILD/logs"
 mkdir -p "$LOG"
@@ -105,7 +106,7 @@ fail() { echo "$1 failed; the end of $2:" >&2; tail -40 "$2" >&2; exit 1; }
 # --- libjpeg-turbo: static, no SIMD (no nasm), no TurboJPEG API ----------------------------------------------------
 echo "libjpeg-turbo ..."
 mkdir -p "$BUILD/b-jpeg" && cd "$BUILD/b-jpeg"
-cmake -G "Unix Makefiles" "$BUILD/src/libjpeg-turbo-3.2.1" -DCMAKE_BUILD_TYPE=Release \
+cmake -G "Unix Makefiles" "$BUILD/src/libjpeg-turbo-3.2.2" -DCMAKE_BUILD_TYPE=Release \
 	-DCMAKE_INSTALL_PREFIX="$DEPS" -DCMAKE_INSTALL_LIBDIR=lib -DENABLE_SHARED=OFF -DENABLE_STATIC=ON \
 	-DWITH_SIMD=OFF -DWITH_TURBOJPEG=OFF -DWITH_TOOLS=OFF -DWITH_TESTS=OFF > "$LOG/jpeg.log" 2>&1 || fail "libjpeg-turbo configure" "$LOG/jpeg.log"
 make -j"$NJ" install >> "$LOG/jpeg.log" 2>&1 || fail "libjpeg-turbo build" "$LOG/jpeg.log"
@@ -138,16 +139,13 @@ make -C libntfs-3g install rootlibdir="$DEPS/lib" >> "$LOG/ntfs.log" 2>&1 || fai
 
 # --- TestDisk / PhotoRec ------------------------------------------------------------------------------------------
 echo "testdisk ..."
-# LIBS=-luuid: configure.ac tests AC_CHECK_LIB(uuid_generate, uuid) with the arguments swapped, so it never finds
-# libuuid and src/partgptw.c compiles without uuid_generate (new GPT entries and headers then get no fresh GUID).
-# With -luuid already in LIBS, AC_CHECK_FUNCS([uuid_generate]) succeeds and HAVE_UUID_GENERATE is set.
 mkdir -p "$BUILD/b-td" && cd "$BUILD/b-td"
 "$BUILD/src/testdisk/configure" --disable-qt --without-ewf --without-reiserfs --without-ntfs \
 	--with-ntfs3g-includes="$DEPS/include" --with-ntfs3g-lib="$DEPS/lib" \
 	--with-ext2fs-includes="$DEPS/include" --with-ext2fs-lib="$DEPS/lib" \
 	--with-com_err-includes="$DEPS/include" --with-com_err-lib="$DEPS/lib" \
 	--with-jpeg-includes="$DEPS/include" --with-jpeg-lib="$DEPS/lib" \
-	CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib -static-libgcc" LIBS="-luuid" \
+	CPPFLAGS="-I$DEPS/include" LDFLAGS="-L$DEPS/lib -static-libgcc" \
 	> "$LOG/td.log" 2>&1 || fail "testdisk configure" "$LOG/td.log"
 # libiconv as a DLL: upstream's configure (gettext's AM_ICONV, since Aug 2026) does not know an MSYS host's import
 # libraries and writes MSYS2's static /usr/lib/libiconv.a into the link lines, which put libiconv inside our exes
@@ -156,6 +154,8 @@ if grep -q '/usr/lib/libiconv\.a' src/Makefile; then
 	sed -i 's|/usr/lib/libiconv\.a|-liconv|g' src/Makefile
 fi
 make -j"$NJ" >> "$LOG/td.log" 2>&1 || fail "testdisk build" "$LOG/td.log"
+# without uuid_generate, new GPT entries and headers would get a zero GUID, with no error
+grep -q '^#define HAVE_UUID_GENERATE 1' config.h || { echo "testdisk was configured without uuid_generate" >&2; exit 1; }
 # the exes must load msys-iconv-2.dll, not carry libiconv inside
 # (objdump's output into a variable first: with pipefail, grep -q closing the pipe early would fail the line)
 IMPORTS=$(objdump -p src/photorec.exe)

@@ -6,12 +6,12 @@
    "program": "TestDisk, PhotoRec (and fidentify)",
    "repo": "cgsecurity/testdisk",
    "repo_note": "",
-   "ours_ref": "02941e1",
+   "ours_ref": "83b464b",
    "compare_ref": null,
-   "manifest_token": "02941e1",
-   "ours_label": "git 02941e1 (7.3-WIP; not the 7.2 release of 22 Feb 2024)",
+   "manifest_token": "83b464b",
+   "ours_label": "git 83b464b (7.3-WIP; not the 7.2 release of 22 Feb 2024)",
    "patches": [
-    "Nine patches in testdisk/source/patches:",
+    "Ten patches in testdisk/source/patches:",
     "photorec-image-min = upstream PR 214 unchanged (by AIVensk, not ours; our test report is a comment on it)",
     "photorec-status-file = status file + stop file for PhotoRec-I (ours only)",
     "testdisk-01-gpt-phantoms = no phantom NTFS partitions on GPT, 4K backup offsets (upstream report drafted, not sent yet)",
@@ -20,10 +20,11 @@
     "04-status-file = TestDisk status file",
     "05-repairmft-cmd = MFT mirror repair in /cmd",
     "06-gpt-boot-menu = Rebuild BS reachable on GPT in /cmd",
-    "07-copy-chosen = /cmd copychosen, undeletechosen"
+    "07-copy-chosen = /cmd copychosen, undeletechosen",
+    "08-copy-stays-in-folder = a name such as ..\\x or ../x cannot lead a copy or undelete out of the chosen folder (not reported upstream yet)"
    ],
    "sent": [
-    "Posted upstream (5 Dec): [issue 221](https://github.com/cgsecurity/testdisk/issues/221) configure.ac uuid checks swapped; [issue 222](https://github.com/cgsecurity/testdisk/issues/222) /logjson sector underflow; [issue 223](https://github.com/cgsecurity/testdisk/issues/223) /cmd resume and /logname refused as last arguments; [comment on 134](https://github.com/cgsecurity/testdisk/issues/134#issuecomment-7439125863) resume with a space in the path; [comment on PR 214](https://github.com/cgsecurity/testdisk/pull/214#issuecomment-7439275846) our test results. Patches 02-07 and the status files: not sent (our own features)."
+    "Posted upstream (5 Dec): [issue 221](https://github.com/cgsecurity/testdisk/issues/221) configure.ac uuid checks swapped; [issue 222](https://github.com/cgsecurity/testdisk/issues/222) /logjson sector underflow; [issue 223](https://github.com/cgsecurity/testdisk/issues/223) /cmd resume and /logname refused as last arguments; [comment on 134](https://github.com/cgsecurity/testdisk/issues/134#issuecomment-7439125863) resume with a space in the path (221, 222, 223 and 134: fixed upstream 5-6 Dec, in our 83b464b; 134 still open there); [comment on PR 214](https://github.com/cgsecurity/testdisk/pull/214#issuecomment-7439275846) our test results. Patches 02-07 and the status files: not sent (our own features)."
    ],
    "issues_read": "Yes, 4 Dec 2026: all 82 open issues and 14 open PRs read (85 open now: three are ours). Notes kept on the build machine.",
    "ahead_note": ""
@@ -34,17 +35,17 @@
    "program": "ntfs-3g ntfsprogs (inside Effigi; library also inside TestDisk)",
    "repo": "tuxera/ntfs-3g",
    "repo_note": "",
-   "ours_ref": "ff38bd6",
+   "ours_ref": "54f904c",
    "compare_ref": null,
-   "manifest_token": "ff38bd6",
-   "ours_label": "git ff38bd6 (ntfsprogs 2026.11.30), patched tree ntfs-3g-ff38bd6-rawdev",
+   "manifest_token": "54f904c",
+   "ours_label": "git 54f904c (ntfsprogs 2026.12.17), patched tree ntfs-3g-54f904c-rawdev",
    "patches": [
     "effigi/source/patches/ntfs-3g-cygwin-rawdev.patch (v2): (1) device.c uses the msys block-device ioctls (size, sector size, partition start); (2) unix_io.c falls back to lseek+read/write when pread gives ESPIPE; (3) lock and dismount the Windows volume before writing to /dev/sdXN (ours, Windows-only)."
    ],
    "sent": [
     "[Issue 241](https://github.com/tuxera/ntfs-3g/issues/241) (5 Dec): parts 1 and 2. Part 3 stays ours."
    ],
-   "issues_read": "Yes, 5 Dec 2026: 64 open issues and 25 open PRs read. Notes kept on the build machine. Issue 225 (ntfsresize shrink leaves part of a file outside the volume) checked 5 Dec 2026: still open, the bug is in ff38bd6. Effigi does not shrink yet; before it does, apply the reporter's one-line fix and check every shrink with ntfsresize -i.",
+   "issues_read": "Yes, 5 Dec 2026: 64 open issues and 25 open PRs read. Notes kept on the build machine. Issue 225 (ntfsresize shrink leaves part of a file outside the volume) checked 31 Dec 2026: still open. Issues 242 (writing) and 244 (reading past 4 GiB), both in NTFS-compressed files, are fixed in 54f904c; tests/testdisk/test-ntfs-compressed.ps1 covers 244. Effigi does not shrink yet; before it does, apply the reporter's one-line fix and check every shrink with ntfsresize -i.",
    "ahead_note": ""
   },
   {
@@ -70,10 +71,10 @@
    "program": "libjpeg-turbo (inside TestDisk/PhotoRec)",
    "repo": "libjpeg-turbo/libjpeg-turbo",
    "repo_note": "",
-   "ours_ref": "3.2.1",
+   "ours_ref": "3.2.2",
    "compare_ref": null,
-   "manifest_token": "3.2.1",
-   "ours_label": "3.2.1",
+   "manifest_token": "3.2.2",
+   "ours_label": "3.2.2",
    "patches": [
     "None."
    ],
@@ -84,19 +85,19 @@
   {
    "id": "zlib-inside-testdisk-msys2-package-1-3-2",
    "group": "Rescue tools (own build)",
-   "program": "zlib (inside TestDisk; MSYS2 package 1.3.2-1)",
+   "program": "zlib (inside TestDisk; MSYS2 package 1.4-1)",
    "repo": "madler/zlib",
    "repo_note": "",
-   "ours_ref": "v1.3.2",
+   "ours_ref": "v1.4",
    "compare_ref": null,
    "manifest_token": "zlib",
-   "ours_label": "v1.3.2",
+   "ours_label": "v1.4",
    "patches": [
     "None."
    ],
    "sent": [],
    "issues_read": "Partly, 5 Dec 2026: open issues searched; none hit the inflate calls TestDisk makes. Notes kept on the build machine.",
-   "ahead_note": "MSYS2 has shipped zlib 1.4-1 since 6 Nov 2026; our stick has 1.3.2-1 until TestDisk is rebuilt (a fresh pacman install now gives 1.4)."
+   "ahead_note": ""
   },
   {
    "id": "msys2-runtime-msys-2-0-dll-in-testdisk-a",
@@ -139,10 +140,10 @@
    "program": "7-Zip (7z.exe, 7z.dll, 7zr)",
    "repo": "ip7z/7zip",
    "repo_note": "",
-   "ours_ref": "26.06",
+   "ours_ref": "26.07",
    "compare_ref": null,
-   "manifest_token": "26.06",
-   "ours_label": "26.06",
+   "manifest_token": "26.07",
+   "ours_label": "26.07",
    "patches": [
     "None."
    ],
@@ -379,15 +380,15 @@
    "program": "Python (embeddable, inside the PEroxide engine)",
    "repo": "python/cpython",
    "repo_note": "(builds come from python.org)",
-   "ours_ref": "v3.13.9",
+   "ours_ref": "v3.13.17",
    "compare_ref": "3.13",
    "manifest_token": null,
-   "ours_label": "3.13.9",
+   "ours_label": "3.13.17",
    "patches": [
     "None."
    ],
    "sent": [],
-   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (embeddable, Windows, WinPE, the modules PEroxide imports); none hit our use. Not all 9414 read. Nine security releases (3.13.10 to 3.13.18) are behind us. Notes kept on the build machine.",
+   "issues_read": "Partly, 5 Dec 2026: open issues searched by keyword (embeddable, Windows, WinPE, the modules PEroxide imports); none hit our use. Not all 9414 read. 31 Dec 2026: 3.13.18 is out as source only; python.org has no Windows build of it, so 3.13.17 is the newest that we can use. Notes kept on the build machine.",
    "ahead_note": "counted on branch 3.13; main is far ahead and diverged",
    "rel_override": "none on GitHub (not checked on python.org)"
   },
@@ -448,16 +449,16 @@
    "program": "pinget (portable winget; the builder installs the ADK with it)",
    "repo": "Devolutions/pinget",
    "repo_note": "",
-   "ours_ref": "v0.15.0",
+   "ours_ref": "v0.16.0",
    "compare_ref": null,
    "manifest_token": null,
-   "ours_label": "v0.15.0",
+   "ours_label": "v0.16.0",
    "patches": [
     "None."
    ],
    "sent": [
-    "Issue #80 (6 Dec 2026): list pairs an installed package with the wrong package when several share a ProductCode (Chrome shown as Google.Chrome.Dev.EXE).",
-    "Issue #81 (6 Dec 2026): --override is re-tokenised instead of passed verbatim."
+    "Issue #80 (6 Dec 2026): list pairs an installed package with the wrong package when several share a ProductCode (Chrome shown as Google.Chrome.Dev.EXE). Fixed in 0.16.0.",
+    "Issue #81 (6 Dec 2026): --override is re-tokenised instead of passed verbatim. Fixed in 0.16.0."
    ],
    "issues_read": "Yes, 6 Dec 2026: all 5 issues (#48, #49, #50, #75, #76; 2 open) read; none covered our points. Ours: #80, #81 (14A).",
    "ahead_note": ""
@@ -514,7 +515,7 @@
    "notes": "Unpatched; 31 DLLs from MSYS2 with their licences (glib2, gnutls, nettle, gmp and others). No upstream checks done."
   },
   {
-   "program": "Python embeddable build 3.13.9",
+   "program": "Python embeddable build 3.13.17",
    "where": "python.org (same version as the cpython row)",
    "notes": "Download source; see the Python row."
   },

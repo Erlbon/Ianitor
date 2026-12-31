@@ -1,0 +1,141 @@
+Ianitor patch for TestDisk: a copied or undeleted file cannot leave the chosen folder (31 Dec 2026)
+
+Made against upstream's git code at commit 83b464b (26 Dec 2026, 7.3-WIP), after testdisk-07-copy-chosen.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+NTFS can hold names that Windows does not make, for example "..\..\x.txt" or "../../x.txt", on a disk prepared on another
+system. TestDisk put such a name into the path it writes to, and the file landed outside the chosen folder. Upstream's
+83b464b cleans the names that it lists from FAT, ext and ReiserFS, but not from NTFS, and a "\" from ext stays.
+
+What this patch changes, in src/dir.c, where every copy makes its local path:
+- fopen_local() and mkdir_local(): below the chosen folder, a "\" becomes "_" (Windows builds only; elsewhere it is a
+  normal character), and a name made only of dots and spaces becomes "_" signs. This covers every file system.
+- gen_local_filename(), used by the NTFS undelete for one name at a time: a "/" becomes "_". The "\" was already changed.
+The names in the listing do not change, so "copychosen" finds a file by the name that the listing shows.
+Two names that differ only in these characters become the same name in the copy; the later file replaces the earlier one.
+
+GPL 2 or later, as TestDisk.
+
+
+--- a/src/dir.c
++++ b/src/dir.c
+@@ -874,11 +874,37 @@
+ }
+ #endif
+ 
++/* Ianitor (patch 08): the path that goes below the chosen folder. A name on the disk being read can hold a backslash,
++   which Windows takes as a folder separator, or be "..": both would lead out of the chosen folder. Allocated. */
++static char *path_below(const char *pathname)
++{
++  const size_t l=strlen(pathname);
++  char *res=(char *)MALLOC(l+1);
++  char *p;
++  memcpy(res, pathname, l+1);
++#if defined(DJGPP) || defined(__CYGWIN__) || defined(__MINGW32__)
++  while((p=strchr(res, '\\'))!=NULL)
++    *p='_';
++#endif
++  for(p=res; *p!='\0'; p+=strspn(p, "/"))
++  {
++    const size_t len=strcspn(p, "/");
++    if(strspn(p, ". ")==len)
++      memset(p, '_', len);
++    p+=len;
++  }
++  return res;
++}
++
+ char *gen_local_filename(const char *filename)
+ {
+   const int l=strlen(filename);
+   char *dst=(char *)MALLOC(l+1);
++  char *sep;
+   filename_convert(dst, filename, l);
++  /* Ianitor (patch 08): one name, not a path */
++  while((sep=strchr(dst, '/'))!=NULL)
++    *sep='_';
+ #if defined(DJGPP) || defined(__CYGWIN__) || defined(__MINGW32__)
+   if(filename[0]!='\0' && filename[1]==':')
+     dst[1]=':';
+@@ -891,6 +917,7 @@
+ #ifdef DISABLED_FOR_FRAMAC
+   return NULL;
+ #else
++  char *below=(localroot==NULL?NULL:path_below(pathname));
+   const int l1=(localroot==NULL?0:strlen(localroot));
+   const int l2=strlen(pathname);
+   char *localdir=(char *)MALLOC(l1+l2+1);
+@@ -898,14 +925,22 @@
+   char *dst;
+   if(localroot!=NULL)
+     memcpy(localdir, localroot, l1);
++  if(below!=NULL)
++    pathname=below;
+   memcpy(localdir+l1, pathname, l2+1);
+ #ifdef HAVE_MKDIR
+ #ifdef __MINGW32__
+   if(mkdir(localdir)>=0 || errno==EEXIST)
++  {
++    free(below);
+     return localdir;
++  }
+ #else
+   if(mkdir(localdir, 0775)>=0 || errno==EEXIST)
++  {
++    free(below);
+     return localdir;
++  }
+ #endif
+   /* Need to create the parent and maybe convert the pathname */
+   if(localroot!=NULL)
+@@ -953,6 +988,7 @@
+ #else
+ #warning "You need a mkdir function!"
+ #endif
++  free(below);
+   return localdir;
+ #endif
+ }
+@@ -980,22 +1016,26 @@
+ #ifdef DISABLED_FOR_FRAMAC
+   return NULL;
+ #else
++  char *below=path_below(filename);
+   const int l1=strlen(localroot);
+   const int l2=strlen(filename);
+   const char *src;
+   char *dst=(char *)MALLOC(l1+l2+1);
+-  const char *src_org=filename;
++  const char *src_org=below;
+   char *dst_org=dst;
+   FILE *f_out;
+   memcpy(dst, localroot, l1);
+-  memcpy(dst+l1, filename, l2+1);
++  memcpy(dst+l1, below, l2+1);
+   *localfilename=dst;
+   strip_fn(dst);
+   f_out=fopen(dst,"wb");
+   if(f_out)
++  {
++    free(below);
+     return f_out;
++  }
+   /* Need to create the parent and maybe convert the pathname */
+-  src=filename;
++  src=below;
+   memcpy(dst, localroot, l1+1);
+   dst+=l1;
+   while(*src!='\0')
+@@ -1041,8 +1081,12 @@
+   }
+   f_out=fopen(*localfilename,"wb");
+   if(f_out)
++  {
++    free(below);
+     return f_out;
++  }
+   filename_convert(dst_org, src_org, l2);
++  free(below);
+   return fopen(*localfilename,"wb");
+ #endif
+ }

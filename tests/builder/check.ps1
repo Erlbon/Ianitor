@@ -253,8 +253,8 @@ $a = Get-IbAdkInstallArgs 'winget' 'Microsoft.WindowsADK.WinPEAddon' $sw ''
 Check 'winget args' (($a -join ' ') -match '--accept-source-agreements' -and ($a -join ' ') -match 'WinPEAddon') ($a -join ' ')
 # 2A (6 Dec 2026): Microsoft's installers get only the one feature each that the build uses, telemetry off, no
 # restart, their log in <work>\logs. The joined line is read the way Windows reads a command line
-# (CommandLineToArgvW), the --override value split the way pinget 0.15.0 splits it (split_installer_switches: spaces
-# outside quotes, quotes dropped); the installer must get exactly these arguments, the log path with its space whole.
+# (CommandLineToArgvW), and so is the --override value, which pinget 0.16.0 passes to the installer unchanged; the
+# installer must get exactly these arguments, the log path with its space whole.
 Add-Type -Namespace IbTest -Name Argv -MemberDefinition @'
 [DllImport("shell32.dll", SetLastError = true)] static extern System.IntPtr CommandLineToArgvW([MarshalAs(UnmanagedType.LPWStr)] string cmd, out int n);
 [DllImport("kernel32.dll")] static extern System.IntPtr LocalFree(System.IntPtr p);
@@ -264,23 +264,14 @@ public static string[] Split(string cmd) {
     LocalFree(p); return r;
 }
 '@
-function Split-PingetSwitches([string]$Value) {
-    $out = @(); $cur = ''; $q = $false
-    foreach ($ch in $Value.ToCharArray()) {
-        if ($ch -eq '"') { $q = -not $q } elseif ([char]::IsWhiteSpace($ch) -and -not $q) { if ($cur) { $out += $cur; $cur = '' } } else { $cur += $ch }
-    }
-    if ($cur) { $out += $cur }
-    return , $out
-}
 foreach ($id in $IbAdkIds) {
     $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw '') -join ' '))
-    $ov = $argv[[array]::IndexOf($argv, '--override') + 1]
-    $got = Split-PingetSwitches $ov
+    $got = @([IbTest.Argv]::Split('setup.exe ' + $argv[[array]::IndexOf($argv, '--override') + 1]) | Select-Object -Skip 1)
     $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
     Check ('the ' + $id + ' installer gets ' + ($want -join ' ')) ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
     # with an install path (a space in it, as "Windows Kits" has), the path reaches the installer whole
     $argv = [IbTest.Argv]::Split('pinget.exe ' + ((Get-IbAdkInstallArgs 'pinget' $id $sw 'D:\Windows Kits\10') -join ' '))
-    $got = Split-PingetSwitches ($argv[[array]::IndexOf($argv, '--override') + 1])
+    $got = @([IbTest.Argv]::Split('setup.exe ' + $argv[[array]::IndexOf($argv, '--override') + 1]) | Select-Object -Skip 1)
     $want = @('/quiet', '/norestart', '/ceip', 'off', '/features', $IbAdkFeatures[$id].Feature, '/installpath', 'D:\Windows Kits\10', '/log', (Join-Path $sw ('logs\' + $IbAdkFeatures[$id].Log)))
     Check ('the ' + $id + ' installer gets /installpath D:\Windows Kits\10 whole') ((($got -join '|') -eq ($want -join '|')) -and $argv.Count -eq 12) (($got -join ' | ') + '   (argv ' + $argv.Count + ')')
 }

@@ -2,10 +2,10 @@ TestDisk and PhotoRec on this stick: the source, and how they were built
 
 This folder is the complete corresponding source of the TestDisk build in
 X:\Program Files\TestDisk (testdisk_win.exe, photorec_win.exe, fidentify_win.exe).
-TestDisk is upstream's development code at git commit 02941e1 of 15 Nov 2026
+TestDisk is upstream's development code at git commit 83b464b of 26 Dec 2026
 (version 7.3-WIP), newer than the last release (7.2, Feb 2024).
-Ianitor built them from the upstream source below with NINE patches, applied in name
-order: two change PhotoRec, seven change TestDisk; fidentify is not changed. Each patch
+Ianitor built them from the upstream source below with TEN patches, applied in name
+order: two change PhotoRec, eight change TestDisk; fidentify is not changed. Each patch
 file says what each change does, and why.
 
   ianitor\patches\photorec-image-min.patch (4 Dec 2026)
@@ -50,30 +50,33 @@ file says what each change does, and why.
       In /cmd, "copychosen" copies the files and folders named in the file
       TESTDISK_COPY_LIST to the folder TESTDISK_COPY_DEST; "undeletechosen" does the
       same for deleted files on NTFS. Nothing is written to the disk being read.
+  ianitor\patches\testdisk-08-copy-stays-in-folder.patch (31 Dec 2026), Ianitor's own
+      A copied or undeleted file cannot land outside the chosen folder: "\" in a name on
+      the disk being read becomes "_", and ".." becomes "__".
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.
 
 Files beside this folder (\ianitorpe\testdisk\source on the stick):
 
-  testdisk-02941e1.tar.gz
+  testdisk-83b464b.tar.gz
       TestDisk & PhotoRec by Christophe Grenier, git commit
-      02941e1b0fce14a33932724de85cbe8385bb70d0 (15 Nov 2026), the archive unchanged (the
+      83b464bba51cbe6b8737494e53361926cbde3abf (26 Dec 2026), the archive unchanged (the
       patches are applied by the build script), from
-      https://codeload.github.com/cgsecurity/testdisk/tar.gz/02941e1b0fce14a33932724de85cbe8385bb70d0
+      https://codeload.github.com/cgsecurity/testdisk/tar.gz/83b464bba51cbe6b8737494e53361926cbde3abf
       (GPL 2 or later). A git snapshot: the build script runs autoreconf first.
 
   e2fsprogs-1.47.4.tar.xz
       from https://mirrors.edge.kernel.org/pub/linux/kernel/people/tytso/e2fsprogs/v1.47.4/
       -> libext2fs (LGPL 2), libcom_err (MIT-style), libuuid (BSD-style), linked in statically
 
-  libjpeg-turbo-3.2.1.tar.gz
-      from https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.1
+  libjpeg-turbo-3.2.2.tar.gz
+      from https://github.com/libjpeg-turbo/libjpeg-turbo/releases/tag/3.2.2
       -> libjpeg (IJG and BSD-style licences), linked into photorec_win.exe statically
 
-  ntfs-3g-ff38bd6-rawdev.tar.gz
+  ntfs-3g-54f904c-rawdev.tar.gz
       the same ntfs-3g tree Effigi ships (git https://github.com/tuxera/ntfs-3g at commit
-      ff38bd642136e0ed96bf9e6627245dd054c16703, with Effigi's patch applied)
+      54f904ce9ac2abcbc357bc67cebc9eb521f34279, with Effigi's patch applied)
       -> libntfs-3g (LGPL 2), linked in statically
 
   msys2-runtime-3.6.12-1.src-trimmed.tar.xz, libiconv-1.19.1-1.src.tar.zst
@@ -81,7 +84,7 @@ Files beside this folder (\ianitorpe\testdisk\source on the stick):
       the same files as in \ianitorpe\effigi\source (see BUILD.txt there)
 
 msys-ncursesw6.dll (ncurses 6.6, MSYS2 package ncurses 6.6-2) and msys-z.dll
-(zlib 1.3.2, MSYS2 package zlib 1.3.2-1) are under permissive licences (texts in
+(zlib 1.4, MSYS2 package zlib 1.4-1) are under permissive licences (texts in
 X:\Program Files\TestDisk\licenses). The terminfo entry 63\cygwin is from the same
 ncurses package.
 

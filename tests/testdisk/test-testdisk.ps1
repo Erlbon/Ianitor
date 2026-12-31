@@ -257,6 +257,7 @@ $chk = Test-IanitorPartBackup -Folder $b.Folder
 Check (@($chk.Info.Restore).Count -eq 0) 'a disk that had no table: the backup has nothing to put back'
 $r = Run $w 'write' 'gpt'
 Check $r.Wrote 'TestDisk wrote the table'
+Check (@((Read-At $w (2 * 512 + 16) 16) | Where-Object { $_ -ne 0 }).Count -gt 0) 'the written partition has its own GUID, not zeros (upstream issue 221)'
 $r = Run $w 'quick'
 Check ($r.Table -eq 'EFI GPT' -and (Has $r.Current $ntfsStart $ntfsLen)) 'read again: the NTFS partition is in a GPT table'
 # 1434A: TestDisk leaves the wiped GPT's disk GUID at zero; Set-TdGptDiskGuid gives both headers the same fresh one
@@ -470,6 +471,55 @@ if ($FilesSource) {
     $cl = Read-TdCopyLog -Path $jc.Log
     $tbl = Read-TdLog -Path $jc.Log
     Check ($cl.Done -and $cl.Ok -eq 4 -and -not $tbl.Wrote) 'from the first find, no table written: the copy works' ('ok ' + $cl.Ok + ' ' + (Get-Content -LiteralPath $jc.Log -ErrorAction SilentlyContinue | Select-String 'copy|Syntax' | Select-Object -First 3))
+    # patch 08: names that Windows does not make must not lead out of the chosen folder. The files of an image copy get
+    # such names in place (same length, in the MFT record and in the folder's index); new-3.bin is also marked deleted.
+    $evil = Join-Path $img 'copy-names.img'; Copy-Item -LiteralPath $cpImg -Destination $evil -Force
+    $names = @{ 'new-1.bin' = '..\..\u.b'; 'new-2.bin' = '../../s.b'; 'new-3.bin' = '../../g.b' }
+    $l1 = [Text.Encoding]::GetEncoding(28591)
+    $delAt = [int64]-1; $delIno = 0
+    $f = [System.IO.File]::Open($evil, 'Open', 'ReadWrite')
+    try {
+        $bf = New-Object byte[] (8MB + 64)
+        for ($at = [int64]0; $at -lt $f.Length; $at += 8MB) {
+            $f.Position = $at; $n = $f.Read($bf, 0, $bf.Length); $s = $l1.GetString($bf, 0, $n)
+            foreach ($old in $names.Keys) {
+                $k = $l1.GetString([Text.Encoding]::Unicode.GetBytes($old))
+                for ($i = $s.IndexOf($k, [StringComparison]::Ordinal); $i -ge 0; $i = $s.IndexOf($k, $i + 1, [StringComparison]::Ordinal)) {
+                    $f.Position = $at + $i; $nb = [Text.Encoding]::Unicode.GetBytes($names[$old]); $f.Write($nb, 0, $nb.Length)
+                    $rec = $at + $i - (($at + $i) % 1024); $h = New-Object byte[] 48; $f.Position = $rec; [void]$f.Read($h, 0, 48)
+                    if ($old -eq 'new-3.bin' -and $l1.GetString($h, 0, 4) -eq 'FILE' -and $h[22] -eq 1) { $delAt = $rec; $delIno = [BitConverter]::ToUInt32($h, 44) }
+                }
+            }
+        }
+    } finally { $f.Close() }
+    $top = Join-Path $Work 'copy dest 5'; if (Test-Path -LiteralPath $top) { Remove-Item -LiteralPath $top -Recurse -Force }
+    $dst5 = Join-Path $top 'in'; New-Item -ItemType Directory -Force -Path $dst5 | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $evil) -Job copypart -WorkRoot $runs -Table gpt -Part 2 -CopyDest $dst5 -CopyPaths @('/New stuff')
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    $made = @(Get-ChildItem -LiteralPath $top -Recurse -File | ForEach-Object { $_.FullName.Substring($top.Length) })
+    Check ($cl.Done -and $cl.Ok -eq 4 -and $made.Count -eq 4 -and @($made | Where-Object { $_ -notlike '\in\New stuff\*' }).Count -eq 0) 'files named ..\..\u.b and ../../s.b are copied, and stay in the chosen folder' ('ok ' + $cl.Ok + ': ' + ($made -join ', '))
+    $u = Join-Path $dst5 'New stuff\.._.._u.b'
+    Check ((Test-Path -LiteralPath $u) -and (Get-FileHash -LiteralPath $u).Hash -eq (Get-FileHash -LiteralPath (Join-Path $dst 'New stuff\new-1.bin')).Hash) 'the file with the cleaned name is whole'
+    # deleted, as NTFS does it: not in use in the record, its bit in $MFT's bitmap and its first clusters in $Bitmap free
+    function Get-FirstLcn([int64]$Record, [int]$Type) {
+        $r = Read-At $evil $Record 1024; $o = [int][BitConverter]::ToUInt16($r, 20)
+        while ([BitConverter]::ToInt32($r, $o) -ne $Type) { $o += [BitConverter]::ToInt32($r, $o + 4) }
+        $o += [BitConverter]::ToUInt16($r, $o + 32); $lcn = [int64]0
+        for ($k = ($r[$o] -shr 4) - 1; $k -ge 0; $k--) { $lcn = $lcn * 256 + $r[$o + 1 + ($r[$o] -band 15) + $k] }
+        return $lcn
+    }
+    $vol = $ntfsStart * 512; $boot = Read-At $evil $vol 512; $cs = [int64]$boot[13] * 512; $mft = $vol + [BitConverter]::ToInt64($boot, 48) * $cs
+    $bit = $vol + (Get-FirstLcn $mft 0xB0) * $cs + [Math]::Floor($delIno / 8)
+    Write-At $evil $bit ([byte[]]((Read-At $evil $bit 1)[0] -band (255 -bxor (1 -shl ($delIno % 8)))))
+    Write-At $evil ($vol + (Get-FirstLcn ($mft + 6 * 1024) 0x80) * $cs + [Math]::Floor((Get-FirstLcn $delAt 0x80) / 8) + 1) (New-Object byte[] 8)
+    Write-At $evil ($delAt + 22) ([byte[]](0, 0))
+    Remove-Item -LiteralPath $top -Recurse -Force; New-Item -ItemType Directory -Force -Path $dst5 | Out-Null
+    $jc = Start-TdJob -Exe $TestDisk -Device (Get-TdDevice -Kind image -Source $evil) -Job copydel -WorkRoot $runs -Table gpt -Part 2 -CopyDest $dst5 -CopyPaths @([string]$delIno)
+    $until = (Get-Date).AddSeconds(240); while ((Test-TdJob $jc) -eq 'running' -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 200 }
+    $cl = Read-TdCopyLog -Path $jc.Log
+    $made = @(Get-ChildItem -LiteralPath $top -Recurse -File | ForEach-Object { $_.FullName.Substring($top.Length) })
+    Check ($cl.Done -and $cl.Ok -eq 1 -and $made.Count -eq 1 -and $made[0] -like '\in\*') 'a deleted file named ../../g.b is undeleted, and stays in the chosen folder' ('ok ' + $cl.Ok + ': ' + ($made -join ', '))
     # deleted files: this image has none; the listing must still run to the end
     $rd = Run $cpImg 'deleted' 'gpt' 2
     Check ($rd.Exited -and -not $rd.SyntaxError) 'the NTFS deleted-file listing runs to the end (this image has no deleted files)' (($rd.Errors) -join '; ')

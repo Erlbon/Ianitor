@@ -107,7 +107,7 @@ Build in Ubuntu 26.04 in WSL 2. The steps follow the fork's `.github/workflows/b
 
 The overlay also needs these downloads:
 
-- PowerShell 7.7.0 x64 (zip) from <https://github.com/PowerShell/PowerShell/releases>.
+- PowerShell 7.7.1 x64 (zip) from <https://github.com/PowerShell/PowerShell/releases>.
 - The full ICU for LiberNT: `gh release download icu-72.1-1 -R LiberNT/LiberNT`, the amd64 zip and MSI. Without it no .NET
   program starts on the CD.
 

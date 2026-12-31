@@ -6,7 +6,7 @@
   ASCII only.
 
   How TestDisk is driven (the TestDisk skin study's FINDINGS.md, 4 Dec):
-  - TestDisk (our build of upstream git 02941e1) is NOT changed. It runs in its scripted mode, "testdisk_win.exe /log /cmd <device> <commands>",
+  - TestDisk (our build of upstream git 83b464b) is NOT changed. It runs in its scripted mode, "testdisk_win.exe /log /cmd <device> <commands>",
     one run per job, each in a fresh folder, so its testdisk.log there belongs to that run alone.
   - What it found is read from that log (Read-TdLog). Its screen output (stdout, curses escape codes) is only read
     for the progress percent ("Analyse cylinder 12/65: 18%"), never for results.
