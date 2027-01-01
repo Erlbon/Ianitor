@@ -205,7 +205,8 @@ in the names that it lists from ext2/3/4 and ReiserFS, and more characters in FA
 and a `\` in an ext name stays.
 
 `testdisk-08-copy-stays-in-folder.patch` cleans the path in the functions that open the local file, so it does not matter
-which file system the name comes from. A `\` becomes `_`, and `..` becomes `__`. The NTFS undelete also gets `_` for a `/`.
+which file system the name comes from. A `\` becomes `_`, and `..` becomes `__`. A `/` stays, so a copy and an
+undelete keep the folders of a file.
 Two names that differ only in these characters become one name in the copy, and the later file replaces the earlier one.
 
 ## The runtime that ships
@@ -215,7 +216,7 @@ msys-iconv-2.dll, which are the ones that Effigi ships (`assemble-testdisk.sh`, 
 needed. The assembled folder is about 8.0 MB (CGSecurity's console part: about 19.2 MB). photorec_win.exe is
 1.48 MB, testdisk_win.exe 0.94 MB, fidentify_win.exe 0.65 MB.
 
-## Tested (31 Dec 2026, on image files only)
+## Tested (31 Dec 2026 and 1 Jan 2027, on image files only)
 
 The build of commit 83b464b with all ten patches, made by the script as it stands, then assembled.
 
@@ -226,6 +227,11 @@ The build of commit 83b464b with all ten patches, made by the script as it stand
 - `tests\testdisk\test-testdisk.ps1`: 164 passed, 0 failed. It now also checks that a partition that TestDisk writes has
   its own GUID, and that files named `..\..\u.b` and `../../s.b` stay in the chosen folder when they are copied or
   undeleted. The build without testdisk-08 fails these three name checks: the files land two folders up.
+- 1 Jan 2027: testdisk-08 changed. Its first version turned the `/` between folders into `_` in the NTFS undelete, so
+  `/docs/2026/letter.txt` came back as `_docs_2026/letter.txt`. The `testdisk.zip` on tools-2026-12-31 has that version;
+  the one on tools-2027-01-01 has the corrected patch.
+  The two tests below and above this line ran again on the new build, with the same counts. The undelete check now also
+  looks at the folder, and fails with that zip. The compressed-file test did not run again.
 - `tests\photorec\test-photorec.ps1`: 57 passed, 0 failed. The files found are byte for byte those of the build that
   the stick had before (tools-2026-12-05).
 - The original format test disks were not on the build machine. These two tests ran on stand-ins made for this run: the
