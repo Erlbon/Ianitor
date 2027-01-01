@@ -20,8 +20,8 @@
     },
     {
       "id": "quadrum", "name": "Quadrum (remote desktop and VNC)", "licence": "Apache-2.0", "closed": false, "default": true,
-      "url": "https://github.com/Erlbon/Spoke-Quadrum/releases/download/v0.1.10/Spoke-Quadrum-0.1.10-win-x64.zip",
-      "sha256": "385943e885d2b544cd694b8f6f0139a049e7d1dc071f0ec5ee796e43428ca0ba", "size": 90699982, "unpack": "zip",
+      "url": "https://github.com/Erlbon/Spoke-Quadrum/releases/download/v0.1.11/Spoke-Quadrum-0.1.11-win-x64.zip",
+      "sha256": "1a82d101a6c631545757e7fb5a788dcc017dd1c007867c4be05606ef67fd8743", "size": 90992478, "unpack": "zip",
       "pe": { "folder": "Quadrum", "exe": "Quadrum.exe" },
       "page": "https://github.com/Erlbon/Spoke-Quadrum",
       "note": "Our own program (31 Dec 2026). The self-contained zip, which has .NET 10 in it; the licence and third-party notices are inside. Hash = GitHub's own sha256 digest of the release asset. Not yet run in the PE or on LiberNT."
