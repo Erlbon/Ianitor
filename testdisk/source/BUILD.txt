@@ -53,6 +53,9 @@ file says what each change does, and why.
   ianitor\patches\testdisk-08-copy-stays-in-folder.patch (31 Dec 2026), Ianitor's own
       A copied or undeleted file cannot land outside the chosen folder: "\" in a name on
       the disk being read becomes "_", and ".." becomes "__".
+  ianitor\patches\testdisk-09-long-image-path.patch (1 Jan 2027), Ianitor's own
+      The disk line in the log is no longer cut off when the path of an image file is
+      long, so it always gives the size and the geometry.
 
 The build is reproducible from this folder: the scripts check every archive's SHA-256.
 Two builds have not been compared byte for byte.

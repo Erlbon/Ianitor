@@ -40,6 +40,7 @@
 #   testdisk-07-copy-chosen.patch     (1557B) /cmd copychosen, undeletechosen: copy the paths in TESTDISK_COPY_LIST to
 #                                     TESTDISK_COPY_DEST
 #   testdisk-08-copy-stays-in-folder.patch    a name such as "..\x" cannot lead a copy out of the chosen folder
+#   testdisk-09-long-image-path.patch the disk line in the log keeps its geometry when the path of an image is long
 #
 # A newer upstream commit: put its GitHub archive in ARCHIVES and set TD_ARCHIVE to its name and TD_SHA256 to its
 # SHA-256 (or change the two defaults below). A git snapshot (no ./configure in it) gets autoreconf -fi first.

@@ -1,8 +1,8 @@
 # TestDisk build notes
 
-Our own build of TestDisk, PhotoRec and fidentify, made 2026-12-31 on Windows 11 with MSYS2, from
-upstream's source with ten patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
-file) and eight to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B, and 08 without a number). The script `scripts/build-testdisk.sh` does every step
+Our own build of TestDisk, PhotoRec and fidentify, made 2027-01-01 on Windows 11 with MSYS2, from
+upstream's source with eleven patches (below): two to PhotoRec (upstream PR 214's minimum picture size, and our status
+file) and nine to TestDisk (1451, 1452, 1454, 1456, 1457, 1564A, 1557B, and 08 and 09 without a number). The script `scripts/build-testdisk.sh` does every step
 below; these notes say why.
 
 ## Which TestDisk (1460A)
@@ -57,10 +57,10 @@ The full sums are in the script.
 ## Our patches
 
 The script applies `patches/*.patch` with `patch -p1` in name order, right after unpacking and before autoreconf
-and configure: the two PhotoRec patches, then testdisk-01 to testdisk-08. The two PhotoRec patches touch different
-parts of `src/phrecn.c` and apply in either order; the eight TestDisk patches touch none of PhotoRec's files.
-testdisk-08 was made against 83b464b; the other nine were made against 02941e1 and apply to 83b464b with no offset or
-fuzz.
+and configure: the two PhotoRec patches, then testdisk-01 to testdisk-09. The two PhotoRec patches touch different
+parts of `src/phrecn.c` and apply in either order; testdisk-01 to 08 touch none of PhotoRec's files, and
+testdisk-09 changes one length in `src/common.h`, which all three programs use. 08 and 09 were made against 83b464b;
+the other nine were made against 02941e1 and apply to 83b464b with no offset or fuzz.
 
 ### photorec-image-min.patch: skip small pictures (upstream PR 214)
 
@@ -110,7 +110,7 @@ The patch is made against commit 02941e1.
 Upstream's own `/logjson <file>` (Sep 2025) writes progress as JSON lines, but cannot stop PhotoRec from outside and
 leaves the console questions in, so the patch stays; PhotoRec-I does not use /logjson.
 
-### The eight TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, 08 on 31 Dec 2026, Ianitor's own)
+### The nine TestDisk patches (01 to 05 on 4 Dec 2026, 06 and 07 on 5 Dec 2026, 08 on 31 Dec 2026, 09 on 1 Jan 2027, Ianitor's own)
 
 Written by the TestDisk study thread on the owner's answers 1451, 1452, 1454, 1456 and 1457; the measurements behind
 them are in that thread's report (the testdisk-analysis REPORT.md and pw\TEST-RESULTS.md on the build machine,
@@ -153,6 +153,9 @@ outside this repo). Each patch's header says what it changes and why. GPL 2 or l
   `src/ntfs_udl.c`.
 - `testdisk-08-copy-stays-in-folder.patch` (31 Dec 2026): a file name on the disk read cannot lead a copy or an undelete
   out of the chosen folder. `src/dir.c`.
+- `testdisk-09-long-image-path.patch` (1 Jan 2027): the disk line in the log had room for 128 bytes, so a long image path
+  cut off the geometry at its end, and TestDisk-I showed a wrong start for a partition in an MBR image (sector 69 instead
+  of 32768). It now has room for the longest path. `src/common.h`.
 
 TestDisk-I uses 05 (Mend the MFT), 04 (progress, Stop), 06 (Rebuild the boot sector) and 07 (copy the ticked files);
 03 it does not use yet. Without their commands or variables they change nothing. 01 and 02 change every search on GPT,
@@ -218,7 +221,7 @@ needed. The assembled folder is about 8.0 MB (CGSecurity's console part: about 1
 
 ## Tested (31 Dec 2026 and 1 Jan 2027, on image files only)
 
-The build of commit 83b464b with all ten patches, made by the script as it stands, then assembled.
+The build of commit 83b464b with the patches up to testdisk-08, and then with testdisk-09 too, made by the script as it stands, then assembled.
 
 - `tests\testdisk\test-ntfs-compressed.ps1`: a compressed NTFS file of 4 GiB + 2 MiB with blocks stored uncompressed,
   read by `ntfscat.exe` and copied by TestDisk (`copychosen`). This build: 0 failures. The same patches on 02941e1 with
@@ -232,6 +235,9 @@ The build of commit 83b464b with all ten patches, made by the script as it stand
   the one on tools-2027-01-01 has the corrected patch.
   The two tests below and above this line ran again on the new build, with the same counts. The undelete check now also
   looks at the folder, and fails with that zip. The compressed-file test did not run again.
+- 1 Jan 2027, with testdisk-09: the TestDisk and PhotoRec tests ran again, with the same counts. The `lost-mbr.img` and
+  `write-mbr.img` of the TestDisk test are now in a folder with a long name. Without the patch, two checks on them fail.
+  The compressed-file test did not run again.
 - `tests\photorec\test-photorec.ps1`: 57 passed, 0 failed. The files found are byte for byte those of the build that
   the stick had before (tools-2026-12-05).
 - The original format test disks were not on the build machine. These two tests ran on stand-ins made for this run: the

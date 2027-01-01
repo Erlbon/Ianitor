@@ -8,7 +8,7 @@
     healthy.img       the disk as it is: TestDisk finds nothing missing
     lost-gpt.img      MBR and both GPT copies zeroed: the NTFS partition must be found and written back
     mbr.img           the same NTFS partition in an MBR table (type 07)
-    lost-mbr.img      mbr.img with its MBR zeroed
+    lost-mbr.img      mbr.img with its MBR zeroed, in a folder with a long name
     bootbad-gpt.img   healthy.img with the NTFS boot sector's size field broken (the backup copy is sound)
     bootbad-mbr.img   mbr.img with the same damage
 
@@ -80,7 +80,8 @@ $e = [byte[]](0x00, 0xFE, 0xFF, 0xFF, 0x07, 0xFE, 0xFF, 0xFF)
 $s0[510] = 0x55; $s0[511] = 0xAA
 Write-At $mbr 0 $s0
 
-$lostMbr = Join-Path $img 'lost-mbr.img'; Copy-Item -LiteralPath $mbr -Destination $lostMbr -Force
+$long = Join-Path $img (('long name ' * 12).Trim()); New-Item -ItemType Directory -Force -Path $long | Out-Null
+$lostMbr = Join-Path $long 'lost-mbr.img'; Copy-Item -LiteralPath $mbr -Destination $lostMbr -Force
 Write-At $lostMbr 0 (New-Object byte[] 512)
 
 $broken = [byte[]](0x11, 0x22, 0x33, 0x44)
@@ -286,7 +287,7 @@ Write-Host 'lost-mbr.img'
 function HasMbr($Parts) { return [bool](@(@($Parts) | Where-Object { $_.Start -eq $ntfsStart -and $_.Size -ge $ntfsLen -and $_.Size -le ($ntfsLen + 16065) }).Count) }
 $r = Run $lostMbr 'quick' 'mbr'
 Check (HasMbr $r.Proposed) 'Quick Search finds it; CHS turned into sectors' ((@($r.Proposed) | ForEach-Object { [string]$_.Start + '/' + $_.Size }) -join ', ')
-$w = Join-Path $img 'write-mbr.img'; Copy-Item -LiteralPath $lostMbr -Destination $w -Force
+$w = Join-Path $long 'write-mbr.img'; Copy-Item -LiteralPath $lostMbr -Destination $w -Force
 $r = Run $w 'write' 'mbr'
 Check $r.Wrote 'TestDisk wrote the MBR table'
 $r = Run $w 'quick'
