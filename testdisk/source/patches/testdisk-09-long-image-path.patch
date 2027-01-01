@@ -1,0 +1,26 @@
+Ianitor patch for TestDisk: the disk line in the log keeps its geometry when the path is long (1 Jan 2027)
+
+Made against upstream's git code at commit 83b464b (26 Dec 2026, 7.3-WIP), after testdisk-08-copy-stays-in-folder.patch.
+Applied by scripts/build-testdisk.sh to the unpacked source with patch -p1.
+
+TestDisk writes "Disk <path> - <size> - CHS 66 255 63" into a text of 128 bytes. With an image file whose path is long,
+the end is cut off. On an MBR disk the log gives partitions in cylinders, heads and sectors, and without the geometry
+nobody can turn them into sector numbers: TestDisk-I read sector 69 instead of 32768.
+
+What this patch changes, in src/common.h: the text has room for the longest path that Cygwin opens (4096 bytes) and the
+size and geometry after it.
+
+GPL 2 or later, as TestDisk.
+
+
+--- a/src/common.h
++++ b/src/common.h
+@@ -45,7 +45,7 @@
+ #define DEFAULT_SECTOR_SIZE     0x200u
+
+ #define DISKNAME_MAX	64
+-#define DISKDESCRIPTION_MAX	128
++#define DISKDESCRIPTION_MAX	(4096 + 128)	/* Ianitor (patch 09): a path of PATH_MAX, the size and the geometry */
+ /* PARTITION TYPE */
+ #define P_NO_OS         0x00
+ #define P_12FAT         0x01
