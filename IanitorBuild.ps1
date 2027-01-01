@@ -960,16 +960,15 @@ function Write-IbRodaMenus {
                                @('IanitorPE menu', $menuLnk))
         'Hardware' = @($(if ($NewTool.hardware) { (Own 'Hardware' 'ianitor-hardware.ps1') } else { (Own 'Sensors' 'ianitor-sensors.ps1') }),
                                $(if ($NewTool.bios) { (Own 'BIOS settings' 'ianitor-bios.ps1') }))   # the LiberNT stick only
-        # Programs menu only (1176B, 1188): Wi-Fi (and the network programs when they land), the consoles (42A), and
+        # Programs menu only (1176B, 1188): Wi-Fi and the network programs, the consoles (42A), and
         # Dossier's OWN notepad (29 Nov: `dossier edit <file>`; a file that does not exist opens empty)
-        'More: Internet' = @()
+        'More: Internet' = @($(if ($Wifi) { (Own 'Wi-Fi' 'ianitor-wifi.ps1') }), (Prog 'quadrum' 'Quadrum (remote desktop)' ''))
         'More: Files' = @(, (Prog 'dossier' 'Notepad (Dossier)' 'edit X:\untitled.txt'))
         # + PowerShell 7 from the stick when it is in the build (2393A, 7 Dec 2026)
         'More: Consoles' = @(@('Command Prompt', 'X:\Windows\System32\cmd.exe'), @('PowerShell', $PsExe),
                              $(if ($NewTool.pwsh7) { (Own 'PowerShell 7' 'ianitor-pwsh7.ps1') }))
         'About'            = @((Own 'What is this?' 'ianitor-aboutpe.ps1'), (Own 'Documentation' 'ianitor-docs.ps1'), (Own 'Changelog' 'ianitor-changelog.ps1'), (Own 'Contact' 'ianitor-contact.ps1'))
     }
-    if ($Wifi) { $apps['More: Internet'] = @(, (Own 'Wi-Fi' 'ianitor-wifi.ps1')) }
     foreach ($c in @($apps.Keys)) { $apps[$c] = @($apps[$c] | Where-Object { $_ }) }
     foreach ($c in @($apps.Keys)) { if (@($apps[$c]).Count -eq 0) { $apps.Remove($c) } }
     # 302: the own tools in this build, by their menu names (for whats-on-this-stick.txt)

@@ -19,6 +19,14 @@
       "note": "The PE build copied a dist\\dossier folder so far; whether the one-file dossier.exe runs in the PE is a VM check."
     },
     {
+      "id": "quadrum", "name": "Quadrum (remote desktop and VNC)", "licence": "Apache-2.0", "closed": false, "default": true,
+      "url": "https://github.com/Erlbon/Spoke-Quadrum/releases/download/v0.1.10/Spoke-Quadrum-0.1.10-win-x64.zip",
+      "sha256": "385943e885d2b544cd694b8f6f0139a049e7d1dc071f0ec5ee796e43428ca0ba", "size": 90699982, "unpack": "zip",
+      "pe": { "folder": "Quadrum", "exe": "Quadrum.exe" },
+      "page": "https://github.com/Erlbon/Spoke-Quadrum",
+      "note": "Our own program (31 Dec 2026). The self-contained zip, which has .NET 10 in it; the licence and third-party notices are inside. Hash = GitHub's own sha256 digest of the release asset. Not yet run in the PE or on LiberNT."
+    },
+    {
       "id": "7zr", "name": "7-Zip's small 7zr (opens the 7-Zip installer at build time)", "licence": "LGPL-2.1", "closed": false, "default": true, "required": true, "helper": true,
       "url": "https://github.com/ip7z/7zip/releases/download/26.07/7zr.exe",
       "sha256": "62eaefc9b69b9e9946438f552ba465521988c10611ed5e703e6bbb15747f2beb", "size": 601600, "unpack": "copy",
